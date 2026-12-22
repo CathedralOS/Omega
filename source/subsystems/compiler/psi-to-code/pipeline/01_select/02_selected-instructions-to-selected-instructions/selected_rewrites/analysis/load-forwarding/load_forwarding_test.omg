@@ -266,6 +266,18 @@ public machine test_deferred_index_head_cycle_detection()
 public machine test_load_forwarding_admission_same_block_diamond_loop_and_barriers()
     satisfies LoadForwardingTests::run
     crashes? Trap {
+    mutable facts: [|lfa|::BlockFacts; 4];
+    mutable walked: [u64; 4];
+    mutable deferred: [u64; 4];
+    mutable between: [|lfa|::BetweenRange; 8];
+    mutable crossed: [u64; 8];
+    mutable pending: [|lfa|::PendingBlock; 8];
+    mutable def_pred_offsets: [u64; 5];
+    mutable def_pred_blocks: [u64; 8];
+    mutable def_idx_scratch: [u64; 4];
+    mutable seen_scratch: [bool8; 4];
+    mutable stack_scratch: [u64; 8];
+
     // Shared target constraint rows:
     //   key 1 = Load64: [Use(0), Def(1, cls 0)]
     //   key 2 = Store:  [Use(0), Use(1)]
@@ -529,7 +541,19 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @no_cc[..],
         0u64,
         @po1[..],
-        @cp1[..]
+        @cp1[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        64
     );
     require_true(adm_store.status == |lfa|::LF_OK && adm_store.value_vreg == 1u32 && adm_store.output_vreg == 2u32 && adm_store.rewritten_kind == |lfa|::IK_COPY_I64
         && !adm_store.head_looped);
@@ -560,7 +584,19 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @no_cc[..],
         0u64,
         @po1[..],
-        @cp1[..]
+        @cp1[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        64
     );
     require_true(adm_reuse.status == |lfa|::LF_OK && adm_reuse.value_vreg == 2u32 && adm_reuse.output_vreg == 3u32 && adm_reuse.rewritten_kind == |lfa|::IK_COPY_I64);
 
@@ -589,7 +625,19 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @no_cc[..],
         0u64,
         @po1[..],
-        @cp1[..]
+        @cp1[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        64
     );
     require_true(adm_bar.status == |lfa|::LF_ERR_UNSUPPORTED_INSTRUCTION);
     insts[1u64].kind = |lfa|::IK_OTHER;
@@ -619,7 +667,19 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @no_cc[..],
         0u64,
         @po1[..],
-        @cp1[..]
+        @cp1[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        64
     );
     require_true(adm_unacc.status == |lfa|::LF_ERR_ALIASING_WRITE);
     insts[1u64].unrostered_reach = |lfa|::REACH_PRIVATE;
@@ -756,6 +816,46 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
     let d_po: [u64; 4] = [0u64, 0u64, 0u64, 2u64];
     let d_cp: [u64; 2] = [0u64, 1u64];
 
+    // Both predecessors must fit before traversal can resume.
+    let short_pending: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
+        @d_blocks[..],
+        10u32,
+        2u64,
+        0u64,
+        @d_insts[..],
+        @d_ops[..],
+        @vregs[..],
+        @d_edges[..],
+        @d_eb[..],
+        @no_pp[..],
+        @d_accs[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @d_srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @d_po[..],
+        @d_cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..1],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        64
+    );
+    require_true(short_pending.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
+
     let adm_diamond: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @d_blocks[..],
         10u32,
@@ -779,7 +879,19 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @no_cc[..],
         0u64,
         @d_po[..],
-        @d_cp[..]
+        @d_cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..2],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        64
     );
     require_true(adm_diamond.status == |lfa|::LF_OK && adm_diamond.value_vreg == 4u32 && adm_diamond.output_vreg == 3u32 && !adm_diamond.head_looped);
 
@@ -808,7 +920,19 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @no_cc[..],
         0u64,
         @d_po[..],
-        @d_cp[..]
+        @d_cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        64
     );
     require_true(adm_edge_bad.status == |lfa|::LF_ERR_ALIASING_WRITE);
 
@@ -916,7 +1040,19 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @no_cc[..],
         0u64,
         @l_po[..],
-        @l_cp[..]
+        @l_cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        64
     );
     require_true(adm_loop_ok.status == |lfa|::LF_OK && adm_loop_ok.value_vreg == 1u32 && adm_loop_ok.head_looped);
 
@@ -945,7 +1081,19 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @no_cc[..],
         0u64,
         @l_po[..],
-        @l_cp[..]
+        @l_cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_pred_offsets[..],
+        @mutable def_pred_blocks[..],
+        @mutable def_idx_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable stack_scratch[..],
+        64
     );
     require_true(adm_loop_bad.status == |lfa|::LF_ERR_ALIASING_WRITE);
 }
@@ -962,10 +1110,10 @@ public machine test_forwarding_order_and_byte_overlap()
     require_true(!|lfa|::extent_intersects(0u32, 4u32, false, 8u32, 4u32));
 }
 
-public machine test_unbounded_load_forwarding_admission_slices()
+public machine test_forward_across_chain_with_dirty_block_facts()
     satisfies LoadForwardingTests::run
     crashes? Trap {
-    // 40-block chain (> MAX_LF_BLOCKS = 16, > MAX_LF_BETWEEN = 32, > MAX_LF_CROSSED = 32):
+    // A 40-block chain needs only one pending predecessor at a time.
     //   block 0 (entry, id 100): Store64 v1 -> place 1 @ +8
     //   blocks 1..39: pass-through IK_OTHER instructions (38 blocks)
     //   block 39 (id 139): Load64 place 1 @ +8 -> v2 (inst id 39)
@@ -1123,37 +1271,21 @@ public machine test_unbounded_load_forwarding_admission_slices()
     let no_cc: [|fi|::ConstantCarrier; 0] = [];
 
     // Pre-dirtied caller-owned scratch slices sized for 48 blocks / 64 edges.
-    mutable visited: [bool8; 48];
-    mutable resolved_has: [bool8; 48];
-    mutable resolved_val: [u32; 48];
-    mutable merged_has: [bool8; 48];
-    mutable merged_val: [u32; 48];
-    mutable open_arr: [bool8; 48];
-    mutable conflicted: [bool8; 48];
+    mutable facts: [|lfa|::BlockFacts; 48];
     mutable walked: [u64; 48];
     mutable deferred: [u64; 48];
     mutable between: [|lfa|::BetweenRange; 64];
     mutable crossed: [u64; 64];
-    mutable pending_block: [u64; 64];
-    mutable pending_end: [u64; 64];
+    mutable pending: [|lfa|::PendingBlock; 1];
     mutable def_pred_offsets: [u64; 49];
     mutable def_pred_blocks: [u64; 96];
     mutable def_idx_scratch: [u64; 48];
     mutable seen_scratch: [bool8; 48];
     mutable stack_scratch: [u64; 64];
-    dirty_scratch(
-        @mutable visited[..],
-        @mutable resolved_has[..],
-        @mutable resolved_val[..],
-        @mutable merged_has[..],
-        @mutable merged_val[..],
-        @mutable open_arr[..],
-        @mutable conflicted[..],
-        0u64
-    );
+    dirty_scratch(@mutable facts[..], 0u64);
 
     // Positive: 40-block chain admits forwarding v1 -> v2 across 39 edges & 39 between ranges!
-    let ok: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+    let ok: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @blocks[..],
         100u32,
         39u64,
@@ -1177,19 +1309,12 @@ public machine test_unbounded_load_forwarding_admission_slices()
         0u64,
         @pred_offsets[..],
         @csr_preds[..],
-        @mutable visited[..],
-        @mutable resolved_has[..],
-        @mutable resolved_val[..],
-        @mutable merged_has[..],
-        @mutable merged_val[..],
-        @mutable open_arr[..],
-        @mutable conflicted[..],
+        @mutable facts[..],
         @mutable walked[..],
         @mutable deferred[..],
         @mutable between[..],
         @mutable crossed[..],
-        @mutable pending_block[..],
-        @mutable pending_end[..],
+        @mutable pending[..],
         @mutable def_pred_offsets[..],
         @mutable def_pred_blocks[..],
         @mutable def_idx_scratch[..],
@@ -1199,36 +1324,8 @@ public machine test_unbounded_load_forwarding_admission_slices()
     );
     require_true(ok.status == |lfa|::LF_OK && ok.value_vreg == 1u32 && ok.output_vreg == 2u32 && !ok.head_looped);
 
-    // Negative twin 1: legacy 16-block wrapper fails closed on 40-block CFG.
-    let legacy_over: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
-        @blocks[..],
-        100u32,
-        39u64,
-        0u64,
-        @insts[..],
-        @ops[..],
-        @vregs[..],
-        @edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @accesses[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @srows[..],
-        2u64,
-        @no_cc[..],
-        0u64,
-        @pred_offsets[..],
-        @csr_preds[..]
-    );
-    require_true(legacy_over.status == |lfa|::LF_ERR_SOURCE_MISMATCH);
-
-    // Negative twin 2: undersized visited slice (< 40 blocks) -> LF_ERR_BUDGET_EXCEEDED.
-    let short_vis: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+    // undersized facts slice (< 40 blocks) -> LF_ERR_BUDGET_EXCEEDED.
+    let short_facts: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @blocks[..],
         100u32,
         39u64,
@@ -1252,19 +1349,12 @@ public machine test_unbounded_load_forwarding_admission_slices()
         0u64,
         @pred_offsets[..],
         @csr_preds[..],
-        @mutable visited[0u64..39u64],
-        @mutable resolved_has[..],
-        @mutable resolved_val[..],
-        @mutable merged_has[..],
-        @mutable merged_val[..],
-        @mutable open_arr[..],
-        @mutable conflicted[..],
+        @mutable facts[0u64..39u64],
         @mutable walked[..],
         @mutable deferred[..],
         @mutable between[..],
         @mutable crossed[..],
-        @mutable pending_block[..],
-        @mutable pending_end[..],
+        @mutable pending[..],
         @mutable def_pred_offsets[..],
         @mutable def_pred_blocks[..],
         @mutable def_idx_scratch[..],
@@ -1272,10 +1362,10 @@ public machine test_unbounded_load_forwarding_admission_slices()
         @mutable stack_scratch[..],
         256u64
     );
-    require_true(short_vis.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
+    require_true(short_facts.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
 
-    // Negative twin 3: undersized between slice (30 < 39) -> LF_ERR_BUDGET_EXCEEDED.
-    let short_between: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+    // undersized between slice (30 < 39) -> LF_ERR_BUDGET_EXCEEDED.
+    let short_between: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @blocks[..],
         100u32,
         39u64,
@@ -1299,19 +1389,12 @@ public machine test_unbounded_load_forwarding_admission_slices()
         0u64,
         @pred_offsets[..],
         @csr_preds[..],
-        @mutable visited[..],
-        @mutable resolved_has[..],
-        @mutable resolved_val[..],
-        @mutable merged_has[..],
-        @mutable merged_val[..],
-        @mutable open_arr[..],
-        @mutable conflicted[..],
+        @mutable facts[..],
         @mutable walked[..],
         @mutable deferred[..],
         @mutable between[0u64..30u64],
         @mutable crossed[..],
-        @mutable pending_block[..],
-        @mutable pending_end[..],
+        @mutable pending[..],
         @mutable def_pred_offsets[..],
         @mutable def_pred_blocks[..],
         @mutable def_idx_scratch[..],
@@ -1321,8 +1404,8 @@ public machine test_unbounded_load_forwarding_admission_slices()
     );
     require_true(short_between.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
 
-    // Negative twin 4: undersized def_pred_blocks slice (10 < 39 deferred preds) -> LF_ERR_BUDGET_EXCEEDED (fail-closed CSR copy).
-    let short_csr: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+    // undersized def_pred_blocks slice (10 < 39 deferred preds) -> LF_ERR_BUDGET_EXCEEDED (fail-closed CSR copy).
+    let short_csr: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @blocks[..],
         100u32,
         39u64,
@@ -1346,19 +1429,12 @@ public machine test_unbounded_load_forwarding_admission_slices()
         0u64,
         @pred_offsets[..],
         @csr_preds[..],
-        @mutable visited[..],
-        @mutable resolved_has[..],
-        @mutable resolved_val[..],
-        @mutable merged_has[..],
-        @mutable merged_val[..],
-        @mutable open_arr[..],
-        @mutable conflicted[..],
+        @mutable facts[..],
         @mutable walked[..],
         @mutable deferred[..],
         @mutable between[..],
         @mutable crossed[..],
-        @mutable pending_block[..],
-        @mutable pending_end[..],
+        @mutable pending[..],
         @mutable def_pred_offsets[..],
         @mutable def_pred_blocks[0u64..10u64],
         @mutable def_idx_scratch[..],
@@ -1368,9 +1444,9 @@ public machine test_unbounded_load_forwarding_admission_slices()
     );
     require_true(short_csr.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
 
-    // Negative twin 5: aliasing REACH_STORE in block 20 (beyond legacy 16-block cap) -> LF_ERR_ALIASING_WRITE.
+    // aliasing REACH_STORE in block 20 -> LF_ERR_ALIASING_WRITE.
     insts[20u64].unrostered_reach = |lfa|::REACH_STORE;
-    let alias_mid: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+    let alias_mid: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @blocks[..],
         100u32,
         39u64,
@@ -1394,19 +1470,12 @@ public machine test_unbounded_load_forwarding_admission_slices()
         0u64,
         @pred_offsets[..],
         @csr_preds[..],
-        @mutable visited[..],
-        @mutable resolved_has[..],
-        @mutable resolved_val[..],
-        @mutable merged_has[..],
-        @mutable merged_val[..],
-        @mutable open_arr[..],
-        @mutable conflicted[..],
+        @mutable facts[..],
         @mutable walked[..],
         @mutable deferred[..],
         @mutable between[..],
         @mutable crossed[..],
-        @mutable pending_block[..],
-        @mutable pending_end[..],
+        @mutable pending[..],
         @mutable def_pred_offsets[..],
         @mutable def_pred_blocks[..],
         @mutable def_idx_scratch[..],
@@ -1485,35 +1554,23 @@ public machine test_unbounded_load_forwarding_admission_slices()
     }
 
     machine dirty_scratch(
-        visited: @mutable [bool8],
-        resolved_has: @mutable [bool8],
-        resolved_val: @mutable [u32],
-        merged_has: @mutable [bool8],
-        merged_val: @mutable [u32],
-        open_arr: @mutable [bool8],
-        conflicted: @mutable [bool8],
+        facts: @mutable [|lfa|::BlockFacts],
         i: u64
     )
-        requires i <= visited.length
-            && visited.length == resolved_has.length
-            && visited.length == resolved_val.length
-            && visited.length == merged_has.length
-            && visited.length == merged_val.length
-            && visited.length == open_arr.length
-            && visited.length == conflicted.length
-        terminates by visited.length - i {
-        transition i < visited.length {
+        requires i <= facts.length
+        terminates by facts.length - i {
+        transition i < facts.length {
+            false -> {},
             true -> {
-                visited[i] = true;
-                resolved_has[i] = true;
-                resolved_val[i] = 999u32;
-                merged_has[i] = true;
-                merged_val[i] = 888u32;
-                open_arr[i] = true;
-                conflicted[i] = true;
-                dirty_scratch(visited, resolved_has, resolved_val, merged_has, merged_val, open_arr, conflicted, i + 1u64)
-            },
-            false -> {}
+                facts[i] = |lfa|::BlockFacts {
+                    visited: true,
+                    resolved: |lfa|::OptU32 { some: true, value: 999 },
+                    via_parameter: true,
+                    open: true,
+                    conflicted: true
+                };
+                dirty_scratch(facts, i + 1)
+            }
         }
     }
 }
