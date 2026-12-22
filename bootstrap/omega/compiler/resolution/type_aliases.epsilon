@@ -626,9 +626,13 @@ machine OmegaScalarCompiler::record_application(
         transition resolution {
             // Policy identity belongs to the storage application. Zero is
             // reserved by the record application table.
-            OmegaAliasResolution::LayoutFamily{owner, policy} -> arguments(owner, first, policy + 1)
+            OmegaAliasResolution::LayoutFamily{owner, policy} -> representation(owner, first, policy)
             _ -> 0
         }
+    }
+    machine representation(owner: i32, first: i32, policy: i32) {
+        self.record_templates[owner] = OmegaRecordTemplate::LayoutStorage;
+        transition true { true -> arguments(owner, first, policy + 1) }
     }
     machine record(first: i32, second: i32, owner: i32) {
         transition (owner >= 0) && (self.demand.types[owner] == 1) {
@@ -665,6 +669,43 @@ machine OmegaScalarCompiler::record_application(
     machine checked_arguments(owner: i32, first: i32, second: i32) {
         transition (first > 0) && (second > 0) {
             true -> self.intern_record_application(owner, first, second)
+            _ -> 0
+        }
+    }
+}
+
+// A storage family preserves the multiplicity of its semantic argument.
+// Check a forward declaration before reading its copy fact. The storage
+// itself still has no concrete offsets, extent or value operations.
+machine OmegaScalarCompiler::storage_field_copy(@mutable self, source: @[u8], kind: i32) -> i32 {
+    transition (kind >= 1000000 + self.parser.data_count) &&
+        (kind < 1000000 + self.parser.data_count + self.application_count) {
+        true -> application(self.record_applications[kind - 1000000])
+        _ -> 0
+    }
+    machine application(item: OmegaRecordApplication) {
+        transition self.record_templates[item.declaration] {
+            OmegaRecordTemplate::LayoutStorage -> carrier(item.first)
+            _ -> 0
+        }
+    }
+    // Only unqualified arguments have an established copy fact here.
+    // Leave the domain bands of closed_record_argument intact.
+    machine carrier(argument: i32) {
+        transition (argument > 0) && (argument < 100000) {
+            true -> omega_plain_zero_scalar(argument)
+            _ -> nominal(argument - 100000)
+        }
+    }
+    machine nominal(index: i32) {
+        transition (index >= 0) && (index < self.parser.data_count) {
+            true -> checked(1000000 + index)
+            _ -> 0
+        }
+    }
+    machine checked(value: i32) {
+        transition self.field_type_size(source, value) > 0 {
+            true -> self.type_copy(source, value)
             _ -> 0
         }
     }

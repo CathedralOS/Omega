@@ -252,6 +252,7 @@ data OmegaRecordTemplate {
     case None;
     case Independent;
     case ScalarArray;
+    case LayoutStorage;
 }
 
 // One identity per distinct closed selection. Zero in the first word
@@ -10915,7 +10916,13 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine plain_copy_field(offset: i32, size: i32, slot: i32, extent: i32) {
-        transition self.type_copy(source, self.field_types[slot]) {
+        transition (size == -1) && (extent == 0) {
+            true -> copy_checked(offset, size, extent, self.storage_field_copy(source, self.field_types[slot]))
+            _ -> copy_checked(offset, size, extent, self.type_copy(source, self.field_types[slot]))
+        }
+    }
+    machine copy_checked(offset: i32, size: i32, extent: i32, copyable: i32) {
+        transition copyable {
             1 -> advance_field(offset, size, extent)
             _ -> unsupported()
         }
