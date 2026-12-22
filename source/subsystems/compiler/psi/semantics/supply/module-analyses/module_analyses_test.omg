@@ -2,7 +2,6 @@
 
 use machine_slots.omg as slots;
 use module_analyses.omg as ma;
-use module_analyses_entrypoints.omg as ep;
 
 public trait PsiSemanticsModuleAnalysesTests {
     machine run()
@@ -100,6 +99,13 @@ public machine machine_slots_fall_back_when_dense_storage_is_short()
     assert_true(short.status == |slots|::BUILD_CAPACITY_EXCEEDED && short.count == 0 && short.dense_len == 0);
 }
 
+machine ready(
+    start: u64,
+    count: u64
+) -> |ma|::DescriptorRow {
+    |ma|::DescriptorRow::Ready { start: start, count: count, dynamic: false }
+}
+
 public machine descriptor_closure_invalidation_and_dynamic_test()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap {
@@ -153,83 +159,144 @@ public machine descriptor_closure_invalidation_and_dynamic_test()
     let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[..], @mutable dense_handles[..]);
     assert_true(built.status == |slots|::BUILD_OK && built.count == 3u64);
 
-    mutable states: [|ma|::RowSlotState; 3] = [|ma|::row_ready(), |ma|::row_ready(), |ma|::row_ready()];
-    let offsets: [u64; 3] = [0u64, 1u64, 1u64];
-    let counts: [u64; 3] = [1u64, 0u64, 1u64];
-    let pool: [u64; 2] = [3u64, 2u64];
-    let no_dyn: [u64; 1] = [0u64];
-    mutable visited: [bool8; 4] = [false, false, false, false];
-    mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable reached: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable missing: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let roots: [u64; 1] = [1u64];
-
-    // Shared closure with 0 dynamic slots returns reached slots in module order [0, 1, 2].
-    let out1: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+    mutable rows: [|ma|::DescriptorRow; 3] = [ready(0, 4), ready(4, 0), ready(4, 2)];
+    // One slot per machine suffices despite duplicate roots, repeated calls and cycles.
+    let pool: [u64; 8] = [3, 3, 1, 3, 1, 2, 99, 42];
+    let roots: [u64; 4] = [1, 1, 1, 1];
+    mutable visited: [bool8; 3];
+    mutable reached: [u64; 3];
+    let ordered: |ma|::ClosureOutcome = |ma|::descriptor_closure(
         @roots[..],
-        1u64,
-        @by_id[..],
-        3u64,
-        @dense_handles[0..built.dense_len],
-        @states[..],
-        @offsets[..],
-        @counts[..],
+        @by_id[..3],
+        @dense_handles[..built.dense_len],
+        @rows[..],
         @pool[..],
-        @no_dyn[..],
-        0u64,
         @mutable visited[..],
-        @mutable pending[..],
-        @mutable reached[..],
-        @mutable missing[..],
-        32u64
+        @mutable reached[..]
     );
-    assert_true(out1.kind == |ma|::CLOSURE_SHARED && out1.value == 3u64);
-    assert_true(reached[0u64] == 0u64 && reached[1u64] == 1u64 && reached[2u64] == 2u64);
+    assert_true(
+        match ordered {
+            |ma|::ClosureOutcome::Members { count } -> count == 3,
+            _ -> false
+        }
+    );
+    assert_true(reached[0] == 0 && reached[1] == 1 && reached[2] == 2);
 
-    // Dynamic slot in closure triggers CLOSURE_OWNED_DYNAMIC.
-    let dyn_slots: [u64; 1] = [2u64];
-    let out2: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+    rows[1] = ready(4, 4);
+    let missing: |ma|::ClosureOutcome = |ma|::descriptor_closure(
         @roots[..],
-        1u64,
-        @by_id[..],
-        3u64,
-        @dense_handles[0..built.dense_len],
-        @states[..],
-        @offsets[..],
-        @counts[..],
+        @by_id[..3],
+        @dense_handles[..built.dense_len],
+        @rows[..],
         @pool[..],
-        @dyn_slots[..],
-        1u64,
         @mutable visited[..],
-        @mutable pending[..],
-        @mutable reached[..],
-        @mutable missing[..],
-        32u64
+        @mutable reached[..]
     );
-    assert_true(out2.kind == |ma|::CLOSURE_OWNED_DYNAMIC && out2.value == 3u64);
-
-    // Row error in module order takes precedence over missing callee.
-    let err_states: [|ma|::RowSlotState; 3] = [|ma|::row_ready(), |ma|::row_failed(77u64), |ma|::row_ready()];
-    let roots_with_missing: [u64; 2] = [1u64, 999u64];
-    let out3: |ma|::ClosureOutcome = |ma|::descriptor_closure(
-        @roots_with_missing[..],
-        2u64,
-        @by_id[..],
-        3u64,
-        @dense_handles[0..built.dense_len],
-        @err_states[..],
-        @offsets[..],
-        @counts[..],
+    assert_true(
+        match missing {
+            |ma|::ClosureOutcome::Missing { machine_id } -> machine_id == 42,
+            _ -> false
+        }
+    );
+    rows[1] = |ma|::DescriptorRow::Failed { code: 77 };
+    rows[2] = ready(4, 4);
+    let failed: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+        @roots[..],
+        @by_id[..3],
+        @dense_handles[..built.dense_len],
+        @rows[..],
         @pool[..],
-        @no_dyn[..],
-        0u64,
         @mutable visited[..],
-        @mutable pending[..],
-        @mutable reached[..],
-        @mutable missing[..],
-        32u64
+        @mutable reached[..]
     );
-    assert_true(out3.kind == |ma|::CLOSURE_ROW_ERROR && out3.value == 77u64);
+    assert_true(
+        match failed {
+            |ma|::ClosureOutcome::RowError { slot, code } -> slot == 1 && code == 77,
+            _ -> false
+        }
+    );
+    rows[0] = |ma|::DescriptorRow::Ready { start: 0, count: 4, dynamic: true };
+    let dynamic: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+        @roots[..],
+        @by_id[..3],
+        @dense_handles[..built.dense_len],
+        @rows[..],
+        @pool[..],
+        @mutable visited[..],
+        @mutable reached[..]
+    );
+    assert_true(
+        match dynamic {
+            |ma|::ClosureOutcome::Recompute -> true,
+            _ -> false
+        }
+    );
+    rows[0] = ready(0, 4);
+    rows[1] = |ma|::DescriptorRow::Cold;
+    let cold: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+        @roots[..],
+        @by_id[..3],
+        @dense_handles[..built.dense_len],
+        @rows[..],
+        @pool[..],
+        @mutable visited[..],
+        @mutable reached[..]
+    );
+    assert_true(
+        match cold {
+            |ma|::ClosureOutcome::Recompute -> true,
+            _ -> false
+        }
+    );
+    rows[1] = ready(4, 0);
+    rows[2] = ready(4, 2);
+    let short: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+        @roots[..],
+        @by_id[..3],
+        @dense_handles[..built.dense_len],
+        @rows[..],
+        @pool[..],
+        @mutable visited[..],
+        @mutable reached[..2]
+    );
+    assert_true(
+        match short {
+            |ma|::ClosureOutcome::Incomplete -> true,
+            _ -> false
+        }
+    );
+    rows[2] = ready(18446744073709551615u64, 2);
+    let bad: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+        @roots[..],
+        @by_id[..3],
+        @dense_handles[..built.dense_len],
+        @rows[..],
+        @pool[..],
+        @mutable visited[..],
+        @mutable reached[..]
+    );
+    assert_true(
+        match bad {
+            |ma|::ClosureOutcome::Incomplete -> true,
+            _ -> false
+        }
+    );
+    rows[2] = ready(4, 2);
+    let sparse: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+        @roots[..],
+        @by_id[..3],
+        @dense_handles[..0],
+        @rows[..],
+        @pool[..],
+        @mutable visited[..],
+        @mutable reached[..]
+    );
+    assert_true(
+        match sparse {
+            |ma|::ClosureOutcome::Members { count } -> count == 3,
+            _ -> false
+        }
+    );
 
     // Invalidation bumps family ID only when mutated_count > 0 and clears only edited slot.
     let hdr: |ma|::RowFamilyHeader = |ma|::RowFamilyHeader {
@@ -238,85 +305,22 @@ public machine descriptor_closure_invalidation_and_dynamic_test()
         types_len: 12u64
     };
     let no_mut: [u64; 1] = [0u64];
-    let hdr_same: |ma|::RowFamilyHeader = |ma|::invalidate_family_slots(hdr, 6u64, @no_mut[..], 0u64, @mutable states[..]);
+    let hdr_same: |ma|::RowFamilyHeader = |ma|::invalidate_family_slots(hdr, 6u64, @no_mut[..], 0u64, @mutable rows[..]);
     assert_true(hdr_same.family_id == 5u64);
-    assert_true(|ma|::entry_state_cell_eligible(hdr_same, |ma|::SLOT_BORROWED_STORAGE, 12u64, 1u64, @reached[..], 3u64, @states[..], true));
+    assert_true(|ma|::entry_state_cell_eligible(hdr_same, |ma|::SLOT_BORROWED_STORAGE, 12u64, 1u64, @reached[..], 3u64, @rows[..], true));
 
     let one_mut: [u64; 1] = [1u64];
-    let hdr_bumped: |ma|::RowFamilyHeader = |ma|::invalidate_family_slots(hdr, 6u64, @one_mut[..], 1u64, @mutable states[..]);
+    let hdr_bumped: |ma|::RowFamilyHeader = |ma|::invalidate_family_slots(hdr, 6u64, @one_mut[..], 1u64, @mutable rows[..]);
     assert_true(hdr_bumped.family_id == 6u64);
-    assert_true(!|ma|::entry_state_cell_eligible(hdr_bumped, |ma|::SLOT_BORROWED_STORAGE, 12u64, 1u64, @reached[..], 3u64, @states[..], true));
-    assert_true(|ma|::entry_state_cell_eligible(hdr_bumped, |ma|::SLOT_BORROWED_STORAGE, 12u64, 0u64, @reached[..], 3u64, @states[..], true));
+    assert_true(!|ma|::entry_state_cell_eligible(hdr_bumped, |ma|::SLOT_BORROWED_STORAGE, 12u64, 1u64, @reached[..], 3u64, @rows[..], true));
+    assert_true(|ma|::entry_state_cell_eligible(hdr_bumped, |ma|::SLOT_BORROWED_STORAGE, 12u64, 0u64, @reached[..], 3u64, @rows[..], true));
     assert_true(|ma|::reusable_analyses_compatible(3u64, 3u64, 12u64, 12u64));
     assert_true(!|ma|::reusable_analyses_compatible(3u64, 4u64, 12u64, 12u64));
 
     // Unknown slot kind fails closed instead of aliasing SLOT_ACCESS_ORIGINS.
     let bad_hdr: |ma|::RowFamilyHeader = |ma|::RowFamilyHeader { family_id: 7u64, slot_kind: 99u8, types_len: 12u64 };
-    assert_true(!|ma|::entry_state_cell_eligible(bad_hdr, |ma|::SLOT_ACCESS_ORIGINS, 12u64, 0u64, @reached[..], 3u64, @states[..], true));
-    assert_true(!|ma|::entry_state_cell_eligible(bad_hdr, 99u8, 12u64, 0u64, @reached[..], 3u64, @states[..], true));
-
-    // Insufficient pending/missing/reached capacity fails closed with CLOSURE_BUDGET_EXCEEDED
-    // instead of silently dropping roots, missing IDs, or reached slots.
-    mutable tiny_pending: [u64; 1] = [0u64];
-    let out_roots_over: |ma|::ClosureOutcome = |ma|::descriptor_closure(
-        @roots_with_missing[..],
-        2u64,
-        @by_id[..],
-        3u64,
-        @dense_handles[0..built.dense_len],
-        @states[..],
-        @offsets[..],
-        @counts[..],
-        @pool[..],
-        @no_dyn[..],
-        0u64,
-        @mutable visited[..],
-        @mutable tiny_pending[..],
-        @mutable reached[..],
-        @mutable missing[..],
-        32u64
-    );
-    assert_true(out_roots_over.kind == |ma|::CLOSURE_BUDGET_EXCEEDED);
-    mutable zero_missing: [u64; 0] = [];
-    let out_missing_over: |ma|::ClosureOutcome = |ma|::descriptor_closure(
-        @roots_with_missing[..],
-        2u64,
-        @by_id[..],
-        3u64,
-        @dense_handles[0..built.dense_len],
-        @states[..],
-        @offsets[..],
-        @counts[..],
-        @pool[..],
-        @no_dyn[..],
-        0u64,
-        @mutable visited[..],
-        @mutable pending[..],
-        @mutable reached[..],
-        @mutable zero_missing[..],
-        32u64
-    );
-    assert_true(out_missing_over.kind == |ma|::CLOSURE_BUDGET_EXCEEDED);
-    mutable tiny_reached: [u64; 1] = [0u64];
-    let out_reached_over: |ma|::ClosureOutcome = |ma|::descriptor_closure(
-        @roots[..],
-        1u64,
-        @by_id[..],
-        3u64,
-        @dense_handles[0..built.dense_len],
-        @states[..],
-        @offsets[..],
-        @counts[..],
-        @pool[..],
-        @no_dyn[..],
-        0u64,
-        @mutable visited[..],
-        @mutable pending[..],
-        @mutable tiny_reached[..],
-        @mutable missing[..],
-        32u64
-    );
-    assert_true(out_reached_over.kind == |ma|::CLOSURE_BUDGET_EXCEEDED);
+    assert_true(!|ma|::entry_state_cell_eligible(bad_hdr, |ma|::SLOT_ACCESS_ORIGINS, 12u64, 0u64, @reached[..], 3u64, @rows[..], true));
+    assert_true(!|ma|::entry_state_cell_eligible(bad_hdr, 99u8, 12u64, 0u64, @reached[..], 3u64, @rows[..], true));
 }
 
 public machine reference_end_affected_machines_test()
@@ -334,15 +338,13 @@ public machine reference_end_affected_machines_test()
     let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[..], @mutable dense_handles[..]);
     assert_true(built.status == |slots|::BUILD_OK && built.count == 4u64);
 
-    let states: [|ma|::RowSlotState; 4] = [
-        |ma|::row_ready(),
-        |ma|::row_ready(),
-        |ma|::row_ready(),
-        |ma|::row_cold()
+    let states: [|ma|::DescriptorRow; 4] = [
+        ready(0, 1),
+        ready(1, 1),
+        ready(2, 0),
+        |ma|::DescriptorRow::Cold
     ];
     let borrowed_flags: [bool8; 4] = [true, true, true, false];
-    let offsets: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
-    let counts: [u64; 4] = [1u64, 1u64, 0u64, 0u64];
     let pool: [u64; 2] = [2u64, 3u64];
     mutable caller_slots: [|ma|::CallerSlot; 4];
     mutable links: [|ma|::CallerLink; 2];
@@ -362,13 +364,10 @@ public machine reference_end_affected_machines_test()
         @dense_handles[0..built.dense_len],
         @states[..],
         @borrowed_flags[..],
-        @offsets[..],
-        @counts[..],
         @pool[..],
         @mutable caller_slots[..],
         @mutable links[..],
-        @mutable affected[..],
-        32u64
+        @mutable affected[..]
     );
     assert_true(local_result.exact && local_result.count == 2u64);
     assert_true(affected[0u64] == 1u64 && affected[1u64] == 4u64);
@@ -388,13 +387,10 @@ public machine reference_end_affected_machines_test()
         @dense_handles[0..built.dense_len],
         @states[..],
         @borrowed_flags[..],
-        @offsets[..],
-        @counts[..],
         @pool[..],
         @mutable caller_slots[..],
         @mutable links[..],
-        @mutable affected[..],
-        32u64
+        @mutable affected[..]
     );
     assert_true(transitive_result.exact && transitive_result.count == 3u64);
     assert_true(affected[0u64] == 1u64 && affected[1u64] == 2u64 && affected[2u64] == 3u64);
@@ -412,24 +408,21 @@ public machine reference_end_affected_machines_test()
         @dense_handles[0..built.dense_len],
         @states[..],
         @cold_borrowed_flags[..],
-        @offsets[..],
-        @counts[..],
         @pool[..],
         @mutable caller_slots[..],
         @mutable links[..],
-        @mutable affected[..],
-        32u64
+        @mutable affected[..]
     );
     assert_true(!cold_result.exact);
 
-    // 4. Unknown RowSlotState.kind triggers conservative FallbackFullScan instead of being treated as cold.
-    let bad_kind_states: [|ma|::RowSlotState; 4] = [
-        |ma|::row_ready(),
-        |ma|::row_ready(),
-        |ma|::row_ready(),
-        |ma|::RowSlotState { kind: 99u8, error_code: 0u64 }
+    // Any failed row prevents a partial update.
+    let failed_rows: [|ma|::DescriptorRow; 4] = [
+        ready(0, 1),
+        ready(1, 1),
+        ready(2, 0),
+        |ma|::DescriptorRow::Failed { code: 99 }
     ];
-    let bad_kind_result: |ma|::AffectedMachinesOutcome = |ma|::reference_end_affected_machines(
+    let failed_result: |ma|::AffectedMachinesOutcome = |ma|::reference_end_affected_machines(
         @no_local[..],
         0u64,
         @changed_leaf[..],
@@ -438,39 +431,33 @@ public machine reference_end_affected_machines_test()
         @by_id[..],
         4u64,
         @dense_handles[0..built.dense_len],
-        @bad_kind_states[..],
+        @failed_rows[..],
         @borrowed_flags[..],
-        @offsets[..],
-        @counts[..],
         @pool[..],
         @mutable caller_slots[..],
         @mutable links[..],
-        @mutable affected[..],
-        32u64
+        @mutable affected[..]
     );
-    assert_true(!bad_kind_result.exact);
+    assert_true(!failed_result.exact);
 }
 
 machine sparse_caller_walk(
     links: @mutable [|ma|::CallerLink],
-    affected: @mutable [u64],
-    budget: u64
+    affected: @mutable [u64]
 ) -> |ma|::AffectedMachinesOutcome {
     let ids: [u64; 6] = [90u64, 8000u64, 75u64, 10u64, 5000u64, 30u64];
     mutable by_id: [|slots|::MachineSlotEntry; 6];
     mutable dense_handles: [u32; 1];
     let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[..], @mutable dense_handles[..]);
-    let states: [|ma|::RowSlotState; 6] = [
-        |ma|::row_ready(),
-        |ma|::row_ready(),
-        |ma|::row_ready(),
-        |ma|::row_ready(),
-        |ma|::row_ready(),
-        |ma|::row_ready()
+    let states: [|ma|::DescriptorRow; 6] = [
+        ready(0, 1),
+        ready(1, 1),
+        ready(2, 1),
+        ready(3, 3),
+        ready(6, 0),
+        ready(5, 1)
     ];
     let borrowed: [bool8; 6] = [true, true, true, true, true, true];
-    let offsets: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 6u64, 5u64];
-    let counts: [u64; 6] = [1u64, 1u64, 1u64, 3u64, 0u64, 1u64];
     // Two callers share the last pool entry. Machine 10 also repeats 30.
     let pool: [u64; 6] = [30u64, 10u64, 5000u64, 30u64, 30u64, 90u64];
     let local: [u64; 3] = [5000u64, 10u64, 5000u64];
@@ -489,13 +476,10 @@ machine sparse_caller_walk(
                 @dense_handles[0..0],
                 @states[..],
                 @borrowed[..],
-                @offsets[..],
-                @counts[..],
                 @pool[..],
                 @mutable caller_slots[..],
                 links,
-                affected,
-                budget
+                affected
             ),
         false -> |ma|::AffectedMachinesOutcome { exact: false, count: 0u64 }
     }
@@ -506,13 +490,11 @@ public machine sparse_reverse_calls_and_incomplete_walks_test()
     crashes? Trap {
     mutable links: [|ma|::CallerLink; 7];
     mutable affected: [u64; 5];
-    let complete: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[..], @mutable affected[..], 4u64);
+    let complete: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[..], @mutable affected[..]);
     assert_true(complete.exact && complete.count == 5u64);
     assert_true(affected[0] == 10u64 && affected[1] == 30u64 && affected[2] == 90u64 && affected[3] == 5000u64 && affected[4] == 8000u64);
-    let short_budget: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[..], @mutable affected[..], 3u64);
-    let short_links: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[0..6], @mutable affected[..], 4u64);
-    let short_output: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[..], @mutable affected[0..4], 4u64);
-    assert_true(!short_budget.exact && short_budget.count == 0u64);
+    let short_links: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[0..6], @mutable affected[..]);
+    let short_output: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[..], @mutable affected[0..4]);
     assert_true(!short_links.exact && short_links.count == 0u64);
     assert_true(!short_output.exact && short_output.count == 0u64);
 }
@@ -556,7 +538,7 @@ public machine dense_slot_probe_and_sort_dedup_fast_paths_test()
     assert_true(unsorted[0u64] == 2u64 && unsorted[1u64] == 5u64 && unsorted[2u64] == 8u64);
 }
 
-public machine test_module_analyses_entrypoints_wiring()
+public machine test_sorted_slot_and_membership_queries()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap {
     let sorted_entries: [|slots|::MachineSlotEntry; 2] = [
@@ -567,17 +549,17 @@ public machine test_module_analyses_entrypoints_wiring()
         |slots|::MachineSlotEntry { id: 3u64, slot: 0u64 },
         |slots|::MachineSlotEntry { id: 3u64, slot: 1u64 }
     ];
-    assert_true(|ep|::module_analyses_entries_strictly_sorted(@sorted_entries[..], 2u64));
-    assert_true(!|ep|::module_analyses_entries_strictly_sorted(@dup_entries[..], 2u64));
+    assert_true(|slots|::entries_strictly_sorted(@sorted_entries[..], 2u64));
+    assert_true(!|slots|::entries_strictly_sorted(@dup_entries[..], 2u64));
     let dense: [u32; 0] = [];
-    let hit: |slots|::SlotLookup = |ep|::module_analyses_lookup_machine_slot(3u64, @sorted_entries[..], 2u64, @dense[..]);
+    let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(3u64, @sorted_entries[..], 2u64, @dense[..]);
     assert_true(hit.found && hit.slot == 1u64);
-    let miss: |slots|::SlotLookup = |ep|::module_analyses_lookup_machine_slot(2u64, @sorted_entries[..], 2u64, @dense[..]);
+    let miss: |slots|::SlotLookup = |slots|::lookup_machine_slot(2u64, @sorted_entries[..], 2u64, @dense[..]);
     assert_true(!miss.found);
 
     mutable vals: [u64; 3] = [7u64, 2u64, 7u64];
-    let n: u64 = |ep|::module_analyses_sort_dedup_u64(@mutable vals[..], 3u64);
+    let n: u64 = |ma|::sort_dedup_u64(@mutable vals[..], 3u64);
     assert_true(n == 2u64);
-    assert_true(|ep|::module_analyses_contains_sorted_u64(@vals[..], n, 7u64));
-    assert_true(!|ep|::module_analyses_contains_sorted_u64(@vals[..], n, 5u64));
+    assert_true(|ma|::contains_sorted_u64(@vals[..], n, 7u64));
+    assert_true(!|ma|::contains_sorted_u64(@vals[..], n, 5u64));
 }

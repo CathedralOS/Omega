@@ -5,9 +5,13 @@
 // 1:1 Omega port of:
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/loans.rs
 
+use {psi_semantics_module_analyses}/machine_slots.omg as slots;
+use {psi_semantics_module_analyses}/module_analyses.omg as analysis;
 use conflicts.omg as conflicts_mod;
 use ancestry.omg as ancestry_mod;
 use sources_and_formation.omg as sources_formation_mod;
+use {psi_types_structural_queries}/fields.omg;
+use {psi_types_structural_queries}/queries.omg;
 
 // ---------------------------------------------------------------------------
 // Vocabulary constants matching `loans.rs` and `terminal_check_tables`
@@ -60,7 +64,6 @@ public const LOAN_SOURCE_ERR_WRITABLE_PROVIDER_NEEDS_PAYLOAD: u64 = 10u64;
 public const LOAN_SOURCE_ERR_OTHER_FOREIGN: u64 = 11u64;
 
 // `DescriptorGraphError` kinds (`loans.rs::graph_refusal`)
-public const GRAPH_ERR_NONE: u64 = 0u64;
 public const GRAPH_ERR_MISSING_OR_AMBIGUOUS_MACHINE: u64 = 1u64;
 public const GRAPH_ERR_INCOMPLETE_MACHINE: u64 = 2u64;
 
@@ -94,14 +97,6 @@ public const OP_DIRECT_CALL: u64 = 16u64;
 // Boundary parameter kind (`terminal_psi::BoundaryParameterKind`).
 public const BOUNDARY_PARAM_SCALAR: u64 = 0u64;
 public const BOUNDARY_PARAM_STRUCTURAL: u64 = 1u64;
-
-// Structural type shape tags for `structural_type_has_borrowed_storage` and sum write inspection.
-public const SHAPE_SCALAR_OR_OPAQUE: u64 = 0u64;
-public const SHAPE_RECORD: u64 = 1u64;
-public const SHAPE_ARRAY: u64 = 2u64;
-public const SHAPE_SUM: u64 = 3u64;
-public const SHAPE_REFERENCE: u64 = 4u64;
-public const SHAPE_ELEMENT_VIEW: u64 = 5u64;
 
 // ---------------------------------------------------------------------------
 // Pure-scalar `[copy]` data records
@@ -196,18 +191,6 @@ public data DescriptorGraphErrorSpec [copy] {
     detail_category: u64;
 }
 
-public data StructuralTypeNode [copy] {
-    type_identifier: u64;
-    shape_kind: u64;
-    child_start: u64;
-    child_count: u64;
-}
-
-public data StructuralTypeChild [copy] {
-    field_ordinal: u64;
-    child_type_identifier: u64;
-}
-
 public data GraphMachineParam [copy] {
     structural_type: u64;
     access: u64;
@@ -268,13 +251,6 @@ public data NominalCallSpec [copy] {
 public data StaticSchemaSpec [copy] {
     machine_identifier: u64;
     requirement_address: u64;
-}
-
-public data CachedModuleAnalyses [copy] {
-    present: bool8;
-    module_identifier: u64;
-    cached_row_count: u64;
-    cached_error: DescriptorGraphErrorSpec;
 }
 
 public data ReferenceGraphResult [copy] {
@@ -419,18 +395,6 @@ public machine empty_refusal_record(
         construct_kind: CONSTRUCT_MACHINE,
         construct_identifier: 0u64,
         detail_code: DETAIL_NONE
-    }
-}
-
-public machine empty_graph_error_spec(
-) -> DescriptorGraphErrorSpec {
-    DescriptorGraphErrorSpec {
-        error_kind: GRAPH_ERR_NONE,
-        machine_identifier: 0u64,
-        has_position: false,
-        position_block: 0u64,
-        position_index: 0u64,
-        detail_category: GRAPH_DETAIL_UNSUPPORTED_OTHER
     }
 }
 
@@ -1045,530 +1009,130 @@ public machine competing_borrows(
 // Section 2: Reference Graph Demand, Reuse & `graph_refusal` (`loans.rs:468-597`)
 // ---------------------------------------------------------------------------
 
-machine find_structural_type_index_step(
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_index: u64,
-    target_type: u64
-) -> u64
-    requires type_count <= type_nodes.length
-    requires type_index <= type_count
-    terminates by type_count - type_index {
-    match type_index < type_count {
-        false -> |conflicts_mod|::ABSENT_U64,
-        true -> {
-            let current_node: StructuralTypeNode = type_nodes[type_index];
-            match current_node.type_identifier == target_type {
-                true -> type_index,
-                false -> find_structural_type_index_step(type_nodes, type_count, type_index + 1u64, target_type)
-            }
-        }
+// An overflow returns an end below start. Validate the resulting range
+// against its own table before taking a slice.
+machine graph_end(
+    start: u64,
+    count: u64
+) -> u64 {
+    transition count > 18446744073709551615u64 - start {
+        true -> 0,
+        false -> start + count
     }
 }
 
-data TypePushResult [copy] {
-    ok: bool8;
-    len: u64;
-}
-
-machine push_type_children_step(
-    type_children: @[StructuralTypeChild],
-    child_start: u64,
-    child_count: u64,
-    child_offset: u64,
-    worklist: @mutable [u64],
-    worklist_length: u64
-) -> TypePushResult
-    requires child_start <= type_children.length
-    requires child_count <= type_children.length - child_start
-    requires child_offset <= child_count
-    requires worklist_length <= worklist.length
-    ensures result.len <= worklist.length
-    terminates by child_count - child_offset {
-    match child_offset < child_count {
-        false -> TypePushResult { ok: true, len: worklist_length },
-        true ->
-            match worklist_length < worklist.length {
-                false -> TypePushResult { ok: false, len: worklist_length },
-                true -> {
-                    let child_entry: StructuralTypeChild = type_children[child_start + child_offset];
-                    worklist[worklist_length] = child_entry.child_type_identifier;
-                    push_type_children_step(type_children, child_start, child_count, child_offset + 1u64, worklist, worklist_length + 1u64)
-                }
-            }
-    }
-}
-
-machine push_node_children_if_valid(
-    type_children: @[StructuralTypeChild],
-    child_start: u64,
-    child_count: u64,
-    worklist: @mutable [u64],
-    worklist_length: u64
-) -> TypePushResult
-    requires worklist_length <= worklist.length
-    ensures result.len <= worklist.length {
-    match child_start <= type_children.length {
-        false -> TypePushResult { ok: false, len: worklist_length },
-        true ->
-            match child_count <= type_children.length - child_start {
-                false -> TypePushResult { ok: false, len: worklist_length },
-                true -> push_type_children_step(type_children, child_start, child_count, 0u64, worklist, worklist_length)
-            }
-    }
-}
-
-machine borrowed_storage_worklist_step(
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild],
-    worklist: @mutable [u64],
-    worklist_length: u64,
-    steps_remaining: u64
-) -> bool8
-    requires type_count <= type_nodes.length
-    requires worklist_length <= worklist.length
-    terminates by steps_remaining {
-    match worklist_length == 0u64 {
+machine callee_publishes_sum_write(
+    target: u64,
+    machines: @[GraphMachineSpec],
+    by_id: @[|slots|::MachineSlotEntry],
+    dense: @[u32],
+    parameters: @[GraphMachineParam],
+    writes: @[GraphPublishedWrite],
+    path: @[u64],
+    types: @[|fields|::StructuralTypeDecl],
+    members: @[|fields|::StructuralFieldDecl]
+) -> bool8 {
+    let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(target, by_id, by_id.length, dense);
+    let pos: u64 = hit.slot;
+    transition !hit.found || pos >= machines.length {
         true -> false,
-        false ->
-            match steps_remaining == 0u64 {
-                true -> true,
-                false -> {
-                    let top_index: u64 = worklist_length - 1u64;
-                    let current_type: u64 = worklist[top_index];
-                    let node_index: u64 = find_structural_type_index_step(type_nodes, type_count, 0u64, current_type);
-                    match node_index < type_count {
-                        false -> borrowed_storage_worklist_step(type_nodes, type_count, type_children, worklist, top_index, steps_remaining - 1u64),
-                        true -> {
-                            let current_node: StructuralTypeNode = type_nodes[node_index];
-                            match current_node.shape_kind == SHAPE_REFERENCE || current_node.shape_kind == SHAPE_ELEMENT_VIEW {
-                                true -> true,
-                                false -> {
-                                    let push_res: TypePushResult = push_node_children_if_valid(
-                                        type_children,
-                                        current_node.child_start,
-                                        current_node.child_count,
-                                        worklist,
-                                        top_index
-                                    );
-                                    match push_res.ok {
-                                        false -> true,
-                                        true ->
-                                            borrowed_storage_worklist_step(
-                                                type_nodes,
-                                                type_count,
-                                                type_children,
-                                                worklist,
-                                                push_res.len,
-                                                steps_remaining - 1u64
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-public machine structural_type_has_borrowed_storage_into(
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild],
-    target_type: u64,
-    worklist: @mutable [u64]
-) -> bool8
-    requires type_count <= type_nodes.length {
-    match worklist.length == 0u64 {
-        true -> true,
         false -> {
-            worklist[0u64] = target_type;
-            let step_budget: u64 = match worklist.length <= 1048576u64 {
-                true -> worklist.length,
-                false -> 1048576u64
-            };
-            borrowed_storage_worklist_step(type_nodes, type_count, type_children, worklist, 1u64, step_budget)
-        }
-    }
-}
-
-public machine structural_type_has_borrowed_storage(
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild],
-    target_type: u64
-) -> bool8
-    requires type_count <= type_nodes.length {
-    mutable worklist: [u64; 64];
-    structural_type_has_borrowed_storage_into(type_nodes, type_count, type_children, target_type, @mutable worklist[..])
-}
-
-machine find_child_field_type_step(
-    type_children: @[StructuralTypeChild],
-    child_start: u64,
-    child_count: u64,
-    child_offset: u64,
-    target_field: u64
-) -> u64
-    requires child_start <= type_children.length
-    requires child_count <= type_children.length - child_start
-    requires child_offset <= child_count
-    terminates by child_count - child_offset {
-    match child_offset < child_count {
-        false -> |conflicts_mod|::ABSENT_U64,
-        true -> {
-            let child_entry: StructuralTypeChild = type_children[child_start + child_offset];
-            match child_entry.field_ordinal == target_field {
-                true -> child_entry.child_type_identifier,
-                false -> find_child_field_type_step(type_children, child_start, child_count, child_offset + 1u64, target_field)
+            let callee: GraphMachineSpec = machines[pos];
+            let p: u64 = callee.param_start;
+            let params_end: u64 = graph_end(p, callee.param_count);
+            let w: u64 = callee.published_write_start;
+            let published_end: u64 = graph_end(w, callee.published_write_count);
+            transition {
+                callee.block_count == 0 || callee.published_write_count == 0 -> false,
+                p > params_end || params_end > parameters.length -> true,
+                w > published_end || published_end > writes.length -> true,
+                _ -> includes_sum(@parameters[p..params_end], @writes[w..published_end], 0, path, types, members)
             }
         }
     }
-}
 
-machine canonical_path_tip_step(
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild],
-    write_fields: @[u64],
-    field_start: u64,
-    field_count: u64,
-    field_offset: u64,
-    current_type: u64
-) -> u64
-    requires type_count <= type_nodes.length
-    requires field_start <= write_fields.length
-    requires field_count <= write_fields.length - field_start
-    requires field_offset <= field_count
-    terminates by field_count - field_offset {
-    match field_offset < field_count {
-        false -> current_type,
-        true -> {
-            let node_index: u64 = find_structural_type_index_step(type_nodes, type_count, 0u64, current_type);
-            match node_index < type_count {
-                false -> |conflicts_mod|::ABSENT_U64,
-                true -> {
-                    let current_node: StructuralTypeNode = type_nodes[node_index];
-                    match current_node.child_start <= type_children.length {
-                        false -> |conflicts_mod|::ABSENT_U64,
-                        true ->
-                            match current_node.child_count <= type_children.length - current_node.child_start {
-                                false -> |conflicts_mod|::ABSENT_U64,
-                                true -> {
-                                    let field_ordinal: u64 = write_fields[field_start + field_offset];
-                                    let next_type: u64 = find_child_field_type_step(
-                                        type_children,
-                                        current_node.child_start,
-                                        current_node.child_count,
-                                        0u64,
-                                        field_ordinal
-                                    );
-                                    match next_type == |conflicts_mod|::ABSENT_U64 {
-                                        true -> |conflicts_mod|::ABSENT_U64,
-                                        false ->
-                                            canonical_path_tip_step(
-                                                type_nodes,
-                                                type_count,
-                                                type_children,
-                                                write_fields,
-                                                field_start,
-                                                field_count,
-                                                field_offset + 1u64,
-                                                next_type
-                                            )
-                                    }
-                                }
-                            }
-                    }
+    machine includes_sum(
+        parameters: @[GraphMachineParam],
+        writes: @[GraphPublishedWrite],
+        index: u64,
+        path: @[u64],
+        types: @[|fields|::StructuralTypeDecl],
+        members: @[|fields|::StructuralFieldDecl]
+    ) -> bool8
+        requires index <= writes.length
+        terminates by writes.length - index {
+        transition index == writes.length {
+            true -> false,
+            false -> {
+                let write: GraphPublishedWrite = writes[index];
+                let start: u64 = write.field_path_start;
+                let projection_end: u64 = graph_end(start, write.field_path_count);
+                let formal: u64 = write.formal_position;
+                let structural: bool8 = write.boundary_param_kind == BOUNDARY_PARAM_STRUCTURAL;
+                transition {
+                    start > projection_end || projection_end > path.length -> true,
+                    structural && formal < parameters.length && parameters[formal].is_structural && |queries|::write_targets_sum(types, members, parameters[formal].structural_type, @path[start..projection_end]) ->
+                        true,
+                    _ -> includes_sum(parameters, writes, index + 1, path, types, members)
                 }
             }
         }
     }
 }
 
-public machine canonical_structural_path_tip_is_sum(
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild],
-    start_type: u64,
-    write_fields: @[u64],
-    field_start: u64,
-    field_count: u64
+machine parameter_demand(
+    parameters: @[GraphMachineParam],
+    index: u64,
+    types: @[|fields|::StructuralTypeDecl],
+    cases: @[|fields|::StructuralCaseDecl],
+    members: @[|fields|::StructuralFieldDecl],
+    pending: @mutable [u64],
+    visited: @mutable [bool8]
 ) -> bool8
-    requires type_count <= type_nodes.length {
-    match field_start <= write_fields.length {
-        false -> false,
-        true ->
-            match field_count <= write_fields.length - field_start {
-                false -> false,
-                true -> {
-                    let tip_type: u64 = canonical_path_tip_step(type_nodes, type_count, type_children, write_fields, field_start, field_count, 0u64, start_type);
-                    match tip_type == |conflicts_mod|::ABSENT_U64 {
-                        true -> false,
-                        false -> {
-                            let tip_index: u64 = find_structural_type_index_step(type_nodes, type_count, 0u64, tip_type);
-                            match tip_index < type_count {
-                                false -> false,
-                                true -> {
-                                    let tip_node: StructuralTypeNode = type_nodes[tip_index];
-                                    tip_node.shape_kind == SHAPE_SUM
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    requires index <= parameters.length
+    terminates by parameters.length - index {
+    transition {
+        index == parameters.length -> false,
+        parameters[index].is_structural && |queries|::type_contains(types, cases, members, parameters[index].structural_type, |queries|::Query::BorrowedStorage, pending, visited) ->
+            true,
+        _ -> parameter_demand(parameters, index + 1, types, cases, members, pending, visited)
     }
 }
 
-machine find_graph_machine_index_step(
-    machines: @[GraphMachineSpec],
-    machine_count: u64,
-    machine_index: u64,
-    target_machine: u64
-) -> u64
-    requires machine_count <= machines.length
-    requires machine_index <= machine_count
-    terminates by machine_count - machine_index {
-    match machine_index < machine_count {
-        false -> |conflicts_mod|::ABSENT_U64,
-        true -> {
-            let candidate_machine: GraphMachineSpec = machines[machine_index];
-            match candidate_machine.machine_identifier == target_machine {
-                true -> machine_index,
-                false -> find_graph_machine_index_step(machines, machine_count, machine_index + 1u64, target_machine)
-            }
-        }
+machine place_demand(
+    places: @[u64],
+    index: u64,
+    types: @[|fields|::StructuralTypeDecl],
+    cases: @[|fields|::StructuralCaseDecl],
+    members: @[|fields|::StructuralFieldDecl],
+    pending: @mutable [u64],
+    visited: @mutable [bool8]
+) -> bool8
+    requires index <= places.length
+    terminates by places.length - index {
+    transition {
+        index == places.length -> false,
+        |queries|::type_contains(types, cases, members, places[index], |queries|::Query::BorrowedStorage, pending, visited) -> true,
+        _ -> place_demand(places, index + 1, types, cases, members, pending, visited)
     }
 }
 
-machine published_writes_include_sum_step(
-    callee_machine: GraphMachineSpec,
-    machine_params: @[GraphMachineParam],
-    published_writes: @[GraphPublishedWrite],
-    write_start: u64,
-    write_count: u64,
-    write_offset: u64,
-    write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
+machine block_parameter_demand(
+    parameters: @[GraphBlockParam],
+    index: u64,
+    types: @[|fields|::StructuralTypeDecl],
+    cases: @[|fields|::StructuralCaseDecl],
+    members: @[|fields|::StructuralFieldDecl],
+    pending: @mutable [u64],
+    visited: @mutable [bool8]
 ) -> bool8
-    requires write_start <= published_writes.length
-    requires write_count <= published_writes.length - write_start
-    requires write_offset <= write_count
-    requires type_count <= type_nodes.length
-    terminates by write_count - write_offset {
-    match write_offset < write_count {
-        false -> false,
-        true -> {
-            let write_row: GraphPublishedWrite = published_writes[write_start + write_offset];
-            let valid_structural_formal: bool8 = write_row.boundary_param_kind == BOUNDARY_PARAM_STRUCTURAL && write_row.formal_position < callee_machine.param_count;
-            let row_is_sum: bool8 = match valid_structural_formal {
-                false -> false,
-                true -> check_published_write_formal_is_sum(callee_machine, write_row, machine_params, write_fields, type_nodes, type_count, type_children)
-            };
-            match row_is_sum {
-                true -> true,
-                false ->
-                    published_writes_include_sum_step(
-                        callee_machine,
-                        machine_params,
-                        published_writes,
-                        write_start,
-                        write_count,
-                        write_offset + 1u64,
-                        write_fields,
-                        type_nodes,
-                        type_count,
-                        type_children
-                    )
-            }
-        }
-    }
-}
-
-machine check_published_write_formal_is_sum(
-    callee_machine: GraphMachineSpec,
-    write_row: GraphPublishedWrite,
-    machine_params: @[GraphMachineParam],
-    write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires type_count <= type_nodes.length {
-    match callee_machine.param_start <= machine_params.length {
-        false -> false,
-        true ->
-            match write_row.formal_position < machine_params.length - callee_machine.param_start {
-                false -> false,
-                true -> {
-                    let formal_param: GraphMachineParam = machine_params[callee_machine.param_start + write_row.formal_position];
-                    match formal_param.is_structural {
-                        false -> false,
-                        true ->
-                            canonical_structural_path_tip_is_sum(
-                                type_nodes,
-                                type_count,
-                                type_children,
-                                formal_param.structural_type,
-                                write_fields,
-                                write_row.field_path_start,
-                                write_row.field_path_count
-                            )
-                    }
-                }
-            }
-    }
-}
-
-// 1:1 port of `callee_publishes_sum_write` inside `loans.rs::reference_graph_with_generic_calls`.
-public machine callee_publishes_sum_write(
-    callee_machine_identifier: u64,
-    machines: @[GraphMachineSpec],
-    machine_count: u64,
-    machine_params: @[GraphMachineParam],
-    published_writes: @[GraphPublishedWrite],
-    write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires machine_count <= machines.length
-    requires type_count <= type_nodes.length {
-    let callee_index: u64 = find_graph_machine_index_step(machines, machine_count, 0u64, callee_machine_identifier);
-    match callee_index < machine_count {
-        false -> false,
-        true -> {
-            let callee_machine: GraphMachineSpec = machines[callee_index];
-            match callee_machine.block_count == 0u64 || callee_machine.published_write_count == 0u64 {
-                true -> false,
-                false ->
-                    match callee_machine.published_write_start <= published_writes.length {
-                        false -> false,
-                        true ->
-                            match callee_machine.published_write_count <= published_writes.length - callee_machine.published_write_start {
-                                false -> false,
-                                true ->
-                                    published_writes_include_sum_step(
-                                        callee_machine,
-                                        machine_params,
-                                        published_writes,
-                                        callee_machine.published_write_start,
-                                        callee_machine.published_write_count,
-                                        0u64,
-                                        write_fields,
-                                        type_nodes,
-                                        type_count,
-                                        type_children
-                                    )
-                            }
-                    }
-            }
-        }
-    }
-}
-
-machine machine_params_have_borrowed_storage_step(
-    machine_params: @[GraphMachineParam],
-    param_start: u64,
-    param_count: u64,
-    param_offset: u64,
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires param_start <= machine_params.length
-    requires param_count <= machine_params.length - param_start
-    requires param_offset <= param_count
-    requires type_count <= type_nodes.length
-    terminates by param_count - param_offset {
-    match param_offset < param_count {
-        false -> false,
-        true -> {
-            let param_entry: GraphMachineParam = machine_params[param_start + param_offset];
-            let has_borrowed: bool8 = param_entry.is_structural && structural_type_has_borrowed_storage(
-                type_nodes,
-                type_count,
-                type_children,
-                param_entry.structural_type
-            );
-            match has_borrowed {
-                true -> true,
-                false ->
-                    machine_params_have_borrowed_storage_step(
-                        machine_params,
-                        param_start,
-                        param_count,
-                        param_offset + 1u64,
-                        type_nodes,
-                        type_count,
-                        type_children
-                    )
-            }
-        }
-    }
-}
-
-machine place_types_have_borrowed_storage_step(
-    place_types: @[u64],
-    place_start: u64,
-    place_count: u64,
-    place_offset: u64,
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires place_start <= place_types.length
-    requires place_count <= place_types.length - place_start
-    requires place_offset <= place_count
-    requires type_count <= type_nodes.length
-    terminates by place_count - place_offset {
-    match place_offset < place_count {
-        false -> false,
-        true -> {
-            let produced_type: u64 = place_types[place_start + place_offset];
-            match structural_type_has_borrowed_storage(type_nodes, type_count, type_children, produced_type) {
-                true -> true,
-                false ->
-                    place_types_have_borrowed_storage_step(place_types, place_start, place_count, place_offset + 1u64, type_nodes, type_count, type_children)
-            }
-        }
-    }
-}
-
-machine block_params_demand_graph_step(
-    block_params: @[GraphBlockParam],
-    param_start: u64,
-    param_count: u64,
-    param_offset: u64,
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires param_start <= block_params.length
-    requires param_count <= block_params.length - param_start
-    requires param_offset <= param_count
-    requires type_count <= type_nodes.length
-    terminates by param_count - param_offset {
-    match param_offset < param_count {
-        false -> false,
-        true -> {
-            let block_param: GraphBlockParam = block_params[param_start + param_offset];
-            let demands_here: bool8 = block_param.access != |conflicts_mod|::STRUCT_OWNED || structural_type_has_borrowed_storage(
-                type_nodes,
-                type_count,
-                type_children,
-                block_param.structural_type
-            );
-            match demands_here {
-                true -> true,
-                false -> block_params_demand_graph_step(block_params, param_start, param_count, param_offset + 1u64, type_nodes, type_count, type_children)
-            }
-        }
+    requires index <= parameters.length
+    terminates by parameters.length - index {
+    transition {
+        index == parameters.length -> false,
+        parameters[index].access != |conflicts_mod|::STRUCT_OWNED -> true,
+        |queries|::type_contains(types, cases, members, parameters[index].structural_type, |queries|::Query::BorrowedStorage, pending, visited) -> true,
+        _ -> block_parameter_demand(parameters, index + 1, types, cases, members, pending, visited)
     }
 }
 
@@ -1580,308 +1144,97 @@ machine operation_is_reference_or_view_op(
         || operation_kind == |sources_formation_mod|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || operation_kind == |sources_formation_mod|::OP_RELEASE_REFERENCE
 }
 
-machine block_ops_demand_graph_step(
+machine operation_demand(
     operations: @[GraphOperationSpec],
-    op_start: u64,
-    op_count: u64,
-    op_offset: u64,
+    index: u64,
     machines: @[GraphMachineSpec],
-    machine_count: u64,
+    by_id: @[|slots|::MachineSlotEntry],
+    dense: @[u32],
     machine_params: @[GraphMachineParam],
     published_writes: @[GraphPublishedWrite],
     write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
+    types: @[|fields|::StructuralTypeDecl],
+    members: @[|fields|::StructuralFieldDecl]
 ) -> bool8
-    requires op_start <= operations.length
-    requires op_count <= operations.length - op_start
-    requires op_offset <= op_count
-    requires machine_count <= machines.length
-    requires type_count <= type_nodes.length
-    terminates by op_count - op_offset {
-    match op_offset < op_count {
-        false -> false,
-        true -> {
-            let current_op: GraphOperationSpec = operations[op_start + op_offset];
-            let demands_by_op: bool8 = operation_is_reference_or_view_op(current_op.operation_kind) || (current_op.operation_kind == OP_DIRECT_CALL
-                && current_op.has_direct_callee && callee_publishes_sum_write(
-                current_op.direct_callee_machine,
-                machines,
-                machine_count,
-                machine_params,
-                published_writes,
-                write_fields,
-                type_nodes,
-                type_count,
-                type_children
-            ));
-            match demands_by_op {
-                true -> true,
-                false ->
-                    block_ops_demand_graph_step(
-                        operations,
-                        op_start,
-                        op_count,
-                        op_offset + 1u64,
-                        machines,
-                        machine_count,
-                        machine_params,
-                        published_writes,
-                        write_fields,
-                        type_nodes,
-                        type_count,
-                        type_children
-                    )
+    requires index <= operations.length
+    terminates by operations.length - index {
+    transition index == operations.length {
+        true -> false,
+        false -> {
+            let op: GraphOperationSpec = operations[index];
+            transition {
+                operation_is_reference_or_view_op(op.operation_kind) -> true,
+                op.operation_kind == OP_DIRECT_CALL && op.has_direct_callee && callee_publishes_sum_write(op.direct_callee_machine, machines, by_id, dense, machine_params, published_writes, write_fields, types, members) ->
+                    true,
+                _ -> operation_demand(operations, index + 1, machines, by_id, dense, machine_params, published_writes, write_fields, types, members)
             }
         }
     }
 }
 
-machine check_single_block_demands_graph(
-    block_spec: GraphBlockSpec,
-    block_params: @[GraphBlockParam],
-    operations: @[GraphOperationSpec],
-    machines: @[GraphMachineSpec],
-    machine_count: u64,
-    machine_params: @[GraphMachineParam],
-    published_writes: @[GraphPublishedWrite],
-    write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires machine_count <= machines.length
-    requires type_count <= type_nodes.length {
-    let params_demand: bool8 = match block_spec.param_start <= block_params.length {
-        false -> false,
-        true -> check_block_params_range_demand(block_params, block_spec.param_start, block_spec.param_count, type_nodes, type_count, type_children)
-    };
-    match params_demand {
-        true -> true,
-        false ->
-            match block_spec.op_start <= operations.length {
-                false -> false,
-                true ->
-                    check_block_ops_range_demand(
-                        operations,
-                        block_spec.op_start,
-                        block_spec.op_count,
-                        machines,
-                        machine_count,
-                        machine_params,
-                        published_writes,
-                        write_fields,
-                        type_nodes,
-                        type_count,
-                        type_children
-                    )
-            }
-    }
-}
-
-machine check_block_params_range_demand(
-    block_params: @[GraphBlockParam],
-    param_start: u64,
-    param_count: u64,
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires param_start <= block_params.length
-    requires type_count <= type_nodes.length {
-    match param_count <= block_params.length - param_start {
-        false -> false,
-        true -> block_params_demand_graph_step(block_params, param_start, param_count, 0u64, type_nodes, type_count, type_children)
-    }
-}
-
-machine check_block_ops_range_demand(
-    operations: @[GraphOperationSpec],
-    op_start: u64,
-    op_count: u64,
-    machines: @[GraphMachineSpec],
-    machine_count: u64,
-    machine_params: @[GraphMachineParam],
-    published_writes: @[GraphPublishedWrite],
-    write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires op_start <= operations.length
-    requires machine_count <= machines.length
-    requires type_count <= type_nodes.length {
-    match op_count <= operations.length - op_start {
-        false -> false,
-        true ->
-            block_ops_demand_graph_step(
-                operations,
-                op_start,
-                op_count,
-                0u64,
-                machines,
-                machine_count,
-                machine_params,
-                published_writes,
-                write_fields,
-                type_nodes,
-                type_count,
-                type_children
-            )
-    }
-}
-
-machine blocks_demand_graph_step(
+machine block_demand(
     blocks: @[GraphBlockSpec],
-    block_start: u64,
-    block_count: u64,
-    block_offset: u64,
+    index: u64,
     block_params: @[GraphBlockParam],
     operations: @[GraphOperationSpec],
     machines: @[GraphMachineSpec],
-    machine_count: u64,
+    by_id: @[|slots|::MachineSlotEntry],
+    dense: @[u32],
     machine_params: @[GraphMachineParam],
     published_writes: @[GraphPublishedWrite],
     write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
+    types: @[|fields|::StructuralTypeDecl],
+    cases: @[|fields|::StructuralCaseDecl],
+    members: @[|fields|::StructuralFieldDecl],
+    pending: @mutable [u64],
+    visited: @mutable [bool8]
 ) -> bool8
-    requires block_start <=
+    requires index <=
     blocks.length
-    requires block_count <=
-    blocks.length - block_start
-    requires block_offset <= block_count
-    requires machine_count <= machines.length
-    requires type_count <= type_nodes.length
-    terminates by block_count - block_offset {
-    match block_offset < block_count {
-        false -> false,
-        true -> {
-            let block_spec: GraphBlockSpec = blocks[block_start + block_offset];
-            match check_single_block_demands_graph(
-                    block_spec,
-                    block_params,
-                    operations,
-                    machines,
-                    machine_count,
-                    machine_params,
-                    published_writes,
-                    write_fields,
-                    type_nodes,
-                    type_count,
-                    type_children
-                ) {
-                true -> true,
-                false ->
-                    blocks_demand_graph_step(
+    terminates by
+    blocks.length - index {
+    transition index == blocks.length {
+        true -> false,
+        false -> {
+            let block: GraphBlockSpec = blocks[index];
+            let p: u64 = block.param_start;
+            let params_end: u64 = graph_end(p, block.param_count);
+            let o: u64 = block.op_start;
+            let ops_end: u64 = graph_end(o, block.op_count);
+            transition {
+                p > params_end || params_end > block_params.length -> true,
+                o > ops_end || ops_end > operations.length -> true,
+                block_parameter_demand(@block_params[p..params_end], 0, types, cases, members, pending, visited) -> true,
+                operation_demand(@operations[o..ops_end], 0, machines, by_id, dense, machine_params, published_writes, write_fields, types, members) -> true,
+                _ ->
+                    block_demand(
                         blocks,
-                        block_start,
-                        block_count,
-                        block_offset + 1u64,
+                        index + 1,
                         block_params,
                         operations,
                         machines,
-                        machine_count,
+                        by_id,
+                        dense,
                         machine_params,
                         published_writes,
                         write_fields,
-                        type_nodes,
-                        type_count,
-                        type_children
+                        types,
+                        cases,
+                        members,
+                        pending,
+                        visited
                     )
             }
         }
     }
 }
 
-machine check_machine_params_range_demand(
-    machine_params: @[GraphMachineParam],
-    param_start: u64,
-    param_count: u64,
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires type_count <= type_nodes.length {
-    match param_start <= machine_params.length {
-        false -> false,
-        true ->
-            match param_count <= machine_params.length - param_start {
-                false -> false,
-                true -> machine_params_have_borrowed_storage_step(machine_params, param_start, param_count, 0u64, type_nodes, type_count, type_children)
-            }
-    }
-}
-
-machine check_place_types_range_demand(
-    place_types: @[u64],
-    place_start: u64,
-    place_count: u64,
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires type_count <= type_nodes.length {
-    match place_start <= place_types.length {
-        false -> false,
-        true ->
-            match place_count <= place_types.length - place_start {
-                false -> false,
-                true -> place_types_have_borrowed_storage_step(place_types, place_start, place_count, 0u64, type_nodes, type_count, type_children)
-            }
-    }
-}
-
-machine check_blocks_range_demand(
-    blocks: @[GraphBlockSpec],
-    block_start: u64,
-    block_count: u64,
-    block_params: @[GraphBlockParam],
-    operations: @[GraphOperationSpec],
+// A malformed span must never justify skipping the reference graph.
+machine machine_demands_reference_graph(
+    lowered: GraphMachineSpec,
     machines: @[GraphMachineSpec],
-    machine_count: u64,
-    machine_params: @[GraphMachineParam],
-    published_writes: @[GraphPublishedWrite],
-    write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires machine_count <= machines.length
-    requires type_count <= type_nodes.length {
-    match block_start <= blocks.length {
-        false -> false,
-        true ->
-            match block_count <= blocks.length - block_start {
-                false -> false,
-                true ->
-                    blocks_demand_graph_step(
-                        blocks,
-                        block_start,
-                        block_count,
-                        0u64,
-                        block_params,
-                        operations,
-                        machines,
-                        machine_count,
-                        machine_params,
-                        published_writes,
-                        write_fields,
-                        type_nodes,
-                        type_count,
-                        type_children
-                    )
-            }
-    }
-}
-
-// 1:1 port of the `demanded` check in `loans.rs::reference_graph_with_generic_calls`.
-public machine machine_demands_reference_graph(
-    lowered_machine: GraphMachineSpec,
-    machines: @[GraphMachineSpec],
-    machine_count: u64,
+    by_id: @[|slots|::MachineSlotEntry],
+    dense: @[u32],
     machine_params: @[GraphMachineParam],
     place_types: @[u64],
     blocks: @[GraphBlockSpec],
@@ -1889,58 +1242,44 @@ public machine machine_demands_reference_graph(
     operations: @[GraphOperationSpec],
     published_writes: @[GraphPublishedWrite],
     write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild]
-) -> bool8
-    requires machine_count <= machines.length
-    requires type_count <= type_nodes.length {
-    let result_demands: bool8 = lowered_machine.has_structural_result && structural_type_has_borrowed_storage(
-        type_nodes,
-        type_count,
-        type_children,
-        lowered_machine.result_structural_type
-    );
-    match result_demands {
-        true -> true,
-        false ->
-            match check_machine_params_range_demand(
-                    machine_params,
-                    lowered_machine.param_start,
-                    lowered_machine.param_count,
-                    type_nodes,
-                    type_count,
-                    type_children
-                ) {
-                true -> true,
-                false ->
-                    match check_place_types_range_demand(
-                            place_types,
-                            lowered_machine.place_type_start,
-                            lowered_machine.place_type_count,
-                            type_nodes,
-                            type_count,
-                            type_children
-                        ) {
-                        true -> true,
-                        false ->
-                            check_blocks_range_demand(
-                                blocks,
-                                lowered_machine.block_start,
-                                lowered_machine.block_count,
-                                block_params,
-                                operations,
-                                machines,
-                                machine_count,
-                                machine_params,
-                                published_writes,
-                                write_fields,
-                                type_nodes,
-                                type_count,
-                                type_children
-                            )
-                    }
-            }
+    types: @[|fields|::StructuralTypeDecl],
+    cases: @[|fields|::StructuralCaseDecl],
+    members: @[|fields|::StructuralFieldDecl],
+    pending: @mutable [u64],
+    visited: @mutable [bool8]
+) -> bool8 {
+    let p: u64 = lowered.param_start;
+    let params_end: u64 = graph_end(p, lowered.param_count);
+    let t: u64 = lowered.place_type_start;
+    let places_end: u64 = graph_end(t, lowered.place_type_count);
+    let b: u64 = lowered.block_start;
+    let body_end: u64 = graph_end(b, lowered.block_count);
+    transition {
+        p > params_end || params_end > machine_params.length -> true,
+        t > places_end || places_end > place_types.length -> true,
+        b > body_end || body_end > blocks.length -> true,
+        lowered.has_structural_result && |queries|::type_contains(types, cases, members, lowered.result_structural_type, |queries|::Query::BorrowedStorage, pending, visited) ->
+            true,
+        parameter_demand(@machine_params[p..params_end], 0, types, cases, members, pending, visited) -> true,
+        place_demand(@place_types[t..places_end], 0, types, cases, members, pending, visited) -> true,
+        _ ->
+            block_demand(
+                @blocks[b..body_end],
+                0,
+                block_params,
+                operations,
+                machines,
+                by_id,
+                dense,
+                machine_params,
+                published_writes,
+                write_fields,
+                types,
+                cases,
+                members,
+                pending,
+                visited
+            )
     }
 }
 
@@ -1952,7 +1291,7 @@ public machine descriptor_graph_refusal_reason(
         true -> REFUSAL_FOREIGN_IDENTITY,
         false ->
             match error_spec.error_kind == GRAPH_ERR_INCOMPLETE_MACHINE {
-                false -> REFUSAL_NONE,
+                false -> REFUSAL_UNSUPPORTED,
                 true ->
                     match error_spec.detail_category >= GRAPH_DETAIL_CALL_ORDINAL_OVERFLOWS && error_spec.detail_category <= GRAPH_DETAIL_DESCRIPTOR_CASE_OR_FLOW_MISMATCH {
                         true -> REFUSAL_FOREIGN_IDENTITY,
@@ -2014,214 +1353,197 @@ public machine graph_refusal(
     }
 }
 
-machine count_scoped_schemas_step(
-    machines: @[GraphMachineSpec],
-    machine_count: u64,
+machine scoped_addresses(
     schemas: @[StaticSchemaSpec],
-    schema_count: u64,
-    schema_index: u64,
-    matched_count: u64
+    index: u64,
+    by_id: @[|slots|::MachineSlotEntry],
+    dense: @[u32],
+    count: u64
 ) -> u64
-    requires machine_count <= machines.length
-    requires schema_count <= schemas.length
-    requires schema_index <= schema_count
-    requires matched_count <= schema_index
-    terminates by schema_count - schema_index {
-    match schema_index < schema_count {
-        false -> matched_count,
-        true -> {
-            let schema_entry: StaticSchemaSpec = schemas[schema_index];
-            let machine_slot: u64 = find_graph_machine_index_step(machines, machine_count, 0u64, schema_entry.machine_identifier);
-            let next_matched: u64 = match machine_slot < machine_count {
-                true -> matched_count + 1u64,
-                false -> matched_count
+    requires count <= index && index <= schemas.length
+    terminates by schemas.length - index {
+    transition index >= schemas.length {
+        true -> count,
+        false -> {
+            let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(schemas[index].machine_identifier, by_id, by_id.length, dense);
+            let next: u64 = match hit.found {
+                true -> count + 1,
+                false -> count
             };
-            count_scoped_schemas_step(machines, machine_count, schemas, schema_count, schema_index + 1u64, next_matched)
+            scoped_addresses(schemas, index + 1, by_id, dense, next)
         }
     }
 }
 
-machine resolve_graph_outcome(
-    reused_analyses: bool8,
-    scoped_address_count: u64,
-    computed_row_count: u64,
-    computed_error: DescriptorGraphErrorSpec,
-    operations: @[GraphOperationSpec],
-    operation_count: u64
-) -> ReferenceGraphResult
-    requires operation_count <= operations.length {
-    match computed_error.error_kind == GRAPH_ERR_NONE {
-        true ->
-            ReferenceGraphResult {
-                status: |sources_formation_mod|::STATUS_OK,
-                demanded: true,
-                reused_analyses: reused_analyses,
-                scoped_address_count: scoped_address_count,
-                row_count: computed_row_count,
-                refusal: empty_refusal_record()
+machine refused_graph(
+    target: u64,
+    status: u64,
+    demanded: bool8,
+    scoped: u64
+) -> ReferenceGraphResult {
+    let foreign: bool8 = status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY;
+    ReferenceGraphResult {
+        status: status,
+        demanded: demanded,
+        reused_analyses: false,
+        scoped_address_count: scoped,
+        row_count: 0,
+        refusal: RefusalRecord {
+            reason: match foreign {
+                true -> REFUSAL_FOREIGN_IDENTITY,
+                false -> REFUSAL_UNSUPPORTED
             },
-        false -> {
-            let refusal: RefusalRecord = graph_refusal(computed_error, operations, operation_count);
-            let status_code: u64 = match refusal.reason == REFUSAL_FOREIGN_IDENTITY {
-                true -> |sources_formation_mod|::STATUS_FOREIGN_IDENTITY,
-                false -> |sources_formation_mod|::STATUS_UNSUPPORTED
-            };
-            ReferenceGraphResult {
-                status: status_code,
-                demanded: true,
-                reused_analyses: reused_analyses,
-                scoped_address_count: scoped_address_count,
-                row_count: 0u64,
-                refusal: refusal
+            conflict_kind: |conflicts_mod|::CONFLICT_NONE,
+            machine_identifier: target,
+            construct_kind: CONSTRUCT_MACHINE,
+            construct_identifier: target,
+            detail_code: match foreign {
+                true -> DETAIL_MISSING_REFERENCE_MACHINE,
+                false -> GRAPH_DETAIL_UNSUPPORTED_OTHER
             }
         }
     }
 }
 
-// 1:1 port of `loans.rs::reference_graph_with_generic_calls`.
-public machine reference_graph_with_generic_calls(
+machine graph_result(
+    outcome: |analysis|::ClosureOutcome,
+    target: u64,
+    reused: bool8,
+    scoped: u64,
+    machines: @[GraphMachineSpec],
+    failures: @[DescriptorGraphErrorSpec],
+    operations: @[GraphOperationSpec]
+) -> ReferenceGraphResult {
+    match outcome {
+        |analysis|::ClosureOutcome::Members { count } ->
+            ReferenceGraphResult {
+                status: |sources_formation_mod|::STATUS_OK,
+                demanded: true,
+                reused_analyses: reused,
+                scoped_address_count: scoped,
+                row_count: count,
+                refusal: empty_refusal_record()
+            },
+        |analysis|::ClosureOutcome::Missing { machine_id } -> refused_graph(machine_id, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, true, scoped),
+        |analysis|::ClosureOutcome::RowError { slot, code } ->
+            match {
+                slot >= machines.length || code >= failures.length -> refused_graph(target, |sources_formation_mod|::STATUS_UNSUPPORTED, true, scoped),
+                failures[code].machine_identifier != machines[slot].machine_identifier ->
+                    refused_graph(target, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, true, scoped),
+                _ -> {
+                    let refusal: RefusalRecord = graph_refusal(failures[code], operations, operations.length);
+                    let status: u64 = match refusal.reason == REFUSAL_FOREIGN_IDENTITY {
+                        true -> |sources_formation_mod|::STATUS_FOREIGN_IDENTITY,
+                        false -> |sources_formation_mod|::STATUS_UNSUPPORTED
+                    };
+                    ReferenceGraphResult {
+                        status: status,
+                        demanded: true,
+                        reused_analyses: reused,
+                        scoped_address_count: scoped,
+                        row_count: 0,
+                        refusal: refusal
+                    }
+                }
+            },
+        |analysis|::ClosureOutcome::Recompute -> refused_graph(target, |sources_formation_mod|::STATUS_UNSUPPORTED, true, scoped),
+        |analysis|::ClosureOutcome::Incomplete -> refused_graph(target, |sources_formation_mod|::STATUS_UNSUPPORTED, true, scoped)
+    }
+}
+
+// The slot index maps machine IDs to module-order descriptor rows. The
+// pending buffer is reused for type queries and then holds the sorted
+// member slots. A failed descriptor row indexes the error table by code.
+public machine reference_graph(
     module_identifier: u64,
     target_machine: u64,
-    analyses: CachedModuleAnalyses,
     machines: @[GraphMachineSpec],
-    machine_count: u64,
     machine_params: @[GraphMachineParam],
     place_types: @[u64],
     blocks: @[GraphBlockSpec],
     block_params: @[GraphBlockParam],
     operations: @[GraphOperationSpec],
-    operation_count: u64,
     published_writes: @[GraphPublishedWrite],
     write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild],
+    types: @[|fields|::StructuralTypeDecl],
+    cases: @[|fields|::StructuralCaseDecl],
+    members: @[|fields|::StructuralFieldDecl],
     nominal_calls: @[NominalCallSpec],
-    nominal_call_count: u64,
     schemas: @[StaticSchemaSpec],
-    schema_count: u64,
-    fresh_row_count: u64,
-    fresh_error: DescriptorGraphErrorSpec
-) -> ReferenceGraphResult
-    requires machine_count <= machines.length
-    requires operation_count <= operations.length
-    requires type_count <= type_nodes.length
-    requires nominal_call_count <= nominal_calls.length
-    requires schema_count <= schemas.length {
-    let machine_index: u64 = find_graph_machine_index_step(machines, machine_count, 0u64, target_machine);
-    match machine_index < machine_count {
-        false ->
-            ReferenceGraphResult {
-                status: |sources_formation_mod|::STATUS_FOREIGN_IDENTITY,
-                demanded: false,
-                reused_analyses: false,
-                scoped_address_count: 0u64,
-                row_count: 0u64,
-                refusal: RefusalRecord {
-                    reason: REFUSAL_FOREIGN_IDENTITY,
-                    conflict_kind: |conflicts_mod|::CONFLICT_NONE,
-                    machine_identifier: target_machine,
-                    construct_kind: CONSTRUCT_MACHINE,
-                    construct_identifier: target_machine,
-                    detail_code: DETAIL_MISSING_REFERENCE_MACHINE
-                }
-            },
-        true -> {
-            let lowered_machine: GraphMachineSpec = machines[machine_index];
-            let demanded: bool8 = machine_demands_reference_graph(
-                lowered_machine,
-                machines,
-                machine_count,
-                machine_params,
-                place_types,
-                blocks,
-                block_params,
-                operations,
-                published_writes,
-                write_fields,
-                type_nodes,
-                type_count,
-                type_children
-            );
-            match demanded {
-                false ->
+    cached_module: u64,
+    shared: @[|analysis|::DescriptorRow],
+    prepared: @[|analysis|::DescriptorRow],
+    callees: @[u64],
+    failures: @[DescriptorGraphErrorSpec],
+    slots_by_id: @mutable [|slots|::MachineSlotEntry],
+    handles: @mutable [u32],
+    pending: @mutable [u64],
+    visited: @mutable [bool8]
+) -> ReferenceGraphResult {
+    transition machines.length > pending.length || machines.length > slots_by_id.length || machines.length > visited.length {
+        true -> refused_graph(target_machine, |sources_formation_mod|::STATUS_BUFFER_TOO_SMALL, false, 0),
+        false -> {
+            machine_ids(machines, 0, pending);
+            let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@pending[..machines.length], slots_by_id, handles);
+            let by_id: @[|slots|::MachineSlotEntry] = @slots_by_id[..built.count];
+            let dense: @[u32] = @handles[..built.dense_len];
+            let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(target_machine, by_id, by_id.length, dense);
+            transition {
+                built.status == |slots|::BUILD_DUPLICATE -> refused_graph(built.duplicate_id, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, false, 0),
+                built.status != |slots|::BUILD_OK -> refused_graph(target_machine, |sources_formation_mod|::STATUS_BUFFER_TOO_SMALL, false, 0),
+                !hit.found || hit.slot >= machines.length -> refused_graph(target_machine, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, false, 0),
+                !machine_demands_reference_graph(machines[hit.slot], machines, by_id, dense, machine_params, place_types, blocks, block_params, operations, published_writes, write_fields, types, cases, members, pending, visited) ->
                     ReferenceGraphResult {
                         status: |sources_formation_mod|::STATUS_OK,
                         demanded: false,
                         reused_analyses: false,
-                        scoped_address_count: 0u64,
-                        row_count: 0u64,
+                        scoped_address_count: 0,
+                        row_count: 0,
                         refusal: empty_refusal_record()
                     },
-                true -> {
-                    let scoped_count: u64 = count_scoped_schemas_step(machines, machine_count, schemas, schema_count, 0u64, 0u64);
-                    let can_reuse_analyses: bool8 = analyses.present && analyses.module_identifier == module_identifier && nominal_call_count == 0u64
-                        && scoped_count == 0u64;
-                    match can_reuse_analyses {
-                        true -> resolve_graph_outcome(true, scoped_count, analyses.cached_row_count, analyses.cached_error, operations, operation_count),
-                        false -> resolve_graph_outcome(false, scoped_count, fresh_row_count, fresh_error, operations, operation_count)
+                _ -> {
+                    let scoped: u64 = scoped_addresses(schemas, 0, by_id, dense, 0);
+                    let roots: [u64; 1] = [target_machine];
+                    let cached: |analysis|::ClosureOutcome = match cached_module == module_identifier && shared.length > 0 && nominal_calls.length == 0
+                            && scoped == 0 {
+                        true -> |analysis|::descriptor_closure(@roots[..], by_id, dense, shared, callees, visited, pending),
+                        false -> |analysis|::ClosureOutcome::Recompute
+                    };
+                    transition cached in |analysis|::ClosureOutcome::Recompute {
+                        false -> graph_result(cached, target_machine, true, scoped, machines, failures, operations),
+                        true -> {
+                            let owned: |analysis|::ClosureOutcome = |analysis|::descriptor_closure(
+                                @roots[..],
+                                by_id,
+                                dense,
+                                prepared,
+                                callees,
+                                visited,
+                                pending
+                            );
+                            graph_result(owned, target_machine, false, scoped, machines, failures, operations)
+                        }
                     }
                 }
             }
         }
     }
-}
 
-// 1:1 port of `loans.rs::reference_graph`.
-public machine reference_graph(
-    module_identifier: u64,
-    target_machine: u64,
-    machines: @[GraphMachineSpec],
-    machine_count: u64,
-    machine_params: @[GraphMachineParam],
-    place_types: @[u64],
-    blocks: @[GraphBlockSpec],
-    block_params: @[GraphBlockParam],
-    operations: @[GraphOperationSpec],
-    operation_count: u64,
-    published_writes: @[GraphPublishedWrite],
-    write_fields: @[u64],
-    type_nodes: @[StructuralTypeNode],
-    type_count: u64,
-    type_children: @[StructuralTypeChild],
-    fresh_row_count: u64,
-    fresh_error: DescriptorGraphErrorSpec
-) -> ReferenceGraphResult
-    requires machine_count <= machines.length
-    requires operation_count <= operations.length
-    requires type_count <= type_nodes.length {
-    let empty_analyses: CachedModuleAnalyses = CachedModuleAnalyses {
-        present: false,
-        module_identifier: 0u64,
-        cached_row_count: 0u64,
-        cached_error: empty_graph_error_spec()
-    };
-    let empty_nominal_calls: [NominalCallSpec; 1] = [NominalCallSpec { machine_identifier: 0u64, call_ordinal: 0u64, nominal_type: 0u64 }];
-    let empty_schemas: [StaticSchemaSpec; 1] = [StaticSchemaSpec { machine_identifier: 0u64, requirement_address: 0u64 }];
-    reference_graph_with_generic_calls(
-        module_identifier,
-        target_machine,
-        empty_analyses,
-        machines,
-        machine_count,
-        machine_params,
-        place_types,
-        blocks,
-        block_params,
-        operations,
-        operation_count,
-        published_writes,
-        write_fields,
-        type_nodes,
-        type_count,
-        type_children,
-        @empty_nominal_calls[..],
-        0u64,
-        @empty_schemas[..],
-        0u64,
-        fresh_row_count,
-        fresh_error
+    machine machine_ids(
+        machines: @[GraphMachineSpec],
+        index: u64,
+        ids: @mutable [u64]
     )
+        requires index <= machines.length && machines.length <= ids.length
+        terminates by machines.length - index {
+        transition index == machines.length {
+            true -> {},
+            false -> {
+                ids[index] = machines[index].machine_identifier;
+                machine_ids(machines, index + 1, ids)
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

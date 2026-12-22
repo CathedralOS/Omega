@@ -2,6 +2,7 @@
 // iterative DAG ancestry verification, loan origin resolution, formation,
 // and per-site activation/release/invalidation effects.
 
+use {omega}/build/dependency.omg;
 use loans_test.omg as test_mod;
 use sources_and_formation_test.omg as sources_and_formation_test_mod;
 use loans_verification_test.omg as loans_verification_test_mod;
@@ -10,6 +11,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_storage_loans" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../psi/types/structural/queries" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../psi/semantics/supply/module-analyses" }));
     _ = builder.tests.group::<|test_mod|::StorageLoansTests::run>();
     _ = builder.tests.group::<|sources_and_formation_test_mod|::SourcesAndFormationTests::run>();
     _ = builder.tests.group::<|loans_verification_test_mod|::LoansVerificationTests::run>();

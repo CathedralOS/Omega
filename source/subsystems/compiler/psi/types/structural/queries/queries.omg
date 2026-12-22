@@ -751,3 +751,50 @@ public machine structural_initializer_target(
         }
     }
 }
+
+// Published writes use structural field IDs. Each step must resolve one
+// live field in a record or the common part of a mixed declaration.
+public machine write_targets_sum(
+    types: @[|f|::StructuralTypeDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    root: u64,
+    path: @[u64]
+) -> bool8 {
+    follow(types, fields, root, path, 0)
+
+    machine follow(
+        types: @[|f|::StructuralTypeDecl],
+        fields: @[|f|::StructuralFieldDecl],
+        root: u64,
+        path: @[u64],
+        index: u64
+    ) -> bool8
+        requires index <= path.length
+        terminates by path.length - index {
+        let row: u64 = unique_structural_declaration(types, types.length, root, @path[..0], 0);
+        transition row < types.length {
+            false -> false,
+            true -> {
+                let decl: |f|::StructuralTypeDecl = types[row];
+                let shape: u8 = decl.shape_kind;
+                let mixed: bool8 = shape == |f|::SHAPE_MIXED || shape == |f|::SHAPE_TARGET_SUM;
+                let start: u64 = decl.fields_start;
+                let count: u64 = decl.fields_len;
+                transition {
+                    index == path.length -> shape == |f|::SHAPE_SUM || mixed,
+                    shape != |f|::SHAPE_RECORD && !mixed -> false,
+                    start > fields.length || count > fields.length - start || path[index] == 0 -> false,
+                    count_field_id_capped_step(fields, start, start + count, path[index], 0) != 1 -> false,
+                    _ -> {
+                        let pos: u64 = live_field_by_id(fields, start, count, path[index]);
+                        transition {
+                            pos >= fields.length -> false,
+                            fields[pos].field_type.kind != |f|::FIELD_STRUCTURAL -> false,
+                            _ -> follow(types, fields, fields[pos].field_type.structural_id, path, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

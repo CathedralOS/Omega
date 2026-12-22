@@ -1292,6 +1292,22 @@ public machine test_canonical_facades_and_verifiers()
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
+    let loans: @[u8] = "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans";
+    let verifier: @[u8] = "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans/loans_verification.omg";
+    let declarations: @[u8] = "source/subsystems/compiler/psi/types/structural/queries";
+    let analyses: @[u8] = "source/subsystems/compiler/psi/semantics/supply/module-analyses";
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(loans, declarations, verifier, true, "queries.omg"));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(loans, analyses, verifier, true, "module_analyses.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(loans, declarations, verifier, true, "atomic_outcomes.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(
+        loans,
+        analyses,
+        "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans/conflicts.omg",
+        true,
+        "machine_slots.omg"
+    ));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(loans, "source/subsystems/interpreter", verifier, true, "engine.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(loans, "source/subsystems/compiler/psi-to-code", verifier, false, ""));
     let empty_dependencies: [@[u8]; 0] = [];
     let psi_dependencies: [@[u8]; 3] = [
         "../../../foundation/source-text",

@@ -997,7 +997,6 @@
 112 source/subsystems/compiler/psi/semantics/supply/contracts/external_completions.omg
 112 source/subsystems/compiler/psi/semantics/supply/default-bindings/default_bindings.omg
 56 source/subsystems/compiler/psi/semantics/supply/module-analyses/machine_slots.omg
-64 source/subsystems/compiler/psi/semantics/supply/module-analyses/module_analyses.omg
 60 source/subsystems/compiler/psi/semantics/supply/packages-and-issuance/package_requirements_and_owned.omg
 72 source/subsystems/compiler/psi/semantics/supply/packages/construction/owned.omg
 104 source/subsystems/compiler/psi/semantics/supply/packages/field-paths/package_field_paths.omg
