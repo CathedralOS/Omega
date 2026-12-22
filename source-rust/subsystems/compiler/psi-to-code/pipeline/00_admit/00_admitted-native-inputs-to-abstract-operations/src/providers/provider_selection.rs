@@ -181,6 +181,7 @@ fn plan_provider_inputs(
             target,
             missing,
             rows,
+            review,
         } => {
             let requirements = missing
                 .into_iter()
@@ -193,6 +194,7 @@ fn plan_provider_inputs(
                 })
                 .collect();
             TargetPreparationError::IncompleteSupply(MissingTargetSupplies {
+                review,
                 target,
                 requirements,
                 rows,

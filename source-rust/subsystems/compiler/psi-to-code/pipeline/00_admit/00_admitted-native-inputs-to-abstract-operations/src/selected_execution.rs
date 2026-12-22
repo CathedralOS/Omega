@@ -161,6 +161,44 @@ impl crate::SelectedProviderRealization {
 }
 
 impl SelectedProviderResult {
+    /// A library can leave ordinary trait requirements to its consumer.
+    /// Keep the checked inventory separate from executable target supply.
+    pub fn review_library(missing: crate::MissingTargetSupplies) -> Result<Self, Vec<Diagnostic>> {
+        let module = missing.artifact.semantic_module();
+        if module.entry.is_some()
+            || !module.interfaces.program_entry_contracts.is_empty()
+            || !module.interfaces.provider_exports.is_empty()
+            || missing
+                .artifact
+                .publication_metadata()
+                .is_some_and(|metadata| {
+                    !metadata.exported_machines().is_empty() || !metadata.exported_data().is_empty()
+                })
+            || missing.review.is_none()
+            || !missing.requirements.iter().all(|(identity, _)| {
+                module.boundary_machine(*identity).is_some_and(|boundary| {
+                    boundary.kind == terminal_psi::BoundaryRequirementKind::Trait
+                        && boundary.declaration.as_ref().is_some_and(|declaration| {
+                            declaration.execution
+                                == terminal_psi::CheckedBoundaryExecution::Provider
+                        })
+                })
+            })
+        {
+            return Err(missing.into());
+        }
+        Ok(Self {
+            original: missing.rows.program(),
+            target_profile: Some(missing.target),
+            realization: Arc::from(missing.rows),
+            package_review: missing.review,
+            folded: None,
+            entry: Err(vec![
+                Diagnostic::error("library requirements need consumer selection")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+            ]),
+        })
+    }
     /// The admitted source program whose selected providers produced the effective artifact.
     pub fn original_program(&self) -> terminal_psi::TerminalPsiIdentity {
         self.original

@@ -786,8 +786,7 @@ machine build(builder: @mutable BuildPlan) {
     }
 }
 
-#[test]
-fn provider_writes_check_each_borrowed_slice_at_the_callers_storage() {
+fn provider_slice_project() -> (&'static str, &'static str) {
     let source = r#"use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
@@ -864,6 +863,12 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Fill, |app|::Writer>(builder, windows_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
 }"#;
+    (source, build)
+}
+
+#[test]
+fn provider_writes_check_each_borrowed_slice_at_the_callers_storage() {
+    let (source, build) = provider_slice_project();
     for (label, rows, bytes, allowed) in [
         ("scratch-views", "records", "scratch", true),
         ("sealed-bytes", "records", "fixed.bytes", false),
@@ -878,6 +883,36 @@ machine build(builder: @mutable BuildPlan) {
         assert_eq!(ok, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
+fn provider_slice_checks_the_lent_field_under_observation_rules() {
+    let (source, build) = provider_slice_project();
+    let source = source
+        .replace("ROWS", "records")
+        .replace("ARRAY[1..3]", "fixed.bytes")
+        .replace(
+            "machine forward(rows: @mutable [Entry], bytes: @mutable [u8])",
+            "machine forward(rows: @mutable [Entry], bytes: @mutable [u8; 4])",
+        )
+        .replace("Fill::write(rows, bytes)", "Fill::write(rows, @mutable bytes[..])")
+        .replace(
+            "|access|::allow_writers(@mutable policy, schema, []);",
+            r#"|access|::allow_writers(@mutable policy, schema, [|reflect|::callable(main)]);
+        |access|::observe(@mutable policy, |reflect|::field(Page::HIDDEN), |layout|::FieldAccess::Inaccessible);"#,
+        );
+    for (hidden, allowed) in [("rows", true), ("bytes", false)] {
+        let main = source.replace("HIDDEN", hidden);
+        let (ok, report) = project::check(
+            &format!("provider-hidden-{hidden}"),
+            &[("main.omg", &main), ("build.omg", build)],
+            &["--check", "--target", "windows_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{hidden}: {report}");
+        if !allowed {
+            assert!(report.contains("inaccessible"), "{report}");
         }
     }
 }

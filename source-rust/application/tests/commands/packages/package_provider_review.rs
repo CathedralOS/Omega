@@ -848,3 +848,61 @@ fn audit_reader_with_options(
         String::from_utf8(output.stdout).unwrap(),
     )
 }
+
+#[test]
+fn only_a_library_can_defer_a_selected_providers_input_to_its_consumer() {
+    let project = TemporaryDirectory::create("symbolic-provider-input", false).unwrap();
+    fs::write(
+        project.path().join("reading.omg"),
+        "public boundary trait Reading { machine read() -> u64 reaches none; }
+public boundary trait Input { machine get() -> u64 reaches none; }
+public Adapter satisfies Reading { machine read() -> u64 { Input::get() } }
+public machine main() { _ = Reading::read(); }",
+    )
+    .unwrap();
+    for (product, entry) in [
+        ("Package", ""),
+        (
+            "Application",
+            "Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);",
+        ),
+    ] {
+        fs::write(
+            project.path().join("build.omg"),
+            format!(
+                r#"use reading.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::{product} {{ name: "reading" }};
+    Build::select_provider::<|app|::Reading, |app|::Adapter>(builder, linux_x86_64);
+    {entry}
+}}"#
+            ),
+        )
+        .unwrap();
+        let output = project::omega(
+            project.path(),
+            &[
+                "packages",
+                "audit",
+                "--offline",
+                "--target",
+                "linux_x86_64",
+                "--details",
+            ],
+        );
+        let report = String::from_utf8(output.stdout).unwrap();
+        if entry.is_empty() {
+            assert!(
+                report
+                    .lines()
+                    .any(|line| line.contains("provider-type") && line.contains("Adapter")),
+                "{report}"
+            );
+        } else {
+            assert!(
+                report.contains("Input::get") && report.contains("has no provider"),
+                "{report}"
+            );
+        }
+    }
+}

@@ -2301,9 +2301,6 @@ impl<'a> Permissions<'_, 'a> {
                 sites.push((*position, call.owner));
                 continue;
             }
-            if !only_memory_rules {
-                return Ok(None);
-            }
             if let Some(accesses) = operation.and_then(|op| {
                 self.closed_argument_accesses(op, call, scalar_type)
                     .or_else(|| self.non_unsafe_boundary_accesses(op, call, scalar_type))
@@ -2311,6 +2308,12 @@ impl<'a> Permissions<'_, 'a> {
                 argument_accesses.extend(accesses.into_iter().map(|actual| (*position, actual)));
                 sites.push((*position, call.owner));
                 continue;
+            }
+            // A closed argument frame is checked by memory_query against all
+            // policies on the actual backing. An empty write ceiling alone
+            // cannot account for observations or required boundary reach.
+            if !only_memory_rules {
+                return Ok(None);
             }
             let original = self.original_call(machine, *position, call.owner).ok();
             let public = original
