@@ -12,6 +12,35 @@ use {system}/console/stderr.omg as err;
 use project_build/staged_entry.omg as staged;
 use {wire}/codec_bytes.omg as wire;
 
+public data SourceCommand [copy] {
+    case Build(verbose: bool8);
+    case Run;
+}
+
+public machine source_error(
+    command: SourceCommand,
+    prefix: @[u8],
+    path: @[u8],
+    position: @[u8],
+    separator: @[u8],
+    reason: @[u8]
+)
+    reaches |process|::StandardError {
+    mutable message: [u8; 10240];
+    let length: u64 = join_message(@mutable message[..], prefix, path, position, separator, reason);
+    let verbose: bool8 = match command {
+        SourceCommand::Run -> {
+            |err|::ErrorConsole::write("Psi compile FAILED:");
+            false
+        },
+        SourceCommand::Build { verbose as full } -> full
+    };
+    transition length > 0 && length <= message.length {
+        true -> report_error(@message[..length], verbose),
+        false -> |err|::ErrorConsole::write_line("omega: could not assemble source diagnostic")
+    }
+}
+
 public machine report_error(
     message: @[u8],
     verbose: bool8

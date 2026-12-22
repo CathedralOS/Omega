@@ -12,13 +12,13 @@ use {application_test_groups}/preflight.omg;
 use {application_test_groups}/counts.omg;
 use {build_entry}/activation/returned_groups.omg as registrations;
 use project_build/test_notes.omg;
+use project_build/test_report.omg;
 use {application_test_groups}/results.omg as outcomes;
 use project_build/test_selection.omg as filters;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/dependency_ceilings.omg as ceilings;
 use {application_test_groups}/entries.omg as test_entries;
-use {application_test_groups}/comparison_diagnostic.omg;
 use project_build/build_tests.omg;
 use project_build/psi_tests.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
@@ -193,10 +193,7 @@ machine report_fs_error(
     };
 }
 
-public data SourceCommand [copy] {
-    case Build(verbose: bool8);
-    case Run;
-}
+public data SourceCommand = |diagnostics|::SourceCommand;
 
 machine source_error(
     command: SourceCommand,
@@ -207,19 +204,7 @@ machine source_error(
     reason: @[u8]
 )
     reaches |process|::StandardError {
-    mutable message: [u8; 10240];
-    let length: u64 = |diagnostics|::join_message(@mutable message[..], prefix, path, position, separator, reason);
-    let verbose: bool8 = match command {
-        SourceCommand::Run -> {
-            |err|::ErrorConsole::write("Psi compile FAILED:");
-            false
-        },
-        SourceCommand::Build { verbose as full } -> full
-    };
-    transition length > 0 && length <= message.length {
-        true -> |diagnostics|::report_error(@message[..length], verbose),
-        false -> |err|::ErrorConsole::write_line("omega: could not assemble source diagnostic")
-    }
+    |diagnostics|::source_error(command, prefix, path, position, separator, reason);
 }
 
 // A failed page allocation says nothing about the validity of the imports.
@@ -2429,37 +2414,6 @@ machine build_input_error(
         BuildInputResult::LibraryFailure { reason } -> library_error(reason),
         BuildInputResult::Activation { result,.. } -> |activation|::diagnostic(result)
     }
-}
-
-// Build and run publish the same notes in plan and result order. The
-// comparison header also covers a Build that disables its entire suite.
-public machine report_test_notes(
-    outcome: TestGroupOutcome,
-    groups: @|registrations|::Executed,
-    target: u8,
-    compare: bool8,
-    prefix: @[u8]
-)
-    reaches |process|::StandardError {
-    let empty: bool8 = match outcome {
-        TestGroupOutcome::Empty -> true,
-        TestGroupOutcome::Disabled -> true,
-        TestGroupOutcome::Completed { totals,.. } -> totals.executed == 0,
-        TestGroupOutcome::Failed -> false
-    };
-    match compare && empty {
-        true -> {
-            |err|::ErrorConsole::write(prefix);
-            |test_notes|::write_empty_comparison(target);
-        },
-        false -> {}
-    };
-    match outcome {
-        TestGroupOutcome::Disabled -> |test_notes|::write_disabled(|targets|::profile_target_name(target), prefix),
-        TestGroupOutcome::Completed { totals,.. } -> |test_notes|::write(groups, @totals.unmatched[..], |targets|::profile_target_name(target), prefix),
-        TestGroupOutcome::Empty -> {},
-        TestGroupOutcome::Failed -> {}
-    };
 }
 
 // Only an admitted return can request children. A failed or incomplete
@@ -5440,13 +5394,6 @@ machine select_closed_product(
     }
 }
 
-public data TestGroupOutcome [copy] {
-    case Empty;
-    case Disabled;
-    case Completed(admitted_groups: u64, totals: |counts|::Totals);
-    case Failed;
-}
-
 machine returned_name_length(
     outcome: BuildInputResult
 ) -> u64 {
@@ -5747,6 +5694,19 @@ machine prepare_registered_test_product<'library>(
     }
 }
 
+public data TestGroupOutcome = |test_report|::Outcome;
+
+public machine report_test_notes(
+    outcome: TestGroupOutcome,
+    groups: @|registrations|::Executed,
+    target: u8,
+    compare: bool8,
+    prefix: @[u8]
+)
+    reaches |process|::StandardError {
+    |test_report|::notes(outcome, groups, target, compare, prefix);
+}
+
 // Only Ready exposes a complete test roster.
 data TestStart [copy] {
     case Ready;
@@ -5857,13 +5817,14 @@ machine prepare_test_run<'a>(
                                 _ -> |registered_plan|::report(roster, route, build.target, execution, product)
                             };
                             match ready in |test_entries|::DiscoveryOutcome::Ready {
-                                true -> {},
+                                true -> TestStart::Ready,
                                 false -> {
                                     roster.count = 0;
                                     roster.group_count = 0;
+                                    |test_report|::discovery_failure(ready, build.command, build.display_path, @execution.dependencies.groups, build.target);
+                                    TestStart::Complete { result: TestGroupOutcome::Failed }
                                 }
-                            };
-                            discovery_result(ready, build.command, build.display_path, @execution.dependencies.groups, build.target)
+                            }
                         }
                     }
             }
@@ -5908,135 +5869,6 @@ machine prepare_adapters(
                 @product.checked,
                 0
             )
-    }
-}
-
-machine discovery_result(
-    discovery: |test_entries|::DiscoveryOutcome,
-    command: SourceCommand,
-    display_path: @[u8],
-    groups: @|registrations|::Executed,
-    target: u8
-) -> TestStart
-    reaches |process|::StandardError {
-    transition discovery {
-        |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> {
-            source_error(command, "", display_path, "", ": ", |test_entries|::admission_message(status));
-            TestStart::Complete { result: TestGroupOutcome::Failed }
-        },
-        |test_entries|::DiscoveryOutcome::AdapterRefused -> {
-            source_error(
-                command,
-                "",
-                display_path,
-                "",
-                ": ",
-                "could not verify the fixture adapter signature and invocation of the selected test on every normal return"
-            );
-            TestStart::Complete { result: TestGroupOutcome::Failed }
-        },
-        |test_entries|::DiscoveryOutcome::DiscoveryFailed -> {
-            source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
-            TestStart::Complete { result: TestGroupOutcome::Failed }
-        },
-        |test_entries|::DiscoveryOutcome::Incomplete { group, reason } ->
-            TestStart::Complete {
-                result: test_group_failure(command, display_path, groups, group, target, "", |preflight|::message(reason))
-            },
-        |test_entries|::DiscoveryOutcome::Ready -> TestStart::Ready
-    }
-}
-
-machine test_group_failure(
-    command: SourceCommand,
-    path: @[u8],
-    groups: @|registrations|::Executed,
-    ordinal: u64,
-    target: u8,
-    test_name: @[u8],
-    reason: @[u8]
-) -> TestGroupOutcome
-    reaches |process|::StandardError {
-    mutable context: [u8; 2048];
-    let length: u64 = |test_notes|::failure_context(groups, ordinal, test_name, |targets|::profile_target_name(target), @mutable context[..]);
-    match length <= context.length {
-        true -> source_error(command, "", path, @context[..length], ": ", reason),
-        false -> source_error(command, "", path, "", ": ", reason)
-    };
-    TestGroupOutcome::Failed
-}
-
-machine report_registered_tests(
-    report: @|outcomes|::Report,
-    command: SourceCommand,
-    display_path: @[u8],
-    groups: @|registrations|::Executed,
-    product: @|frontend|::Stage06Workspace,
-    target: u8,
-    outcome: |test_entries|::GroupRunResult
-) -> TestGroupOutcome
-    reaches |process|::StandardError {
-    transition outcome {
-        |test_entries|::GroupRunResult::DiscoveryFailed -> {
-            source_error(command, "", display_path, "", ": ", "could not execute the prepared test plan");
-            TestGroupOutcome::Failed
-        },
-        |test_entries|::GroupRunResult::Completed { admitted_groups, totals,.. } -> {
-            transition {
-                // Skipped and empty registrations still have roster rows.
-                // An unprepared roster must never report a successful run.
-                admitted_groups == 0 || admitted_groups != groups.count || report.count != totals.executed || report.count > report.rows.length -> {
-                    source_error(command, "", display_path, "", ": ", "incomplete registered test report");
-                    TestGroupOutcome::Failed
-                },
-                _ -> {
-                    write_test_results(command, display_path, groups, product, target, @report.rows[..report.count], 0);
-                    let completed: TestGroupOutcome = TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals };
-                    match totals.failed == 0 {
-                        true -> completed,
-                        false -> {
-                            // Failure ends the command here. Preserve notes for
-                            // empty groups alongside the individual verdicts.
-                            report_test_notes(completed, groups, target, false, "");
-                            TestGroupOutcome::Failed
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Both runners have finished with their capture buffers. Resolve names
-// before the command reuses the Product workspace for another target.
-machine write_test_results(
-    command: SourceCommand,
-    path: @[u8],
-    groups: @|registrations|::Executed,
-    product: @|frontend|::Stage06Workspace,
-    target: u8,
-    rows: @[|outcomes|::Row],
-    index: u64
-)
-    reaches |process|::StandardError
-    requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
-        index == rows.length -> {},
-        _ -> {
-            let row: |outcomes|::Row = rows[index];
-            let name: @[u8] = |diagnostics|::symbol_name(product, row.symbol);
-            match row.verdict {
-                |outcomes|::Verdict::Passed { on } ->
-                    |test_notes|::write_pass(groups, row.registration, name, |targets|::profile_target_name(target), |outcomes|::message(on)),
-                |outcomes|::Verdict::Failed { reason } -> {
-                    mutable message: [u8; 768];
-                    let length: u64 = |comparison_diagnostic|::write(reason, @mutable message[..]);
-                    _ = test_group_failure(command, path, groups, row.registration, target, name, @message[..length]);
-                }
-            };
-            write_test_results(command, path, groups, product, target, rows, index + 1)
-        }
     }
 }
 
@@ -6095,7 +5927,7 @@ public machine run_registered_test_groups<'a>(
                 build.work_budget,
                 execution
             );
-            report_registered_tests(@report, build.command, build.display_path, @execution.dependencies.groups, @product.checked, build.target, result_run)
+            |test_report|::finish(@report, build.command, build.display_path, @execution.dependencies.groups, @product.checked, build.target, result_run)
         }
     }
 }
@@ -6158,7 +5990,7 @@ machine build_registered_test_groups<'a>(
                 build.work_budget,
                 execution
             );
-            report_registered_tests(@report, build.command, build.display_path, @execution.dependencies.groups, @product.checked, build.target, suite)
+            |test_report|::finish(@report, build.command, build.display_path, @execution.dependencies.groups, @product.checked, build.target, suite)
         }
     }
 }
