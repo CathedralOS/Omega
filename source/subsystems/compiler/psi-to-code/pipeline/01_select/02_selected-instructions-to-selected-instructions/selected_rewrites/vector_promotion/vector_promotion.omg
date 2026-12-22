@@ -1,5 +1,6 @@
-// Target addressing, edge-copy and fusion predicates. See cfg.omg for
+// Target addressing and edge-copy predicates. See cfg.omg for
 // block analysis and chunk_liveness.omg for packed slot propagation.
+// movemask.omg plans and emits bitwise fusions.
 
 public const ARCH_X86_64: u32 = 1u32;
 public const ARCH_AARCH64: u32 = 2u32;
@@ -10,16 +11,6 @@ public const MAX_I32_U64: u64 = 2147483647u64;
 public const MAX_I32_U32: u32 = 2147483647u32;
 public const NO_INDEX: u64 = 18446744073709551615u64;
 
-public machine bit_u64(
-    idx: u64
-) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
-        _ -> 0u64
-    }
-}
-
-/// 1:1 port of `vector_promotion::external_offset_supported`.
 public machine external_offset_supported(
     arch: u32,
     offset: u64
@@ -80,21 +71,6 @@ public machine edge_arg_needs_copy(
 }
 
 /// 1:1 port of movemask bitwise fusion eligibility in `fuse_movemask_bitwise_ops`.
-public machine can_fuse_movemask_pair(
-    lhs_vreg: u64,
-    rhs_vreg: u64,
-    lhs_has_mm_def: bool8,
-    rhs_has_mm_def: bool8,
-    any_chain_deleted: bool8,
-    has_vec_bitwise_op: bool8
-) -> bool8 {
-    has_vec_bitwise_op && lhs_vreg != rhs_vreg && lhs_has_mm_def && rhs_has_mm_def && !any_chain_deleted
-}
-
-/// 1:1 port of bitset backward chunk liveness in `vector_promotion::compute_chunk_liveness`
-/// over caller-supplied scratch slices (cleared in place over `0..num_blocks`).
-/// Fails closed (marks all 64 chunks live-in at every block) on out-of-bounds successor
-/// masks or non-convergence.
 public data VecBlockParamSpan [copy] {
     start_index: u64;
     param_count: u64;

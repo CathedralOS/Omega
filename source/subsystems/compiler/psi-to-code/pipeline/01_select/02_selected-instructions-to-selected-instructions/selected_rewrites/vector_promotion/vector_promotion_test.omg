@@ -1,4 +1,5 @@
 use cfg.omg;
+use movemask.omg as mm;
 use chunk_liveness.omg as liveness;
 use vector_promotion.omg as vp;
 use vzeroupper_and_movemask.omg as vz;
@@ -79,7 +80,7 @@ public machine test_addressing()
     require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_X86_64, 0u32, 0u32));
 }
 
-public machine test_edge_copy_and_movemask_fusion()
+public machine test_edge_copy()
     satisfies VectorPromotionTests::run
     crashes? Trap {
     // Clean in-block def whose last uses precede def_idx needs no copy.
@@ -91,13 +92,6 @@ public machine test_edge_copy_and_movemask_fusion()
     // Passthrough own param needs no copy even with another succ param, whereas foreign passthrough does.
     require_true(!|vp|::edge_arg_needs_copy(false, false, false, 0u64, false, |vp|::NO_INDEX, |vp|::NO_INDEX, true, true, false, false));
     require_true(|vp|::edge_arg_needs_copy(false, false, false, 0u64, false, |vp|::NO_INDEX, |vp|::NO_INDEX, false, true, false, false));
-
-    // Movemask bitwise fusion eligibility.
-    require_true(|vp|::can_fuse_movemask_pair(1u64, 2u64, true, true, false, true));
-    require_true(!|vp|::can_fuse_movemask_pair(1u64, 1u64, true, true, false, true));
-    require_true(!|vp|::can_fuse_movemask_pair(1u64, 2u64, true, true, true, true));
-    require_true(!|vp|::can_fuse_movemask_pair(1u64, 2u64, true, false, false, true));
-    require_true(!|vp|::can_fuse_movemask_pair(1u64, 2u64, true, true, false, false));
 }
 
 public machine test_vzeroupper_module_propagation_and_contracts()
@@ -294,50 +288,137 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     items[4u64].operand_2 = 6u32;
     items[4u64].provenance_mask = 16u64;
     mutable uses: [u32; 8];
+    mutable multi_def: [bool8; 8];
+    mutable mm_defs: [|mm|::Chain; 8];
+    mutable plan: [|mm|::Rewrite; 5];
+    mutable out_items: [|vz|::BlockInstructionItem; 5];
     uses[2u64] = 1u32;
     uses[3u64] = 1u32;
     uses[4u64] = 1u32;
     uses[5u64] = 1u32;
-    let fused: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@items[..], true, true, @uses[..], 0u64, 90u32, 10u32);
-    require_true(fused.changed && !fused.overflow && fused.instruction_count == 2u64 && fused.instructions[0u64].kind_tag == |vz|::INST_PACKED_BIT_OR_U8X16
-        && fused.instructions[0u64].instruction_id == 90u32 && fused.instructions[0u64].operand_0 == 0u32 && fused.instructions[0u64].operand_1 == 1u32
-        && fused.instructions[0u64].operand_2 == 10u32 && fused.instructions[1u64].kind_tag == |vz|::INST_PACKED_MOVEMASK_U8X16 && fused.instructions[1u64].instruction_id == 50u32
-        && fused.instructions[1u64].operand_0 == 10u32 && fused.instructions[1u64].operand_1 == 6u32 && fused.instructions[1u64].provenance_mask == 31u64
-        && fused.next_instruction_id == 91u32 && fused.next_vreg_id == 11u32);
-
-    // Negative twin 1: tied operand on bitwise op blocks fusion.
-    mutable tied_items: [|vz|::BlockInstructionItem; 5] = items;
-    tied_items[4u64].has_tied_operand = true;
-    let tied_blocked: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@tied_items[..], true, true, @uses[..], 0u64, 90u32, 10u32);
-    require_true(!tied_blocked.changed && !tied_blocked.overflow && tied_blocked.instruction_count == 5u64);
-
-    // Negative twin 2: u32::MAX instruction/vreg ID blocks fusion instead of saturating IDs.
-    let id_blocked: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@items[..], true, true, @uses[..], 0u64, 4294967295u32, 10u32);
-    require_true(!id_blocked.changed && !id_blocked.overflow && id_blocked.instruction_count == 5u64);
-    let vreg_blocked: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@items[..], true, true, @uses[..], 0u64, 90u32, 4294967295u32);
-    require_true(!vreg_blocked.changed && !vreg_blocked.overflow && vreg_blocked.instruction_count == 5u64);
-
-    // Negative twin 3: undersized output scratch fails closed with overflow instead of dropping instructions.
-    mutable mm_scratch: [|vz|::MovemaskChainEntry; 8];
-    mutable site_scratch: [|vz|::FusedRewriteSite; 5];
-    mutable tiny_out: [|vz|::BlockInstructionItem; 1];
-    let ov_fused: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_into(
+    let fused: |mm|::Result = |mm|::fuse(
         @items[..],
         true,
         true,
         @uses[..],
-        0u64,
+        @multi_def[..],
         90u32,
         10u32,
-        @mutable mm_scratch[..],
-        @mutable site_scratch[..],
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
+    require_true(fused.changed && !fused.overflow && fused.instruction_count == 2u64 && out_items[0u64].kind_tag == |vz|::INST_PACKED_BIT_OR_U8X16
+        && out_items[0u64].instruction_id == 90u32 && out_items[0u64].operand_0 == 0u32 && out_items[0u64].operand_1 == 1u32 && out_items[0u64].operand_2 == 10u32
+        && out_items[1u64].kind_tag == |vz|::INST_PACKED_MOVEMASK_U8X16 && out_items[1u64].instruction_id == 50u32 && out_items[1u64].operand_0 == 10u32
+        && out_items[1u64].operand_1 == 6u32 && out_items[1u64].provenance_mask == 31u64 && fused.next_instruction_id == 91u32 && fused.next_vreg_id == 11u32);
+
+    // Negative twin 1: tied operand on bitwise op blocks fusion.
+    mutable tied_items: [|vz|::BlockInstructionItem; 5] = items;
+    tied_items[4u64].has_tied_operand = true;
+    let tied_blocked: |mm|::Result = |mm|::fuse(
+        @tied_items[..],
+        true,
+        true,
+        @uses[..],
+        @multi_def[..],
+        90u32,
+        10u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
+    require_true(!tied_blocked.changed && !tied_blocked.overflow && tied_blocked.instruction_count == 5u64);
+
+    // Negative twin 2: u32::MAX instruction/vreg ID blocks fusion instead of saturating IDs.
+    let id_blocked: |mm|::Result = |mm|::fuse(
+        @items[..],
+        true,
+        true,
+        @uses[..],
+        @multi_def[..],
+        4294967295u32,
+        10u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
+    require_true(!id_blocked.changed && !id_blocked.overflow && id_blocked.instruction_count == 5u64);
+    let vreg_blocked: |mm|::Result = |mm|::fuse(
+        @items[..],
+        true,
+        true,
+        @uses[..],
+        @multi_def[..],
+        90u32,
+        4294967295u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
+    require_true(!vreg_blocked.changed && !vreg_blocked.overflow && vreg_blocked.instruction_count == 5u64);
+
+    // Negative twin 3: undersized output scratch fails closed with overflow instead of dropping instructions.
+    mutable tiny_out: [|vz|::BlockInstructionItem; 1];
+    tiny_out[0u64].instruction_id = 91u32;
+    let ov_fused: |mm|::Result = |mm|::fuse(
+        @items[..],
+        true,
+        true,
+        @uses[..],
+        @multi_def[..],
+        90u32,
+        10u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
         @mutable tiny_out[..]
     );
+    require_true(tiny_out[0u64].instruction_id == 91u32);
     require_true(ov_fused.overflow && !ov_fused.changed);
 
+    let unsupported: |mm|::Result = |mm|::fuse(
+        @items[..],
+        false,
+        false,
+        @uses[..],
+        @multi_def[..],
+        90u32,
+        10u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
+    require_true(!unsupported.changed && !unsupported.overflow && unsupported.instruction_count == 5u64);
+    let left: u32 = items[4u64].operand_0;
+    items[4u64].operand_0 = items[4u64].operand_1;
+    let same: |mm|::Result = |mm|::fuse(
+        @items[..],
+        true,
+        true,
+        @uses[..],
+        @multi_def[..],
+        90u32,
+        10u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
+    require_true(!same.changed && !same.overflow && same.instruction_count == 5u64);
+    items[4u64].operand_0 = left;
     // Multi-use intermediate vreg (v2 used twice) blocks fusion.
     uses[2u64] = 2u32;
-    let blocked: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@items[..], true, true, @uses[..], 0u64, 90u32, 10u32);
+    let blocked: |mm|::Result = |mm|::fuse(
+        @items[..],
+        true,
+        true,
+        @uses[..],
+        @multi_def[..],
+        90u32,
+        10u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
     require_true(!blocked.changed && !blocked.overflow && blocked.instruction_count == 5u64);
 }
 
@@ -604,29 +685,77 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
     base_mm[3u64].operand_2 = 5u32;
 
     mutable uses: [u32; 8];
+    mutable multi_def: [bool8; 8];
+    mutable mm_defs: [|mm|::Chain; 8];
+    mutable plan: [|mm|::Rewrite; 5];
+    mutable out_items: [|vz|::BlockInstructionItem; 5];
     uses[2u64] = 1u32;
     uses[3u64] = 1u32;
     uses[4u64] = 1u32;
 
-    let pos_mm: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@base_mm[..], true, true, @uses[..], 0u64, 100u32, 10u32);
+    let pos_mm: |mm|::Result = |mm|::fuse(
+        @base_mm[..],
+        true,
+        true,
+        @uses[..],
+        @multi_def[..],
+        100u32,
+        10u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
     require_true(pos_mm.changed && !pos_mm.overflow && pos_mm.instruction_count == 2u64);
 
     // Negative twin 1: settled block skips fusion completely.
     mutable settled_mm: [|vz|::BlockInstructionItem; 4] = base_mm;
     settled_mm[0u64].in_settlement_block = true;
-    let settled_res: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@settled_mm[..], true, true, @uses[..], 0u64, 100u32, 10u32);
+    let settled_res: |mm|::Result = |mm|::fuse(
+        @settled_mm[..],
+        true,
+        true,
+        @uses[..],
+        @multi_def[..],
+        100u32,
+        10u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
     require_true(!settled_res.changed && !settled_res.overflow && settled_res.instruction_count == 4u64);
 
     // Negative twin 2: downstream flag reader on BitwiseOrI64 refuses fusion.
     mutable flags_mm: [|vz|::BlockInstructionItem; 4] = base_mm;
     flags_mm[3u64].flags_read_downstream = true;
-    let flags_res: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@flags_mm[..], true, true, @uses[..], 0u64, 100u32, 10u32);
+    let flags_res: |mm|::Result = |mm|::fuse(
+        @flags_mm[..],
+        true,
+        true,
+        @uses[..],
+        @multi_def[..],
+        100u32,
+        10u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
     require_true(!flags_res.changed && !flags_res.overflow && flags_res.instruction_count == 4u64);
 
     // Negative twin 3: origin-dependent ZeroExtendU32 (e.g. StructuralObservation) refuses fusion.
     mutable origin_mm: [|vz|::BlockInstructionItem; 4] = base_mm;
     origin_mm[1u64].has_origin_dependent = true;
-    let origin_res: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@origin_mm[..], true, true, @uses[..], 0u64, 100u32, 10u32);
+    let origin_res: |mm|::Result = |mm|::fuse(
+        @origin_mm[..],
+        true,
+        true,
+        @uses[..],
+        @multi_def[..],
+        100u32,
+        10u32,
+        @mutable mm_defs[..],
+        @mutable plan[..],
+        @mutable out_items[..]
+    );
     require_true(!origin_res.changed && !origin_res.overflow && origin_res.instruction_count == 4u64);
 }
 
@@ -861,30 +990,24 @@ public machine test_scalar_addressing_and_vector_rewrites()
     require_true(!|sr_div|::plan_divisibility(div_pow2).folded);
 }
 
-public machine test_offsets_and_movemask_pairs()
+public machine test_offsets()
     satisfies VectorPromotionTests::run
     crashes? Trap {
     require_true(|vp|::external_offset_supported(|vp|::ARCH_X86_64, 64u64));
     require_true(!|vp|::external_offset_supported(99u32, 64u64));
     require_true(|vp|::packed_mem_offset_supported(|vp|::ARCH_X86_64, 16u32, 16u32));
     require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_X86_64, 16u32, 0u32));
-
-    require_true(|vp|::can_fuse_movemask_pair(1u64, 2u64, true, true, false, true));
-    require_true(!|vp|::can_fuse_movemask_pair(1u64, 1u64, true, true, false, true));
-    require_true(!|vp|::can_fuse_movemask_pair(1u64, 2u64, true, true, true, true));
 }
 
-public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
+public machine test_movemask_fusion_beyond_64_instructions_and_registers()
     satisfies VectorPromotionTests::run
     crashes? Trap {
     // 72-instruction block (> 64-instruction cap) using vregs 70..76 (> 64-vreg cap).
     mutable items: [|vz|::BlockInstructionItem; 72];
     mutable use_counts: [u32; 80];
     mutable multi_def: [bool8; 80];
-    mutable mm_defs: [|vz|::MovemaskChainNode; 80];
-    mutable chain_prev: [u32; 72];
-    mutable deleted_insts: [bool8; 72];
-    mutable fused_sites: [|vz|::FusedRewriteSiteUnbounded; 72];
+    mutable mm_defs: [|mm|::Chain; 80];
+    mutable plan: [|mm|::Rewrite; 72];
     mutable out_items: [|vz|::BlockInstructionItem; 72];
 
     init_items(@mutable items[..], 0u64);
@@ -925,7 +1048,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
     use_counts[76u64] = 1u32;
 
     // Positive: fuses instructions 66..70 into PackedBitOrU8x16 + PackedMovemaskU8x16 with combined provenance 0x1F.
-    let res: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_unbounded_into(
+    let res: |mm|::Result = |mm|::fuse(
         @items[..],
         true,
         true,
@@ -934,9 +1057,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
         500u32,
         100u32,
         @mutable mm_defs[..],
-        @mutable chain_prev[..],
-        @mutable deleted_insts[..],
-        @mutable fused_sites[..],
+        @mutable plan[..],
         @mutable out_items[..]
     );
     require_true(res.changed && !res.overflow && res.instruction_count == 69u64);
@@ -953,7 +1074,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
     // Negative twin 1: shared chain root (v75 copied from v72, sharing root 66 with v74) blocks fusion.
     items[69u64].kind_tag = |vz|::INST_COPY_I64;
     items[69u64].operand_0 = 72u32;
-    let shared_root_res: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_unbounded_into(
+    let shared_root_res: |mm|::Result = |mm|::fuse(
         @items[..],
         true,
         true,
@@ -962,9 +1083,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
         500u32,
         100u32,
         @mutable mm_defs[..],
-        @mutable chain_prev[..],
-        @mutable deleted_insts[..],
-        @mutable fused_sites[..],
+        @mutable plan[..],
         @mutable out_items[..]
     );
     require_true(!shared_root_res.changed && !shared_root_res.overflow && shared_root_res.instruction_count == 72u64);
@@ -973,7 +1092,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
 
     // Negative twin 2: multi-def source vector (v70 > 64) blocks fusion.
     multi_def[70u64] = true;
-    let multi_def_res: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_unbounded_into(
+    let multi_def_res: |mm|::Result = |mm|::fuse(
         @items[..],
         true,
         true,
@@ -982,9 +1101,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
         500u32,
         100u32,
         @mutable mm_defs[..],
-        @mutable chain_prev[..],
-        @mutable deleted_insts[..],
-        @mutable fused_sites[..],
+        @mutable plan[..],
         @mutable out_items[..]
     );
     require_true(!multi_def_res.changed && !multi_def_res.overflow && multi_def_res.instruction_count == 72u64);
@@ -992,7 +1109,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
 
     // Negative twin 3: settlement block blocks fusion.
     items[0u64].in_settlement_block = true;
-    let settled_res: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_unbounded_into(
+    let settled_res: |mm|::Result = |mm|::fuse(
         @items[..],
         true,
         true,
@@ -1001,17 +1118,14 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
         500u32,
         100u32,
         @mutable mm_defs[..],
-        @mutable chain_prev[..],
-        @mutable deleted_insts[..],
-        @mutable fused_sites[..],
+        @mutable plan[..],
         @mutable out_items[..]
     );
     require_true(!settled_res.changed && !settled_res.overflow && settled_res.instruction_count == 72u64);
     items[0u64].in_settlement_block = false;
 
     // Negative twin 4: undersized scratch fails closed with overflow = true.
-    mutable tiny_prev: [u32; 4];
-    let ov_res: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_unbounded_into(
+    let ov_res: |mm|::Result = |mm|::fuse(
         @items[..],
         true,
         true,
@@ -1020,9 +1134,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
         500u32,
         100u32,
         @mutable mm_defs[..],
-        @mutable tiny_prev[..],
-        @mutable deleted_insts[..],
-        @mutable fused_sites[..],
+        @mutable plan[..4],
         @mutable out_items[..]
     );
     require_true(!ov_res.changed && ov_res.overflow && ov_res.instruction_count == 0u64);
@@ -1297,4 +1409,79 @@ public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
             false -> {}
         }
     }
+}
+
+public machine test_movemask_disjoint_rewrites_and_id_exhaustion()
+    satisfies VectorPromotionTests::run
+    crashes? Trap {
+    mutable input: [|vz|::BlockInstructionItem; 6];
+    input[0u64] = |vz|::BlockInstructionItem {
+        kind_tag: |vz|::INST_PACKED_MOVEMASK_U8X16,
+        operand_0: 0u32,
+        operand_1: 2u32,
+        provenance_mask: 1u64,
+        ..
+    };
+    input[1u64] = |vz|::BlockInstructionItem {
+        kind_tag: |vz|::INST_PACKED_MOVEMASK_U8X16,
+        operand_0: 1u32,
+        operand_1: 3u32,
+        provenance_mask: 2u64,
+        ..
+    };
+    input[2u64] = |vz|::BlockInstructionItem {
+        kind_tag: |vz|::INST_BITWISE_AND_I64,
+        operand_0: 2u32,
+        operand_1: 3u32,
+        operand_2: 4u32,
+        instruction_id: 3u32,
+        ..
+    };
+    input[3u64] = |vz|::BlockInstructionItem {
+        kind_tag: |vz|::INST_PACKED_MOVEMASK_U8X16,
+        operand_0: 1u32,
+        operand_1: 5u32,
+        provenance_mask: 4u64,
+        ..
+    };
+    input[4u64] = |vz|::BlockInstructionItem {
+        kind_tag: |vz|::INST_PACKED_MOVEMASK_U8X16,
+        operand_0: 0u32,
+        operand_1: 6u32,
+        provenance_mask: 8u64,
+        ..
+    };
+    input[5u64] = |vz|::BlockInstructionItem {
+        kind_tag: |vz|::INST_BITWISE_OR_I64,
+        operand_0: 5u32,
+        operand_1: 6u32,
+        operand_2: 7u32,
+        instruction_id: 6u32,
+        ..
+    };
+    let uses: [u32; 8] = [2u32, 2u32, 1u32, 1u32, 0u32, 1u32, 1u32, 0u32];
+    mutable multiple: [bool8; 8];
+    mutable defs: [|mm|::Chain; 8];
+    mutable plan: [|mm|::Rewrite; 6];
+    mutable out: [|vz|::BlockInstructionItem; 6];
+    let both: |mm|::Result = |mm|::fuse(@input[..], true, true, @uses[..], @multiple[..], 9u32, 10u32, @mutable defs[..], @mutable plan[..], @mutable out[..4]);
+    require_true(both.changed && !both.overflow && both.instruction_count == 4u64 && both.next_instruction_id == 11u32 && both.next_vreg_id == 12u32);
+    require_true(out[0u64].kind_tag == |vz|::INST_PACKED_BIT_AND_U8X16 && out[0u64].operand_2 == 10u32);
+    require_true(out[1u64].instruction_id == 3u32 && out[1u64].provenance_mask == 3u64);
+    require_true(out[2u64].kind_tag == |vz|::INST_PACKED_BIT_OR_U8X16 && out[2u64].operand_2 == 11u32);
+    require_true(out[3u64].instruction_id == 6u32 && out[3u64].provenance_mask == 12u64);
+    let one: |mm|::Result = |mm|::fuse(
+        @input[..],
+        true,
+        true,
+        @uses[..],
+        @multiple[..],
+        4294967294u32,
+        10u32,
+        @mutable defs[..],
+        @mutable plan[..],
+        @mutable out[..]
+    );
+    require_true(one.changed && !one.overflow && one.instruction_count == 5u64 && one.next_instruction_id == 4294967295u32 && one.next_vreg_id == 11u32);
+    require_true(out[4u64].instruction_id == 6u32 && out[4u64].kind_tag == |vz|::INST_BITWISE_OR_I64);
 }
