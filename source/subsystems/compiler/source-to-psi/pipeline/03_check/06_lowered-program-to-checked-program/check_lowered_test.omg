@@ -10859,6 +10859,16 @@ machine run_generic_case_loan_test(
         |lowered_types|::REF_ACCESS_MUTABLE,
         0u32
     );
+    // The empty case is constructed by the callee. Its declaration owns
+    // both tags, while the result type carries the concrete argument.
+    let declared: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1, 0, 0);
+    program.types.sym_types[0] = declared;
+    program.types.sym_types[1] = declared;
+    program.types.sym_types[2] = declared;
+    program.types.variant_owner[1] = 1;
+    program.types.variant_owner[2] = 1;
+    program.types.variant_arity[1] = 1;
+    program.types.variant_arity[2] = 0;
     program.types.data_parameters[0] = |lowered_types|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
 
     |lpir|::init_lowered_program(@mutable program);
