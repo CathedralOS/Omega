@@ -1,0 +1,198 @@
+use {compiler_cases}/buffer.omg as buf;
+use {omega}/language/core/authority/process_authority.omg as proc;
+use {system}/console/console.omg;
+
+// e_enter_frame in bootstrap/gamma/compiler/linux_x86_64/native.gamma
+// loads the parameter and local byte counts, then calls frame helper 62.
+// Each zero uses xor reg,reg instead of mov reg,imm32. Include these
+// instructions in the symbol so return addresses and entries agree.
+machine entry_start(
+    elf: @[u8],
+    call_site: u64
+) -> u64
+    requires call_site >= 10u64 && call_site < elf.length
+    reaches none {
+    let second: u64 = match elf[call_site - 2u64] == 49u8 && elf[call_site - 1u64] == 219u8 {
+        true -> call_site - 2u64,
+        false -> call_site - 5u64
+    };
+    transition second == call_site - 5u64 && elf[second] != 187u8 {
+        true -> 0u64,
+        false -> {
+            transition elf[second - 2u64] == 49u8 && elf[second - 1u64] == 192u8 {
+                true -> second - 2u64,
+                false -> match elf[second - 5u64] == 184u8 {
+                    true -> second - 5u64,
+                    false -> 0u64
+                }
+            }
+        }
+    }
+}
+
+// The helper precedes all functions. Compare the rel32 displacement as
+// unsigned bits to avoid a signed conversion of a negative displacement.
+// Return the file offset of the frame, the image length at end of input,
+// or zero for a malformed load sequence.
+public machine next_entry(
+    elf: @[u8],
+    helper: u64,
+    cursor: u64
+) -> u64
+    terminates?
+    reaches none {
+    transition cursor >= 10u64 && cursor < elf.length && elf.length - cursor >= 5u64 {
+        false -> elf.length,
+        true -> {
+            transition elf[cursor] == 232u8 && elf.length >= 4u64 && cursor + 1u64 <= elf.length - 4u64
+                    && cursor + 5u64 <= 4294967295u64 && helper < cursor
+                    && (|buf|::read_u32_le(elf, cursor + 1u64) as u64) == 4294967296u64 - (cursor + 5u64 - helper) {
+                true -> entry_start(elf, cursor),
+                false -> next_entry(elf, helper, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine hex_word(
+    value: u64
+)
+    reaches |proc|::StandardOutput {
+    mutable word: [u8; 8];
+    fill(@mutable word, value, 8u64);
+    |console|::Console::write(@word[..]);
+
+    machine fill(
+        word: @mutable [u8; 8],
+        value: u64,
+        remaining: u64
+    )
+        requires remaining <= 8u64
+        terminates by remaining
+        reaches none {
+        transition remaining > 0u64 {
+            true -> {
+                let digits: @[u8] = "0123456789abcdef";
+                word[remaining - 1u64] = digits[value & 15u64];
+                fill(word, value >> 4u64, remaining - 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine valid_name(
+    name: @[u8]
+) -> bool8
+    reaches none {
+    check_byte(name, 0u64)
+
+    machine check_byte(
+        name: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= name.length
+        terminates by name.length - index
+        reaches none {
+        transition index < name.length {
+            false -> index > 0u64,
+            true -> {
+                let byte: u8 = name[index];
+                transition byte == 36u8 || byte == 95u8 || (byte >= 48u8 && byte <= 57u8)
+                        || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) {
+                    true -> check_byte(name, index + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine publish(
+    emit: bool8,
+    address: u64,
+    size: u64,
+    name: @[u8]
+)
+    reaches |proc|::StandardOutput {
+    transition emit {
+        true -> {
+            hex_word(address);
+            |console|::Console::write(" ");
+            hex_word(size);
+            |console|::Console::write(" ");
+            |console|::Console::write_line(name);
+        },
+        false -> {}
+    }
+}
+
+// Delta emits one top-level definition per line in image order. Validate
+// both streams to the end before writing any part of the map.
+machine walk(
+    gamma: @[u8],
+    elf: @[u8],
+    helper: u64,
+    emit: bool8
+) -> bool8
+    terminates?
+    reaches |proc|::StandardOutput {
+    row(gamma, elf, helper, emit, 5u64, next_entry(elf, helper, helper))
+
+    machine row(
+        gamma: @[u8],
+        elf: @[u8],
+        helper: u64,
+        emit: bool8,
+        start: u64,
+        entry: u64
+    ) -> bool8
+        terminates?
+        reaches |proc|::StandardOutput {
+        transition entry > helper && entry < elf.length && start < gamma.length {
+            false -> false,
+            true -> {
+                match |buf|::bytes_find_from(gamma, " ", start) {
+                    |buf|::FindOutcome::Missing -> false,
+                    |buf|::FindOutcome::Found { offset as end } -> {
+                        let next: u64 = next_entry(elf, helper, entry +| 15u64);
+                        transition end > start && end <= gamma.length && next > entry && next <= elf.length && entry <= 4290772991u64
+                                && valid_name(@gamma[start..end]) {
+                            false -> false,
+                            true -> {
+                                publish(emit, 4194304u64 + entry, next - entry, @gamma[start..end]);
+                                match |buf|::bytes_find_from(gamma, "\x0a(def ", end) {
+                                    |buf|::FindOutcome::Missing -> next == elf.length,
+                                    |buf|::FindOutcome::Found { offset } ->
+                                        row(gamma, elf, helper, emit, offset +| 6u64, next)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine write_map(
+    gamma: @[u8],
+    elf: @[u8]
+) -> bool8
+    terminates?
+    reaches |proc|::StandardOutput {
+    transition elf.length >= 128u64 && elf.length <= 2147483647u64
+            && |buf|::bytes_starts_with(elf, "\x7fELF\x02\x01")
+            && |buf|::read_u32_le(elf, 16u64) == 4063234u32
+            && |buf|::read_u64_le(elf, 80u64) == 4194304u64
+            && |buf|::read_u64_le(elf, 96u64) == elf.length && |buf|::bytes_starts_with(gamma, "(def ") {
+        false -> false,
+        true -> {
+            // inc r10 followed by the call depth check at the start of helper 62.
+            match |buf|::bytes_find_from(elf, "\x49\xff\xc2\x49\x81\xfa\x00\x00\x02\x00\x0f\x8f", 128u64) {
+                |buf|::FindOutcome::Missing -> false,
+                |buf|::FindOutcome::Found { offset } -> walk(gamma, elf, offset, false) && walk(gamma, elf, offset, true)
+            }
+        }
+    }
+}
