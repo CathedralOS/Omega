@@ -302,6 +302,11 @@ machine encode_struct_op_move_ref_view(
                 true -> |sop_enc|::encode_element_view_write(w, out, @sarg, @op_path, sop.id_a, sop.id_b, sop.id_c, sop.id_d),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
+        sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_PREDICATE ->
+            match |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) {
+                true -> |sop_enc|::encode_byte_sequence_predicate(w, out, @sarg, sop.id_b, sop.id_a),
+                false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
+            },
         sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_READ ->
             match |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) {
                 true -> |sop_enc|::encode_byte_sequence_read(w, out, @sarg, sop.id_a, sop.id_b, sop.id_c),

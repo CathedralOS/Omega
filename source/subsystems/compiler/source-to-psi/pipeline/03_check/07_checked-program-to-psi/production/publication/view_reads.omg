@@ -61,6 +61,7 @@ machine emit_element_view(
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
     let length: bool8 = inst.op == |lowered_ir|::OP_COLLECTION_LENGTH;
+    let predicate: bool8 = inst.op == |lowered_ir|::OP_BYTE_PREDICATE;
     let read: bool8 = inst.op == |lowered_ir|::OP_INDEX_READ;
     let subslice: bool8 = inst.op == |lowered_ir|::OP_COLLECTION_WINDOW;
     let bounded: bool8 = subslice && inst.imm_u64 != 0;
@@ -72,6 +73,7 @@ machine emit_element_view(
     transition {
         a == 0 || a > slot || (!subslice && inst.imm_u64 != 0) -> invalid,
         length && (b != 0 || inst.type_id != |typed_table|::TYPE_U64) -> invalid,
+        predicate && |typed_table|::boolean_width(@typed.pool, inst.type_id) != 8 -> invalid,
         bounded && (inst.imm_u64 > slot || slot >= verdict.window_end.length || verdict.window_end[slot] as u64 != inst.imm_u64) -> invalid,
         _ -> {
             let src_ty: u32 = program.insts[a - 1].type_id;
@@ -175,7 +177,7 @@ machine emit_element_view(
                                         false -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
                                     };
                                     let storage: u64 = source.storage;
-                                    let byte: bool8 = (read || (subslice && !mutable_subslice)) && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;
+                                    let byte: bool8 = (predicate || read || (subslice && !mutable_subslice)) && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;
                                     let projected: bool8 = output != slot;
                                     let argument: u64 = workspace.input.struct_arg_count;
                                     let element: u64 = match (read || subslice) && record == 0 && tag == |structural|::OP_ELEMENT_VIEW_LENGTH
@@ -210,7 +212,7 @@ machine emit_element_view(
                                     };
                                     transition {
                                         prefix != 0 && (!read || !byte || prefix > slot || limit == 0) -> invalid,
-                                        tag == 0 || (!length && !byte && element == 0) -> invalid,
+                                        tag == 0 || (predicate && !byte) || (!length && !byte && element == 0) -> invalid,
                                         mutable_subslice && source.access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
                                         read && record == 0 && (|projection|::whole(source) == 0 || (verdict.index_minimum_length[slot] == 0 && limit == 0)) ->
                                             invalid,
@@ -224,6 +226,7 @@ machine emit_element_view(
                                         length -> emit_measure(slot, source, tag, work_state, workspace),
                                         !|collection_views|::measure_with_access(@mutable workspace.input, source, measure_access, tag, work_state.next_op_id, measured) ->
                                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        predicate -> |indexed_access|::emit_measured_predicate(slot, argument, measured.id, b, next, workspace),
                                         !prefix_start && (b == 0 || b > slot || workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type)) ->
                                             invalid,
                                         (read && byte) || projected || (read && declared != 0 && record == 0) -> {
