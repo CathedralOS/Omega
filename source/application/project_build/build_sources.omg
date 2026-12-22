@@ -1513,16 +1513,22 @@ public machine parse_supplied(
             let parsed: |batch|::BatchResult = parse_range(workspace, slabs, first, end, used);
             transition parsed {
                 |batch|::BatchResult::Complete { .. } -> {
-                    let status: u8 = attach(workspace, @slabs.additional[..], selection, prepared, first, end);
+                    mutable imports: |authored|::EntryImports;
+                    let status: u8 = match collect(workspace, @slabs.additional[..], @mutable imports, used, first, end) {
+                        true -> |prelude|::extend_supplied(@imports, first, @mutable workspace.files[..], @mutable workspace.pool[..], selection, prepared),
+                        false -> |prelude|::PRELUDE_INVALID_SOURCE
+                    };
                     transition {
                         status == |prelude|::PRELUDE_OK -> {
-                            transition prepared.file_count > end {
-                                false -> parsed,
-                                true -> {
-                                    let extra: |batch|::BatchResult = parse_range(workspace, slabs, end, prepared.file_count, prepared.byte_count);
-                                    transition extra {
-                                        |batch|::BatchResult::Complete { .. } -> |batch|::BatchResult::Complete { count: prepared.file_count - first },
-                                        _ -> extra
+                            let limit: u64 = prepared.file_count;
+                            transition {
+                                limit < first || limit < end -> |batch|::BatchResult::InvalidSource,
+                                limit == end -> parsed,
+                                _ -> {
+                                    let installed: |batch|::BatchResult = parse_range(workspace, slabs, end, limit, prepared.byte_count);
+                                    transition installed {
+                                        |batch|::BatchResult::Complete { .. } -> |batch|::BatchResult::Complete { count: limit - first },
+                                        _ -> installed
                                     }
                                 }
                             }
@@ -1536,44 +1542,29 @@ public machine parse_supplied(
         }
     }
 
-    machine attach(
-        workspace: @mutable Workspace,
+    machine collect(
+        workspace: @Workspace,
         additional: @[|batch|::ParsedSource],
-        selection: @mutable |sources|::SourceSelection,
-        prepared: @mutable |prelude|::PreparedSources,
+        imports: @mutable |authored|::EntryImports,
+        limit: u64,
         id: u64,
         end: u64
-    ) -> u8
+    ) -> bool8
         requires id <= end
         terminates by end - id {
         mutable restored: |batch|::ParsedSource;
         transition {
-            id == end -> |prelude|::PRELUDE_OK,
-            id == 0 || id >= workspace.files.length || !|packed|::read(additional, id - 1, @mutable restored.parsed) -> |prelude|::PRELUDE_INVALID_SOURCE,
+            id == end -> true,
+            id == 0 || id >= workspace.files.length || !|packed|::read(additional, id - 1, @mutable restored.parsed) -> false,
             _ -> {
                 let file: |custody|::SourceFile = workspace.files[id];
                 let start: u64 = file.source.start;
                 let size: u64 = file.source.len;
-                let limit: u64 = prepared.byte_count;
-                mutable imports: |authored|::EntryImports;
                 transition {
-                    limit > workspace.pool.length || start > limit || size > limit - start -> |prelude|::PRELUDE_INVALID_SOURCE,
-                    !page_imports(@workspace.pool[start..start + size], @restored.parsed, id, (id + 1) as u32, Origin::Build, @workspace.packages, @mutable imports, 0) ->
-                        |prelude|::PRELUDE_INVALID_SOURCE,
-                    _ -> {
-                        let status: u8 = |prelude|::retain_supplied_core_with_catalog(
-                            file,
-                            @imports,
-                            @mutable workspace.files[..],
-                            @mutable workspace.pool[..],
-                            selection,
-                            prepared
-                        );
-                        transition status == |prelude|::PRELUDE_OK {
-                            true -> attach(workspace, additional, selection, prepared, id + 1, end),
-                            false -> status
-                        }
-                    }
+                    limit > workspace.pool.length || start > limit || size > limit - start -> false,
+                    !page_imports(@workspace.pool[start..start + size], @restored.parsed, id, (id + 1) as u32, Origin::Build, @workspace.packages, imports, 0) ->
+                        false,
+                    _ -> collect(workspace, additional, imports, limit, id + 1, end)
                 }
             }
         }
