@@ -8,6 +8,7 @@ use bytes_core.omg as byte_helpers;
 use commit_metadata.omg as meta;
 use diff_hygiene.omg as hygiene;
 use dynamic_storage.omg as dyn;
+use nesting_indent.omg as nesting;
 use ratchets.omg as ratchet;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
@@ -1014,6 +1015,110 @@ public machine test_workspace_crate_count_ratchet_allows_shrinking_and_refuses_g
     |byte_helpers|::buffer_release(move scratch);
 }
 
+public machine test_nesting_indent_measures_code_lines_only()
+    satisfies PureSuite::run
+    terminates?
+    crashes? Trap {
+    require_eq_u64(|nesting|::deepest_code_indent(""), 0);
+    require_eq_u64(|nesting|::deepest_code_indent("machine a() {\n    b()\n}\n"), 4);
+    require_eq_u64(|nesting|::deepest_code_indent("a\r\n        b\r\n    c"), 8);
+    require_eq_u64(
+        |nesting|::deepest_code_indent("    a\n                                                                // comment\n                                                                \n"),
+        4
+    );
+    require_eq_u64(|nesting|::deepest_code_indent("        / b // trailing\n"), 8);
+    require_eq_u64(|nesting|::deepest_code_indent("\t\ta\n"), 8);
+
+    require_eq_u64(|nesting|::nesting_indent_over_ceiling("                                                a\n"), 0);
+    require_eq_u64(|nesting|::nesting_indent_over_ceiling("                                                 a\n"), 49);
+}
+
+public machine test_nesting_indent_ratchet_holds_each_file_to_its_baseline()
+    satisfies MemorySuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    require_eq_u64(|ratchet|::find_ratchet_flag_index("update-max-nesting-indent"), 10);
+    require_eq_u64(|ratchet|::find_ratchet_flag_index("update-source-reads"), 0);
+    require_eq_u64(|ratchet|::find_ratchet_flag_index("no-such-flag"), |ratchet|::RATCHET_COUNT);
+
+    let unlisted_counts: |dyn|::StringMap = set_map(new_map(), "source/new.omg", 52);
+    let unlisted_baseline: |dyn|::StringMap = |ratchet|::read_baseline("", new_map());
+    let unlisted_violations: |dyn|::StringList = |ratchet|::ratchet_violations(10, @unlisted_counts, @unlisted_baseline, new_list());
+    require_eq_u64(unlisted_violations.count, 1);
+    require_true(list_any_contains_both(@unlisted_violations, "source/new.omg: 52 ", "machine step(...)", 0));
+    |dyn|::string_list_release(move unlisted_violations);
+    |dyn|::string_map_release(move unlisted_baseline);
+    |dyn|::string_map_release(move unlisted_counts);
+
+    let level_counts: |dyn|::StringMap = set_map(new_map(), "source/deep.omg", 60);
+    let level_baseline: |dyn|::StringMap = |ratchet|::read_baseline("60 source/deep.omg\n", new_map());
+    let level_violations: |dyn|::StringList = |ratchet|::ratchet_violations(10, @level_counts, @level_baseline, new_list());
+    require_eq_u64(level_violations.count, 0);
+    |dyn|::string_list_release(move level_violations);
+    |dyn|::string_map_release(move level_baseline);
+    |dyn|::string_map_release(move level_counts);
+
+    let deeper_counts: |dyn|::StringMap = set_map(new_map(), "source/deep.omg", 64);
+    let deeper_baseline: |dyn|::StringMap = |ratchet|::read_baseline("60 source/deep.omg\n", new_map());
+    let deeper_violations: |dyn|::StringList = |ratchet|::ratchet_violations(10, @deeper_counts, @deeper_baseline, new_list());
+    require_eq_u64(deeper_violations.count, 1);
+    require_true(list_any_contains_both(@deeper_violations, "source/deep.omg: 64 ", "baseline 60", 0));
+    |dyn|::string_list_release(move deeper_violations);
+    |dyn|::string_map_release(move deeper_baseline);
+    |dyn|::string_map_release(move deeper_counts);
+
+    let flattened_counts: |dyn|::StringMap = set_map(new_map(), "source/deep.omg", 56);
+    let flattened_baseline: |dyn|::StringMap = |ratchet|::read_baseline("60 source/deep.omg\n72 source/deleted.omg\n", new_map());
+    let flattened_violations: |dyn|::StringList = |ratchet|::ratchet_violations(10, @flattened_counts, @flattened_baseline, new_list());
+    require_eq_u64(flattened_violations.count, 2);
+    require_true(list_any_contains_both(@flattened_violations, "source/deep.omg: 56 ", "--update-max-nesting-indent", 0));
+    require_true(list_any_contains_both(@flattened_violations, "source/deleted.omg: 0 ", "--update-max-nesting-indent", 0));
+    |dyn|::string_list_release(move flattened_violations);
+    |dyn|::string_map_release(move flattened_baseline);
+    |dyn|::string_map_release(move flattened_counts);
+}
+
+public machine test_nesting_indent_scan_covers_product_sources_past_the_ceiling()
+    satisfies HostSuite::run
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
+    let scratch: |byte_helpers|::DynamicBytes = blocks? create_scratch_dir("omega-nesting-indent-");
+    let scratch_view: @[u8] = |pages|::as_slice::<u8>(@scratch.run);
+    let root: @[u8] = @scratch_view[0..|byte_helpers|::min_u64(scratch.length, scratch_view.length)];
+    require_true(blocks? write_rel_file(root, "source/library/flat.omg", "                                                a\n"));
+    require_true(blocks? write_rel_file(root, "source/library/deep.omg", "                                                            a\n"));
+    require_true(blocks? write_rel_file(root, "source/library/deep_test.omg", "                                                            a\n"));
+    require_true(blocks? write_rel_file(root, "source/library/tests/deep.omg", "                                                            a\n"));
+    require_true(blocks? write_rel_file(root, "tools/deep.omg", "                                                            a\n"));
+
+    let ids: |dyn|::StringMap = new_map();
+    let counts: |dyn|::StringMap = match blocks? |ratchet|::compute_ratchet_counts(root, 10, @ids) {
+        |ratchet|::SingleRatchetOutcome::Ok { counts as computed } -> move computed,
+        |ratchet|::SingleRatchetOutcome::Failed { error_message } -> {
+            |byte_helpers|::buffer_release(move error_message);
+            |dyn|::string_map_release(move ids);
+            blocks? remove_tree(root);
+            |byte_helpers|::buffer_release(move scratch);
+            crash Trap;
+        }
+    };
+    |dyn|::string_map_release(move ids);
+    require_eq_u64(counts.count, 1);
+    let deep_indent: u64 = match |dyn|::string_map_lookup(@counts, "source/library/deep.omg") {
+        |dyn|::MapLookupOutcome::Found { entry_index as _, value } -> value,
+        |dyn|::MapLookupOutcome::NotFound -> 0
+    };
+    require_eq_u64(deep_indent, 60);
+    |dyn|::string_map_release(move counts);
+    blocks? remove_tree(root);
+    |byte_helpers|::buffer_release(move scratch);
+}
+
 public machine test_ratchets_and_live_checks_match_repo_baselines()
     satisfies HostSuite::run
     blocks?
@@ -1144,16 +1249,17 @@ machine counts_for_ratchet<'a>(
 ) -> @'a |dyn|::StringMap
     reaches none {
     transition index {
-        0 -> @all.source_reads,
-        1 -> @all.status_phrases,
-        2 -> @all.dense_id_maps,
-        3 -> @all.cache_state,
-        4 -> @all.place_transport,
-        5 -> @all.clause_term_readers,
-        6 -> @all.workspace_crates,
-        7 -> @all.fail_open_patterns,
-        8 -> @all.fail_open_silent_drops,
-        _ -> @all.wildcard_defaults
+        0 -> @all.patterns.source_reads,
+        1 -> @all.patterns.status_phrases,
+        2 -> @all.patterns.dense_id_maps,
+        3 -> @all.patterns.cache_state,
+        4 -> @all.patterns.place_transport,
+        5 -> @all.patterns.clause_term_readers,
+        6 -> @all.patterns.workspace_crates,
+        7 -> @all.patterns.fail_open_patterns,
+        8 -> @all.patterns.fail_open_silent_drops,
+        9 -> @all.patterns.wildcard_defaults,
+        _ -> @all.nesting_indents
     }
 }
 
