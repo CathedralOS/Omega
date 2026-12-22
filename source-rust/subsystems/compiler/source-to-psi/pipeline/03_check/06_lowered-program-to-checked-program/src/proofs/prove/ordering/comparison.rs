@@ -436,24 +436,27 @@ impl<'a> Prover<'a> {
         let mut proofs;
         let conclusion = if strict {
             let positive = self
-                .prove(&Proposition::LessThan(larger_subtrahend, larger_minuend))
+                .prove_direct_subgoal(&Proposition::LessThan(larger_subtrahend, larger_minuend))
                 .ok()?;
             proofs = self
-                .prove(&Proposition::LessThan(
+                .prove_direct_subgoal(&Proposition::LessThan(
                     minuends.0.clone(),
                     minuends.1.clone(),
                 ))
                 .and_then(|first| {
-                    self.prove(&Proposition::LessOrEqual(
+                    self.prove_direct_subgoal(&Proposition::LessOrEqual(
                         subtrahends.0.clone(),
                         subtrahends.1.clone(),
                     ))
                     .map(|second| vec![first, second])
                 })
                 .or_else(|_| {
-                    let second =
-                        self.prove(&Proposition::LessThan(subtrahends.0, subtrahends.1))?;
-                    let first = self.prove(&Proposition::LessOrEqual(minuends.0, minuends.1))?;
+                    let second = self.prove_direct_subgoal(&Proposition::LessThan(
+                        subtrahends.0,
+                        subtrahends.1,
+                    ))?;
+                    let first = self
+                        .prove_direct_subgoal(&Proposition::LessOrEqual(minuends.0, minuends.1))?;
                     Ok::<_, Unproven>(vec![first, second])
                 })
                 .ok()?;
@@ -461,9 +464,9 @@ impl<'a> Prover<'a> {
             Proposition::LessThan(smaller.clone(), larger.clone())
         } else {
             proofs = vec![
-                self.prove(&Proposition::LessOrEqual(minuends.0, minuends.1))
+                self.prove_direct_subgoal(&Proposition::LessOrEqual(minuends.0, minuends.1))
                     .ok()?,
-                self.prove(&Proposition::LessOrEqual(subtrahends.0, subtrahends.1))
+                self.prove_direct_subgoal(&Proposition::LessOrEqual(subtrahends.0, subtrahends.1))
                     .ok()?,
             ];
             Proposition::LessOrEqual(smaller.clone(), larger.clone())

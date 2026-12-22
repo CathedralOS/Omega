@@ -33,6 +33,31 @@ impl<'a> Prover<'a> {
     /// that read `window.length` crosses as `length == count - 0`, which the
     /// window's later measurement `count - start` with `start == 0` meets
     /// only by transport.
+    /// Fast `ValueEqualityTransport` check that matches an already-prepared
+    /// exact fact under normal equations (never `Truth`, since dead disjuncts
+    /// may contain unformed terms that kernel `ValueEqualityTransport` rejects,
+    /// and with no recursive search or arrival fallback). Used for disjunctive
+    /// goals that are renamed copies of an existing disjunctive premise.
+    pub(in crate::proofs::prove) fn fast_transport_exact(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if self.equations.is_empty() {
+            return None;
+        }
+        self.select_denotation_inputs(goal, false);
+        if self.transport.selected.is_empty() {
+            return None;
+        }
+        let target = self.selected_denotation_only(goal, false)?;
+        if target == Proposition::Truth {
+            return None;
+        }
+        let index = self.exact_fact(&target)?;
+        let premise = self.facts[index].proof_arc(&self.facts);
+        Some(self.transport_selected(goal.clone(), premise, false))
+    }
+
     pub(in crate::proofs::prove) fn by_transport(
         &mut self,
         goal: &Proposition,

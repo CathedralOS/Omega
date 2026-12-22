@@ -28,7 +28,6 @@
 mod normalization;
 mod value_rows;
 pub(crate) use normalization::{BranchPreparation, NormalizedPremises};
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
 pub(crate) use value_rows::{ValueFamily, ValueRows};
@@ -238,9 +237,28 @@ impl ProofCell {
 }
 
 /// One hypothesis or conjunct, with enough origin to reconstruct its proof.
+/// Borrowed input proposition or reference-counted derived proposition.
+/// Keeping derived propositions behind `Arc` shrinks `Fact` and lets child
+/// case-split branches inherit normalized disjunctions without deep cloning.
+#[derive(Clone, Debug)]
+enum FactProp<'source> {
+    Borrowed(&'source Proposition),
+    Shared(Arc<Proposition>),
+}
+
+impl FactProp<'_> {
+    #[inline]
+    fn as_ref(&self) -> &Proposition {
+        match self {
+            Self::Borrowed(proposition) => proposition,
+            Self::Shared(proposition) => proposition,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Fact<'source> {
-    proposition: Cow<'source, Proposition>,
+    proposition: FactProp<'source>,
     origin: Origin,
     /// Conjuncts, derived transport chains, and inherited branch facts share
     /// one `OnceLock<Arc<ProofNode>>` slot so proof materialization stays linear.
@@ -272,8 +290,16 @@ impl FactProofWork {
 }
 
 impl Fact<'_> {
+    #[inline]
     pub(crate) fn proposition(&self) -> &Proposition {
-        &self.proposition
+        self.proposition.as_ref()
+    }
+
+    pub(super) fn shared_proposition(&self) -> Arc<Proposition> {
+        match &self.proposition {
+            FactProp::Shared(proposition) => Arc::clone(proposition),
+            FactProp::Borrowed(proposition) => Arc::new((*proposition).clone()),
+        }
     }
 
     pub(crate) fn share_proof_cells(facts: &mut [Fact<'_>]) {
@@ -877,7 +903,7 @@ fn prove_closed_premise(
 /// and supplies owned propositions for its new derivation.
 fn flatten<'input, 'source>(
     proposition: &'input Proposition,
-    retain: impl Fn(&'input Proposition) -> Cow<'source, Proposition> + Copy,
+    retain: impl Fn(&'input Proposition) -> FactProp<'source> + Copy,
     origin: Origin,
     axiom: Option<usize>,
     facts: &mut Vec<Fact<'source>>,
@@ -922,22 +948,34 @@ fn flatten_owned<'source>(
     facts: &mut Vec<Fact<'source>>,
     conjuncts: &mut Vec<usize>,
 ) -> usize {
-    if !matches!(proposition, Proposition::Conjunction(_)) {
+    flatten_shared(Arc::new(proposition), origin, axiom, facts, conjuncts)
+}
+
+/// Push a shared derived proposition into `facts` without deep-cloning
+/// non-conjunction results (such as inherited normalized disjunctions).
+fn flatten_shared<'source>(
+    proposition: Arc<Proposition>,
+    origin: Origin,
+    axiom: Option<usize>,
+    facts: &mut Vec<Fact<'source>>,
+    conjuncts: &mut Vec<usize>,
+) -> usize {
+    if !matches!(proposition.as_ref(), Proposition::Conjunction(_)) {
         let parent = facts.len();
         facts.push(Fact {
             proof_cell: ProofCell::new(),
-            proposition: Cow::Owned(proposition),
+            proposition: FactProp::Shared(proposition),
             origin,
             axiom,
         });
         return parent;
     }
     let first = conjuncts.len();
-    if let Proposition::Conjunction(parts) = &proposition {
+    if let Proposition::Conjunction(parts) = proposition.as_ref() {
         for part in parts {
             let child = flatten(
                 part,
-                |derived| Cow::Owned(derived.clone()),
+                |derived| FactProp::Shared(Arc::new(derived.clone())),
                 Origin::PendingConjunct,
                 None,
                 facts,
@@ -949,7 +987,7 @@ fn flatten_owned<'source>(
     let parent = facts.len();
     facts.push(Fact {
         proof_cell: ProofCell::new(),
-        proposition: Cow::Owned(proposition),
+        proposition: FactProp::Shared(proposition),
         origin,
         axiom,
     });
@@ -1011,12 +1049,15 @@ impl<'source> Known<'source> {
         values: &dyn ProofValues,
         branch: Option<&mut BranchPreparation<'_>>,
     ) -> Self {
-        let mut facts = Vec::new();
+        let initial_capacity = branch
+            .as_ref()
+            .map_or(0, |scope| scope.parent_fact_count().saturating_add(8));
+        let mut facts = Vec::with_capacity(initial_capacity);
         let mut conjuncts = Vec::new();
         for (index, assumption) in assumptions.enumerate() {
             flatten(
                 assumption,
-                Cow::Borrowed,
+                FactProp::Borrowed,
                 Origin::Assumption(index),
                 None,
                 &mut facts,
@@ -1027,7 +1068,7 @@ impl<'source> Known<'source> {
         for (index, axiom) in axioms.into_iter().enumerate() {
             flatten(
                 axiom,
-                Cow::Borrowed,
+                FactProp::Borrowed,
                 Origin::SemanticAxiom(index),
                 Some(index),
                 &mut facts,
@@ -1185,7 +1226,7 @@ impl<'source> Known<'source> {
                         None if holds_by_reflexivity(premise) => {
                             let index = facts.len();
                             fact_hashes.insert_if_absent(premise_hash, index);
-                            let proposition = Cow::Owned(premise.as_ref().clone());
+                            let proposition = FactProp::Shared(Arc::new(premise.as_ref().clone()));
                             facts.push(Fact {
                                 proposition,
                                 origin: Origin::Reflexivity,
@@ -1198,7 +1239,8 @@ impl<'source> Known<'source> {
                             if let Some(proof) = prove_closed_premise(context, premise) {
                                 let index = facts.len();
                                 fact_hashes.insert_if_absent(premise_hash, index);
-                                let proposition = Cow::Owned(premise.as_ref().clone());
+                                let proposition =
+                                    FactProp::Shared(Arc::new(premise.as_ref().clone()));
                                 facts.push(Fact {
                                     proposition,
                                     origin: Origin::Closed(Arc::new(proof)),
@@ -1213,13 +1255,17 @@ impl<'source> Known<'source> {
                         }
                     };
                     let conclusion = match &facts[implication].proposition {
-                        Cow::Borrowed(Proposition::Implication { conclusion, .. }) => {
-                            Cow::Borrowed(conclusion.as_ref())
+                        FactProp::Borrowed(Proposition::Implication { conclusion, .. }) => {
+                            FactProp::Borrowed(conclusion.as_ref())
                         }
-                        Cow::Owned(Proposition::Implication { conclusion, .. }) => {
-                            Cow::Owned(conclusion.as_ref().clone())
+                        FactProp::Shared(shared) => {
+                            let Proposition::Implication { conclusion, .. } = shared.as_ref()
+                            else {
+                                unreachable!("pending implication remained an implication")
+                            };
+                            FactProp::Shared(Arc::new(conclusion.as_ref().clone()))
                         }
-                        Cow::Borrowed(_) | Cow::Owned(_) => {
+                        FactProp::Borrowed(_) => {
                             unreachable!("pending implication remained an implication")
                         }
                     };
@@ -1229,10 +1275,10 @@ impl<'source> Known<'source> {
                     discharged_implications[implication] = true;
                     let before = facts.len();
                     match conclusion {
-                        Cow::Borrowed(borrowed) => {
+                        FactProp::Borrowed(borrowed) => {
                             flatten(
                                 borrowed,
-                                Cow::Borrowed,
+                                FactProp::Borrowed,
                                 Origin::ImplicationElimination {
                                     implication,
                                     premise: premise_index,
@@ -1242,9 +1288,9 @@ impl<'source> Known<'source> {
                                 &mut conjuncts,
                             );
                         }
-                        Cow::Owned(owned) => {
-                            flatten_owned(
-                                owned,
+                        FactProp::Shared(shared) => {
+                            flatten_shared(
+                                shared,
                                 Origin::ImplicationElimination {
                                     implication,
                                     premise: premise_index,
@@ -1317,7 +1363,7 @@ impl<'source> Known<'source> {
             {
                 let equality = Proposition::Equal(left.clone(), right.clone());
                 facts.push(Fact {
-                    proposition: Cow::Owned(equality),
+                    proposition: FactProp::Shared(Arc::new(equality)),
                     origin: Origin::TypedIntegerIdentity { premise: index },
                     proof_cell: ProofCell::new(),
                     axiom: None,
@@ -1339,7 +1385,10 @@ impl<'source> Known<'source> {
             }
             facts.push(Fact {
                 proof_cell: ProofCell::new(),
-                proposition: Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
+                proposition: FactProp::Shared(Arc::new(Proposition::Equal(
+                    right.clone(),
+                    left.clone(),
+                ))),
                 origin: Origin::EqualitySymmetry { premise: index },
                 axiom: None,
             });
@@ -1611,7 +1660,7 @@ impl<'source> Known<'source> {
                 let symmetric = result.facts.len();
                 result.facts.push(Fact {
                     proof_cell: ProofCell::new(),
-                    proposition: Cow::Owned(Proposition::Equal(right, left)),
+                    proposition: FactProp::Shared(Arc::new(Proposition::Equal(right, left))),
                     origin: Origin::EqualitySymmetry { premise: index },
                     axiom: None,
                 });
@@ -1831,7 +1880,7 @@ impl<'source> Known<'source> {
             if let Some(proposition) = integer_equality(fact.proposition()) {
                 self.facts.push(Fact {
                     proof_cell: ProofCell::new(),
-                    proposition: Cow::Owned(proposition),
+                    proposition: FactProp::Shared(Arc::new(proposition)),
                     origin: Origin::IntegerEquality { premise: index },
                     axiom: None,
                 });
@@ -1896,7 +1945,10 @@ impl<'source> Known<'source> {
             let fact = self.facts.len();
             self.facts.push(Fact {
                 proof_cell: ProofCell::new(),
-                proposition: Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
+                proposition: FactProp::Shared(Arc::new(Proposition::Equal(
+                    right.clone(),
+                    left.clone(),
+                ))),
                 origin: Origin::EqualitySymmetry { premise: index },
                 axiom: None,
             });
@@ -2178,7 +2230,23 @@ impl<'source> Known<'source> {
         if pending.is_empty() {
             return TransportInputs::default();
         }
-        let mut users = defined.like(Vec::new());
+        const EMPTY_USER_NODE: u32 = u32::MAX;
+        let mut user_heads = defined.like(EMPTY_USER_NODE);
+        let mut user_nodes: Vec<(u32, u32)> = Vec::new();
+        let mut user_drain_scratch: Vec<usize> = Vec::new();
+        let push_user = |user_heads: &mut ValueRows<u32>,
+                         user_nodes: &mut Vec<(u32, u32)>,
+                         value_id: ValueId,
+                         fact_index: usize| {
+            if let Some(head) = user_heads.get_mut(value_id) {
+                let fact_u32 = fact_index as u32;
+                if *head == EMPTY_USER_NODE || user_nodes[*head as usize].0 != fact_u32 {
+                    let next = *head;
+                    *head = user_nodes.len() as u32;
+                    user_nodes.push((fact_u32, next));
+                }
+            }
+        };
         let mut transport = TransportInputs::new(self.equations.len());
         let mut undefined_ids = Vec::new();
         while let Some(index) = pending.pop_front() {
@@ -2200,25 +2268,29 @@ impl<'source> Known<'source> {
                 && !needs_closed_normalization(fact.proposition())
             {
                 for &id in &undefined_ids {
-                    if let Some(users) = users.get_mut(id)
-                        && users.last() != Some(&index)
-                    {
-                        users.push(index);
-                    }
+                    push_user(&mut user_heads, &mut user_nodes, id, index);
                 }
                 if let Some(scope) = branch.as_deref_mut() {
                     scope.record(index, index, &self.equations, &transport.selected);
                 }
                 continue;
             }
+            enum TransportedProp {
+                Owned(Proposition),
+                Shared(Arc<Proposition>),
+            }
+            impl TransportedProp {
+                fn as_ref(&self) -> &Proposition {
+                    match self {
+                        Self::Owned(proposition) => proposition,
+                        Self::Shared(proposition) => proposition,
+                    }
+                }
+            }
             let (transported, shared_parent) = match inherited {
                 Some(normalization::Inherited::Unchanged) => {
                     for &id in &undefined_ids {
-                        if let Some(users) = users.get_mut(id)
-                            && users.last() != Some(&index)
-                        {
-                            users.push(index);
-                        }
+                        push_user(&mut user_heads, &mut user_nodes, id, index);
                     }
                     if let Some(scope) = branch.as_deref_mut() {
                         scope.record(index, index, &self.equations, &transport.selected);
@@ -2228,7 +2300,7 @@ impl<'source> Known<'source> {
                 Some(normalization::Inherited::Derived {
                     proposition,
                     shared_parent,
-                }) => (Cow::Borrowed(proposition), shared_parent),
+                }) => (TransportedProp::Shared(proposition), shared_parent),
                 None => {
                     #[cfg(test)]
                     {
@@ -2240,21 +2312,17 @@ impl<'source> Known<'source> {
                         transport
                             .selected
                             .iter()
-                            .map(|&i| self.facts[self.equations[i]].proposition()),
+                            .map(|&index| self.facts[self.equations[index]].proposition()),
                     ) else {
                         continue;
                     };
-                    (Cow::Owned(result), None)
+                    (TransportedProp::Owned(result), None)
                 }
             };
-            // Unfolding has already exposed the dependencies on undefined
-            // values, including those hidden behind operation-result values.
-            transported.visit_value_ids(|id| {
-                if defined.get(id) == Some(&None)
-                    && let Some(users) = users.get_mut(id)
-                    && users.last() != Some(&index)
-                {
-                    users.push(index);
+            // Only values still undefined in `transported` can simplify it later.
+            transported.as_ref().visit_value_ids(|id| {
+                if defined.get(id) == Some(&None) {
+                    push_user(&mut user_heads, &mut user_nodes, id, index);
                 }
             });
             if transported.as_ref() == fact.proposition() {
@@ -2275,15 +2343,12 @@ impl<'source> Known<'source> {
             };
             let first = self.facts.len();
             let result = match transported {
-                Cow::Owned(owned) => flatten_owned(owned, origin, None, &mut self.facts, conjuncts),
-                Cow::Borrowed(borrowed) => flatten(
-                    borrowed,
-                    |derived| Cow::Owned(derived.clone()),
-                    origin,
-                    None,
-                    &mut self.facts,
-                    conjuncts,
-                ),
+                TransportedProp::Owned(owned) => {
+                    flatten_owned(owned, origin, None, &mut self.facts, conjuncts)
+                }
+                TransportedProp::Shared(shared) => {
+                    flatten_shared(shared, origin, None, &mut self.facts, conjuncts)
+                }
             };
             if let Some((parent_facts, parent_result)) = shared_parent {
                 let count = result + 1 - first;
@@ -2316,7 +2381,7 @@ impl<'source> Known<'source> {
                     let conclusion = conclusion.as_ref().clone();
                     let premise_index = self.facts.len();
                     self.facts.push(Fact {
-                        proposition: Cow::Owned(premise_prop),
+                        proposition: FactProp::Shared(Arc::new(premise_prop)),
                         origin: Origin::Closed(Arc::new(proof)),
                         proof_cell: ProofCell::new(),
                         axiom: None,
@@ -2366,9 +2431,16 @@ impl<'source> Known<'source> {
                 if let Some(value) = self
                     .add_literal(derived, defined)
                     .or_else(|| self.add_integer_alias(derived, defined, values))
-                    && let Some(users) = users.get_mut(value)
+                    && let Some(head) = user_heads.get_mut(value)
                 {
-                    for user in users.drain(..) {
+                    let mut node_index = std::mem::replace(head, EMPTY_USER_NODE);
+                    user_drain_scratch.clear();
+                    while node_index != EMPTY_USER_NODE {
+                        let (fact_u32, next) = user_nodes[node_index as usize];
+                        user_drain_scratch.push(fact_u32 as usize);
+                        node_index = next;
+                    }
+                    for &user in user_drain_scratch.iter().rev() {
                         if !std::mem::replace(&mut queued[user], true) {
                             pending.push_back(user);
                         }

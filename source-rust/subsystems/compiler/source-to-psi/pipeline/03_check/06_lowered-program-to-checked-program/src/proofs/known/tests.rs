@@ -414,7 +414,7 @@ fn application_transport_keeps_the_available_equation_prefix_and_carrier() {
     );
     let facts = [Fact {
         proof_cell: ProofCell::new(),
-        proposition: Cow::Borrowed(&proposition),
+        proposition: FactProp::Borrowed(&proposition),
         origin: Origin::Assumption(0),
         axiom: None,
     }];
@@ -902,4 +902,115 @@ fn a_reflexive_premise_releases_its_conclusion() {
         value(3)
     )));
     check_all(&known, &context, &assumptions, &[]);
+}
+
+#[test]
+fn branch_preparation_shares_derived_disjunction_and_requeues_slab_users() {
+    let flag_id = ValueId::new(1).unwrap();
+    let alias_id = ValueId::new(2).unwrap();
+    let out_id = ValueId::new(3).unwrap();
+    let extra_id = ValueId::new(4).unwrap();
+    let context = PropositionContext::from_value_types([
+        (flag_id, ScalarType::Boolean),
+        (alias_id, ScalarType::Boolean),
+        (out_id, ScalarType::Boolean),
+        (extra_id, ScalarType::Boolean),
+    ])
+    .unwrap();
+    let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
+    let alias = ScalarTerm::value(alias_id, ScalarType::Boolean);
+    let out = ScalarTerm::value(out_id, ScalarType::Boolean);
+    let extra = ScalarTerm::value(extra_id, ScalarType::Boolean);
+    let disj = Proposition::Disjunction(vec![
+        Proposition::Equal(alias.clone(), ScalarTerm::Boolean(true)),
+        Proposition::Equal(out.clone(), ScalarTerm::Boolean(true)),
+    ]);
+    let eq_alias = Proposition::Equal(alias, flag.clone());
+    let transported_disj = Proposition::Disjunction(vec![
+        Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+        Proposition::Equal(out.clone(), ScalarTerm::Boolean(true)),
+    ]);
+    let parent_assumptions = [disj.clone(), eq_alias.clone()];
+    let mut parent_branch = BranchPreparation::new(None);
+    let mut parent = Known::prepare(
+        &context,
+        parent_assumptions.iter(),
+        [],
+        &IdTable::default(),
+        Some(&mut parent_branch),
+    );
+    Fact::share_proof_cells(&mut parent.facts);
+    let parent_derived = parent
+        .facts
+        .iter()
+        .find(|fact| fact.proposition() == &transported_disj)
+        .expect("parent normalizes alias == flag into the disjunction");
+
+    // Child branch 1 appends an unrelated assumption: it inherits the derived
+    // disjunction by sharing its `Arc<Proposition>` without cloning.
+    let shared_assumptions = [
+        disj.clone(),
+        eq_alias.clone(),
+        Proposition::Equal(extra, ScalarTerm::Boolean(true)),
+    ];
+    let mut shared_branch = BranchPreparation::new(Some((
+        &parent.facts,
+        &parent_branch.prepared,
+        parent.definitions.family(),
+    )));
+    let shared_child = Known::prepare(
+        &context,
+        shared_assumptions.iter(),
+        [],
+        &IdTable::default(),
+        Some(&mut shared_branch),
+    );
+    let child_derived = shared_child
+        .facts
+        .iter()
+        .find(|fact| fact.proposition() == &transported_disj)
+        .expect("child inherits normalized disjunction");
+    assert!(std::sync::Arc::ptr_eq(
+        &parent_derived.shared_proposition(),
+        &child_derived.shared_proposition()
+    ));
+    check_all(&shared_child, &context, &shared_assumptions, &[]);
+
+    // Mid-loop equation derivation: `mid == true => out == true` is visited before
+    // `mid` has a boolean literal equation, recorded in the flat intrusive user slab,
+    // and re-queued once `flag == false` discharges `flag == false => mid == true`.
+    let mid_id = ValueId::new(5).unwrap();
+    let requeue_context = PropositionContext::from_value_types([
+        (flag_id, ScalarType::Boolean),
+        (mid_id, ScalarType::Boolean),
+        (out_id, ScalarType::Boolean),
+    ])
+    .unwrap();
+    let mid = ScalarTerm::value(mid_id, ScalarType::Boolean);
+    let requeued_assumptions = [
+        Proposition::Implication {
+            premise: Box::new(Proposition::Equal(mid.clone(), ScalarTerm::Boolean(true))),
+            conclusion: Box::new(Proposition::Equal(out.clone(), ScalarTerm::Boolean(true))),
+        },
+        Proposition::Implication {
+            premise: Box::new(Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false))),
+            conclusion: Box::new(Proposition::Equal(mid, ScalarTerm::Boolean(true))),
+        },
+        Proposition::Equal(flag, ScalarTerm::Boolean(false)),
+    ];
+    let requeued_known = Known::new(
+        &requeue_context,
+        &requeued_assumptions,
+        &[],
+        &IdTable::default(),
+    );
+    assert!(requeued_known.facts.iter().any(|fact| {
+        fact.proposition() == &Proposition::Equal(out.clone(), ScalarTerm::Boolean(true))
+    }));
+    check_all(
+        &requeued_known,
+        &requeue_context,
+        &requeued_assumptions,
+        &[],
+    );
 }

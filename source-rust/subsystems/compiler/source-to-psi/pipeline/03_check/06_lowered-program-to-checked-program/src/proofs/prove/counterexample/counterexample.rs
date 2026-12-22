@@ -495,11 +495,13 @@ impl Prover<'_> {
             if !append_distinct_positive_boolean_choice(parts, &mut boolean_choice_values) {
                 continue;
             }
-            // A defined name is computed from its definition below.
-            if boolean_choice_values[start..]
-                .iter()
-                .any(|id| self.definitions.get(*id).is_some_and(Option::is_some))
-            {
+            // Skip a boolean choice only when a member has a computed
+            // definition; a branch literal such as `case_a == false` merely
+            // narrows the open variants that remain selectable below.
+            if boolean_choice_values[start..].iter().any(|id| {
+                self.definition_rhs(*id)
+                    .is_some_and(|rhs| !matches!(rhs, ScalarTerm::Boolean(_)))
+            }) {
                 boolean_choice_values.truncate(start);
                 continue;
             }
@@ -1000,6 +1002,7 @@ impl Prover<'_> {
 
     /// A feasible value disproves every proposed bound that excludes it.
     /// Replay the original premises for each assignment before exposing the value.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn validated_endpoint_values(
         &self,
         id: ValueId,
@@ -1008,6 +1011,30 @@ impl Prover<'_> {
         minimum: IntegerValue,
         maximum: IntegerValue,
         candidates: &[IntegerValue],
+    ) -> [Option<IntegerValue>; 2] {
+        self.validated_endpoint_values_for_targets(
+            id,
+            subject,
+            integer,
+            minimum,
+            maximum,
+            candidates,
+            candidates.first().copied(),
+            candidates.last().copied(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn validated_endpoint_values_for_targets(
+        &self,
+        id: ValueId,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+        minimum: IntegerValue,
+        maximum: IntegerValue,
+        candidates: &[IntegerValue],
+        weakest_lower: Option<IntegerValue>,
+        weakest_upper: Option<IntegerValue>,
     ) -> [Option<IntegerValue>; 2] {
         let range = self.projected_endpoints(
             subject,
@@ -1143,7 +1170,15 @@ impl Prover<'_> {
                 }
             }
         }
-        self.fill_guided_endpoint_models(id, integer, &prep, &seeds, candidates, &mut models);
+        self.fill_guided_endpoint_models(
+            id,
+            integer,
+            &prep,
+            &seeds,
+            weakest_lower,
+            weakest_upper,
+            &mut models,
+        );
         models
     }
 

@@ -5500,3 +5500,363 @@ fn integer_leaves_require_exact_evidence_before_search() {
         assert!(prover.prove(&goal).is_err(), "{goal:?}");
     }
 }
+
+#[test]
+fn direct_bound_extraction_on_exact_subtract_avoids_nested_case_splits() {
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let flag_id = values.push(ValueRow {
+        scalar_type: ScalarType::Boolean,
+        origin: ValueOrigin::MachineParameter { position: 0 },
+        rigid: None,
+    });
+    let mut param = |position| {
+        values.push(ValueRow {
+            scalar_type,
+            origin: ValueOrigin::MachineParameter { position },
+            rigid: None,
+        })
+    };
+    let upper_id = param(1);
+    let lower_id = param(2);
+    let diff_id = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::Operation(OperationId::new(1).unwrap()),
+        rigid: None,
+    });
+    let context = PropositionContext::from_value_types([
+        (flag_id, ScalarType::Boolean),
+        (upper_id, scalar_type),
+        (lower_id, scalar_type),
+        (diff_id, scalar_type),
+    ])
+    .unwrap();
+    let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
+    let upper = ScalarTerm::value(upper_id, scalar_type);
+    let lower = ScalarTerm::value(lower_id, scalar_type);
+    let diff = ScalarTerm::value(diff_id, scalar_type);
+    let lit = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let subtract_axiom = Proposition::Equal(
+        diff.clone(),
+        ScalarTerm::ExactIntegerSubtract {
+            scalar_type: integer,
+            left: Box::new(upper.clone()),
+            right: Box::new(lower.clone()),
+        },
+    );
+    let positive_split = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+            Proposition::LessThan(lower.clone(), upper.clone()),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+            Proposition::LessThan(lower.clone(), upper.clone()),
+        ]),
+    ]);
+    let negative_split = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+            Proposition::LessThan(lower.clone(), upper.clone()),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag, ScalarTerm::Boolean(false)),
+            Proposition::Equal(lower, upper),
+        ]),
+    ]);
+    let axioms = [subtract_axiom];
+    let goal = Proposition::LessThan(lit(0), diff);
+
+    // Positive twin: `bound_literal` stays direct (no nested case splits), while
+    // outer `prove(0 < diff)` still splits the disjunction and proves the goal.
+    let positive_assumptions = [positive_split];
+    let mut positive_activity = ProofSearchActivity::default();
+    let mut positive = Prover::new(
+        &context,
+        &positive_assumptions,
+        &axioms,
+        &values,
+        &mut positive_activity,
+    );
+    let budget_before = positive.remaining_case_combinations;
+    let _ = positive.bound_literal(diff_id, Direction::Lower);
+    assert_eq!(positive.remaining_case_combinations, budget_before);
+    assert_eq!(positive.activity.disjunction_materializations, 0);
+    let proof = positive.prove(&goal).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &positive_assumptions, &axioms, &proof)
+        .unwrap();
+
+    // Negative twin: arm 2 allows `lower == upper`, so `0 < diff` must be refused.
+    let negative_assumptions = [negative_split];
+    let mut negative_activity = ProofSearchActivity::default();
+    let mut negative = Prover::new(
+        &context,
+        &negative_assumptions,
+        &axioms,
+        &values,
+        &mut negative_activity,
+    );
+    assert!(negative.prove(&goal).is_err());
+}
+
+#[test]
+fn guided_boolean_choice_with_ruled_out_branch_literal_finds_open_model() {
+    let mut values = IdTable::default();
+    let mut bool_param = |position| {
+        values.push(ValueRow {
+            scalar_type: ScalarType::Boolean,
+            origin: ValueOrigin::MachineParameter { position },
+            rigid: None,
+        })
+    };
+    let case_a = bool_param(0);
+    let case_b = bool_param(1);
+    let case_c = bool_param(2);
+    let context = PropositionContext::from_value_types([
+        (case_a, ScalarType::Boolean),
+        (case_b, ScalarType::Boolean),
+        (case_c, ScalarType::Boolean),
+    ])
+    .unwrap();
+    let term = |id| ScalarTerm::value(id, ScalarType::Boolean);
+    let is_true = |id| Proposition::Equal(term(id), ScalarTerm::Boolean(true));
+    let is_false = |id| Proposition::Equal(term(id), ScalarTerm::Boolean(false));
+    let choice = Proposition::Disjunction(vec![is_true(case_a), is_true(case_b), is_true(case_c)]);
+    let mutex_ab = Proposition::Implication {
+        premise: Box::new(is_true(case_a)),
+        conclusion: Box::new(is_false(case_b)),
+    };
+    let mutex_ac = Proposition::Implication {
+        premise: Box::new(is_true(case_a)),
+        conclusion: Box::new(is_false(case_c)),
+    };
+    let mutex_bc = Proposition::Implication {
+        premise: Box::new(is_true(case_b)),
+        conclusion: Box::new(is_false(case_c)),
+    };
+
+    // Open twin: `case_a == false` rules out one variant, leaving `case_b` and
+    // `case_c` satisfiable; guided search finds a model and `Falsehood` is refused.
+    let open_assumptions = [
+        choice.clone(),
+        mutex_ab.clone(),
+        mutex_ac.clone(),
+        mutex_bc.clone(),
+        is_false(case_a),
+    ];
+    let mut open_activity = ProofSearchActivity::default();
+    let mut open_prover = Prover::new(
+        &context,
+        &open_assumptions,
+        &[],
+        &values,
+        &mut open_activity,
+    );
+    assert!(open_prover.has_scalar_counterexample(&Proposition::Falsehood));
+    assert!(open_prover.prove(&Proposition::Falsehood).is_err());
+
+    // Closed twin: all three variants are false, so `Falsehood` must be proved.
+    let closed_assumptions = [
+        choice,
+        mutex_ab,
+        mutex_ac,
+        mutex_bc,
+        is_false(case_a),
+        is_false(case_b),
+        is_false(case_c),
+    ];
+    let mut closed_activity = ProofSearchActivity::default();
+    let mut closed_prover = Prover::new(
+        &context,
+        &closed_assumptions,
+        &[],
+        &values,
+        &mut closed_activity,
+    );
+    let proof = closed_prover.prove(&Proposition::Falsehood).unwrap();
+    proof_admission::accept_proof_evidence(
+        &context,
+        &Proposition::Falsehood,
+        &closed_assumptions,
+        &[],
+        &proof,
+    )
+    .unwrap();
+}
+
+#[test]
+fn fast_transport_exact_preserves_kernel_soundness_on_disjunctions_with_dead_arms() {
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let flag_id = values.push(ValueRow {
+        scalar_type: ScalarType::Boolean,
+        origin: ValueOrigin::MachineParameter { position: 0 },
+        rigid: None,
+    });
+    let input_id = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 1 },
+        rigid: None,
+    });
+    let alias_id = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::Operation(OperationId::new(1).unwrap()),
+        rigid: None,
+    });
+    let context = PropositionContext::from_value_types([
+        (flag_id, ScalarType::Boolean),
+        (input_id, scalar_type),
+        (alias_id, scalar_type),
+    ])
+    .unwrap();
+    let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
+    let input = ScalarTerm::value(input_id, scalar_type);
+    let alias = ScalarTerm::value(alias_id, scalar_type);
+    let lit = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+
+    // Case 1: renamed carried disjunction transports directly to the exact premise.
+    let carried = Proposition::Disjunction(vec![
+        Proposition::Equal(input.clone(), lit(1)),
+        Proposition::Equal(input.clone(), lit(2)),
+    ]);
+    let goal_carried = Proposition::Disjunction(vec![
+        Proposition::Equal(alias.clone(), lit(1)),
+        Proposition::Equal(alias.clone(), lit(2)),
+    ]);
+    let assumptions_carried = [carried, Proposition::Equal(alias.clone(), input.clone())];
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions_carried, &[], &values, &mut activity);
+    let proof = prover.prove(&goal_carried).unwrap();
+    proof_admission::accept_proof_evidence(
+        &context,
+        &goal_carried,
+        &assumptions_carried,
+        &[],
+        &proof,
+    )
+    .unwrap();
+
+    // Case 2: a disjunction whose live arm holds (`flag == true`) while its dead
+    // arm has a guarded exact subtraction must NOT transport to `Truth` (which
+    // kernel `ValueEqualityTransport` rejects on unformed dead subterms); it
+    // proves via `DisjunctionIntroduction` and passes kernel admission cleanly.
+    let dead_sub_goal = Proposition::Disjunction(vec![
+        Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+            Proposition::Equal(
+                alias,
+                ScalarTerm::ExactIntegerSubtract {
+                    scalar_type: integer,
+                    left: Box::new(input),
+                    right: Box::new(lit(1)),
+                },
+            ),
+        ]),
+    ]);
+    let assumptions_live = [Proposition::Equal(flag, ScalarTerm::Boolean(true))];
+    let mut live_activity = ProofSearchActivity::default();
+    let mut live_prover = Prover::new(
+        &context,
+        &assumptions_live,
+        &[],
+        &values,
+        &mut live_activity,
+    );
+    let live_proof = live_prover.prove(&dead_sub_goal).unwrap();
+    proof_admission::accept_proof_evidence(
+        &context,
+        &dead_sub_goal,
+        &assumptions_live,
+        &[],
+        &live_proof,
+    )
+    .unwrap();
+}
+
+#[test]
+fn unit_disjunction_refute_guard_and_min_integer_fast_paths_preserve_verdicts() {
+    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let flag_id = values.push(ValueRow {
+        scalar_type: ScalarType::Boolean,
+        origin: ValueOrigin::MachineParameter { position: 0 },
+        rigid: None,
+    });
+    let tag_id = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 1 },
+        rigid: None,
+    });
+    let result_id = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 2 },
+        rigid: None,
+    });
+    let context = PropositionContext::from_value_types([
+        (flag_id, ScalarType::Boolean),
+        (tag_id, scalar_type),
+        (result_id, scalar_type),
+    ])
+    .unwrap();
+    let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
+    let tag = ScalarTerm::value(tag_id, scalar_type);
+    let result = ScalarTerm::value(result_id, scalar_type);
+    let lit = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+
+    let guard_disj = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+            Proposition::Equal(result.clone(), lit(9)),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+            Proposition::Equal(result.clone(), lit(4)),
+        ]),
+    ]);
+    let tag_disj = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::Equal(tag.clone(), lit(0)),
+            Proposition::Equal(result.clone(), lit(9)),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(tag.clone(), lit(1)),
+            Proposition::Equal(result.clone(), lit(4)),
+        ]),
+    ]);
+    let goal = Proposition::Equal(result, lit(4));
+
+    // Positive twin: `flag == false` (exact guard refutation) + `tag == 1` (refutes `tag == 0`).
+    let positive_assumptions = [
+        guard_disj.clone(),
+        tag_disj.clone(),
+        Proposition::Equal(flag, ScalarTerm::Boolean(false)),
+        Proposition::Equal(tag.clone(), lit(1)),
+    ];
+    let mut pos_activity = ProofSearchActivity::default();
+    let mut pos = Prover::new(
+        &context,
+        &positive_assumptions,
+        &[],
+        &values,
+        &mut pos_activity,
+    );
+    let proof = pos.prove(&goal).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &positive_assumptions, &[], &proof)
+        .unwrap();
+
+    // Negative twin: `tag == 0` leaves `result == 4` unproved.
+    let negative_assumptions = [guard_disj, tag_disj, Proposition::Equal(tag, lit(0))];
+    let mut neg_activity = ProofSearchActivity::default();
+    let mut neg = Prover::new(
+        &context,
+        &negative_assumptions,
+        &[],
+        &values,
+        &mut neg_activity,
+    );
+    assert!(neg.prove(&goal).is_err());
+}

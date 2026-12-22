@@ -87,29 +87,35 @@ impl Prover<'_> {
         self.find_disjunction_for_values(&vals, excluded)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn fill_guided_endpoint_models(
         &self,
         id: ValueId,
         integer: IntegerType,
         prep: &AssignmentPrep,
         seeds: &[Seed],
-        candidates: &[semantic_vocabulary::IntegerValue],
+        weakest_lower: Option<semantic_vocabulary::IntegerValue>,
+        weakest_upper: Option<semantic_vocabulary::IntegerValue>,
         models: &mut [Option<semantic_vocabulary::IntegerValue>; 2],
     ) {
-        let needs_low = candidates.first().is_some_and(|&c| {
-            models[0].is_none_or(|v| integer.compare(c, v) == Some(Ordering::Less))
+        let needs_low = weakest_lower.is_some_and(|c| {
+            models[0].is_none_or(|v| integer.compare(c, v) != Some(Ordering::Greater))
         });
-        let needs_high = candidates.last().is_some_and(|&c| {
-            models[1].is_none_or(|v| integer.compare(c, v) == Some(Ordering::Greater))
+        let needs_high = weakest_upper.is_some_and(|c| {
+            models[1].is_none_or(|v| integer.compare(c, v) != Some(Ordering::Less))
         });
         if !needs_low && !needs_high {
             return;
         }
-        let has_disjunction = self
-            .assumptions
-            .iter()
-            .chain(self.axioms)
-            .any(|p| matches!(p, Proposition::Disjunction(_)));
+        let mut has_disjunction = false;
+        for assumption in self.assumptions.iter().chain(self.axioms) {
+            for_each_conjunctive_disjunction(assumption, 6, &mut |_, _| {
+                has_disjunction = true;
+            });
+            if has_disjunction {
+                break;
+            }
+        }
         if !has_disjunction {
             return;
         }
@@ -120,14 +126,14 @@ impl Prover<'_> {
             .any(proposition_has_structural_read);
         let mut base_hints = GuidedHints::new(&self.definitions);
         for assumption in self.assumptions.iter().chain(self.axioms) {
-            if let Proposition::Disjunction(arms) = assumption {
-                for arm in arms {
-                    mark_arm_join_outputs(arm, &mut base_hints.join_outputs, 4);
-                }
-            } else {
+            for_each_conjunctive_disjunction(assumption, 6, &mut |_, arms| {
+                mark_disjunction_join_outputs(self, arms, &mut base_hints.join_outputs, 4);
+            });
+            if !matches!(assumption, Proposition::Disjunction(_)) {
                 let _ = self.collect_proposition_hints(assumption, &mut base_hints, false, 16);
             }
         }
+        self.propagate_unit_disjunction_hints(&mut base_hints);
         let record_model =
             |found: semantic_vocabulary::IntegerValue,
              models: &mut [Option<semantic_vocabulary::IntegerValue>; 2]| {
@@ -173,14 +179,14 @@ impl Prover<'_> {
         //    the disjunction search directly toward values that refute it.
         let subject = ScalarTerm::value(id, ScalarType::Integer(integer));
         let mut targets: Vec<(bool, Proposition)> = Vec::with_capacity(2);
-        if let Some(&first) = candidates.first()
-            && models[0].is_none_or(|v| integer.compare(first, v) == Some(Ordering::Less))
+        if let Some(first) = weakest_lower
+            && models[0].is_none_or(|v| integer.compare(first, v) != Some(Ordering::Greater))
             && let Ok(lit) = ScalarTerm::integer(integer, first)
         {
             targets.push((false, Proposition::LessThan(subject.clone(), lit)));
         }
-        if let Some(&last) = candidates.last()
-            && models[1].is_none_or(|v| integer.compare(last, v) == Some(Ordering::Greater))
+        if let Some(last) = weakest_upper
+            && models[1].is_none_or(|v| integer.compare(last, v) != Some(Ordering::Less))
             && let Ok(lit) = ScalarTerm::integer(integer, last)
         {
             targets.push((true, Proposition::LessThan(lit, subject)));
@@ -291,9 +297,7 @@ impl Prover<'_> {
         let mut base_hints = GuidedHints::new(&self.definitions);
         for assumption in self.assumptions.iter().chain(self.axioms) {
             for_each_conjunctive_disjunction(assumption, 6, &mut |_, arms| {
-                for arm in arms {
-                    mark_arm_join_outputs(arm, &mut base_hints.join_outputs, 4);
-                }
+                mark_disjunction_join_outputs(self, arms, &mut base_hints.join_outputs, 4);
             });
             if !matches!(assumption, Proposition::Disjunction(_)) {
                 let _ = self.collect_proposition_hints(assumption, &mut base_hints, false, 16);
@@ -415,7 +419,10 @@ impl Prover<'_> {
         else {
             return false;
         };
-        let max_arms = if is_speculative_scalar {
+        let is_boolean_choice = distinct_positive_boolean_choice(seed_arms).is_some();
+        let max_arms = if is_falsehood && is_boolean_choice {
+            8usize
+        } else if is_speculative_scalar {
             4usize
         } else {
             3usize
@@ -442,6 +449,7 @@ impl Prover<'_> {
             }
             tried_arms += 1;
             let mut tried_repair_arms: Vec<(usize, usize)> = Vec::new();
+            let mut tried_implications: Vec<usize> = Vec::new();
             let mut committed_disjs: Vec<usize> = vec![seed_idx];
             for _repair in 0..max_repairs {
                 if budget == 0 {
@@ -480,6 +488,21 @@ impl Prover<'_> {
                                 &committed_disjs,
                             ),
                         };
+                        if let GuidedFail::Assumption(failed_idx) = fail
+                            && !tried_implications.contains(&failed_idx)
+                            && let Some(Proposition::Implication { conclusion, .. }) =
+                                assumption_at(failed_idx)
+                            && !matches!(conclusion.as_ref(), Proposition::Falsehood)
+                        {
+                            let mut candidate = hints.clone();
+                            if self.collect_proposition_hints(conclusion, &mut candidate, true, 16)
+                            {
+                                tried_implications.push(failed_idx);
+                                hints = candidate;
+                                continue;
+                            }
+                            tried_implications.push(failed_idx);
+                        }
                         let Some(next_idx) = next_idx else {
                             if budget > 0 {
                                 budget -= 1;
@@ -707,12 +730,80 @@ pub(super) fn arm_compatible_with_intervals(
             }
             true
         }
+        Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
+            let strict = matches!(prop, Proposition::LessThan(..));
+            if let (
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(integer),
+                },
+                Some((lit_ty, lit)),
+            ) = (left, right.integer_value())
+                && lit_ty == *integer
+            {
+                let range = intervals
+                    .get(*id)
+                    .and_then(Option::as_ref)
+                    .cloned()
+                    .or_else(|| TightRange::carrier(*integer));
+                if let Some(range) = range {
+                    let lo = match range {
+                        TightRange::Unsigned(_, lo, _) => {
+                            semantic_vocabulary::IntegerValue::Unsigned(lo)
+                        }
+                        TightRange::Signed(_, lo, _) => {
+                            semantic_vocabulary::IntegerValue::Signed(lo)
+                        }
+                    };
+                    let incompatible = match integer.compare(lo, lit) {
+                        Some(Ordering::Greater) => true,
+                        Some(Ordering::Equal) => strict,
+                        _ => false,
+                    };
+                    if incompatible {
+                        return false;
+                    }
+                }
+            }
+            if let (
+                Some((lit_ty, lit)),
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(integer),
+                },
+            ) = (left.integer_value(), right)
+                && lit_ty == *integer
+            {
+                let range = intervals
+                    .get(*id)
+                    .and_then(Option::as_ref)
+                    .cloned()
+                    .or_else(|| TightRange::carrier(*integer));
+                if let Some(range) = range {
+                    let hi = match range {
+                        TightRange::Unsigned(_, _, hi) => {
+                            semantic_vocabulary::IntegerValue::Unsigned(hi)
+                        }
+                        TightRange::Signed(_, _, hi) => {
+                            semantic_vocabulary::IntegerValue::Signed(hi)
+                        }
+                    };
+                    let incompatible = match integer.compare(lit, hi) {
+                        Some(Ordering::Greater) => true,
+                        Some(Ordering::Equal) => strict,
+                        _ => false,
+                    };
+                    if incompatible {
+                        return false;
+                    }
+                }
+            }
+            true
+        }
         Proposition::Truth
         | Proposition::Falsehood
         | Proposition::Atom(_)
         | Proposition::CpuSupports(_)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
         | Proposition::IntegerMathEqual(..)
         | Proposition::IntegerMathLessThan(..)
         | Proposition::IntegerMathLessOrEqual(..)

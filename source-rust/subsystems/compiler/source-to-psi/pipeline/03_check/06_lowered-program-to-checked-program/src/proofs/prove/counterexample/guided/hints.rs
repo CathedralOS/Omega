@@ -3,7 +3,7 @@
 use super::*;
 
 impl Prover<'_> {
-    pub(in super::super) fn definition_rhs(&self, id: ValueId) -> Option<&ScalarTerm> {
+    pub(in crate::proofs::prove) fn definition_rhs(&self, id: ValueId) -> Option<&ScalarTerm> {
         let equation_index = (*self.definitions.get(id)?)?;
         let fact_index = *self.equations.get(equation_index)?;
         let (left, right) = self.facts[fact_index].proposition().as_equal()?;
@@ -1425,6 +1425,21 @@ impl Prover<'_> {
                             if a != b && hints.distinct_booleans.len() < 16 {
                                 hints.distinct_booleans.push((a, b));
                             }
+                        } else if let (
+                            ScalarTerm::Value { id: a, .. },
+                            ScalarTerm::BooleanNot { operand },
+                        )
+                        | (
+                            ScalarTerm::BooleanNot { operand },
+                            ScalarTerm::Value { id: a, .. },
+                        ) = (left, right)
+                            && let ScalarTerm::Value { id: b, .. } = operand.as_ref()
+                        {
+                            let a = self.unwrap_value_alias(*a);
+                            let b = self.unwrap_value_alias(*b);
+                            if a != b {
+                                return hints.add_equal_boolean_pair(a, b);
+                            }
                         }
                         true
                     }
@@ -1434,9 +1449,51 @@ impl Prover<'_> {
                 }
                 ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => true,
             },
-            Proposition::Disjunction(parts) => parts
-                .iter()
-                .all(|part| self.collect_negated_goal_hints(part, hints)),
+            Proposition::Disjunction(parts) => {
+                for part in parts {
+                    if !matches!(part, Proposition::Conjunction(_))
+                        && !self.collect_negated_goal_hints(part, hints)
+                    {
+                        return false;
+                    }
+                }
+                for part in parts {
+                    if matches!(part, Proposition::Conjunction(_))
+                        && !self.collect_negated_goal_hints(part, hints)
+                    {
+                        return false;
+                    }
+                }
+                true
+            }
+            Proposition::Conjunction(conjuncts) => {
+                // Unit-negation: if every conjunct except one is already known
+                // true under `hints.forced`, falsifying the conjunction requires
+                // falsifying that remaining conjunct.
+                let mut open_conjunct: Option<&Proposition> = None;
+                for conjunct in conjuncts {
+                    match super::eval::eval_prop_fast(
+                        conjunct,
+                        &|id| hints.forced.get(id)?.clone(),
+                        &[],
+                        None,
+                        false,
+                    ) {
+                        Some(false) => return true,
+                        Some(true) => continue,
+                        None => {
+                            if open_conjunct.is_some() {
+                                return true;
+                            }
+                            open_conjunct = Some(conjunct);
+                        }
+                    }
+                }
+                match open_conjunct {
+                    Some(remaining) => self.collect_negated_goal_hints(remaining, hints),
+                    None => false,
+                }
+            }
             Proposition::Atom(_)
             | Proposition::CpuSupports(_)
             | Proposition::IntegerMathEqual(..)
@@ -1445,7 +1502,6 @@ impl Prover<'_> {
             | Proposition::IeeeFloatComparison { .. }
             | Proposition::ScalarIeeeFloatComparison { .. }
             | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
             | Proposition::Implication { .. }
             | Proposition::ContentConservation(_)
             | Proposition::FloatIntegerConversion(_)
