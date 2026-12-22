@@ -627,8 +627,7 @@ pub(super) fn compile_product_for_extent_target(
             Ok(
                 prepared_typed_trees_to_lowered_program::SideTableOpaqueRepresentationInput {
                     opaque_symbol_id: selection.opaque_symbol.raw(),
-                    carrier_symbol_id: selection.carrier_symbol.raw(),
-                    carrier_type_reference: selection.carrier_type_reference,
+                    carrier_type_reference: selection.witness.carrier_type_reference,
                     application,
                 },
             )

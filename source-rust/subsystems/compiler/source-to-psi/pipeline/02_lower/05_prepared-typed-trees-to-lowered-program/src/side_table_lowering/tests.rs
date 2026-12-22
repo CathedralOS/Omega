@@ -8637,8 +8637,7 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
         let origin = OpaqueRepresentationApplicationOrigin::NamedConformance;
         let selection = super::SideTableOpaqueRepresentationInput {
             opaque_symbol_id: opaque_sym.raw(),
-            carrier_symbol_id: carrier_sym.raw(),
-            carrier_type_reference: Some(carrier_ref),
+            carrier_type_reference: carrier_ref,
             application: SelectedOpaqueApplication {
                 opaque_identity: "user::main.omg::OpaqueHandle".into(),
                 carrier_identity: "user::main.omg::CarrierWord".into(),
