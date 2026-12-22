@@ -1060,14 +1060,16 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     );
     buffers.visited_decls[0] = 18446744073709551615u64;
     expect_assumptions(buffers, dep_decl, 1);
-    // The shared walk rejects insufficient visited and traversal storage.
+    // A constant referencing the axiom needs only one pending slot.
+    // Visiting the definition itself queues its type and its body together.
     let roots: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: dep_body }];
     let len: u64 = buffers.arena.term_count;
-    require_true(len <= buffers.terms.length && len <= 32768);
+    let count: u64 = buffers.arena.declaration_count;
+    require_true(len <= buffers.terms.length && len <= (|ico|::U32_MAXIMUM as u64) && count <= buffers.decls.length);
     require_true(|assumptions|::count(
         @buffers.terms[..],
         len as u32,
-        @buffers.decls[..],
+        @buffers.decls[..count],
         |assumptions|::Prefix { .. },
         @roots[..],
         @mutable buffers.visited_terms[..],
@@ -1078,9 +1080,21 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     require_true(|assumptions|::count(
         @buffers.terms[..],
         len as u32,
-        @buffers.decls[..],
+        @buffers.decls[..count],
         |assumptions|::Prefix { .. },
         @roots[..],
+        @mutable buffers.visited_terms[..],
+        @mutable buffers.visited_decls[..],
+        @mutable buffers.closure_work[..1],
+        buffers.terms.length
+    ).status == |tw|::KERNEL_OK);
+    let definition: [|assumptions|::Root; 1] = [|assumptions|::Root::Declaration { index: dep_decl }];
+    require_true(|assumptions|::count(
+        @buffers.terms[..],
+        len as u32,
+        @buffers.decls[..count],
+        |assumptions|::Prefix { .. },
+        @definition[..],
         @mutable buffers.visited_terms[..],
         @mutable buffers.visited_decls[..],
         @mutable buffers.closure_work[..1],
