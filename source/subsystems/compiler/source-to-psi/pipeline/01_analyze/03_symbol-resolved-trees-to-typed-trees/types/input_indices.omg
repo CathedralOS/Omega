@@ -211,15 +211,13 @@ machine bind_indices(
     ) -> u32 {
         let position: u32 = |types|::type_data_b(@typed.pool, original);
         let symbol: u32 = |types|::type_data_a(@typed.pool, original);
-        let field: bool8 = |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_FIELD;
-        // Written arguments already carry the caller's indices. Only
-        // the callee's own parameters refer to operand positions.
+        let kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, symbol);
+        // Instantiation has already substituted the caller's indices. Only
+        // a callee parameter or an uncaptured sibling field needs a value.
         let bind: bool8 = match source {
             Source::Call { callee,.. } ->
-                |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length
-                    && resolved.symbol_parent[(symbol - 1) as u64] == callee,
-            Source::Payload { .. } -> !(field && position != 0u32),
-            Source::Construction { .. } -> !(field && position != 0u32)
+                kind == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(symbol - 1) as u64] == callee,
+            _ -> kind == |symbols|::KIND_FIELD && position == 0
         };
         transition bind {
             false -> original,
@@ -227,21 +225,17 @@ machine bind_indices(
                 let captured: |types|::IndexValue = match source {
                     Source::Call { operands,.. } -> {
                         let handle: u64 = (operands.start.arena_index as u64) + (position as u64);
-                        match !field && operands.start.arena_index > 0 && position < operands.count {
+                        match operands.start.arena_index > 0 && position < operands.count {
                             true -> capture_operand(expressions, resolved, handle, typed),
                             false -> |types|::IndexValue::Unknown
                         }
                     },
                     Source::Payload { capture } ->
-                        match field && position == 0 && capture != 0 {
+                        match capture != 0 {
                             true -> |types|::IndexValue::Input { symbol: symbol, position: capture },
                             false -> |types|::IndexValue::Unknown
                         },
-                    Source::Construction { base, count as field_count } ->
-                        match field && position == 0 {
-                            true -> capture_field(expressions, resolved, fields, base, field_count, symbol, typed),
-                            false -> |types|::IndexValue::Unknown
-                        }
+                    Source::Construction { base, count as field_count } -> capture_field(expressions, resolved, fields, base, field_count, symbol, typed)
                 };
                 match captured {
                     |types|::IndexValue::Input { symbol as binder,.. } ->
