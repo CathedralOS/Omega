@@ -217,7 +217,19 @@ fn fused(dag: &[VecDagNode], op: VectorBinaryOp, lhs: usize, rhs: usize) -> Opti
         | Binary::BitXorU32x4
         | Binary::AddF32x4
         | Binary::SubF32x4
-        | Binary::MulF32x4 => None,
+        | Binary::MulF32x4
+        | Binary::MinU8x16
+        | Binary::MaxU8x16
+        | Binary::MinI8x16
+        | Binary::MaxI8x16
+        | Binary::MinI16x8
+        | Binary::MaxI16x8
+        | Binary::MinU16x8
+        | Binary::MaxU16x8
+        | Binary::MinI32x4
+        | Binary::MaxI32x4
+        | Binary::MinU32x4
+        | Binary::MaxU32x4 => None,
     }
 }
 
@@ -226,6 +238,18 @@ fn visit_inputs(node: &mut VecDagNode, mut visit: impl FnMut(&mut usize)) {
         VecDagNode::Binary { lhs, rhs, .. } => {
             visit(lhs);
             visit(rhs);
+        }
+        VecDagNode::Select {
+            cmp_lhs,
+            cmp_rhs,
+            when_true,
+            when_false,
+            ..
+        } => {
+            visit(cmp_lhs);
+            visit(cmp_rhs);
+            visit(when_true);
+            visit(when_false);
         }
         VecDagNode::Widening(operation) => operation.operands().iter_mut().for_each(visit),
         VecDagNode::SignExtend { input, .. } => visit(input),
@@ -339,6 +363,8 @@ mod select_tests {
             base,
             place: PlaceId::new(place).unwrap(),
             instruction: SelectedInstructionId(inst),
+            tap_elements: 0,
+            offset_exact: true,
         }
     }
 

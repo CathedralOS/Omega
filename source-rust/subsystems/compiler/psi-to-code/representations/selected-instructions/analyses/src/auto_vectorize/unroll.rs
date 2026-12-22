@@ -144,12 +144,29 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
                     | VectorBinaryOp::BitXorU8x16
                     | VectorBinaryOp::BitAndU32x4
                     | VectorBinaryOp::BitOrU32x4
-                    | VectorBinaryOp::BitXorU32x4 => profile.int_alu,
+                    | VectorBinaryOp::BitXorU32x4
+                    | VectorBinaryOp::MinU8x16
+                    | VectorBinaryOp::MaxU8x16
+                    | VectorBinaryOp::MinI8x16
+                    | VectorBinaryOp::MaxI8x16
+                    | VectorBinaryOp::MinI16x8
+                    | VectorBinaryOp::MaxI16x8
+                    | VectorBinaryOp::MinU16x8
+                    | VectorBinaryOp::MaxU16x8
+                    | VectorBinaryOp::MinI32x4
+                    | VectorBinaryOp::MaxI32x4
+                    | VectorBinaryOp::MinU32x4
+                    | VectorBinaryOp::MaxU32x4 => profile.int_alu,
                     VectorBinaryOp::MulF32x4 => profile.f32_mul,
                     VectorBinaryOp::AddF32x4 | VectorBinaryOp::SubF32x4 => profile.f32_alu,
                 };
                 demand.arithmetic += 1;
                 demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
+            }
+            VecDagNode::Select { .. } => {
+                let ops = if x86 { 4 } else { 2 };
+                demand.arithmetic += ops;
+                demand.arithmetic_q4 += ops * u32::from(profile.int_alu.recip_throughput_q4);
             }
             VecDagNode::Widening(_) | VecDagNode::SignExtend { .. } => return None,
         }
@@ -203,6 +220,24 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
                 }
             }
         }
+        if let VecDagNode::Select {
+            cmp_lhs,
+            cmp_rhs,
+            when_true,
+            when_false,
+            ..
+        } = *node
+        {
+            let inputs = [cmp_lhs, cmp_rhs, when_true, when_false];
+            for (slot, &input) in inputs.iter().enumerate() {
+                if last_use[input] == position
+                    && !inputs[..slot].contains(&input)
+                    && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
+                {
+                    live -= 1;
+                }
+            }
+        }
         if let VecDagNode::SignExtend { input, .. } = *node
             && last_use[input] == position
             && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
@@ -233,7 +268,7 @@ struct GroupTransfers {
 pub(super) struct GroupLoop<'a> {
     pub(super) memory: VectorMemory,
     pub(super) candidate: &'a VectorizableLoop,
-    pub(super) bases: &'a SmallMap<(BasePointerSource, u8), VirtualRegisterId>,
+    pub(super) bases: &'a SmallMap<(BasePointerSource, u8, u32), VirtualRegisterId>,
     pub(super) dag_vregs: &'a [VirtualRegisterId],
     pub(super) last_use: &'a [usize],
     pub(super) place_index: &'a MemoryPlaceIndex,
@@ -1081,7 +1116,12 @@ impl GroupLoop<'_> {
                     place,
                     instruction,
                     lane_bytes,
+                    tap_elements,
+                    ..
                 } => {
+                    let tap_bytes = tap_elements
+                        .checked_mul(u32::from(lane_bytes))
+                        .ok_or(VectorizationError::MalformedLoop)?;
                     let span = if !self.memory.x86 && self.candidate.widening {
                         usize::from(self.candidate.domain.elem_size() / lane_bytes).min(width)
                     } else {
@@ -1091,7 +1131,7 @@ impl GroupLoop<'_> {
                         emit,
                         &mut body,
                         &mut transfers,
-                        (base, place, instruction, lane_bytes),
+                        (base, place, instruction, lane_bytes, tap_bytes),
                         &mut values[..width / span],
                         false,
                     )?;
@@ -1288,6 +1328,26 @@ impl GroupLoop<'_> {
                         *value = emit.finish_binary(op, *value, self.memory, &mut body)?;
                     }
                 }
+                VecDagNode::Select {
+                    compare,
+                    cmp_lhs,
+                    cmp_rhs,
+                    when_true,
+                    when_false,
+                } => {
+                    for (copy, value) in values[..width].iter_mut().enumerate() {
+                        *value = emit_vector_select(
+                            emit,
+                            self.memory,
+                            compare,
+                            results[cmp_lhs][copy],
+                            results[cmp_rhs][copy],
+                            results[when_true][copy],
+                            results[when_false][copy],
+                            &mut body,
+                        )?;
+                    }
+                }
             }
             results.push(values);
         }
@@ -1301,7 +1361,13 @@ impl GroupLoop<'_> {
                 emit,
                 &mut body,
                 &mut transfers,
-                (base, place, instruction, self.candidate.domain.elem_size()),
+                (
+                    base,
+                    place,
+                    instruction,
+                    self.candidate.domain.elem_size(),
+                    0,
+                ),
                 &mut results[root][..width],
                 true,
             )?,
@@ -1329,19 +1395,21 @@ impl GroupLoop<'_> {
         emit: &mut Emitter<'_>,
         body: &mut Vec<SelectedInstruction>,
         transfers: &mut GroupTransfers,
-        (base, place, original, lane_bytes): (
+        (base, place, original, lane_bytes, tap_bytes): (
             BasePointerSource,
             PlaceId,
             SelectedInstructionId,
             u8,
+            u32,
         ),
         values: &mut [VirtualRegisterId],
         store: bool,
     ) -> Result<(), VectorizationError> {
         let keys = emit.constraints;
+        let base_key = tap_base_key(self.memory, base, lane_bytes, tap_bytes);
         let base_register = *self
             .bases
-            .get(&(base, lane_bytes))
+            .get(&base_key)
             .ok_or(VectorizationError::MalformedLoop)?;
         if self.memory.x86 {
             let scale = lane_bytes;
@@ -1351,10 +1419,13 @@ impl GroupLoop<'_> {
             let displacement = self
                 .place_index
                 .access(emit.function, original)
-                .map_or(0, |access| access.byte_offset);
+                .map_or(0, |access| access.byte_offset)
+                .checked_add(tap_bytes)
+                .ok_or(VectorizationError::MalformedLoop)?;
+            let base_sib = tap_sib_displacement(self.memory, base, tap_bytes).unwrap_or(0);
             for (position, value) in values.iter_mut().enumerate() {
                 let delta = position as u32 * byte_count;
-                let byte_offset = base.sib_displacement() + delta as i32;
+                let byte_offset = base_sib + delta as i32;
                 use SelectedInstructionKind as Kind;
                 let (kind, key) = match (byte_count, store) {
                     (4, false) => (
@@ -1446,7 +1517,9 @@ impl GroupLoop<'_> {
         let displacement = self
             .place_index
             .access(emit.function, original)
-            .map_or(0, |access| access.byte_offset);
+            .map_or(0, |access| access.byte_offset)
+            .checked_add(tap_bytes)
+            .ok_or(VectorizationError::MalformedLoop)?;
         for (chunk, registers) in values.chunks_exact_mut(count).enumerate() {
             let byte_offset = (chunk * count * 16) as u32;
             let (kind, key) = match (store, paired) {

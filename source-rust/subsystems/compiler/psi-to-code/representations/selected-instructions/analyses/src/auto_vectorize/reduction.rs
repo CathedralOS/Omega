@@ -243,7 +243,8 @@ impl Recurrence {
             | VecDagNode::Widening(_)
             | VecDagNode::Load { .. }
             | VecDagNode::SignExtend { .. }
-            | VecDagNode::Binary { .. } => return None,
+            | VecDagNode::Binary { .. }
+            | VecDagNode::Select { .. } => return None,
         };
         let leaves = &dag[..leaf_len];
         if !leaves
@@ -319,6 +320,8 @@ mod finish_tests {
             },
             place: PlaceId::new(1).unwrap(),
             instruction: SelectedInstructionId(1),
+            tap_elements: 0,
+            offset_exact: true,
         };
         let load_b = VecDagNode::Load {
             lane_bytes: 4,
@@ -327,6 +330,8 @@ mod finish_tests {
             },
             place: PlaceId::new(2).unwrap(),
             instruction: SelectedInstructionId(2),
+            tap_elements: 0,
+            offset_exact: true,
         };
         let mul = VecDagNode::Binary {
             op: VectorBinaryOp::MulI32x4,

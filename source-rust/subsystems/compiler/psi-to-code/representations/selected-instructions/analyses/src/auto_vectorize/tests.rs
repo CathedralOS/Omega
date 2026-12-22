@@ -2,6 +2,7 @@
 // across ARM64 NEON and x86-64 SSE/AVX2 (positive/negative twins, broadcasts,
 // dynamic byte offsets, literal bounds, narrowing, signed field maps, and `SmallMap`).
 
+mod multi_tap_and_select;
 mod saturating_stores;
 
 use super::*;
