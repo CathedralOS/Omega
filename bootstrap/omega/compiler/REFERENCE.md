@@ -1832,9 +1832,11 @@ An index can name a matching value binder or an earlier field of the same
 record or case. A runtime index cannot fill a constant parameter. Integer
 indices use the same suffix and range checks as ordinary expressions.
 A template with an erased field cannot supply
-a shared record or array layout. Concrete erased fields, nonempty erased
-declarations, predicates on erased markers and construction or transfer of
-witnesses still require proof checking.
+a shared record or array layout. Concrete linear records keep erased fields
+for type and name checks. These fields have no runtime offset and contribute
+zero bytes to an existing loan. Construction, transfer or runtime projection
+of witnesses, nonempty erased declarations and predicates on erased markers
+still require proof checking.
 
 The parser retains `Result::<T>::Empty` as an applied literal with zero
 fields. Its span ends at `Empty`, leaving the separator to its enclosing

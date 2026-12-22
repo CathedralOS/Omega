@@ -36,3 +36,14 @@ erased-template-index-forward	refuse	1
 erased-template-index-number	refuse	1
 erased-template-domain	refuse	2
 erased-template-domain-applied	refuse	2
+linear-proof	exit	42
+linear-proof-only	exit	42
+linear-proof-missing	refuse	1
+linear-proof-domain	refuse	2
+linear-proof-duplicate	refuse	1
+linear-proof-private	refuse	1
+linear-proof-read	refuse	1
+linear-proof-construct	refuse	2
+linear-proof-write	refuse	2
+linear-proof-array	refuse	2
+linear-proof-copy	refuse	2
