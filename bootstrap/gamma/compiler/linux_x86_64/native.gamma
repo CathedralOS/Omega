@@ -222,6 +222,27 @@
         (result Int (n_idiv (s_mark overflow divide))))
     (if (eq kind 10) result (n_remainder result))))
 
+(def n_comparison ((s Int) (kind Int)) Int
+  (if (eq kind 12) (i_field s 6 211888180859919) ; sete al; movzx eax, al
+    (i_field s 6 211888180861967))) ; setl al; movzx eax, al
+
+; Only the left operand can be a pair. A positive 32-bit divisor
+; excludes both signed division traps. Keep the checked path otherwise.
+(def e_primitive_imm ((s Int) (kind Int) (value Int)) Int
+  (if (if (lt value 0) 1 (if (lt 4294967295 value) 1
+        (if (+ (eq kind 10) (eq kind 11)) (eq value 0) 0)))
+    (e_primitive (e_push_imm s value) kind)
+    (let ((tag Int (i_address (i_field (i_field s 6 1065814360907) 2 34063) 1)) ; cmp [r15+r12-8],0; jne trap
+          (lhs Int (i_field tag 5 1031450954571)) ; mov rax, [r15+r12-16]
+          (rhs Int (n_load_u32_b lhs value))
+          (result Int (if (eq kind 7) (i_field rhs 3 14156104) ; add rax, rbx
+            (if (eq kind 8) (i_field rhs 3 14166344) ; sub rax, rbx
+              (if (eq kind 9) (i_field rhs 4 3283029832) ; imul rax, rbx
+                (if (eq kind 10) (n_idiv rhs)
+                  (if (eq kind 11) (n_remainder (n_idiv rhs))
+                    (n_comparison (i_field rhs 3 14170440) kind)))))))) ; cmp rax, rbx
+      (i_field result 5 1031450954059)))) ; mov [r15+r12-16], rax
+
 ; Native binary integer operations on the top two tagged stack slots.
 (def n_binary_body ((s Int) (kind Int)) Int
   (let ((b0 Int (i_field s 4 283935561)) ; 49 83 ec 10  sub r12, 16
@@ -234,8 +255,7 @@
             (if (eq kind 9) (i_field b4 5 167582306123) ; imul rax, [r15+r12]
               (if (lt kind 12) (n_divide_slots b4 kind)
                 (let ((cmp Int (i_field b4 4 654588747))) ; cmp rax, [r15+r12]
-                  (if (eq kind 12) (i_field cmp 6 211888180859919) ; sete al; movzx eax, al
-                    (i_field cmp 6 211888180861967))))))))) ; setl al; movzx eax, al
+                  (n_comparison cmp kind))))))))
     (i_field b5 5 1031450954059))) ; 4b 89 44 27 f0  mov [r15+r12-16], rax
 (def n_binary_slots ((s Int) (kind Int)) Int (i_ret (n_binary_body s kind)))
 

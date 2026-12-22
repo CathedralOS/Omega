@@ -63,6 +63,8 @@
 ; Share checked bodies of frequent operations across call sites. Helpers use
 ; native return addresses without entering a Gamma frame. Register 11 carries
 ; a frame byte offset for e_slot.
+(def e_primitive_imm ((s Int) (kind Int) (value Int)) Int
+  (e_primitive (e_push_imm s value) kind))
 (def e_primitive ((s Int) (kind Int)) Int (i_call s (+ 20 kind)))
 (def e_slot ((s Int) (offset Int) (store Int)) Int
   (i_call (i_imm s 11 (* offset 16)) (+ 40 store)))

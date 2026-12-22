@@ -6,6 +6,11 @@
 (def main () Int
   (let ((unit Int (* 65536 65536))
         (high Int (* 2147483647 unit))
+        ; The unsigned low word stays positive in a signed operation.
+        (quotient Int (same (/ -4294967296 4294967295) -1))
+        (remainder Int (same (% -4294967296 4294967295) -1))
+        (order Int (same (lt 0 2147483648) 1))
+        (wide Int (same (- unit 4294967296) 0))
         (a Int (same 4294967295 (- unit 1)))
         (b Int (same 4294967296 unit))
         (c Int (same -4294967296 (- 0 unit)))
