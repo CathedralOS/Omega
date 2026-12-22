@@ -4953,14 +4953,30 @@ machine instance_type(
     result
 }
 
+// Most types reach few others, so a search starts with a small table. A type
+// that fills it is searched again with one row per possible symbol.
+public const INDUCTIVE_SEARCH_ROWS: u64 = 512;
+
+// A zero symbol marks a vacant row. The entering field or variant is kept
+// until every member of the symbol has been examined.
+data InductiveRow [copy] {
+    symbol: u32;
+    entered_from: u32;
+}
+
+data InductiveWalk [copy] {
+    case Finite;
+    case Recursive;
+    case TableFull;
+}
+
 // Recursive inductive data types (such as core `Nat` and `Seq<T>`) have no
 // finite runtime storage layout. Proof-only machines and boundary axioms that
 // carry recursive inductive parameters or results emit no runtime code.
 public machine is_recursive_inductive_type(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    ty: u32,
-    search: @mutable |lpir|::InductiveSearch
+    ty: u32
 ) -> bool8 {
     let root: u32 = data_owner(typed, ty);
     transition {
@@ -4969,8 +4985,51 @@ public machine is_recursive_inductive_type(
             // Each symbol is examined as a child at most once and each
             // entered owner finishes once. Include the initial root step.
             let budget: u64 = (resolved.symbol_count as u64) * 2u64 + 1u64;
-            |lpir|::begin_inductive_search(search);
-            walk(resolved, typed, root, root, 0u32, search, budget)
+            mutable rows: [InductiveRow; INDUCTIVE_SEARCH_ROWS];
+            let found: InductiveWalk = walk(resolved, typed, root, root, 0u32, @mutable rows[..], budget);
+            match found {
+                InductiveWalk::Finite -> false,
+                InductiveWalk::Recursive -> true,
+                InductiveWalk::TableFull -> search_all_symbols(resolved, typed, root, budget)
+            }
+        }
+    }
+
+    // Every symbol has its own row here, so this table cannot fill up.
+    machine search_all_symbols(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        root: u32,
+        budget: u64
+    ) -> bool8 {
+        mutable rows: [InductiveRow; |rside|::MAX_SYMBOLS];
+        walk(resolved, typed, root, root, 0u32, @mutable rows[..], budget) in InductiveWalk::Recursive
+    }
+
+    // Return the symbol's row or the vacant row where it belongs. A full
+    // table without the symbol returns the table length.
+    machine find_row(
+        rows: @[InductiveRow],
+        symbol: u32
+    ) -> u64 {
+        transition rows.length > 0 {
+            false -> 0,
+            true -> probe(rows, symbol, ((symbol as u64) -| 1) % rows.length, rows.length)
+        }
+
+        machine probe(
+            rows: @[InductiveRow],
+            symbol: u32,
+            index: u64,
+            remaining: u64
+        ) -> u64
+            terminates by remaining {
+            transition {
+                remaining == 0 || index >= rows.length -> rows.length,
+                rows[index].symbol == symbol || rows[index].symbol == 0 -> index,
+                index + 1 == rows.length -> probe(rows, symbol, 0, remaining - 1),
+                _ -> probe(rows, symbol, index + 1, remaining - 1)
+            }
         }
     }
 
@@ -4986,7 +5045,7 @@ public machine is_recursive_inductive_type(
     }
 
     // The incoming field or variant doubles as the parent's resume point.
-    // Zero is unseen, a live edge marks the current path, and a completed
+    // A vacant row is unseen, a live edge marks the current path, and a completed
     // owner can be shared by several branches without forming a cycle.
     machine walk(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -4994,26 +5053,31 @@ public machine is_recursive_inductive_type(
         root: u32,
         owner: u32,
         after: u32,
-        search: @mutable |lpir|::InductiveSearch,
+        rows: @mutable [InductiveRow],
         fuel: u64
-    ) -> bool8
+    ) -> InductiveWalk
         terminates by fuel {
         let member: u32 = |rside|::next_child_symbol(resolved, owner, after);
-        let owner_slot: u64 = (owner as u64) -| 1u64;
         let slot: u64 = (member as u64) -| 1u64;
         transition {
-            fuel == 0 || owner == 0 || owner_slot >= search.edges.length -> false,
-            member == 0 && owner == root -> false,
+            fuel == 0 || owner == 0 -> InductiveWalk::Finite,
+            member == 0 && owner == root -> InductiveWalk::Finite,
             member == 0 -> {
-                let edge: u32 = |lpir|::inductive_edge(search, owner_slot);
-                let previous: u64 = (edge as u64) -| 1u64;
-                |lpir|::set_inductive_edge(search, owner_slot, 4294967295u32);
-                transition {
-                    edge == 0 || previous >= resolved.symbol_parent.length -> false,
-                    _ -> walk(resolved, typed, root, resolved.symbol_parent[previous], edge, search, fuel - 1u64)
+                let owner_row: u64 = find_row(@rows[..], owner);
+                transition owner_row < rows.length {
+                    false -> InductiveWalk::TableFull,
+                    true -> {
+                        let edge: u32 = rows[owner_row].entered_from;
+                        let previous: u64 = (edge as u64) -| 1u64;
+                        rows[owner_row] = InductiveRow { symbol: owner, entered_from: 4294967295u32 };
+                        transition {
+                            edge == 0 || previous >= resolved.symbol_parent.length -> InductiveWalk::Finite,
+                            _ -> walk(resolved, typed, root, resolved.symbol_parent[previous], edge, rows, fuel - 1u64)
+                        }
+                    }
                 }
             },
-            slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length -> false,
+            slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length -> InductiveWalk::Finite,
             _ -> {
                 let field_type: u32 = typed.sym_types[slot];
                 let recursive_result: bool8 = resolved.symbol_kind[slot] == |rside|::KIND_FIELD && field_type != 0 && |positivity|::occurrences(
@@ -5026,16 +5090,20 @@ public machine is_recursive_inductive_type(
                     |rside|::KIND_FIELD -> data_owner(typed, typed.sym_types[slot]),
                     _ -> 0u32
                 };
-                let child_slot: u64 = (child as u64) -| 1u64;
                 transition {
-                    recursive_result -> true,
-                    child == 0 || child > resolved.symbol_count || child_slot >= search.edges.length ->
-                        walk(resolved, typed, root, owner, member, search, fuel - 1u64),
-                    |lpir|::inductive_edge(search, child_slot) == 4294967295u32 -> walk(resolved, typed, root, owner, member, search, fuel - 1u64),
-                    child == root || |lpir|::inductive_edge(search, child_slot) != 0 -> true,
+                    recursive_result || child == root -> InductiveWalk::Recursive,
+                    child == 0 || child > resolved.symbol_count -> walk(resolved, typed, root, owner, member, rows, fuel - 1u64),
                     _ -> {
-                        |lpir|::set_inductive_edge(search, child_slot, member);
-                        walk(resolved, typed, root, child, 0u32, search, fuel - 1u64)
+                        let child_row: u64 = find_row(@rows[..], child);
+                        transition {
+                            child_row >= rows.length -> InductiveWalk::TableFull,
+                            rows[child_row].symbol == 0 -> {
+                                rows[child_row] = InductiveRow { symbol: child, entered_from: member };
+                                walk(resolved, typed, root, child, 0u32, rows, fuel - 1u64)
+                            },
+                            rows[child_row].entered_from == 4294967295u32 -> walk(resolved, typed, root, owner, member, rows, fuel - 1u64),
+                            _ -> InductiveWalk::Recursive
+                        }
                     }
                 }
             }
@@ -5046,20 +5114,19 @@ public machine is_recursive_inductive_type(
 machine is_proof_only_inductive_machine(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    machine_sym: u32,
-    search: @mutable |lpir|::InductiveSearch
+    machine_sym: u32
 ) -> bool8 {
     let sig: u32 = get_sym_type(typed, machine_sym);
     transition |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE {
         true -> false,
         false -> {
             let ret_ty: u32 = |tside|::type_data_c(@typed.pool, sig);
-            transition is_recursive_inductive_type(resolved, typed, ret_ty, search) {
+            transition is_recursive_inductive_type(resolved, typed, ret_ty) {
                 true -> true,
                 false -> {
                     let first: u64 = |tside|::type_data_a(@typed.pool, sig) as u64;
                     let count: u64 = |tside|::type_data_b(@typed.pool, sig) as u64;
-                    check_params(resolved, typed, first, 0u64, count, search)
+                    check_params(resolved, typed, first, 0u64, count)
                 }
             }
         }
@@ -5070,8 +5137,7 @@ machine is_proof_only_inductive_machine(
         typed: @|tside|::TypedSyntaxSideTable,
         first: u64,
         offset: u64,
-        count: u64,
-        search: @mutable |lpir|::InductiveSearch
+        count: u64
     ) -> bool8
         requires offset <= count
         terminates by count - offset {
@@ -5079,8 +5145,8 @@ machine is_proof_only_inductive_machine(
             offset == count -> false,
             first >= typed.pool.args.length || offset >= typed.pool.args.length - first -> false,
             first + offset >= (typed.pool.args_count as u64) -> false,
-            is_recursive_inductive_type(resolved, typed, typed.pool.args[first + offset], search) -> true,
-            _ -> check_params(resolved, typed, first, offset + 1u64, count, search)
+            is_recursive_inductive_type(resolved, typed, typed.pool.args[first + offset]) -> true,
+            _ -> check_params(resolved, typed, first, offset + 1u64, count)
         }
     }
 }
@@ -5103,7 +5169,7 @@ machine lower_single_machine(
     let count: u64 = prepared.specs.count as u64;
     transition {
         !|lpir|::is_ok(program) -> {},
-        is_proof_only_inductive_machine(resolved, typed, machine_sym, @mutable program.inductive_search) -> {},
+        is_proof_only_inductive_machine(resolved, typed, machine_sym) -> {},
         // Check the declaration even if this generic has no applications.
         // An installed header is available to its own intrinsic reader. It
         // never supplies an empty implementation for OP_CALL.
@@ -5971,7 +6037,7 @@ public machine lower_machine_with_core(
     program: @mutable |lpir|::LoweredProgram
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
-    match is_proof_only_inductive_machine(resolved, typed, machine_sym, @mutable program.inductive_search) {
+    match is_proof_only_inductive_machine(resolved, typed, machine_sym) {
         true -> {},
         false -> {
             lower_single_machine(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, val_map, program);

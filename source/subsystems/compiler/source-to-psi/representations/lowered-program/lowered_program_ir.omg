@@ -699,52 +699,7 @@ public data CallableBound [copy] {
     case Output(maximum: u64);
 }
 
-// Work rows for one search through nested data types. A row is live only when
-// its high half holds the current epoch, so a new search needs no clearing.
-// Its low half is the edge that entered the symbol. Answers are not kept,
-// because streaming reuses symbol IDs for later machine bodies.
-public data InductiveSearch {
-    epoch: u32;
-    edges: [u64; MAX_RECORD_SYMBOLS];
-}
-
-public machine begin_inductive_search(
-    search: @mutable InductiveSearch
-) {
-    match search.epoch < 4294967295 {
-        true -> {
-            search.epoch = search.epoch + 1;
-        },
-        false -> {
-            search.edges = zero_value::<[u64; MAX_RECORD_SYMBOLS]>();
-            search.epoch = 1;
-        }
-    };
-}
-
-public machine inductive_edge(
-    search: @InductiveSearch,
-    slot: u64
-) -> u32
-    requires slot < MAX_RECORD_SYMBOLS {
-    let row: u64 = search.edges[slot];
-    match (row >> 32) == (search.epoch as u64) {
-        true -> (row & 4294967295) as u32,
-        false -> 0
-    }
-}
-
-public machine set_inductive_edge(
-    search: @mutable InductiveSearch,
-    slot: u64,
-    edge: u32
-)
-    requires slot < MAX_RECORD_SYMBOLS {
-    search.edges[slot] = ((search.epoch as u64) << 32) | (edge as u64);
-}
-
 public data LoweredProgram {
-    inductive_search: InductiveSearch;
     types: |lowered_types|::LoweredTypes;
     initialized: bool8;
     callable_bounds: [CallableBound; MAX_RECORD_SYMBOLS];
