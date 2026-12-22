@@ -184,17 +184,54 @@ public machine has_unranked_cycle(
         requires dfs_depth <= dfs.length && tarjan_depth <= tarjan_stack.length && next_disc <= node_count + 1u64
         ensures result.next_disc <= node_count + 1u64
         terminates by remaining_steps {
-        transition dfs_depth == 0u64 {
-            true -> TarjanDfsStepResult { found_cycle: false, next_disc: next_disc },
-            false -> {
-                transition remaining_steps == 0u64 {
-                    true -> TarjanDfsStepResult { found_cycle: true, next_disc: next_disc },
-                    false -> {
-                        let top_slot: u64 = dfs_depth - 1u64;
-                        let current: u64 = dfs[top_slot].node;
-                        let cursor: u64 = dfs[top_slot].edge_off;
-                        match current < node_count && current < disc.length && current < low.length {
-                            false ->
+        transition {
+            dfs_depth == 0u64 -> TarjanDfsStepResult { found_cycle: false, next_disc: next_disc },
+            remaining_steps == 0u64 -> TarjanDfsStepResult { found_cycle: true, next_disc: next_disc },
+            _ -> {
+                let top: u64 = dfs_depth - 1u64;
+                let current: u64 = dfs[top].node;
+                let cursor: u64 = dfs[top].edge_off;
+                let failed: TarjanDfsStepResult = TarjanDfsStepResult { found_cycle: true, next_disc: next_disc };
+                transition {
+                    current >= node_count -> failed,
+                    cursor < vertices[current].first || cursor > vertices[current].end || vertices[current].end > edge_targets.length -> failed,
+                    cursor < vertices[current].end && cursor < edge_targets.length -> {
+                        let target: u64 = edge_targets[cursor];
+                        dfs[top].edge_off = cursor + 1u64;
+                        transition {
+                            target < node_count && disc[target] == 0u64 -> {
+                                transition dfs_depth < dfs.length && tarjan_depth < tarjan_stack.length && next_disc < node_count + 1u64 {
+                                    false -> failed,
+                                    true -> {
+                                        disc[target] = next_disc;
+                                        low[target] = next_disc;
+                                        on_stack[target] = true;
+                                        tarjan_stack[tarjan_depth] = target;
+                                        dfs[dfs_depth] = DfsCursor { node: target, edge_off: vertices[target].first };
+                                        run_tarjan_dfs(
+                                            node_count,
+                                            vertices,
+                                            edge_targets,
+                                            disc,
+                                            low,
+                                            on_stack,
+                                            tarjan_stack,
+                                            dfs,
+                                            dfs_depth + 1u64,
+                                            tarjan_depth + 1u64,
+                                            next_disc + 1u64,
+                                            remaining_steps - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            _ -> {
+                                match target < node_count && on_stack[target] && disc[target] < low[current] {
+                                    true -> {
+                                        low[current] = disc[target];
+                                    },
+                                    false -> {}
+                                };
                                 run_tarjan_dfs(
                                     node_count,
                                     vertices,
@@ -204,158 +241,50 @@ public machine has_unranked_cycle(
                                     on_stack,
                                     tarjan_stack,
                                     dfs,
-                                    top_slot,
+                                    dfs_depth,
                                     tarjan_depth,
                                     next_disc,
                                     remaining_steps - 1u64
-                                ),
-                            true -> {
-                                let edge_start: u64 = vertices[current].first;
-                                let edge_end: u64 = vertices[current].end;
-                                match edge_start <= edge_end && edge_end <= edge_targets.length {
-                                    false -> TarjanDfsStepResult { found_cycle: true, next_disc: next_disc },
-                                    true ->
-                                        match cursor < edge_end && cursor < edge_targets.length {
-                                            true -> {
-                                                let target: u64 = edge_targets[cursor];
-                                                dfs[top_slot].edge_off = cursor + 1u64;
-                                                match target < node_count && target < vertices.length && target < disc.length && target < low.length
-                                                        && target < on_stack.length {
-                                                    false ->
-                                                        run_tarjan_dfs(
-                                                            node_count,
-                                                            vertices,
-                                                            edge_targets,
-                                                            disc,
-                                                            low,
-                                                            on_stack,
-                                                            tarjan_stack,
-                                                            dfs,
-                                                            dfs_depth,
-                                                            tarjan_depth,
-                                                            next_disc,
-                                                            remaining_steps - 1u64
-                                                        ),
-                                                    true ->
-                                                        match disc[target] == 0u64 && dfs_depth < dfs.length && tarjan_depth < tarjan_stack.length
-                                                                && next_disc < node_count + 1u64 {
-                                                            true -> {
-                                                                disc[target] = next_disc;
-                                                                low[target] = next_disc;
-                                                                on_stack[target] = true;
-                                                                tarjan_stack[tarjan_depth] = target;
-                                                                dfs[dfs_depth] = DfsCursor { node: target, edge_off: vertices[target].first };
-                                                                run_tarjan_dfs(
-                                                                    node_count,
-                                                                    vertices,
-                                                                    edge_targets,
-                                                                    disc,
-                                                                    low,
-                                                                    on_stack,
-                                                                    tarjan_stack,
-                                                                    dfs,
-                                                                    dfs_depth + 1u64,
-                                                                    tarjan_depth + 1u64,
-                                                                    next_disc + 1u64,
-                                                                    remaining_steps - 1u64
-                                                                )
-                                                            },
-                                                            false -> {
-                                                                match on_stack[target] && disc[target] < low[current] {
-                                                                    true -> {
-                                                                        low[current] = disc[target];
-                                                                    },
-                                                                    false -> {}
-                                                                };
-                                                                run_tarjan_dfs(
-                                                                    node_count,
-                                                                    vertices,
-                                                                    edge_targets,
-                                                                    disc,
-                                                                    low,
-                                                                    on_stack,
-                                                                    tarjan_stack,
-                                                                    dfs,
-                                                                    dfs_depth,
-                                                                    tarjan_depth,
-                                                                    next_disc,
-                                                                    remaining_steps - 1u64
-                                                                )
-                                                            }
-                                                        }
-                                                }
-                                            },
-                                            false -> {
-                                                match top_slot > 0u64 {
-                                                    true -> {
-                                                        let parent: u64 = dfs[top_slot - 1u64].node;
-                                                        match parent < low.length && low[current] < low[parent] {
-                                                            true -> {
-                                                                low[parent] = low[current];
-                                                            },
-                                                            false -> {}
-                                                        };
-                                                    },
-                                                    false -> {}
-                                                };
-                                                match low[current] == disc[current] {
-                                                    false ->
-                                                        run_tarjan_dfs(
-                                                            node_count,
-                                                            vertices,
-                                                            edge_targets,
-                                                            disc,
-                                                            low,
-                                                            on_stack,
-                                                            tarjan_stack,
-                                                            dfs,
-                                                            top_slot,
-                                                            tarjan_depth,
-                                                            next_disc,
-                                                            remaining_steps - 1u64
-                                                        ),
-                                                    true -> {
-                                                        let popped: TarjanPopSccResult = pop_scc_component(
-                                                            current,
-                                                            vertices,
-                                                            on_stack,
-                                                            tarjan_stack,
-                                                            tarjan_depth,
-                                                            0u64,
-                                                            false
-                                                        );
-                                                        let has_bad_cycle: bool8 = match popped.scc_has_unranked {
-                                                            false -> false,
-                                                            true ->
-                                                                match popped.scc_size >= 2u64 {
-                                                                    true -> true,
-                                                                    false -> row_contains_node(edge_targets, edge_start, edge_end, current)
-                                                                }
-                                                        };
-                                                        match has_bad_cycle {
-                                                            true -> TarjanDfsStepResult { found_cycle: true, next_disc: next_disc },
-                                                            false ->
-                                                                run_tarjan_dfs(
-                                                                    node_count,
-                                                                    vertices,
-                                                                    edge_targets,
-                                                                    disc,
-                                                                    low,
-                                                                    on_stack,
-                                                                    tarjan_stack,
-                                                                    dfs,
-                                                                    top_slot,
-                                                                    popped.tarjan_depth,
-                                                                    next_disc,
-                                                                    remaining_steps - 1u64
-                                                                )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                }
+                                )
                             }
+                        }
+                    },
+                    _ -> {
+                        match top > 0u64 {
+                            true -> {
+                                let parent: u64 = dfs[top - 1u64].node;
+                                match parent < low.length && low[current] < low[parent] {
+                                    true -> {
+                                        low[parent] = low[current];
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        let popped: TarjanPopSccResult = match low[current] == disc[current] {
+                            true -> pop_scc_component(current, vertices, on_stack, tarjan_stack, tarjan_depth, 0u64, false),
+                            false -> TarjanPopSccResult { tarjan_depth: tarjan_depth, .. }
+                        };
+                        let vertex: StepVertex = vertices[current];
+                        transition {
+                            vertex.first > vertex.end || vertex.end > edge_targets.length -> failed,
+                            popped.scc_has_unranked && (popped.scc_size >= 2u64 || row_contains_node(edge_targets, vertex.first, vertex.end, current)) -> failed,
+                            _ ->
+                                run_tarjan_dfs(
+                                    node_count,
+                                    vertices,
+                                    edge_targets,
+                                    disc,
+                                    low,
+                                    on_stack,
+                                    tarjan_stack,
+                                    dfs,
+                                    top,
+                                    popped.tarjan_depth,
+                                    next_disc,
+                                    remaining_steps - 1u64
+                                )
                         }
                     }
                 }
