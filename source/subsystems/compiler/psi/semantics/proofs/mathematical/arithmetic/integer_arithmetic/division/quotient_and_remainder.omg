@@ -452,7 +452,7 @@ machine prove_int_rem_nonneg(
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_1);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_rem_nonpos : Π(a b : Int). int_le a int_zero -> int_le (int_rem a b) int_zero
@@ -512,7 +512,7 @@ machine prove_int_rem_nonpos(
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_1);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // nat_rem_le_dividend : Π(a b : Nat). int_le (NonNeg (nat_rem a b)) (NonNeg a)
@@ -556,7 +556,7 @@ machine prove_nat_rem_le_dividend(
     let ascribe: u32 = |ico|::term_ascribe(arena, terms, apply2_2, pair);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, ascribe);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_rem_le_upper : Π(a b u : Int). int_le a u -> int_le int_zero u -> int_le (int_rem a b) u
@@ -636,7 +636,7 @@ machine prove_int_rem_le_upper(
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_6);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_rem_ge_lower : Π(a b l : Int). int_le l a -> int_le l int_zero -> int_le l (int_rem a b)
@@ -717,7 +717,7 @@ machine prove_int_rem_ge_lower(
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_6);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // nat_div_le_dividend : Π(a d : Nat). int_le (NonNeg (nat_div a (S d))) (NonNeg a)
@@ -800,7 +800,7 @@ machine prove_nat_div_le_dividend(
     let ascribe: u32 = |ico|::term_ascribe(arena, terms, apply2_2, pair);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, ascribe);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_quot_le_dividend : Π(a b : Int). int_le int_zero a -> int_lt int_zero b -> int_le (int_quot a b) a
@@ -905,7 +905,7 @@ machine prove_int_quot_le_dividend(
     let apply_four_3: u32 = |ico|::term_apply_four(arena, terms, irec, motive_a, a_nonneg, a_negsucc, bound_1);
     let abstraction_7: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_7);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_quot_lt_dividend : Π(a b : Int). int_lt int_zero a -> int_lt int_one b -> int_lt (int_quot a b) a
@@ -1239,7 +1239,7 @@ machine prove_int_quot_lt_dividend(
     let apply_four_5: u32 = |ico|::term_apply_four(arena, terms, irec, motive_a, a_nonneg, a_negsucc, bound_1);
     let abstraction_12: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_5);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_12);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 machine int_neg_le_antitone(

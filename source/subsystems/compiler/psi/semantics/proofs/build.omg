@@ -11,7 +11,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/proof/elaboration_driver" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/integer_rules/arithmetic/integer_cast_chains" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/admission/shift_and_forbidden_root" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/arithmetic/bitwise_and_binary_bridge" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims/closed-conformances" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims/closed-reach" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims/complete-claims" }));

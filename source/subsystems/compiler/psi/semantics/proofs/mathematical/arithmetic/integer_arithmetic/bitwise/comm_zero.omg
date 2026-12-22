@@ -892,7 +892,7 @@ machine prove_nonnegative_step(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, identity, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_int_pow2_step(

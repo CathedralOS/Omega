@@ -23,6 +23,11 @@ public trait BitwiseSignatureTests {
         crashes? Trap;
 }
 
+public trait BinaryDivisionTests {
+    machine run()
+        crashes? Trap;
+}
+
 machine require_true(
     value: bool8
 )
@@ -513,6 +518,100 @@ public machine test_verify_bitwise_laws()
                 @mutable checked_entries[..]
             );
             require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 227);
+        }
+    }
+}
+
+public machine test_verify_binary_division_and_square_root()
+    satisfies BinaryDivisionTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 245];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_binary_div_sqrt_ops(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(theory.binary_int_bridge.int_to_bin_bin_to_int == 206);
+    require_true(arena.declaration_count == 242);
+    let ops: |ints|::BinaryOps = theory.binary_ops;
+    let div: |ints|::BinaryDivSqrtOps = theory.binary_div_sqrt;
+    let result_type: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], div.bin_div_rem_ty);
+    let two: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, 2);
+    let four: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, 4);
+    let five: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, 5);
+    let zero: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, 0);
+    let one: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, 1);
+    let quotient: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.bin_pos_ctor, two);
+    let exact: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], div.bin_div_rem_mk, quotient, zero);
+    let remainder: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], div.bin_div_rem_mk, quotient, one);
+    let divided: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], div.pos_div_rem, four, two);
+    let rooted: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], div.pos_isqrt_rem, five);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], result_type, divided, exact);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], result_type, rooted, remainder);
+    let nine: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, 9);
+    let three: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, 3);
+    let perfect: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], div.bin_div_rem_mk, three, zero);
+    let square: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], div.pos_isqrt_rem, nine);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], result_type, square, perfect);
+    mutable levels: [|lv|::LevelNode; 1024];
+    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    levels[0] = initial[0];
+    levels[1] = initial[1];
+    levels[2] = initial[2];
+    mutable checked_entries: [|tw|::SignatureEntry; 245];
+    let n: u64 = arena.term_count;
+    transition n <= 131072 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let len: u32 = n as u32;
+            require_true(arena.declaration_count == 245);
+            // Check the common arithmetic prerequisites before the extension.
+            // The suffix reuses the checked signature and its term and level storage.
+            let prefix: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                len,
+                @decls[..207],
+                0,
+                @mutable levels[..],
+                3,
+                @mutable checked_entries[..]
+            );
+            require_true(prefix.status == |tc|::TYPE_OK);
+            let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                prefix.term_len,
+                @decls[..],
+                207,
+                @mutable levels[..],
+                prefix.level_len,
+                @mutable checked_entries[..]
+            );
+            require_true(all.status == |tc|::TYPE_OK);
+            // The previous equation proves a different result. Recheck only
+            // the final declaration against the verified prefix.
+            decls[244].body = decls[243].body;
+            let forged: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                all.term_len,
+                @decls[..],
+                244,
+                @mutable levels[..],
+                all.level_len,
+                @mutable checked_entries[..]
+            );
+            require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 244);
         }
     }
 }

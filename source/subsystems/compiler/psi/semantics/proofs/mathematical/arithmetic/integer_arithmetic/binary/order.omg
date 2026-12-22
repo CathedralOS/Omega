@@ -89,7 +89,7 @@ machine cmp3_ctor_decl(
     }
 }
 
-machine proof_cmp3_disc(
+public machine proof_cmp3_disc(
     terms: @mutable [|tw|::TermNode],
     state: @mutable |ico|::IntegerProofState,
     binary_ops: |ico|::BinaryOps,

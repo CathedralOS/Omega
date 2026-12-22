@@ -936,7 +936,7 @@ machine prove_int_mul_le_mono_right(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_mul_le_mono_left : Π(z a y : Int). int_le int_zero z -> int_le a y -> int_le (z * a) (z * y)
@@ -998,7 +998,7 @@ machine prove_int_mul_le_mono_left(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_mul_monotone_pos : Π(a y z : Int). a <= y -> 1 <= z -> (a * z) <= (y * z)
@@ -1055,7 +1055,7 @@ machine prove_int_mul_monotone_pos(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_mul_antitone_neg : Π(a y z : Int). a <= y -> z <= -1 -> (y * z) <= (a * z)
@@ -1164,7 +1164,7 @@ machine prove_int_mul_antitone_neg(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_mul_neg_left : Π(a y : Int). Id Int (int_mul (int_neg a) y) (int_neg (int_mul a y))
@@ -1497,7 +1497,7 @@ machine prove_int_mul_interval_lower(
     let abstraction_13: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_12);
     let abstraction_14: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_13);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_14);
-    |ico|::define(arena, terms, decls, statement, evidence, 15, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 15, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_mul_interval_upper :
@@ -1668,7 +1668,7 @@ machine prove_int_mul_interval_upper(
     let abstraction_13: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_12);
     let abstraction_14: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_13);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_14);
-    |ico|::define(arena, terms, decls, statement, evidence, 15, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 15, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_mul_step_double :

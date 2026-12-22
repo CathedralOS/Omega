@@ -443,7 +443,7 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
     require_true(|shape|::matches_conclusion(
         @buffers.terms[..],
         interval_stripped.conclusion_term,
-        |shape|::Conclusion::Relation { declaration: core_table.int_le }
+        |shape|::Conclusion::Application { declaration: core_table.int_le, arguments: 2 }
     ));
 
     let split_decl: |tw|::Declaration = declaration_at(@buffers.decls[..], order_table.int_divisor_case_split);

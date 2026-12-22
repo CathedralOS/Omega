@@ -452,6 +452,16 @@ public data IntegerBitwiseLaws [copy] {
     int_add_oo: u32;
 }
 
+public data BinaryDivSqrtOps [copy] {
+    bin_div_rem_ty: u32;
+    bin_div_rem_mk: u32;
+    bin_div_rem_rec: u32;
+    pos_div_rem: u32;
+    pos_div_rem_unique: u32;
+    pos_isqrt_rem: u32;
+    pos_isqrt_rem_unique: u32;
+}
+
 public data IntegerTheory [copy] {
     has_core: bool8;
     core: IntegerCore;
@@ -487,6 +497,8 @@ public data IntegerTheory [copy] {
     bitwise_ops: IntegerBitwiseOps;
     has_bitwise_laws: bool8;
     bitwise_laws: IntegerBitwiseLaws;
+    has_binary_div_sqrt: bool8;
+    binary_div_sqrt: BinaryDivSqrtOps;
     has_pow2_laws: bool8;
     pow2_laws: IntegerPow2Laws;
 }
@@ -563,6 +575,7 @@ public machine integer_theory_reset(
     theory.has_binary_add_laws = false;
     theory.has_bitwise_ops = false;
     theory.has_bitwise_laws = false;
+    theory.has_binary_div_sqrt = false;
     theory.has_pow2_laws = false;
 }
 

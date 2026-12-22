@@ -1048,7 +1048,7 @@ machine prove_nat_and_not_fuel_le_left(
     let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_4);
     let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_int_negsucc_le_of_nat_le(
@@ -1101,7 +1101,7 @@ machine prove_int_negsucc_le_of_nat_le(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2, apply_many);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_int_and_nonneg_any_left(
@@ -1163,7 +1163,7 @@ machine prove_int_and_nonneg_any_left(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, apply2, transport);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_int_and_le_right_any_left(
@@ -1223,7 +1223,7 @@ machine prove_int_and_le_right_any_left(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, apply2, transport);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_int_or_ge_left_any_left(
@@ -1295,7 +1295,7 @@ machine prove_int_or_ge_left_any_left(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, apply2, transport);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_int_or_neg_le_neg_one(
@@ -1387,7 +1387,7 @@ machine prove_int_or_neg_le_neg_one(
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, apply2, abstraction_4);
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_6);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_int_or_lt_pow2_any_left(
@@ -1502,5 +1502,5 @@ machine prove_int_or_lt_pow2_any_left(
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
     let abstraction_7: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_6);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_7);
-    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }

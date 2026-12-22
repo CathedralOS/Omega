@@ -510,7 +510,7 @@ machine prove_nat_le_succ_mono(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2, apply_many);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_nat_le_succ_self(
@@ -534,7 +534,7 @@ machine prove_nat_le_succ_self(
     let pair: u32 = |ico|::term_pair(arena, terms, one_n, refl);
     let ascribe: u32 = |ico|::term_ascribe(arena, terms, apply2, pair);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, ascribe);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_nat_le_pred_of_succ(
@@ -587,7 +587,7 @@ machine prove_nat_le_pred_of_succ(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2, ascribe);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_nat_half_succ_le(
@@ -644,7 +644,7 @@ machine prove_nat_half_succ_le(
     let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_nat_half_le_self(
@@ -684,7 +684,7 @@ machine prove_nat_half_le_self(
     let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_nat_half_le_pred(
@@ -754,7 +754,7 @@ machine prove_nat_half_le_pred(
     let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_4);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_nat_eq_zero_of_le_zero(
@@ -1089,7 +1089,7 @@ machine prove_nat_le_add_left(
     let ascribe: u32 = |ico|::term_ascribe(arena, terms, apply2_2, pair);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, ascribe);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_nat_le_add_right(
@@ -1122,7 +1122,7 @@ machine prove_nat_le_add_right(
     let ascribe: u32 = |ico|::term_ascribe(arena, terms, apply2_2, pair);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, ascribe);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 machine prove_nat_bit_op_unfold(
