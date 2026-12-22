@@ -584,6 +584,7 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::WidthBoundArithmetic -> self.value_payloads[expression]
         OmegaCheckedValueKind::ExactWordArithmetic -> omega_unsigned_word_bits(self.value_payloads[expression])
         OmegaCheckedValueKind::RepresentationCast -> cast_width(self.value_payloads[expression])
+        OmegaCheckedValueKind::Wide128Cast -> wide128_cast_width(self.value_payloads[expression])
         OmegaCheckedValueKind::ExactSubtraction -> self.wide_bits(self.parser.binary_expressions[self.value_payloads[expression]].left)
         OmegaCheckedValueKind::WordOperation -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
@@ -621,6 +622,13 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
     machine local(item: OmegaLocalDataStatementSyntax) {
         transition (item.is_mutable == 0) && (item.has_initial_value == 1) {
             true -> self.wide_bits(item.initial_value)
+            _ -> carrier()
+        }
+    }
+    machine wide128_cast_width(inner: i32) {
+        let dst_bits: i32 = omega_unsigned_width(self.cell_types[294912 + expression]);
+        transition (dst_bits > 0) && (omega_is_wide_int(self.cell_types[294912 + inner]) == 1) {
+            true -> both(self.wide128_u_bits_expr(inner, 0), dst_bits)
             _ -> carrier()
         }
     }
@@ -2500,6 +2508,7 @@ machine OmegaScalarCompiler::expr_u64_upper(
                 OmegaWordUpper::AtMost(self.value_payloads[expression], self.wide_literal_highs[expression]))
             OmegaCheckedValueKind::RepresentationCast -> cast(carrier, self.value_payloads[expression])
             OmegaCheckedValueKind::LowBits -> cast(carrier, self.value_payloads[expression])
+            OmegaCheckedValueKind::Wide128Cast -> wide128_cast_upper(carrier, self.value_payloads[expression])
             OmegaCheckedValueKind::Place -> place(carrier)
             OmegaCheckedValueKind::Call -> call_upper(carrier, self.value_payloads[expression])
             OmegaCheckedValueKind::MatchExpr -> match_upper(carrier, self.parser.expressions[expression])
@@ -2512,6 +2521,33 @@ machine OmegaScalarCompiler::expr_u64_upper(
             OmegaCheckedValueKind::WrappingArithmetic -> policy_binary(carrier, 0, self.parser.expressions[expression])
             OmegaCheckedValueKind::WrappingPrimitive -> policy_binary(carrier, 0, self.parser.expressions[expression])
             OmegaCheckedValueKind::SaturatingPrimitive -> policy_binary(carrier, 1, self.parser.expressions[expression])
+            _ -> carrier
+        }
+    }
+    machine wide128_cast_upper(carrier: OmegaWordUpper, inner: i32) {
+        transition omega_is_wide_int(self.cell_types[294912 + inner]) {
+            1 -> wide128_bits_upper(carrier, self.wide128_u_bits_expr(inner, 0))
+            _ -> carrier
+        }
+    }
+    machine wide128_bits_upper(carrier: OmegaWordUpper, bits: i32) {
+        transition bits {
+            0 -> omega_word_upper_min(carrier, OmegaWordUpper::AtMost(0, 0))
+            31 -> omega_word_upper_min(carrier, OmegaWordUpper::AtMost(2147483647, 0))
+            32 -> omega_word_upper_min(carrier, OmegaWordUpper::AtMost(-1, 0))
+            63 -> omega_word_upper_min(carrier, OmegaWordUpper::AtMost(-1, 2147483647))
+            _ -> wide128_bits_range(carrier, bits)
+        }
+    }
+    machine wide128_bits_range(carrier: OmegaWordUpper, bits: i32) {
+        transition (bits > 0) && (bits <= 30) {
+            true -> omega_word_upper_min(carrier, OmegaWordUpper::AtMost((1 << bits) - 1, 0))
+            _ -> wide128_bits_high(carrier, bits)
+        }
+    }
+    machine wide128_bits_high(carrier: OmegaWordUpper, bits: i32) {
+        transition (bits > 32) && (bits <= 62) {
+            true -> omega_word_upper_min(carrier, OmegaWordUpper::AtMost(-1, (1 << (bits - 32)) - 1))
             _ -> carrier
         }
     }
