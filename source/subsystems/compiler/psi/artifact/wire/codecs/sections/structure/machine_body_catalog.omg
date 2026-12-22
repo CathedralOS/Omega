@@ -433,7 +433,19 @@ machine decode_machine_header_collections(
                                         true -> completions_result.status,
                                         false -> {
                                             summary.loan_completion_count = completions_result.value;
-                                            decode_machine_content_and_blocks(reader, bytes, scope, formals, descriptors, keys, sites, goals, values, edges, summary)
+                                            decode_machine_content_and_blocks(
+                                                reader,
+                                                bytes,
+                                                scope,
+                                                formals,
+                                                descriptors,
+                                                keys,
+                                                sites,
+                                                goals,
+                                                values,
+                                                edges,
+                                                summary
+                                            )
                                         }
                                     }
                                 }
@@ -1131,7 +1143,21 @@ machine decode_block_rows(
             match block_status != |codec|::CODEC_OK {
                 true -> block_status,
                 false ->
-                    decode_block_rows(reader, bytes, scope, formals, descriptors, keys, sites, goals, values, edges, summary, remaining_blocks - 1u64, block.value)
+                    decode_block_rows(
+                        reader,
+                        bytes,
+                        scope,
+                        formals,
+                        descriptors,
+                        keys,
+                        sites,
+                        goals,
+                        values,
+                        edges,
+                        summary,
+                        remaining_blocks - 1u64,
+                        block.value
+                    )
             }
         }
     }
@@ -1383,7 +1409,8 @@ machine decode_operation_rows(
             let operation_status: u8 = decode_single_operation(reader, bytes, selected, edges, scope, formals, descriptors, keys, sites, goals, values);
             match operation_status != |codec|::CODEC_OK {
                 true -> operation_status,
-                false -> decode_operation_rows(reader, bytes, selected, edges, scope, formals, descriptors, keys, sites, goals, values, remaining_operations - 1u64)
+                false ->
+                    decode_operation_rows(reader, bytes, selected, edges, scope, formals, descriptors, keys, sites, goals, values, remaining_operations - 1u64)
             }
         }
     }
@@ -1585,7 +1612,22 @@ machine decode_operation_kind(
     match tag_result.status != |codec|::CODEC_OK {
         true -> tag_result.status,
         false ->
-            decode_operation_payload(reader, bytes, selected, edges, scope, formals, descriptors, values, keys, sites, psi_operation, goals, tag_result.value, result)
+            decode_operation_payload(
+                reader,
+                bytes,
+                selected,
+                edges,
+                scope,
+                formals,
+                descriptors,
+                values,
+                keys,
+                sites,
+                psi_operation,
+                goals,
+                tag_result.value,
+                result
+            )
     }
 }
 

@@ -63,9 +63,12 @@ public machine retain(
     span: @mutable Span
 ) -> bool8 {
     transition {
-        layout.place_count > layout.first.length || tables.place_count > tables.places.length || layout.place_count > tables.places.length - tables.place_count -> false,
-        layout.field_count > layout.fields.length || tables.field_count > tables.fields.length || layout.field_count > tables.fields.length - tables.field_count -> false,
-        layout.domains.count > layout.domains.rows.length || tables.domain_count > tables.domains.length || layout.domains.count > tables.domains.length - tables.domain_count -> false,
+        layout.place_count > layout.first.length || tables.place_count > tables.places.length || layout.place_count > tables.places.length - tables.place_count ->
+            false,
+        layout.field_count > layout.fields.length || tables.field_count > tables.fields.length || layout.field_count > tables.fields.length - tables.field_count ->
+            false,
+        layout.domains.count > layout.domains.rows.length || tables.domain_count > tables.domains.length || layout.domains.count > tables.domains.length - tables.domain_count ->
+            false,
         _ -> {
             span.parameters = layout.parameters;
             span.byte_views = layout.byte_views;
@@ -92,9 +95,12 @@ public machine restore(
     layout: @mutable |scalar|::FieldLayout
 ) -> bool8 {
     transition {
-        tables.place_count > tables.places.length || span.first_place > tables.place_count || span.place_count > tables.place_count - span.first_place || span.place_count > layout.first.length -> false,
-        tables.field_count > tables.fields.length || span.first_field > tables.field_count || span.field_count > tables.field_count - span.first_field || span.field_count > layout.fields.length -> false,
-        tables.domain_count > tables.domains.length || span.first_domain > tables.domain_count || span.domain_count > tables.domain_count - span.first_domain || span.domain_count > layout.domains.rows.length -> false,
+        tables.place_count > tables.places.length || span.first_place > tables.place_count || span.place_count > tables.place_count - span.first_place || span.place_count > layout.first.length ->
+            false,
+        tables.field_count > tables.fields.length || span.first_field > tables.field_count || span.field_count > tables.field_count - span.first_field || span.field_count > layout.fields.length ->
+            false,
+        tables.domain_count > tables.domains.length || span.first_domain > tables.domain_count || span.domain_count > tables.domain_count - span.first_domain || span.domain_count > layout.domains.rows.length ->
+            false,
         _ -> {
             layout.parameters = span.parameters;
             layout.byte_views = span.byte_views;

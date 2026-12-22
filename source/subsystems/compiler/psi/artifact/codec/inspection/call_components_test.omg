@@ -4,6 +4,9 @@
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
+use inspection/retained_layouts.omg as retained;
+use publication/identity_table.omg;
 use inspection/scalar_inspection.omg as inspection;
 use inspection/call_components.omg as components;
 use publication/canonical_publish.omg as canon;
@@ -218,6 +221,76 @@ public machine test_call_cycles_keep_their_exact_members(
     check_groups(bufs, 3, 3);
     check_groups(bufs, 3, 2);
     check_groups(bufs, 3, 1);
+}
+
+// Reuse a slot in another bucket, then revisit the original bucket.
+// "bA" and "af" collide under the base-37 hash.
+public machine test_identity_heads_follow_the_current_publication(
+    bufs: @mutable CallChainBufs
+)
+    satisfies CallComponentTests::run
+    crashes? Trap {
+    bufs.scratch.identity_count = 0;
+    bufs.scratch.identity_text_len = 0;
+    check(|identity_table|::intern_identity(@mutable bufs.scratch, "bA") == 1);
+    bufs.scratch.identity_count = 0;
+    bufs.scratch.identity_text_len = 0;
+    check(|identity_table|::intern_identity(@mutable bufs.scratch, "cA") == 1);
+    check(|identity_table|::intern_identity(@mutable bufs.scratch, "bA") == 2);
+    check(bufs.scratch.identity_links[1].previous == 0);
+    check(|identity_table|::intern_identity(@mutable bufs.scratch, "af") == 3);
+    check(bufs.scratch.identity_links[2].previous == 2);
+    check(|identity_table|::intern_identity(@mutable bufs.scratch, "bA") == 2);
+}
+
+public machine test_retained_layouts_keep_machine_local_indices(
+    bufs: @mutable CallChainBufs
+)
+    satisfies CallComponentTests::run
+    crashes? Trap {
+    mutable tables: |retained|::Tables;
+    mutable first: |retained|::Span;
+    mutable second: |retained|::Span;
+    mutable clauses: |retained|::Clauses;
+    mutable layout: |scalar|::FieldLayout;
+    mutable predicates: |conditions|::Conditions;
+    |retained|::reset(@mutable tables);
+    layout.place_count = 2;
+    layout.first[1] = 1;
+    layout.frame_required[1] = true;
+    layout.byte_views.words[0] = 2;
+    layout.array_elements[1].width = 8;
+    layout.field_count = 1;
+    layout.field_keys[0].element = 3;
+    layout.fields[0].width = 16;
+    layout.element_sources[0] = 2;
+    layout.domains.count = 1;
+    layout.domains.rows[0].prefix = 7;
+    predicates.count = 1;
+    predicates.rows[0].relation = 2;
+    check(|retained|::retain(@mutable tables, @layout, @mutable first));
+    check(|retained|::retain_clauses(@mutable tables, @predicates, @mutable clauses));
+    layout.field_keys[0].element = 4;
+    layout.frame_required[1] = false;
+    layout.domains.count = 0;
+    check(|retained|::retain(@mutable tables, @layout, @mutable second));
+    check(second.first_place == 2 && second.first_field == 1 && second.first_domain == 1);
+    mutable restored: |scalar|::FieldLayout;
+    check(|retained|::restore(@tables, @first, @mutable restored));
+    check(restored.first[1] == 1 && restored.frame_required[1] && restored.byte_views.words[0] == 2);
+    check(restored.array_elements[1].width == 8 && restored.fields[0].width == 16);
+    check(restored.field_keys[0].element == 3 && restored.element_sources[0] == 2);
+    check(restored.domains.count == 1 && restored.domains.rows[0].prefix == 7);
+    check(|retained|::restore(@tables, @second, @mutable restored));
+    check(!restored.frame_required[1] && restored.field_keys[0].element == 4 && restored.domains.count == 0);
+    predicates.rows[0].relation = 0;
+    check(|retained|::restore_clauses(@tables, clauses, @mutable predicates));
+    check(predicates.count == 1 && predicates.rows[0].relation == 2);
+    tables.field_count = 1;
+    check(!|retained|::restore(@tables, @second, @mutable restored));
+    |retained|::reset(@mutable tables);
+    check(!|retained|::restore(@tables, @first, @mutable restored));
+    check(!|retained|::restore_clauses(@tables, clauses, @mutable predicates));
 }
 
 // A full table is a capacity refusal. A malformed row is not.

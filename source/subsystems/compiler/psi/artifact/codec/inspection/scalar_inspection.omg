@@ -638,9 +638,9 @@ machine linked(
         machine_index >= summary.machines.length -> false,
         _ -> {
             let row: LoadedMachine = load_machine(summary, machine_index);
-            transition row.body.ok && (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= ops.length && row.body.operation_count <= ops.length - row.first_operation
-                    && row.first_parameter <= params.length && row.body.parameter_count <= params.length - row.first_parameter && (row.body.tail_count == 0
-                    || linked_heads(graph, links, summary, params, machine_index, row.body.block_count)) && check_calls(
+            transition row.body.ok && (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= ops.length
+                    && row.body.operation_count <= ops.length - row.first_operation && row.first_parameter <= params.length && row.body.parameter_count <= params.length - row.first_parameter
+                    && (row.body.tail_count == 0 || linked_heads(graph, links, summary, params, machine_index, row.body.block_count)) && check_calls(
                     bytes,
                     graph,
                     links,
@@ -803,7 +803,8 @@ machine check_calls(
                             let row: |scope|::GraphMachine = graph.rows[source];
                             let site: u64 = row.first_call +| ordinal;
                             let covered: bool8 = !runtime && ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
-                            transition callee.body.ok && (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length && |scalar|::call_at(
+                            transition callee.body.ok && (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length
+                                    && |scalar|::call_at(
                                     bytes,
                                     caller.body,
                                     callee.body,
