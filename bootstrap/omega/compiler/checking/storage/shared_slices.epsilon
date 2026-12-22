@@ -328,7 +328,7 @@ machine OmegaScalarCompiler::check_slice_range(
     }
     machine dynamic_loan(collection: i32, saved_diag: i32) {
         self.diagnostic_offset = saved_diag;
-        return self.retain_array_slice_loan(source, collection, expected / 1000000 - 4);
+        return self.retain_array_slice_loan(source, state_index, before, expression, collection, expected / 1000000 - 4);
     }
     machine available(collection: i32, lo: i32, hi: i32) {
         return self.retain_fixed_slice(source, expression, collection, lo, hi, expected);
@@ -338,7 +338,9 @@ machine OmegaScalarCompiler::check_slice_range(
 }
 
 // Hold the selected access through evaluation of the remaining arguments.
-machine OmegaScalarCompiler::retain_array_slice_loan(@mutable self, source: @[u8], collection: i32, access: i32) -> i32 {
+machine OmegaScalarCompiler::retain_array_slice_loan(
+    @mutable self, source: @[u8], state_index: i32, before: i32, subrange_expr: i32, collection: i32, access: i32
+) -> i32 {
     transition ((access == 0) && (self.place_writable[collection] < 2)) ||
         ((access == 1) && (self.place_writable[collection] == 1)) ||
         ((access == 2) && (self.place_writable[collection] >= 1)) {
@@ -346,6 +348,20 @@ machine OmegaScalarCompiler::retain_array_slice_loan(@mutable self, source: @[u8
         _ -> unwritable()
     }
     machine available() {
+        transition subrange_expr >= 0 {
+            true -> subrange_available()
+            _ -> place_check()
+        }
+    }
+    machine subrange_available() {
+        transition self.subrange_backing_available(source, state_index, before,
+            self.place_roots[collection], self.place_offsets[collection], self.place_extent[collection],
+            access, subrange_expr) {
+            1 -> capacity()
+            _ -> 0
+        }
+    }
+    machine place_check() {
         transition self.place_available(source, collection, access) { 1 -> capacity() _ -> 0 }
     }
     machine unwritable() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
@@ -358,6 +374,140 @@ machine OmegaScalarCompiler::retain_array_slice_loan(@mutable self, source: @[u8
         self.loan_roots[self.loan_count] = self.place_roots[collection];
         self.loan_offsets[self.loan_count] = self.place_offsets[collection];
         self.loan_sizes[self.loan_count] = self.place_extent[collection];
+        self.loan_subranges[self.loan_count] = subrange_expr;
+        self.loan_count = self.loan_count + 1;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+// Two verified half-open subranges of the same slice or array are disjoint when
+// one ends at or before the other starts and both boundary expressions are stable.
+machine OmegaScalarCompiler::subranges_disjoint(
+    @mutable self, source: @[u8], state_index: i32, before: i32, prev_expr: i32, cur_expr: i32
+) -> i32 {
+    transition (prev_expr >= 0) && (cur_expr >= 0) {
+        true -> check_backing(self.slice_subranges[prev_expr], self.slice_subranges[cur_expr])
+        _ -> 0
+    }
+    machine check_backing(prev: OmegaSliceSubrange, cur: OmegaSliceSubrange) {
+        transition prev.backing {
+            OmegaSliceBacking::Descriptor{s1} -> match_desc(prev, cur, s1)
+            OmegaSliceBacking::Array{p1, e1} -> match_array(prev, cur, p1, e1)
+            OmegaSliceBacking::Constant{image, extent} -> 0
+        }
+    }
+    machine match_desc(prev: OmegaSliceSubrange, cur: OmegaSliceSubrange, s1: i32) {
+        transition cur.backing {
+            OmegaSliceBacking::Descriptor{s2} -> same_backing(prev, cur, s1 == s2)
+            _ -> 0
+        }
+    }
+    machine match_array(prev: OmegaSliceSubrange, cur: OmegaSliceSubrange, p1: i32, e1: i32) {
+        transition cur.backing {
+            OmegaSliceBacking::Array{p2, e2} -> same_backing(prev, cur,
+                (e1 == e2) && (self.place_roots[p1] == self.place_roots[p2]) &&
+                (self.place_offsets[p1] == self.place_offsets[p2]) &&
+                (self.place_extent[p1] == self.place_extent[p2]))
+            _ -> 0
+        }
+    }
+    machine same_backing(prev: OmegaSliceSubrange, cur: OmegaSliceSubrange, matched: i32) {
+        transition matched {
+            1 -> prev_before_cur(prev, cur)
+            _ -> 0
+        }
+    }
+    machine prev_before_cur(prev: OmegaSliceSubrange, cur: OmegaSliceSubrange) {
+        transition (prev.end >= 0) && (cur.start >= 0) &&
+            (self.stable_predicate(state_index, prev.end) == 1) &&
+            (self.stable_predicate(state_index, cur.start) == 1) &&
+            (self.prove_actual_scalar_order(source, state_index, before, prev.end, cur.start,
+                self.value_guard.condition, self.value_guard.truth, 0) == 1) {
+            true -> 1
+            _ -> cur_before_prev(prev, cur)
+        }
+    }
+    machine cur_before_prev(prev: OmegaSliceSubrange, cur: OmegaSliceSubrange) {
+        return (cur.end >= 0) && (prev.start >= 0) &&
+            (self.stable_predicate(state_index, cur.end) == 1) &&
+            (self.stable_predicate(state_index, prev.start) == 1) &&
+            (self.prove_actual_scalar_order(source, state_index, before, cur.end, prev.start,
+                self.value_guard.condition, self.value_guard.truth, 0) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::subrange_backing_available(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    root_slot: i32, offset: i32, extent: i32, access: i32, subrange_expr: i32
+) -> i32 {
+    transition self.range_live(root_slot, offset, extent) { 1 -> next(0, extent) _ -> 0 }
+    machine next(index: i32, size: i32) {
+        transition index < self.loan_count {
+            true -> root(index, size)
+            _ -> 1
+        }
+    }
+    machine root(index: i32, size: i32) {
+        transition (self.loan_roots[index] == root_slot) &&
+            ((index >= self.terminal_subrange_limit) || (self.loan_context[index] != 3)) &&
+            ((access >= 1) || (self.loan_access[index] >= 1)) &&
+            ((access != 0) || (self.reading_copy_value == 0) || (self.loan_context[index] != 2)) {
+            true -> overlap(index, size)
+            _ -> next(index + 1, size)
+        }
+    }
+    machine overlap(index: i32, size: i32) {
+        transition (size > 0) && (self.loan_sizes[index] > 0) {
+            true -> known_ranges(index, size)
+            _ -> refused(index)
+        }
+    }
+    machine known_ranges(index: i32, size: i32) {
+        transition (self.loan_offsets[index] < offset + size) &&
+            (offset < self.loan_offsets[index] + self.loan_sizes[index]) {
+            true -> disjoint_check(index, size)
+            _ -> next(index + 1, size)
+        }
+    }
+    machine disjoint_check(index: i32, size: i32) {
+        transition self.subranges_disjoint(source, state_index, before, self.loan_subranges[index], subrange_expr) {
+            1 -> next(index + 1, size)
+            _ -> refused(index)
+        }
+    }
+    machine refused(index: i32) {
+        transition self.loan_context[index] == 1 {
+            true -> reborrow_unsupported()
+            _ -> rejected()
+        }
+    }
+    machine reborrow_unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    machine rejected() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
+}
+
+machine OmegaScalarCompiler::retain_descriptor_subrange_loan(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    expression: i32, collection: i32, slot: i32, expected: i32
+) -> i32 {
+    let access: i32 = expected / 1000000 - 4;
+    transition self.subrange_backing_available(source, state_index, before, slot, 0, 16, access, expression) {
+        1 -> capacity(access)
+        _ -> 0
+    }
+    machine capacity(access: i32) {
+        transition self.loan_count < 16384 {
+            true -> retain(access)
+            _ -> unsupported()
+        }
+    }
+    machine retain(access: i32) {
+        self.loan_access[self.loan_count] = access;
+        self.loan_context[self.loan_count] = self.staging_call_arguments * 2;
+        self.loan_roots[self.loan_count] = slot;
+        self.loan_offsets[self.loan_count] = 0;
+        self.loan_sizes[self.loan_count] = 16;
+        self.loan_subranges[self.loan_count] = expression;
         self.loan_count = self.loan_count + 1;
         return 1;
     }
@@ -402,12 +552,24 @@ machine OmegaScalarCompiler::check_slice_subrange(
         transition self.pure_value(range.end) { 1 -> base(slot, saved_diag) _ -> range_unsupported() }
     }
     machine base(slot: i32, saved_diag: i32) {
-        self.diagnostic_offset = saved_diag;
-        transition self.check_forward_reference(source, state_index, before, collection, expected) {
-            1 -> self.check_slice_endpoints(source, state_index, before, expression,
-                collection, range, expected, OmegaSliceBacking::Descriptor(slot), 1)
+        self.place_roots[collection] = slot;
+        self.place_offsets[collection] = 0;
+        self.place_extent[collection] = 16;
+        self.place_types[collection] = expected;
+        self.place_indirect[collection] = 0;
+        self.place_writable[collection] = 0;
+        self.place_fields[collection] = -1;
+        self.value_kinds[collection] = OmegaCheckedValueKind::ForwardedReference;
+        self.value_payloads[collection] = slot;
+        transition self.check_slice_endpoints(source, state_index, before, expression,
+            collection, range, expected, OmegaSliceBacking::Descriptor(slot), 1) {
+            1 -> retain_loan(slot, saved_diag)
             _ -> 0
         }
+    }
+    machine retain_loan(slot: i32, saved_diag: i32) {
+        self.diagnostic_offset = saved_diag;
+        return self.retain_descriptor_subrange_loan(source, state_index, before, expression, collection, slot, expected);
     }
     machine range_unsupported() { self.record_incomplete(4, range.operator_start); return 0; }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
@@ -7170,7 +7332,7 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
 
 machine OmegaScalarCompiler::retain_fixed_slice(@mutable self, source: @[u8],
     expression: i32, collection: i32, lo: i32, hi: i32, expected: i32) -> i32 {
-    transition self.retain_array_slice_loan(source, collection, expected / 1000000 - 4) { 1 -> retain() _ -> 0 }
+    transition self.retain_array_slice_loan(source, -1, 0, -1, collection, expected / 1000000 - 4) { 1 -> retain() _ -> 0 }
     machine retain() {
         self.slice_ranges[expression].collection = collection;
         self.slice_ranges[expression].constant_image = -1;
