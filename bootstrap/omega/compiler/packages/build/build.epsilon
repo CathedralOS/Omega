@@ -1326,9 +1326,13 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
         }
     }
     machine imported_helper(offset: i32, name: OmegaRelativeSpan) {
-        transition true {
-            true -> after(offset, self.run_imported_build_helper(source, package,
-                self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Machine), execute))
+        let callee: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Machine);
+        // A missing helper can queue its defining file just like an operation
+        // operand. Discover sibling calls before replaying this Build. A body
+        // that actually ran still has to succeed.
+        transition callee == -1 {
+            true -> operation(offset, 0)
+            _ -> after(offset, self.run_imported_build_helper(source, package, callee, execute))
         }
     }
     machine dispatch(offset: i32, callee: i32) {
