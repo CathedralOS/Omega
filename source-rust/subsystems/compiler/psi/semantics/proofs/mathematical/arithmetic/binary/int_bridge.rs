@@ -30,6 +30,7 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let BinaryArithOps {
         pos_succ,
         pos_pred_double,
+        pos_pred_double_succ,
         pos_pred_int,
         bin_double,
         bin_odd,
@@ -130,72 +131,7 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     )?;
 
     // Helper lemmas on BinPos / BinInt for the binary-step equations:
-    // 5a. pos_succ_pred_double : Π(a : BinPos). Id BinPos (pos_succ (pos_pred_double a)) (PX0 a)
-    let pos_succ_pred_double = push_def(
-        arena,
-        declarations,
-        |b| {
-            let p = b.c0(bin_pos);
-            b.pi("a", p, |b| {
-                let a = b.var("a");
-                b.id(
-                    p,
-                    b.app1(pos_succ, b.app1(pos_pred_double, a)),
-                    b.app1(pos_x0, a),
-                )
-            })
-        },
-        |b| {
-            let p = b.c0(bin_pos);
-            let rec = b.c_level(pos_rec, 0);
-            b.lam("a", p, |b| {
-                let m = b.lam("a_", p, |b| {
-                    let a = b.var("a_");
-                    b.id(
-                        p,
-                        b.app1(pos_succ, b.app1(pos_pred_double, a)),
-                        b.app1(pos_x0, a),
-                    )
-                });
-                let c1 = b.refl(p, b.app1(pos_x0, b.c0(pos_one)));
-                let c0 = b.lam("x", p, |b| {
-                    let x = b.var("x");
-                    let ih_ty = b.id(
-                        p,
-                        b.app1(pos_succ, b.app1(pos_pred_double, x)),
-                        b.app1(pos_x0, x),
-                    );
-                    b.lam("ih", ih_ty, |b| {
-                        let x = b.var("x");
-                        let f = b.lam("_z", p, |b| b.app1(pos_x0, b.var("_z")));
-                        b.cong(
-                            p,
-                            p,
-                            f,
-                            b.app1(pos_succ, b.app1(pos_pred_double, x)),
-                            b.app1(pos_x0, x),
-                            b.var("ih"),
-                        )
-                    })
-                });
-                let cx1 = b.lam("x", p, |b| {
-                    let x = b.var("x");
-                    let ih_ty = b.id(
-                        p,
-                        b.app1(pos_succ, b.app1(pos_pred_double, x)),
-                        b.app1(pos_x0, x),
-                    );
-                    b.lam("_ih", ih_ty, |b| {
-                        let x = b.var("x");
-                        b.refl(p, b.app1(pos_x0, b.app1(pos_x1, x)))
-                    })
-                });
-                b.apps(rec, &[m, c1, c0, cx1, b.var("a")])
-            })
-        },
-    )?;
-
-    // 5b. bin_neg_neg : Π(z : BinInt). Id BinInt (bin_neg (bin_neg z)) z
+    // 5a. bin_neg_neg : Π(z : BinInt). Id BinInt (bin_neg (bin_neg z)) z
     let bin_neg_neg = push_def(
         arena,
         declarations,
@@ -231,7 +167,7 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
         },
     )?;
 
-    // 5c. bin_neg_succ : Π(z : BinInt). Id BinInt (bin_neg (bin_succ z)) (bin_pred (bin_neg z))
+    // 5b. bin_neg_succ : Π(z : BinInt). Id BinInt (bin_neg (bin_succ z)) (bin_pred (bin_neg z))
     let bin_neg_succ = push_def(
         arena,
         declarations,
@@ -271,7 +207,7 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
         },
     )?;
 
-    // 5d. bin_neg_pred : Π(z : BinInt). Id BinInt (bin_neg (bin_pred z)) (bin_succ (bin_neg z))
+    // 5c. bin_neg_pred : Π(z : BinInt). Id BinInt (bin_neg (bin_pred z)) (bin_succ (bin_neg z))
     let bin_neg_pred = push_def(
         arena,
         declarations,
@@ -311,7 +247,7 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
         },
     )?;
 
-    // 5e. bin_succ_succ_double : Π(z : BinInt). Id BinInt (bin_succ (bin_succ (bin_double z))) (bin_double (bin_succ z))
+    // 5d. bin_succ_succ_double : Π(z : BinInt). Id BinInt (bin_succ (bin_succ (bin_double z))) (bin_double (bin_succ z))
     let bin_succ_succ_double = push_def(
         arena,
         declarations,
@@ -386,7 +322,7 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
         },
     )?;
 
-    // 5f. nat_to_bin_double : Π(k : Nat). Id BinInt (nat_to_bin (nat_double k)) (bin_double (nat_to_bin k))
+    // 5e. nat_to_bin_double : Π(k : Nat). Id BinInt (nat_to_bin (nat_double k)) (bin_double (nat_to_bin k))
     let nat_to_bin_double = push_def(
         arena,
         declarations,
@@ -448,7 +384,7 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
         },
     )?;
 
-    // 5g. bin_neg_double : Π(z : BinInt). Id BinInt (bin_neg (bin_double z)) (bin_double (bin_neg z))
+    // 5f. bin_neg_double : Π(z : BinInt). Id BinInt (bin_neg (bin_double z)) (bin_double (bin_neg z))
     let bin_neg_double = push_def(
         arena,
         declarations,
@@ -494,7 +430,7 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
         },
     )?;
 
-    // 5h. bin_pred_pred_double : Π(z : BinInt). Id BinInt (bin_pred (bin_pred (bin_double z))) (bin_double (bin_pred z))
+    // 5g. bin_pred_pred_double : Π(z : BinInt). Id BinInt (bin_pred (bin_pred (bin_double z))) (bin_double (bin_pred z))
     let bin_pred_pred_double = push_def(
         arena,
         declarations,
@@ -558,7 +494,7 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
         },
     )?;
 
-    // 5i. bin_succ_double_eq_odd : Π(z : BinInt). Id BinInt (bin_succ (bin_double z)) (bin_odd z)
+    // 5h. bin_succ_double_eq_odd : Π(z : BinInt). Id BinInt (bin_succ (bin_double z)) (bin_odd z)
     let bin_succ_double_eq_odd = push_def(
         arena,
         declarations,
@@ -607,7 +543,7 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
         },
     )?;
 
-    // 5j. bin_pred_double_eq_odd_pred : Π(z : BinInt). Id BinInt (bin_pred (bin_double z)) (bin_odd (bin_pred z))
+    // 5i. bin_pred_double_eq_odd_pred : Π(z : BinInt). Id BinInt (bin_pred (bin_double z)) (bin_odd (bin_pred z))
     let bin_pred_double_eq_odd_pred = push_def(
         arena,
         declarations,
@@ -661,69 +597,13 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
                     )
                 });
                 let cn = b.lam("a", p, |b| {
-                    // lhs: bin_pred (BNeg (X0 a)) = BNeg (X1 a)
-                    // rhs: bin_odd (BNeg (succ a)) = BNeg (pred_double (succ a))
-                    // Need BNeg (X1 a) = BNeg (pred_double (succ a)) = sym(cong BNeg (pred_double_succ a))!
-                    // Wait: pos_pred_double_succ is in BinaryArithOps? We can just prove it inline or use pos_succ_pred_double!
-                    // Actually, prove `Id BinPos (pos_pred_double (pos_succ a)) (PX1 a)` inline via pos_rec!
+                    // Congruence under BNeg needs the arithmetic lemma in reverse.
                     let a = b.var("a");
-                    let prec = b.c_level(pos_rec, 0);
-                    let mp = b.lam("x_", p, |b| {
-                        let x = b.var("x_");
-                        b.id(
-                            p,
-                            b.app1(pos_x1, x),
-                            b.app1(pos_pred_double, b.app1(pos_succ, x)),
-                        )
-                    });
-                    let eq_p = b.apps(
-                        prec,
-                        &[
-                            mp,
-                            b.refl(p, b.app1(pos_x1, b.c0(pos_one))),
-                            b.lam("x", p, |b| {
-                                let x = b.var("x");
-                                let ih_ty = b.id(
-                                    p,
-                                    b.app1(pos_x1, x),
-                                    b.app1(pos_pred_double, b.app1(pos_succ, x)),
-                                );
-                                b.lam("_ih", ih_ty, |b| {
-                                    b.refl(p, b.app1(pos_x1, b.app1(pos_x0, b.var("x"))))
-                                })
-                            }),
-                            b.lam("x", p, |b| {
-                                let x = b.var("x");
-                                let ih_ty = b.id(
-                                    p,
-                                    b.app1(pos_x1, x),
-                                    b.app1(pos_pred_double, b.app1(pos_succ, x)),
-                                );
-                                b.lam("ih", ih_ty, |b| {
-                                    let x = b.var("x");
-                                    let f = b.lam("_z", p, |b| b.app1(pos_x1, b.var("_z")));
-                                    b.cong(
-                                        p,
-                                        p,
-                                        f,
-                                        b.app1(pos_x1, x),
-                                        b.app1(pos_pred_double, b.app1(pos_succ, x)),
-                                        b.var("ih"),
-                                    )
-                                })
-                            }),
-                            a,
-                        ],
-                    );
+                    let odd = b.app1(pos_x1, a);
+                    let predecessor = b.app1(pos_pred_double, b.app1(pos_succ, a));
+                    let eq_p = b.sym(p, predecessor, odd, b.app1(pos_pred_double_succ, a));
                     let f = b.lam("_z", p, |b| b.app1(bin_neg_ctor, b.var("_z")));
-                    b.cong(
-                        p,
-                        bi,
-                        f,
-                        b.app1(pos_x1, a),
-                        b.app1(pos_pred_double, b.app1(pos_succ, a)),
-                        eq_p,
-                    )
+                    b.cong(p, bi, f, odd, predecessor, eq_p)
                 });
                 b.apps(rec, &[m, cz, cp, cn, b.var("z")])
             })
@@ -1140,10 +1020,6 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
             })
         },
     )?;
-
-    // @Cleanup: `pos_succ_pred_double` is emitted into `declarations` but unused by any
-    // downstream proof in this module; remove it if no external consumer relies on its slot.
-    let _ = pos_succ_pred_double;
 
     Some(BinaryIntBridge {
         pos_to_int,

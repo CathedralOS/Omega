@@ -1395,6 +1395,7 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
         bin_add,
         bin_sub,
         bin_mul,
+        pos_pred_double_succ,
         pos_sub_add_cancel,
     })
 }

@@ -89,6 +89,8 @@ pub struct BinaryArithOps {
     pub bin_add: u32,
     pub bin_sub: u32,
     pub bin_mul: u32,
+    /// Proof that pred_double (succ x) = PX1 x.
+    pub pos_pred_double_succ: u32,
     pub pos_sub_add_cancel: u32,
 }
 
