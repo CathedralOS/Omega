@@ -647,6 +647,7 @@ machine emit_place(
                         |storage|::Declaration::Unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
                         |storage|::Declaration::Full -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                         |storage|::Declaration::Ready { id } -> {
+                            workspace.block_byte_values_dirty = true;
                             let emitted: |arrays|::ByteArrayEmission = |arrays|::emit_byte_array(
                                 @program.literal_bytes[a..end],
                                 id,
