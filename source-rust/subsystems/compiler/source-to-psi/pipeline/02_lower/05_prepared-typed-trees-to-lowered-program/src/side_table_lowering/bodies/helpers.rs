@@ -466,10 +466,10 @@ pub(super) fn integer_value_from_literal(
     }
 }
 
-pub(super) fn collect_borrowed_local_names(
-    context: &SideTableContext<'_>,
+pub(super) fn collect_borrowed_local_names<'ctx>(
+    context: &SideTableContext<'ctx>,
     statements: &[StatementHandle],
-) -> Vec<String> {
+) -> Vec<&'ctx str> {
     let mut borrowed = Vec::new();
     for &statement_handle in statements {
         collect_borrowed_names_in_statement(context, statement_handle, &mut borrowed);
@@ -477,10 +477,10 @@ pub(super) fn collect_borrowed_local_names(
     borrowed
 }
 
-pub(super) fn collect_borrowed_names_in_statement(
-    context: &SideTableContext<'_>,
+pub(super) fn collect_borrowed_names_in_statement<'ctx>(
+    context: &SideTableContext<'ctx>,
     statement_handle: StatementHandle,
-    out: &mut Vec<String>,
+    out: &mut Vec<&'ctx str>,
 ) {
     let syntax = context.syntax;
     if !statement_handle.is_valid() {
@@ -525,10 +525,10 @@ pub(super) fn collect_borrowed_names_in_statement(
     }
 }
 
-pub(super) fn collect_borrowed_names_in_transition_target(
-    context: &SideTableContext<'_>,
+pub(super) fn collect_borrowed_names_in_transition_target<'ctx>(
+    context: &SideTableContext<'ctx>,
     target_handle: Handle<TransitionTargetNode>,
-    out: &mut Vec<String>,
+    out: &mut Vec<&'ctx str>,
 ) {
     let syntax = context.syntax;
     if !target_handle.is_valid() {
@@ -540,10 +540,10 @@ pub(super) fn collect_borrowed_names_in_transition_target(
     }
 }
 
-pub(super) fn collect_borrowed_names_in_expr(
-    context: &SideTableContext<'_>,
+pub(super) fn collect_borrowed_names_in_expr<'ctx>(
+    context: &SideTableContext<'ctx>,
     expr_handle: ExpressionHandle,
-    out: &mut Vec<String>,
+    out: &mut Vec<&'ctx str>,
 ) {
     let syntax = context.syntax;
     if !expr_handle.is_valid() {
@@ -564,7 +564,7 @@ pub(super) fn collect_borrowed_names_in_expr(
                 ExpressionNode::Name { members, .. } => {
                     let idents = syntax.expressions.identifier_path_members(*members);
                     if idents.len() == 1 {
-                        let name = idents[0].as_str(syntax).to_owned();
+                        let name = idents[0].as_str(syntax);
                         if !out.contains(&name) {
                             out.push(name);
                         }

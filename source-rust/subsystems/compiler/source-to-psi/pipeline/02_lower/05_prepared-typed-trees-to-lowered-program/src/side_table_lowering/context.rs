@@ -792,6 +792,128 @@ pub(super) struct LoweredLayoutStorageRecord {
     pub case_pairs: Vec<LoweredLayoutStorageCasePair>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum DerivedRecordKey {
+    ElementView {
+        element: StructuralTypeId,
+        qualification: Qualification,
+        access: Option<StructuralAccess>,
+        multiplicity: StructuralMultiplicity,
+    },
+    ByteView {
+        access: Option<StructuralAccess>,
+        multiplicity: StructuralMultiplicity,
+    },
+    BoundedOwnedBytes {
+        capacity: u64,
+    },
+    FixedArray {
+        element: StructuralTypeId,
+        qualification: Qualification,
+        length: ArrayExtent,
+    },
+    AtomicCell {
+        cell: semantic_vocabulary::AtomicCellType,
+        qualification: Qualification,
+    },
+    PrimitiveScalar {
+        scalar_type: ScalarType,
+        qualification: Qualification,
+    },
+}
+
+impl DerivedRecordKey {
+    pub(super) fn from_shape_and_multiplicity(
+        shape: &StorageShape,
+        multiplicity: StructuralMultiplicity,
+    ) -> Option<Self> {
+        match *shape {
+            StorageShape::ElementView {
+                element,
+                qualification,
+                access,
+            } => Some(Self::ElementView {
+                element,
+                qualification,
+                access,
+                multiplicity,
+            }),
+            StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) => {
+                Some(Self::ByteView {
+                    access,
+                    multiplicity,
+                })
+            }
+            StorageShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity })
+                if multiplicity == StructuralMultiplicity::Affine =>
+            {
+                Some(Self::BoundedOwnedBytes { capacity })
+            }
+            StorageShape::FixedArray {
+                element,
+                qualification,
+                length,
+            } => Some(Self::FixedArray {
+                element,
+                qualification,
+                length,
+            }),
+            StorageShape::AtomicCell(cell, qualification) => Some(Self::AtomicCell {
+                cell,
+                qualification,
+            }),
+            StorageShape::PrimitiveScalar {
+                scalar_type,
+                qualification,
+            } => Some(Self::PrimitiveScalar {
+                scalar_type,
+                qualification,
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DerivedRecordIndex {
+    slots: crate::lower::index_slots::IndexSlots,
+    entries: Vec<(DerivedRecordKey, StructuralTypeId)>,
+}
+
+impl DerivedRecordIndex {
+    fn hash_key(entry: &(DerivedRecordKey, StructuralTypeId)) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(entry.0) as usize
+    }
+
+    pub(super) fn get(&self, key: DerivedRecordKey) -> Option<StructuralTypeId> {
+        use std::hash::BuildHasher;
+        let hash = arena::BuildIndexHasher.hash_one(key) as usize;
+        match self
+            .slots
+            .find(&self.entries, || hash, |entry| entry.0 == key)
+        {
+            crate::lower::index_slots::Probe::Found(position) => Some(self.entries[position].1),
+            crate::lower::index_slots::Probe::Vacant(_)
+            | crate::lower::index_slots::Probe::Missing => None,
+        }
+    }
+
+    pub(super) fn insert_if_absent(&mut self, key: DerivedRecordKey, id: StructuralTypeId) {
+        use std::hash::BuildHasher;
+        let hash = arena::BuildIndexHasher.hash_one(key) as usize;
+        let location = self
+            .slots
+            .find(&self.entries, || hash, |entry| entry.0 == key);
+        if matches!(location, crate::lower::index_slots::Probe::Found(_)) {
+            return;
+        }
+        self.entries.push((key, id));
+        self.slots
+            .index_append(&self.entries, location, Self::hash_key);
+    }
+}
+
 pub(crate) struct SideTableContext<'a> {
     pub(super) checked_numeric: Vec<super::CheckedNumericImplementation>,
     pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
@@ -899,6 +1021,10 @@ pub(crate) struct SideTableContext<'a> {
     scalar_element_records: Vec<(ScalarType, StructuralTypeId)>,
     /// Stored reference descriptors by access mode, then by referent record ID.
     reference_records: [IdTable<StructuralTypeId, Option<StructuralTypeId>>; 4],
+    /// Open-addressed index for derived structural shapes (views, arrays, atomics, scalars).
+    pub(super) derived_records: DerivedRecordIndex,
+    /// Synthesized tuple record IDs for O(tuples) deduplication instead of scanning all records.
+    pub(super) tuple_records: Vec<StructuralTypeId>,
     /// Shared canonical `RecordType` for `str` and `@[u8]` (`BorrowedView { access: Some(SharedBorrow) }`).
     shared_byte_view_record: Option<StructuralTypeId>,
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
@@ -1028,6 +1154,20 @@ pub(crate) struct PendingRecordCleanup {
 }
 
 impl<'a> SideTableContext<'a> {
+    pub(in super::super) fn push_derived_record(
+        &mut self,
+        record: RecordType,
+        metadata: LoweredRecordMetadata,
+    ) -> StructuralTypeId {
+        let key = DerivedRecordKey::from_shape_and_multiplicity(&record.shape, record.multiplicity);
+        let record_id = self.records.push(record);
+        self.record_metadata.push(metadata);
+        if let Some(key) = key {
+            self.derived_records.insert_if_absent(key, record_id);
+        }
+        record_id
+    }
+
     pub(super) fn local_alias_targets(
         &self,
         name: &syntax_trees::identifier::Identifier,
@@ -1164,6 +1304,8 @@ impl<'a> SideTableContext<'a> {
             data_instances: DataInstanceTable::default(),
             scalar_element_records: Vec::new(),
             reference_records: Default::default(),
+            derived_records: DerivedRecordIndex::default(),
+            tuple_records: Vec::new(),
             shared_byte_view_record: None,
             domain_items: Vec::new(),
             domain_name_by_symbol: FlatFnvMap::new(),

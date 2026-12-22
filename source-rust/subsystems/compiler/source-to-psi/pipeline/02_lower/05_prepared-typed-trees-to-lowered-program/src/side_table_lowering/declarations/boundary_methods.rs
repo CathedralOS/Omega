@@ -765,6 +765,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
     bootstrap_machine: MachineId,
     root_items: &[ItemHandle],
     in_scope: impl Fn(source_text::SourceId) -> bool,
+    matching_slots_by_source: &mut arena::FlatFnvMap<MachineSource, Vec<u32>>,
 ) {
     let mut generic_methods: Vec<(
         symbol_resolved_trees::side_table::SymbolId,
@@ -898,11 +899,9 @@ pub(super) fn register_specialized_generic_boundary_methods(
             }
         }
     }
-    // Deduplicate AST scans by `MachineSource`: thousands of specializations
-    // share the same generic machine AST, and only calls targeting a generic
-    // boundary method need to be recorded.
-    let mut matching_slots_by_source: arena::FlatFnvMap<MachineSource, Vec<u32>> =
-        arena::FlatFnvMap::new();
+    // Deduplicate AST scans by `MachineSource` across fixed-point iterations:
+    // thousands of specializations share the same generic machine AST, and only
+    // calls targeting a generic boundary method need to be recorded.
     for plan in &context.machine_plans {
         if plan.state_index != 0 {
             continue;

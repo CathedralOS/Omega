@@ -1458,6 +1458,8 @@ pub(crate) fn lower_declarations_and_signatures(
     // Generic boundary applications belong to planned callers, including
     // specialized provider conformance bodies that call further generic
     // boundary traits. Iterate to a fixed point.
+    let mut matching_boundary_slots: arena::FlatFnvMap<MachineSource, Vec<u32>> =
+        arena::FlatFnvMap::new();
     loop {
         let before_boundaries = context.specialized_boundary_methods.len();
         let before_call_sites = context.call_site_boundary_count();
@@ -1467,6 +1469,7 @@ pub(crate) fn lower_declarations_and_signatures(
             bootstrap_machine,
             &root_items,
             in_scope,
+            &mut matching_boundary_slots,
         );
 
         plan_specialized_provider_conformance_members(

@@ -1570,17 +1570,13 @@ impl<'a> SideTableContext<'a> {
         {
             return existing_id;
         }
-        if !qualification.is_none() {
-            for (existing_id, rec) in self.records.iter() {
-                if rec.shape
-                    == (StorageShape::PrimitiveScalar {
-                        scalar_type,
-                        qualification,
-                    })
-                {
-                    return existing_id;
-                }
-            }
+        if !qualification.is_none()
+            && let Some(existing_id) = self.derived_records.get(DerivedRecordKey::PrimitiveScalar {
+                scalar_type,
+                qualification,
+            })
+        {
+            return existing_id;
         }
         let identity = if qualification.is_none() {
             self.scalar_home_identity(scalar_type, qualification)
@@ -1617,6 +1613,13 @@ impl<'a> SideTableContext<'a> {
             case_names: Vec::new(),
             case_field_names: CaseFieldNames::new(),
         });
+        self.derived_records.insert_if_absent(
+            DerivedRecordKey::PrimitiveScalar {
+                scalar_type,
+                qualification,
+            },
+            record_id,
+        );
         if qualification.is_none() {
             self.scalar_element_records.push((scalar_type, record_id));
         }
