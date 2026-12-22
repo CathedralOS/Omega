@@ -6,6 +6,7 @@
 // inferred_frames.rs, compared.rs, comparison.rs}}` 1:1 with zero heap allocation.
 
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use typing/elimination.omg as elim;
 use typing/delta_congruence.omg as delta;
 use {psi_mathematical_term_arena}/structural_equality.omg as seq_eq;
 use {psi_mathematical_term_arena}/levels.omg as levels_mod;
@@ -61,6 +62,12 @@ const FRAME_CONV_PAIR_FIRST: u8 = 27u8;
 const FRAME_CONV_APP_FN_TY: u8 = 28u8;
 const FRAME_CONV_PROJ_TY: u8 = 29u8;
 const FRAME_CONV_ID_ENDPOINTS: u8 = 30u8;
+const FRAME_SCRUTINEE: u8 = 31;
+const FRAME_ID_ENDPOINT: u8 = 32;
+const FRAME_ID_MATCH: u8 = 33;
+const FRAME_CASE_SCRUTINEE: u8 = 34;
+const FRAME_MOTIVE: u8 = 35;
+const FRAME_PREMISE: u8 = 36;
 
 const VAL_INFERRED: u8 = 0u8;
 const VAL_CHECKED: u8 = 1u8;
@@ -1798,6 +1805,71 @@ machine step_op_once(
                                 ctx_len,
                                 budget
                             ),
+                        13u8 -> {
+                            let two: PushTermOutcome = push_node(terms, term_len, |terms_mod|::TermNode { tag: |terms_mod|::TERM_TWO,.. });
+                            match two.ok {
+                                false -> step_error(TYPE_ERR_ARENA_FULL, term_len, level_len, ctx_len, frame_top, budget),
+                                true ->
+                                    push_frame_and_next(
+                                        frames,
+                                        frame_top,
+                                        JudgmentFrame { kind: FRAME_CASE_SCRUTINEE, a: term, b: two.handle, .. },
+                                        Judgment::Check { term: node.c3, expected: two.handle },
+                                        two.next_len,
+                                        level_len,
+                                        ctx_len,
+                                        budget
+                                    )
+                            }
+                        },
+                        21u8 ->
+                            push_frame_and_next(
+                                frames,
+                                frame_top,
+                                JudgmentFrame {
+                                    kind: FRAME_SCRUTINEE,
+                                    a: term,
+                                    flag: |terms_mod|::TERM_SQUASH,
+                                    ..
+                                },
+                                Judgment::Infer { term: node.c2 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        24u8 ->
+                            push_frame_and_next(
+                                frames,
+                                frame_top,
+                                JudgmentFrame {
+                                    kind: FRAME_SCRUTINEE,
+                                    a: term,
+                                    flag: |terms_mod|::TERM_BOX,
+                                    ..
+                                },
+                                Judgment::Infer { term: node.c2 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
+                        16u8 ->
+                            push_frame_and_next(
+                                frames,
+                                frame_top,
+                                JudgmentFrame {
+                                    kind: FRAME_SCRUTINEE,
+                                    a: term,
+                                    flag: |terms_mod|::TERM_ID,
+                                    ..
+                                },
+                                Judgment::Infer { term: node.c3 },
+                                term_len,
+                                level_len,
+                                ctx_len,
+                                budget
+                            ),
                         18u8 ->
                             push_frame_and_next(
                                 frames,
@@ -2099,8 +2171,87 @@ machine step_op_once(
     }
 }
 
-// Non-recursive continuation step for inference frames 1..19.
-// Mirrors `inferred_frames.rs::resume_inferred_frame` 1:1.
+machine start_motive(
+    terms: @[|terms_mod|::TermNode],
+    term_len: u32,
+    level_len: u32,
+    ctx_len: u64,
+    frames: @mutable [JudgmentFrame],
+    frame_top: u64,
+    frame: JudgmentFrame,
+    budget: |terms_mod|::Budget
+) -> DriverStep
+    requires frame_top <= frames.length
+    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
+    let index: u64 = frame.a as u64;
+    match index < terms.length {
+        false -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
+        true ->
+            push_frame_and_next(
+                frames,
+                frame_top,
+                JudgmentFrame { kind: FRAME_MOTIVE, a: frame.a, b: frame.b, c: frame.c, .. },
+                Judgment::Infer { term: terms[index].c0 },
+                term_len,
+                level_len,
+                ctx_len,
+                budget
+            )
+    }
+}
+
+machine check_elimination(
+    frames: @mutable [JudgmentFrame],
+    top: u64,
+    rule: |elim|::Rule,
+    actual: ValueState,
+    len: u32,
+    level_len: u32,
+    ctx_len: u64,
+    budget: |terms_mod|::Budget
+) -> DriverStep
+    requires top <= frames.length
+    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
+    mutable cursor: u64 = top;
+    let full: bool8 = !push(frames, @mutable cursor, JudgmentFrame { kind: FRAME_RETURN_TYPE, a: rule.result_type,.. }) || (rule.has_second && !push(
+        frames,
+        @mutable cursor,
+        premise(rule.second)
+    )) || !push(frames, @mutable cursor, premise(rule.first)) || !push(
+        frames,
+        @mutable cursor,
+        JudgmentFrame { kind: FRAME_CHECK_ACTUAL, a: rule.motive_type, .. }
+    );
+    let next: u64 = cursor;
+    transition next <= frames.length && !full {
+        false -> step_error(TYPE_ERR_STACK_OVERFLOW, len, level_len, ctx_len, top, budget),
+        true -> step_value(actual, len, level_len, ctx_len, next, budget)
+    }
+
+    machine push(
+        frames: @mutable [JudgmentFrame],
+        cursor: @mutable u64,
+        item: JudgmentFrame
+    ) -> bool8 {
+        let index: u64 = $cursor;
+        match index < frames.length {
+            true -> {
+                frames[index] = item;
+                $cursor = index + 1;
+                true
+            },
+            false -> false
+        }
+    }
+
+    machine premise(
+        check: |elim|::Premise
+    ) -> JudgmentFrame {
+        JudgmentFrame { kind: FRAME_PREMISE, a: check.term, b: check.expected, .. }
+    }
+}
+
+// Resume inference, annotation checks, and dependent eliminations.
 machine resume_inferred_once(
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
@@ -2848,6 +2999,124 @@ machine resume_inferred_once(
                 }
             }
         },
+        // First establish the scrutinee type. For identity, the supplied
+        // endpoint has to inhabit the carrier and agree with the proof.
+        31u8 -> {
+            let head: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                terms,
+                term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                reduction_args,
+                remap_steps
+            );
+            let at: u64 = head.handle as u64;
+            let index: u64 = frame.a as u64;
+            match {
+                head.status != |terms_mod|::KERNEL_OK -> step_error(map_kernel_error(head.status), head.next_len, level_len, ctx_len, frame_top, head.budget),
+                index >= terms.length || at >= terms.length || head.handle >= head.next_len ->
+                    step_error(TYPE_ERR_INVALID_HANDLE, head.next_len, level_len, ctx_len, frame_top, head.budget),
+                terms[at].tag != frame.flag -> step_error(TYPE_ERR_TYPE_MISMATCH, head.next_len, level_len, ctx_len, frame_top, head.budget),
+                frame.flag != |terms_mod|::TERM_ID -> {
+                    let payload: u32 = terms[at].c0;
+                    let motive: u32 = terms[index].c0;
+                    push_frame_and_next(
+                        frames,
+                        frame_top,
+                        JudgmentFrame {
+                            kind: FRAME_MOTIVE,
+                            a: frame.a,
+                            b: head.handle,
+                            c: payload,
+                            ..
+                        },
+                        Judgment::Infer { term: motive },
+                        head.next_len,
+                        level_len,
+                        ctx_len,
+                        head.budget
+                    )
+                },
+                _ -> {
+                    let proof_type: |terms_mod|::TermNode = terms[at];
+                    let endpoint: u32 = terms[index].c2;
+                    push_frame_and_next(
+                        frames,
+                        frame_top,
+                        JudgmentFrame {
+                            kind: FRAME_ID_ENDPOINT,
+                            a: frame.a,
+                            b: proof_type.c0,
+                            c: proof_type.c1,
+                            d: proof_type.c2,
+                            e: endpoint,
+                            ..
+                        },
+                        Judgment::Check { term: endpoint, expected: proof_type.c0 },
+                        head.next_len,
+                        level_len,
+                        ctx_len,
+                        head.budget
+                    )
+                }
+            }
+        },
+        32u8 ->
+            push_frame_and_next(
+                frames,
+                frame_top,
+                JudgmentFrame { kind: FRAME_ID_MATCH, a: frame.a, b: frame.b, c: frame.c, .. },
+                Judgment::Convert { left: frame.d, right: frame.e, shared_type: frame.b },
+                term_len,
+                level_len,
+                ctx_len,
+                budget
+            ),
+        33u8 ->
+            match value_state.flag {
+                false -> step_error(TYPE_ERR_TYPE_MISMATCH, term_len, level_len, ctx_len, frame_top, budget),
+                true -> start_motive(@terms[..], term_len, level_len, ctx_len, frames, frame_top, frame, budget)
+            },
+        34u8 -> start_motive(@terms[..], term_len, level_len, ctx_len, frames, frame_top, frame, budget),
+        35u8 -> {
+            let index: u64 = frame.a as u64;
+            match index < terms.length {
+                false -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
+                true -> {
+                    let node: |terms_mod|::TermNode = terms[index];
+                    let built: |elim|::Derivation = |elim|::derive(
+                        terms,
+                        term_len,
+                        levels,
+                        @mutable level_len,
+                        level_visits,
+                        decls,
+                        node,
+                        frame.b,
+                        frame.c,
+                        value_state.term,
+                        budget,
+                        remap_slots,
+                        remap_frames,
+                        reduction_args,
+                        remap_steps
+                    );
+                    match {
+                        built.status != |terms_mod|::KERNEL_OK ->
+                            step_error(map_kernel_error(built.status), built.next_len, level_len, ctx_len, frame_top, built.budget),
+                        !built.valid -> step_error(TYPE_ERR_TYPE_MISMATCH, built.next_len, level_len, ctx_len, frame_top, built.budget),
+                        _ -> check_elimination(frames, frame_top, built.rule, value_state, built.next_len, level_len, ctx_len, built.budget)
+                    }
+                }
+            }
+        },
+        36u8 -> step_next_operation(Judgment::Check { term: frame.a, expected: frame.b }, term_len, level_len, ctx_len, frame_top, budget),
         18u8 -> step_value(ValueState { kind: VAL_INFERRED, term: frame.a, flag: false }, term_len, level_len, ctx_len, frame_top, budget),
         19u8 ->
             match value_state.term == frame.a {
@@ -3417,7 +3686,7 @@ public machine drive_judgment(
                             true -> {
                                 let next_top: u64 = frame_top - 1;
                                 let frame: JudgmentFrame = frames[next_top];
-                                match frame.kind <= FRAME_CHECK_ACTUAL {
+                                match frame.kind <= FRAME_CHECK_ACTUAL || frame.kind >= FRAME_SCRUTINEE {
                                     true ->
                                         resume_inferred_once(
                                             terms,
