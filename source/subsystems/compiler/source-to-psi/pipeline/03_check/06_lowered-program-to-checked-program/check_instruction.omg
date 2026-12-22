@@ -1660,6 +1660,7 @@ machine check_instruction(
                                         program,
                                         facts,
                                         facts.boundary_applications[app_slot].symbol,
+                                        facts.boundary_applications[app_slot].receiver,
                                         machine_idx,
                                         block_idx,
                                         inst_id,

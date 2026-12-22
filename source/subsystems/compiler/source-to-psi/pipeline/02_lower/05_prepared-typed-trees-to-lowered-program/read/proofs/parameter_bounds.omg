@@ -580,7 +580,7 @@ machine literal_u64_value(
 ) -> u64 {
     let slot: u64 = (handle.arena_index as u64) -| 1u64;
     transition {
-        handle.arena_index > 0u32 && handle.generation == generation && slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length && (tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Integer) && typed.expr_types[slot] == carrier && prepared.expr_const[slot].kind == |pside|::CONST_UINT ->
+        handle.arena_index > 0u32 && handle.generation == generation && slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length && (tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Integer) && (typed.expr_types[slot] == carrier || typed.expr_types[slot] == |tside|::TYPE_UNTYPED_INT) && prepared.expr_const[slot].kind == |pside|::CONST_UINT ->
             prepared.expr_const[slot].u64_val,
         _ -> 18446744073709551615u64
     }
@@ -596,7 +596,8 @@ machine has_literal_u64(
 ) -> bool8 {
     let slot: u64 = (handle.arena_index as u64) -| 1u64;
     handle.arena_index > 0u32 && handle.generation == generation && slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length
-        && (tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Integer) && typed.expr_types[slot] == carrier && prepared.expr_const[slot].kind == |pside|::CONST_UINT
+        && (tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Integer) && (typed.expr_types[slot] == carrier || typed.expr_types[slot] == |tside|::TYPE_UNTYPED_INT)
+        && prepared.expr_const[slot].kind == |pside|::CONST_UINT
 }
 
 machine retain_result_lower_param(
@@ -1510,36 +1511,74 @@ machine result_field_identity(
     transition target {
         Target::Machine { machine_index, postcondition } -> {
             transition {
-                !postcondition || machine_index >= program.machines.length || machine_index >= program.result_fields.length || machine_index >= (program.machine_count as u64) ->
+                !postcondition || machine_index >= program.machines.length || machine_index >= (program.machine_count as u64) -> false,
+                member >= tables.expressions.nodes.length || member >= typed.member_fields.length || member >= typed.expr_types.length -> false,
+                input >= tables.expressions.nodes.length || input >= resolved.expr_syms.length || input >= resolved.result_owner.length || input >= typed.expr_types.length ->
                     false,
-                program.result_fields[machine_index].parameter != 0 || member >= tables.expressions.nodes.length || member >= typed.member_fields.length || member >= typed.expr_types.length ->
-                    false,
-                input >= tables.expressions.nodes.length || input >= resolved.expr_syms.length || input >= resolved.result_owner.length -> false,
-                resolved.result_owner[input] != 0 || !(tables.expressions.nodes[input] in |exprs|::ExpressionNode::Name) -> false,
+                resolved.result_owner[input] != 0 || |tside|::type_kind(@typed.pool, typed.expr_types[member]) != |tside|::TY_KIND_INT -> false,
                 _ -> {
                     let row: |ir|::LoweredMachine = program.machines[machine_index];
-                    let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[input]);
-                    let id: u64 = parameter as u64;
-                    let field: u32 = typed.member_fields[member];
-                    transition {
-                        id == 0 || id > program.locals.length || id >(program.local_count as u64) || field == 0 || (field as u64) > prepared.sym_field_offset.length ->
-                            false,
-                        !program.locals[id - 1].is_param || program.locals[id - 1].is_mutable || program.locals[id - 1].type_id != typed.expr_types[member] ->
-                            false,
-                        |tside|::type_kind(@typed.pool, typed.expr_types[member]) != |tside|::TY_KIND_INT -> false,
-                        _ ->
-                            match tables.expressions.nodes[member] {
-                                |exprs|::ExpressionNode::Member { value } -> {
-                                    let receiver: u64 = value.receiver.arena_index as u64;
-                                    transition receiver > 0 && receiver <= member && receiver <= resolved.result_owner.length && value.receiver.generation == tables.text.sources[0].generation
-                                            && row.sym_id != 0 && resolved.result_owner[receiver - 1] == row.sym_id {
+                    let result_field: u32 = typed.member_fields[member];
+                    let member_ok: bool8 = result_field != 0 && (result_field as u64) <= prepared.sym_field_offset.length && match tables.expressions.nodes[member] {
+                        |exprs|::ExpressionNode::Member { value } -> {
+                            let receiver: u64 = value.receiver.arena_index as u64;
+                            receiver > 0 && receiver <= member && receiver <= resolved.result_owner.length && value.receiver.generation == tables.text.sources[0].generation
+                                && row.sym_id != 0 && resolved.result_owner[receiver - 1] == row.sym_id
+                        },
+                        _ -> false
+                    };
+                    transition member_ok {
+                        false -> false,
+                        true ->
+                            match tables.expressions.nodes[input] {
+                                |exprs|::ExpressionNode::Name { .. } -> {
+                                    let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[input]);
+                                    let id: u64 = parameter as u64;
+                                    transition id > 0 && id <= program.locals.length && id <= (program.local_count as u64) && program.locals[id - 1].is_param
+                                            && !program.locals[id - 1].is_mutable && program.locals[id - 1].type_id == typed.expr_types[member] {
+                                        false -> false,
+                                        true ->
+                                            append_result_field_identity(
+                                                program,
+                                                machine_index,
+                                                row.sym_id,
+                                                parameter,
+                                                |pside|::get_sym_field_offset(prepared, result_field),
+                                                false,
+                                                0u32
+                                            )
+                                    }
+                                },
+                                |exprs|::ExpressionNode::Member { value as input_member } -> {
+                                    let input_receiver: u64 = input_member.receiver.arena_index as u64;
+                                    let source_field: u32 = typed.member_fields[input];
+                                    transition input_receiver > 0 && input_receiver <= input && input_receiver <= resolved.expr_syms.length && input_receiver <= resolved.result_owner.length
+                                            && input_member.receiver.generation == tables.text.sources[0].generation && resolved.result_owner[input_receiver - 1] == 0
+                                            && (tables.expressions.nodes[input_receiver - 1] in |exprs|::ExpressionNode::Name) && source_field != 0
+                                            && (source_field as u64) <= prepared.sym_field_offset.length && typed.expr_types[input] == typed.expr_types[member] {
                                         false -> false,
                                         true -> {
-                                            program.result_fields[machine_index] = |ir|::ResultFieldIdentity {
-                                                parameter: parameter,
-                                                position: |pside|::get_sym_field_offset(prepared, field)
-                                            };
-                                            true
+                                            let parameter: u32 = |ir|::find_local_by_sym(
+                                                program,
+                                                row.param_start,
+                                                row.param_count,
+                                                resolved.expr_syms[input_receiver - 1]
+                                            );
+                                            let id: u64 = parameter as u64;
+                                            transition id > 0 && id <= program.locals.length && id <= (program.local_count as u64) && program.locals[id - 1].is_param
+                                                    && !program.locals[id - 1].is_mutable {
+                                                false -> false,
+                                                true ->
+                                                    append_result_field_identity(
+                                                        program,
+                                                        machine_index,
+                                                        row.sym_id,
+                                                        parameter,
+                                                        |pside|::get_sym_field_offset(prepared, result_field),
+                                                        true,
+                                                        |pside|::get_sym_field_offset(prepared, source_field)
+                                                    )
+                                            }
                                         }
                                     }
                                 },
@@ -1550,6 +1589,35 @@ machine result_field_identity(
             }
         },
         _ -> false
+    }
+
+    machine append_result_field_identity(
+        program: @mutable |ir|::LoweredProgram,
+        machine_index: u64,
+        owner_sym: u32,
+        parameter: u32,
+        position: u32,
+        source_has_field: bool8,
+        source_position: u32
+    ) -> bool8 {
+        let slot: u64 = program.result_field_identity_count;
+        transition slot < program.result_field_identities.length {
+            false -> {
+                |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner_sym);
+                false
+            },
+            true -> {
+                program.result_field_identities[slot] = |ir|::ResultFieldIdentity {
+                    owner: machine_index,
+                    parameter: parameter,
+                    position: position,
+                    source_has_field: source_has_field,
+                    source_position: source_position
+                };
+                program.result_field_identity_count = slot + 1u64;
+                true
+            }
+        }
     }
 }
 
@@ -3201,15 +3269,21 @@ machine compare(
                                 true -> prepared.expr_const[constant].i64_val as u64,
                                 false -> prepared.expr_const[constant].u64_val
                             };
-                            transition scalar_ne || !nonneg_const {
+                            let var_ty: u32 = typed.expr_types[variable];
+                            let unsigned_nonzero: bool8 = scalar_ne && nonneg_const && nonneg_ep == 0u64 && |tside|::type_kind(@typed.pool, var_ty) == |tside|::TY_KIND_INT
+                                && |tside|::type_data_a(@typed.pool, var_ty) == 0u32;
+                            transition (scalar_ne && !unsigned_nonzero) || !nonneg_const {
                                 true -> false,
                                 false -> {
                                     mutable bound: |ir|::FieldBound = |ir|::FieldBound {
                                         owner: symbol,
                                         sufficient_case: sufficient_case,
-                                        lower: lower,
-                                        upper: upper,
-                                        strict: strict,
+                                        lower: lower || unsigned_nonzero,
+                                        upper: match unsigned_nonzero {
+                                            true -> false,
+                                            false -> upper
+                                        },
+                                        strict: strict || unsigned_nonzero,
                                         endpoint: nonneg_ep,
                                         ..
                                     };
@@ -3468,7 +3542,7 @@ machine narrow_boundary_result(
         _ -> {
             let ty: u32 = |tside|::runtime_carrier(typed, return_type);
             let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-            let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
+            let width: u64 = integer_bit_width(typed, ty);
             let scalar_ok: bool8 = (kind == |tside|::TY_KIND_INT && width > 0u64 && width <= 64u64) || (!is_ne && kind == |tside|::TY_KIND_BOOL);
             transition scalar_ok && program.boundary_result_range_count <= |ir|::MAX_BOUNDARY_RESULT_RANGES {
                 false -> false,
@@ -3612,7 +3686,7 @@ machine narrow(
             };
             let ty: u32 = |tside|::runtime_carrier(typed, raw_ty);
             let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-            let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
+            let width: u64 = integer_bit_width(typed, ty);
             let is_float: bool8 = ty == |tside|::TYPE_F32 || ty == |tside|::TYPE_F64;
             let scalar_ok: bool8 = (kind == |tside|::TY_KIND_INT && width > 0 && width <= 64) || (!length && !(bound in ParameterBound::Exclusion)
                 && (kind == |tside|::TY_KIND_BOOL || is_float));
@@ -3717,6 +3791,16 @@ machine intersect_membership(
     }
 }
 
+machine integer_bit_width(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> u64 {
+    transition ty == |tside|::TYPE_ADDRESS {
+        true -> 64u64,
+        false -> |tside|::type_data_b(@typed.pool, ty) as u64
+    }
+}
+
 machine intersect_ne(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32,
@@ -3724,7 +3808,7 @@ machine intersect_ne(
     endpoint: i128
 ) -> |ir|::EntryRange {
     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-    let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
+    let width: u64 = integer_bit_width(typed, ty);
     transition kind != |tside|::TY_KIND_INT || width == 0u64 || width > 64u64 {
         true -> |ir|::EntryRange::Unrestricted,
         false -> {
@@ -3759,7 +3843,7 @@ machine intersect(
     endpoint: i128
 ) -> |ir|::EntryRange {
     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-    let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
+    let width: u64 = integer_bit_width(typed, ty);
     transition {
         kind == |tside|::TY_KIND_BOOL -> {
             let low: i128 = match prior {

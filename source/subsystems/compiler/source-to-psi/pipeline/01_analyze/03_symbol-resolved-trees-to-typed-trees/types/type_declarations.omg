@@ -782,7 +782,7 @@ machine open_const_application(
                 }
             }
         },
-        !(symbol != 0 && (symbol as u64) <= resolved.parameter_role.length && resolved.parameter_role[(symbol - 1) as u64] == |rside|::PARAMETER_VALUE && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM && get_sym_type(typed, symbol) == |tside|::TYPE_U64) -> {
+        !(symbol != 0 && (symbol as u64) <= resolved.parameter_role.length && resolved.parameter_role[(symbol - 1) as u64] == |rside|::PARAMETER_VALUE && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM && |tside|::is_int_type(@typed.pool, get_sym_type(typed, symbol))) -> {
             let actual: u32 = get_sym_type(typed, symbol);
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, |tside|::TYPE_U64, actual);
             |tside|::TYPE_NONE
@@ -1624,7 +1624,7 @@ machine array_alias_offset(
                 let binder: u32 = resolved.expr_syms[index - 1];
                 let id: u64 = binder as u64;
                 id > 0 && id -| 1 < resolved.symbol_parent.length && resolved.symbol_parent[id -| 1] == alias && lookup_symbol_kind(resolved, binder) == |rside|::KIND_GENERIC_PARAM
-                    && get_sym_type(typed, binder) == |tside|::TYPE_U64
+                    && |tside|::is_int_type(@typed.pool, get_sym_type(typed, binder))
             }
         }
     }
@@ -2731,7 +2731,8 @@ public machine type_mathematical_definition(
                         let formal: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_symbol, (parameter - 1) as u32, |rside|::KIND_GENERIC_PARAM);
                         transition {
                             formal == 0 || !binder_of(resolved, actual, owner) -> false,
-                            get_sym_type(typed, formal) != |tside|::TYPE_U64 || get_sym_type(typed, actual) != |tside|::TYPE_U64 -> false,
+                            !|tside|::is_int_type(@typed.pool, get_sym_type(typed, formal)) || get_sym_type(typed, formal) != get_sym_type(typed, actual) ->
+                                false,
                             _ -> indexed_data(tables, resolved, typed, owner, data_symbol, arguments, remaining - 1)
                         }
                     }

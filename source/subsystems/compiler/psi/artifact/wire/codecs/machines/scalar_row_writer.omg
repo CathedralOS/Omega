@@ -277,7 +277,7 @@ machine write_callable_operands(
             }
         },
         op.kind != |scalar|::CALL_MACHINE || op.left == 0 -> fail,
-        op.result.id != 0 && !|scalar|::is_boolean(ty) && !|scalar|::fixed_integer(ty) -> fail,
+        op.result.id != 0 && !|scalar|::is_boolean(ty) && !|scalar|::fixed_integer(ty) && !|scalar|::same_type(ty, |scalar|::address_type()) -> fail,
         _ -> {
             let callee: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, op.left);
             let actuals: |codec_bytes|::WriteResult = match callee.ok {

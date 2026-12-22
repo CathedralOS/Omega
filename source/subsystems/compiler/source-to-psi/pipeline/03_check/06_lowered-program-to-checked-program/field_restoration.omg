@@ -601,7 +601,11 @@ public machine unsigned_carrier(
     pool: @|types|::TypePool,
     carrier: u32
 ) -> bool8 {
-    let width: u32 = |types|::type_data_b(pool, carrier);
+    let raw_width: u32 = |types|::type_data_b(pool, carrier);
+    let width: u32 = match carrier == |types|::TYPE_ADDRESS {
+        true -> 64u32,
+        false -> raw_width
+    };
     |types|::type_kind(pool, carrier) == |types|::TY_KIND_INT && |types|::type_data_a(pool, carrier) == 0 && width > 0 && width <= 64
 }
 

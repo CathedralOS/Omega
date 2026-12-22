@@ -418,12 +418,13 @@ machine record_destination(
         let carrier: u32 = |type_declarations|::get_sym_type(typed, parameter);
         transition {
             |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_PARAM -> true,
-            carrier != |tside|::TYPE_U64 -> false,
+            !|tside|::is_int_type(@typed.pool, carrier) -> false,
             |tside|::argument_extent(@typed.pool, argument) in |tside|::FixedArrayLength::Literal -> true,
+            |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_INPUT_INDEX -> true,
             |tside|::type_kind(@typed.pool, argument) != |tside|::TY_KIND_GENERIC_PARAM -> false,
             _ -> {
                 let binder: u32 = |tside|::type_data_a(@typed.pool, argument);
-                |type_declarations|::lookup_symbol_kind(resolved, binder) == |rside|::KIND_GENERIC_PARAM && |type_declarations|::get_sym_type(typed, binder) == |tside|::TYPE_U64
+                |type_declarations|::lookup_symbol_kind(resolved, binder) == |rside|::KIND_GENERIC_PARAM && |type_declarations|::get_sym_type(typed, binder) == carrier
             }
         }
     }

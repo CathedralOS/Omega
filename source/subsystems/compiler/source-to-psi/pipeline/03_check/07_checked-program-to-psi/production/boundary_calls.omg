@@ -36,6 +36,7 @@ public data Catalog {
     pending_native: |roots|::Pending;
     applications: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
     owners: [u32; |codec|::CANONICAL_MAX_SERVICES];
+    owner_receivers: [u32; |codec|::CANONICAL_MAX_SERVICES];
 }
 
 // Reset only live counters and previously dirtied pending preparation slots so
@@ -100,19 +101,35 @@ public machine service_name(
     }
 }
 
+machine find_service(
+    owners: @[u32],
+    receivers: @[u32],
+    owner: u32,
+    receiver: u32,
+    count: u64
+) -> u64
+    terminates by count {
+    transition {
+        count == 0 || count > owners.length || count > receivers.length -> 0,
+        owners[count - 1] == owner && receivers[count - 1] == receiver -> count,
+        _ -> find_service(owners, receivers, owner, receiver, count - 1)
+    }
+}
+
 machine service(
     resolved: @|symbols|::Publication,
     owner: u32,
+    receiver: u32,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
     let index: u64 = input.service_count;
-    let existing: u64 = find(@catalog.owners[..], owner, index);
+    let existing: u64 = find_service(@catalog.owners[..], @catalog.owner_receivers[..], owner, receiver, index);
     transition {
         owner == 0 || (owner as u64) > resolved.has_applied_boundary_parent.length -> 0,
         resolved.has_applied_boundary_parent[(owner - 1) as u64] -> 0,
         existing != 0 -> existing,
-        index >= catalog.owners.length || index >= input.services.length -> 0,
+        index >= catalog.owners.length || index >= catalog.owner_receivers.length || index >= input.services.length -> 0,
         _ -> {
             let name: |storage|::Name = service_name(resolved, owner, catalog.package_key, input);
             transition name.len > 0 {
@@ -120,6 +137,7 @@ machine service(
                 true -> {
                     input.services[index] = |codec|::PublishedServiceSpec { id: index + 1, name_start: name.start, name_len: name.len, .. };
                     catalog.owners[index] = owner;
+                    catalog.owner_receivers[index] = receiver;
                     input.service_count = index + 1;
                     index + 1
                 }
@@ -175,6 +193,7 @@ machine bound_nonwaiting_provider(
     typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     member: u32,
+    receiver: u32,
     remaining: u64
 ) -> bool8
     requires remaining <= program.boundary_provider_selections.length
@@ -183,8 +202,8 @@ machine bound_nonwaiting_provider(
         remaining == 0 || member == 0 -> false,
         _ -> {
             let row: |ir|::BoundaryProviderSelection = program.boundary_provider_selections[remaining - 1];
-            transition row.requirement_member != member {
-                true -> bound_nonwaiting_provider(typed, program, member, remaining - 1),
+            transition row.requirement_member != member || row.receiver != receiver {
+                true -> bound_nonwaiting_provider(typed, program, member, receiver, remaining - 1),
                 false -> {
                     let machine_id: u64 = row.provider_machine as u64;
                     transition {
@@ -226,7 +245,7 @@ machine owner_of(
     let primitive: bool8 = service != 0;
     transition {
         id == 0 || id > resolved.symbol_kind.length || id > typed.boundary_owner.length || id >(resolved.symbol_count as u64) -> 0,
-        row.receiver != 0 -> 0,
+        row.receiver != 0 && (primitive || applied || row.member_arguments != 0) -> 0,
         primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
         !primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
         !applied && (row.member_arguments != 0 || resolved.parameter_count[id - 1] != 0) -> 0,
@@ -234,14 +253,17 @@ machine owner_of(
         typed.waiting[id - 1].block_modality == |semantics|::MODALITY_MUST -> 0,
         typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
         typed.waiting[id - 1].suspend_modality == |semantics|::MODALITY_MUST -> 0,
-        typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, program.boundary_provider_selection_count)) ->
+        typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
             0,
         _ -> {
             let owner: u32 = typed.boundary_owner[id - 1];
             let index: u64 = (owner as u64) -| 1;
             transition {
-                owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length -> 0,
-                resolved.parameter_count[index] != 0 || resolved.lifetime_count[index] != 0 -> 0,
+                owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length || index >= resolved.parameter_count.length -> 0,
+                resolved.lifetime_count[index] != 0 -> 0,
+                row.receiver == 0 && resolved.parameter_count[index] != 0 -> 0,
+                row.receiver != 0 && (|types|::type_kind(@typed.pool, row.receiver) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_a(@typed.pool, row.receiver) != owner || resolved.parameter_count[index] != |types|::type_data_c(@typed.pool, row.receiver)) ->
+                    0,
                 (primitive && service != owner) || (!primitive && resolved.symbol_parent[id - 1] != owner) || !declaration_scope(resolved, resolved.symbol_parent[index]) ->
                     0,
                 resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> 0,
@@ -279,7 +301,7 @@ public machine selection_request(
                         false -> |requests|::Request::EnableUnsafe { occurrence: occurrence, atom: atom }
                     },
                 |requests|::Requirement::Service { symbol } -> {
-                    let target: u64 = service(resolved, symbol, catalog, input);
+                    let target: u64 = service(resolved, symbol, 0u32, catalog, input);
                     transition {
                         target == 0 -> |requests|::Request::Unsupported,
                         prepare -> |requests|::Request::PrepareService { occurrence: occurrence, service: target },
@@ -639,7 +661,7 @@ machine declare(
         _ -> |execution|::PROVIDER
     };
     let at: u64 = input.boundary_machine_count;
-    let svc: u64 = service(resolved, owner, catalog, input);
+    let svc: u64 = service(resolved, owner, row.receiver, catalog, input);
     let first: u64 = input.boundary_service_id_count;
     let requirement: u64 = |ir|::requirement_id(program, member);
     transition {
@@ -850,7 +872,7 @@ machine mark_services(
                 !resolved.symbol_is_boundary_trait[owner - 1] || resolved.symbol_kind[owner - 1] != |symbols|::KIND_TRAIT -> false,
                 resolved.parameter_count[owner - 1] != 0 || resolved.lifetime_count[owner - 1] != 0 -> false,
                 _ -> {
-                    let id: u64 = service(resolved, owner as u32, catalog, input);
+                    let id: u64 = service(resolved, owner as u32, 0u32, catalog, input);
                     transition {
                         id == 0 || id > selected.length -> false,
                         selected[id - 1] -> false,
@@ -911,7 +933,7 @@ machine declare_services(
             let owner: u64 = program.service_closures[n - 1].owner;
             transition {
                 owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.symbol_kind.length -> false,
-                service(resolved, owner as u32, catalog, input) == 0 -> false,
+                service(resolved, owner as u32, 0u32, catalog, input) == 0 -> false,
                 _ -> declare_services(program, resolved, catalog, input, n - 1)
             }
         }

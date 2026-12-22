@@ -324,7 +324,8 @@ machine direct_execution(
                 false,
             _ -> {
                 let member: u32 = typed.boundary_applications[app_slot].symbol;
-                member != 0 && has_nonwaiting_selection(typed, program, member, program.boundary_provider_selection_count)
+                let receiver: u32 = typed.boundary_applications[app_slot].receiver;
+                member != 0 && has_nonwaiting_selection(typed, program, member, receiver, program.boundary_provider_selection_count)
             }
         }
     }
@@ -333,6 +334,7 @@ machine direct_execution(
         typed: @|typed_table|::LoweredTypes,
         program: @|lowered_ir|::LoweredProgram,
         member: u32,
+        receiver: u32,
         remaining: u64
     ) -> bool8
         requires remaining <= program.boundary_provider_selections.length
@@ -341,8 +343,8 @@ machine direct_execution(
             remaining == 0 -> false,
             _ -> {
                 let row: |lowered_ir|::BoundaryProviderSelection = program.boundary_provider_selections[remaining - 1];
-                transition row.requirement_member != member {
-                    true -> has_nonwaiting_selection(typed, program, member, remaining - 1),
+                transition row.requirement_member != member || row.receiver != receiver {
+                    true -> has_nonwaiting_selection(typed, program, member, receiver, remaining - 1),
                     false -> {
                         let machine_id: u64 = row.provider_machine as u64;
                         transition {

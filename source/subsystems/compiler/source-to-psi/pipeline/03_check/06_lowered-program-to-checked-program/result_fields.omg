@@ -10,32 +10,62 @@ public machine proves(
     owner: u64,
     block: |ir|::LoweredBlock
 ) -> bool8 {
-    let start: u64 = block.inst_start as u64;
-    let end: u64 = block.term_val_a as u64;
     transition {
-        owner >= program.result_fields.length || owner >= program.machines.length -> false,
+        owner >= program.machines.length || owner >= program.result_binary.length -> false,
         !proves_embedding(program, facts, owner, block) -> false,
-        owner >= program.result_binary.length -> false,
         program.result_binary[owner].left != 0 && !proves_binary(program, facts, program.machines[owner], block, program.result_binary[owner]) -> false,
-        program.result_fields[owner].parameter == 0 -> true,
-        end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
-        _ -> {
-            let goal: |ir|::ResultFieldIdentity = program.result_fields[owner];
-            let parameter: u64 = goal.parameter as u64;
-            let row: |ir|::LoweredMachine = program.machines[owner];
-            let first: u64 = row.param_start as u64;
-            transition {
-                parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
-                    false,
-                !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> false,
-                |types|::type_kind(@facts.pool, row.return_type) != |types|::TY_KIND_DATA -> false,
-                _ -> {
-                    let last: |ir|::LoweredInst = program.insts[end - 1];
-                    transition {
-                        last.type_id != row.return_type -> false,
-                        last.op == |ir|::OP_STRUCT_INIT -> constructor(program, start, end - 1, last, goal),
-                        last.op != |ir|::OP_LOAD_LOCAL || last.arg_a == 0 -> false,
-                        _ -> reaching_write(program, start, end - 1, last.arg_a, row.return_type, goal)
+        _ -> proves_all_field_identities(program, facts, owner, block, 0u64)
+    }
+
+    machine proves_all_field_identities(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        owner: u64,
+        block: |ir|::LoweredBlock,
+        index: u64
+    ) -> bool8
+        requires index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
+        terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+        transition {
+            index >= program.result_field_identity_count || index >= program.result_field_identities.length -> true,
+            program.result_field_identities[index].owner != owner -> proves_all_field_identities(program, facts, owner, block, index + 1u64),
+            proves_one_field_identity(program, facts, owner, block, program.result_field_identities[index]) ->
+                proves_all_field_identities(program, facts, owner, block, index + 1u64),
+            _ -> false
+        }
+    }
+
+    machine proves_one_field_identity(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        owner: u64,
+        block: |ir|::LoweredBlock,
+        goal: |ir|::ResultFieldIdentity
+    ) -> bool8 {
+        let start: u64 = block.inst_start as u64;
+        let end: u64 = block.term_val_a as u64;
+        transition {
+            owner >= program.machines.length -> false,
+            end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
+            _ -> {
+                let parameter: u64 = goal.parameter as u64;
+                let row: |ir|::LoweredMachine = program.machines[owner];
+                let first: u64 = row.param_start as u64;
+                let return_kind: u8 = |types|::type_kind(@facts.pool, row.return_type);
+                transition {
+                    parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
+                        false,
+                    !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> false,
+                    return_kind != |types|::TY_KIND_DATA && return_kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
+                    _ -> {
+                        let last: |ir|::LoweredInst = program.insts[end - 1];
+                        transition {
+                            !|types|::types_compatible(@facts.pool, row.return_type, last.type_id) -> false,
+                            last.op == |ir|::OP_STRUCT_INIT -> constructor(program, start, end - 1, last, goal),
+                            last.op != |ir|::OP_LOAD_LOCAL || last.arg_a == 0 -> false,
+                            goal.source_has_field && last.arg_a == goal.parameter && goal.position == goal.source_position -> true,
+                            _ -> reaching_write(program, start, end - 1, last.arg_a, row.return_type, goal)
+                        }
                     }
                 }
             }
@@ -332,6 +362,115 @@ machine load(
     }
 }
 
+machine local_store_source(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    before: u64,
+    local: u32
+) -> u64
+    terminates by before {
+    transition {
+        before <= start || before > program.insts.length -> 0u64,
+        _ -> {
+            let store: |ir|::LoweredInst = program.insts[before - 1];
+            transition {
+                store.op != |ir|::OP_STORE_LOCAL || store.arg_a != local -> local_store_source(program, start, before - 1, local),
+                (store.arg_b as u64) >= before -> 0u64,
+                _ -> store.arg_b as u64
+            }
+        }
+    }
+}
+
+machine matches_parameter(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    before: u64,
+    value: u32,
+    parameter: u32
+) -> bool8
+    terminates by before {
+    let id: u64 = value as u64;
+    transition id > 0 && id > start && id <= before && id <= program.insts.length {
+        false -> false,
+        true -> {
+            let inst: |ir|::LoweredInst = program.insts[id - 1];
+            transition {
+                inst.op == |ir|::OP_LOAD_LOCAL -> {
+                    let local: u64 = inst.arg_a as u64;
+                    transition {
+                        inst.arg_a == parameter -> true,
+                        local == 0 || local > program.locals.length || local >(program.local_count as u64) -> false,
+                        program.locals[local - 1].is_param || program.locals[local - 1].is_mutable -> false,
+                        _ -> {
+                            let init: u64 = local_store_source(program, start, id - 1, inst.arg_a);
+                            transition init > start && init < id {
+                                true -> matches_parameter(program, start, id - 1, init as u32, parameter),
+                                false -> false
+                            }
+                        }
+                    }
+                },
+                (inst.op == |ir|::OP_BORROW || (inst.op == |ir|::OP_CAST && inst.imm_u64 == 0)) && (inst.arg_a as u64) < id ->
+                    matches_parameter(program, start, id - 1, inst.arg_a, parameter),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine matches_parameter_field(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    before: u64,
+    value: u32,
+    parameter: u32,
+    source_position: u32
+) -> bool8
+    terminates by before {
+    let id: u64 = value as u64;
+    transition id > 0 && id > start && id <= before && id <= program.insts.length {
+        false -> false,
+        true -> {
+            let inst: |ir|::LoweredInst = program.insts[id - 1];
+            transition {
+                inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b == source_position ->
+                    matches_parameter(program, start, id - 1, inst.arg_a, parameter),
+                inst.op == |ir|::OP_LOAD_LOCAL -> {
+                    let local: u64 = inst.arg_a as u64;
+                    transition {
+                        local == 0 || local > program.locals.length || local >(program.local_count as u64) -> false,
+                        program.locals[local - 1].is_param || program.locals[local - 1].is_mutable -> false,
+                        _ -> {
+                            let init: u64 = local_store_source(program, start, id - 1, inst.arg_a);
+                            transition init > start && init < id {
+                                true -> matches_parameter_field(program, start, id - 1, init as u32, parameter, source_position),
+                                false -> false
+                            }
+                        }
+                    }
+                },
+                inst.op == |ir|::OP_CAST && inst.imm_u64 == 0 && (inst.arg_a as u64) < id ->
+                    matches_parameter_field(program, start, id - 1, inst.arg_a, parameter, source_position),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine matches_goal_value(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    before: u64,
+    value: u32,
+    goal: |ir|::ResultFieldIdentity
+) -> bool8 {
+    transition goal.source_has_field {
+        false -> matches_parameter(program, start, before, value, goal.parameter),
+        true -> matches_parameter_field(program, start, before, value, goal.parameter, goal.source_position)
+    }
+}
+
 machine constructor(
     program: @|ir|::LoweredProgram,
     start: u64,
@@ -341,7 +480,7 @@ machine constructor(
 ) -> bool8 {
     let index: u64 = (inst.arg_a as u64) + (goal.position as u64);
     transition goal.position < inst.arg_b && index < (program.arg_count as u64) && index < program.args.length {
-        true -> load(program, start, before, program.args[index]) == goal.parameter,
+        true -> matches_goal_value(program, start, before, program.args[index], goal),
         false -> false
     }
 }
@@ -388,7 +527,7 @@ machine reaching_write(
                 inst.op == |ir|::OP_LOAD_LOCAL -> reaching_write(program, start, cursor - 1, local, record_type, goal),
                 inst.op == |ir|::OP_FIELD_WRITE && inst.imm_u64 == (goal.position as u64) -> {
                     let receiver: u32 = load(program, start, cursor - 1, inst.arg_a);
-                    transition inst.arg_a > 0 && receiver != 0 && load(program, start, cursor - 1, inst.arg_b) == goal.parameter {
+                    transition inst.arg_a > 0 && receiver != 0 && matches_goal_value(program, start, cursor - 1, inst.arg_b, goal) {
                         false -> false,
                         true -> receiver == local || alias_of(program, start, (inst.arg_a as u64) - 1, receiver, local)
                     }

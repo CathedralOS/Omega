@@ -427,10 +427,14 @@ machine proves_result_lower_bound(
                                 false -> false,
                                 true -> {
                                     let row: |lpir|::LoweredInst = program.insts[(unwrapped - 1u32) as u64];
-                                    match row.op == |lpir|::OP_CALL && row.arg_a > 0u32 && (row.arg_a as u64) <= program.machines.length {
+                                    let resolved_callee: u32 = match row.op == |lpir|::OP_CALL {
+                                        true -> |lpir|::find_machine_by_spec(program, row.arg_a),
+                                        false -> |lpir|::MACHINE_NONE
+                                    };
+                                    match resolved_callee != |lpir|::MACHINE_NONE && (resolved_callee as u64) <= program.machines.length {
                                         false -> false,
                                         true -> {
-                                            let callee_slot: u64 = (row.arg_a as u64) - 1u64;
+                                            let callee_slot: u64 = (resolved_callee as u64) - 1u64;
                                             let callee_idx: u64 = find_result_lower_bound(program, callee_slot, 0u64, limit);
                                             match callee_idx < limit && callee_idx < program.result_lower_bounds.length {
                                                 false -> false,

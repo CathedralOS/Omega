@@ -2001,73 +2001,103 @@ public machine encode_cast(
     writer.carrier = source;
     writer.left = operand;
     writer.right = 0;
-    let input: |goal|::IntegerTypeMeta = fixed_type(source);
-    let output: |goal|::IntegerTypeMeta = fixed_type(target);
-    let domain: |goal|::FixedBounds = |goal|::fixed_bounds(input);
-    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(output);
-    let shape: u8 = |goal|::exact_cast_goal_shape(input, output);
-    let both: bool8 = shape == |goal|::PROP_BOTH_BOUNDS;
-    let upper: bool8 = shape == |goal|::PROP_UPPER_ONLY;
-    let first: |goal|::ScalarBound = |goal|::ScalarBound {
-        left: true,
-        upper: upper,
-        limit: match upper {
-            true -> bounds.maximum,
-            false -> bounds.minimum
+    mutable input: |goal|::IntegerTypeMeta = fixed_type(source);
+    match source.is_address {
+        true -> {
+            input.carrier = |goal|::CARRIER_ADDRESS;
         },
-        ..
+        false -> {}
     };
-    let second: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: bounds.maximum, .. };
-    let source_bounds: Witness = witness(fact, first, domain.minimum, domain.maximum);
-    let target_bounds: Witness = witness(fact, second, domain.minimum, domain.maximum);
+    mutable output: |goal|::IntegerTypeMeta = fixed_type(target);
+    match target.is_address {
+        true -> {
+            output.carrier = |goal|::CARRIER_ADDRESS;
+        },
+        false -> {}
+    };
+    let shape: u8 = |goal|::exact_cast_goal_shape(input, output);
     transition {
         identity == 0 || operand == 0 || source.tag != |places|::SCALAR_INTEGER || target.tag != |places|::SCALAR_INTEGER -> false,
-        !domain.valid || !bounds.valid || !source_bounds.known || (both && !target_bounds.known) -> false,
-        // Total conversions belong to IntegerWiden or reuse their operand.
-        !both && !upper && shape != |goal|::PROP_LOWER_ONLY -> false,
-        _ -> {
+        shape == |goal|::PROP_TRUTH && (source.is_address != target.is_address) -> {
             writer.cursor.ok = true;
-            let question_spec: Arithmetic = Arithmetic {
-                shape: shape,
-                left: source_bounds.endpoint,
-                bounds: bounds,
-                definitions: 1,
-                ..
-            };
-            arithmetic_goal(writer, question_spec);
-            match source_bounds.constant {
-                true -> {
-                    count(writer, 0);
-                    count(writer, 1);
-                    definitions(writer, question_spec, false);
-                },
-                false -> {
-                    premises(writer, |goal|::ScalarClause { first: first, second: second, pair: both }, source_bounds, target_bounds, false);
-                    count(writer, 0);
-                }
-            };
+            arithmetic_goal(writer, Arithmetic { shape: shape,.. });
+            count(writer, 0);
+            count(writer, 0);
             word(writer, identity);
             short(writer, 11);
-            count(
-                writer,
-                match both {
-                    true -> 7,
-                    false -> 3
-                }
-            );
-            prove_cast_bound(writer, question_spec, first, source_bounds, 0, 0);
-            match both {
-                true -> {
-                    prove_cast_bound(writer, question_spec, second, target_bounds, 1, 3);
-                    tag(writer, 5);
-                    count(writer, 2);
-                    arithmetic_goal(writer, question_spec);
-                    count(writer, 2);
-                    count(writer, 5);
-                },
-                false -> {}
-            };
+            count(writer, 1);
+            tag(writer, 2);
+            tag(writer, 0);
+            count(writer, 1);
+            tag(writer, 1);
             writer.cursor.ok
+        },
+        _ -> {
+            let domain: |goal|::FixedBounds = |goal|::fixed_bounds(input);
+            let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(output);
+            let both: bool8 = shape == |goal|::PROP_BOTH_BOUNDS;
+            let upper: bool8 = shape == |goal|::PROP_UPPER_ONLY;
+            let first: |goal|::ScalarBound = |goal|::ScalarBound {
+                left: true,
+                upper: upper,
+                limit: match upper {
+                    true -> bounds.maximum,
+                    false -> bounds.minimum
+                },
+                ..
+            };
+            let second: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: bounds.maximum, .. };
+            let source_bounds: Witness = witness(fact, first, domain.minimum, domain.maximum);
+            let target_bounds: Witness = witness(fact, second, domain.minimum, domain.maximum);
+            transition {
+                !domain.valid || !bounds.valid || !source_bounds.known || (both && !target_bounds.known) -> false,
+                // Total conversions belong to IntegerWiden or reuse their operand.
+                !both && !upper && shape != |goal|::PROP_LOWER_ONLY -> false,
+                _ -> {
+                    writer.cursor.ok = true;
+                    let question_spec: Arithmetic = Arithmetic {
+                        shape: shape,
+                        left: source_bounds.endpoint,
+                        bounds: bounds,
+                        definitions: 1,
+                        ..
+                    };
+                    arithmetic_goal(writer, question_spec);
+                    match source_bounds.constant {
+                        true -> {
+                            count(writer, 0);
+                            count(writer, 1);
+                            definitions(writer, question_spec, false);
+                        },
+                        false -> {
+                            premises(writer, |goal|::ScalarClause { first: first, second: second, pair: both }, source_bounds, target_bounds, false);
+                            count(writer, 0);
+                        }
+                    };
+                    word(writer, identity);
+                    short(writer, 11);
+                    count(
+                        writer,
+                        match both {
+                            true -> 7,
+                            false -> 3
+                        }
+                    );
+                    prove_cast_bound(writer, question_spec, first, source_bounds, 0, 0);
+                    match both {
+                        true -> {
+                            prove_cast_bound(writer, question_spec, second, target_bounds, 1, 3);
+                            tag(writer, 5);
+                            count(writer, 2);
+                            arithmetic_goal(writer, question_spec);
+                            count(writer, 2);
+                            count(writer, 5);
+                        },
+                        false -> {}
+                    };
+                    writer.cursor.ok
+                }
+            }
         }
     }
 

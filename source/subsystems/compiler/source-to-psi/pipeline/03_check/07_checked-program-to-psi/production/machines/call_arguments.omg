@@ -386,14 +386,15 @@ machine bind_requirements_inner(
     machine find_provider_machine(
         selections: @[|ir|::BoundaryProviderSelection],
         member: u32,
+        receiver: u32,
         index: u64
     ) -> u64
         requires index <= selections.length
         terminates by selections.length - index {
         transition {
             index == selections.length -> 0u64,
-            selections[index].requirement_member == member -> selections[index].provider_machine as u64,
-            _ -> find_provider_machine(selections, member, index + 1u64)
+            selections[index].requirement_member == member && selections[index].receiver == receiver -> selections[index].provider_machine as u64,
+            _ -> find_provider_machine(selections, member, receiver, index + 1u64)
         }
     }
 
@@ -415,7 +416,8 @@ machine bind_requirements_inner(
                     app_id == 0u64 || app_id > boundary_app_count || app_slot >= boundary_apps.length -> 0u64,
                     _ -> {
                         let member: u32 = boundary_apps[app_slot].symbol;
-                        let provider_machine: u64 = find_provider_machine(selections, member, 0u64);
+                        let receiver: u32 = boundary_apps[app_slot].receiver;
+                        let provider_machine: u64 = find_provider_machine(selections, member, receiver, 0u64);
                         match provider_machine == 0u64 {
                             true -> 0u64,
                             false -> |machine_order|::published(numbering, provider_machine)

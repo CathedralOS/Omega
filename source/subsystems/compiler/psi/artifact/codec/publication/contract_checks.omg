@@ -668,6 +668,56 @@ machine check_all_return_blocks(
     }
 }
 
+data MachineOpSpan [copy] {
+    start: u64;
+    end: u64;
+    has_ops: bool8;
+}
+
+machine machine_op_span(
+    input: @|canon|::CanonicalPublishInput,
+    first_block: u64,
+    block_count: u64,
+    offset: u64,
+    current: MachineOpSpan
+) -> MachineOpSpan
+    requires offset <= block_count
+    terminates by block_count - offset {
+    transition offset == block_count {
+        true -> current,
+        false -> {
+            let block_slot: u64 = first_block +| offset;
+            transition block_slot < input.blocks.rows.length {
+                false -> current,
+                true -> {
+                    let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
+                    let row_end: u64 = row.first_op +| row.op_count;
+                    let next: MachineOpSpan = match row.op_count == 0u64 {
+                        true -> current,
+                        false ->
+                            match current.has_ops {
+                                false -> MachineOpSpan { start: row.first_op, end: row_end, has_ops: true },
+                                true ->
+                                    MachineOpSpan {
+                                        start: match row.first_op < current.start {
+                                            true -> row.first_op,
+                                            false -> current.start
+                                        },
+                                        end: match row_end > current.end {
+                                            true -> row_end,
+                                            false -> current.end
+                                        },
+                                        has_ops: true
+                                    }
+                            }
+                    };
+                    machine_op_span(input, first_block, block_count, offset + 1u64, next)
+                }
+            }
+        }
+    }
+}
+
 machine valid_conditional_guarantee(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
@@ -695,15 +745,16 @@ machine valid_conditional_guarantee(
                         true -> {
                             let entry_row: |scalar|::ScalarBlock = input.blocks.rows[entry_slot];
                             eval_block_ops_intervals(input, scratch, m_idx, spec, entry_row.first_op, entry_row.op_count, @mutable env, 0u64);
-                            let start: u64 = entry_row.first_op;
-                            let count: u64 = entry_row.op_count;
-                            start <= input.ops.length && count <= input.ops.length - start && check_all_return_blocks(
+                            let op_span: MachineOpSpan = machine_op_span(input, spec.first_block, spec.block_count, 0u64, MachineOpSpan { .. });
+                            let start: u64 = op_span.start;
+                            let end: u64 = op_span.end;
+                            start <= end && end <= input.ops.length && check_all_return_blocks(
                                 input,
                                 scratch,
                                 m_idx,
                                 spec,
                                 @env,
-                                @input.ops[start..start + count],
+                                @input.ops[start..end],
                                 prop,
                                 0,
                                 false

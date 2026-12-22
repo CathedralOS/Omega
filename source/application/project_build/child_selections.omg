@@ -18,6 +18,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -27,6 +28,7 @@ use {wire}/record_views.omg as views;
 
 public const MAX_CHILD_PROVIDERS: u64 = 256u64;
 public const MAX_CHILD_NATIVES: u64 = 512u64;
+public const MAX_CHILD_TYPE_ARGS: u64 = 512u64;
 public const MAX_SELECTION_TEXT: u64 = 131072u64;
 public const MAX_CAPTURED_PACKAGES: u64 = 512u64;
 
@@ -41,12 +43,22 @@ public data File [copy] {
     path: |views|::FieldSpan;
 }
 
+public data TypeArg [copy] {
+    is_primitive: bool8;
+    file: File;
+    member: |views|::FieldSpan;
+    first_arg: u32;
+    arg_count: u32;
+}
+
 public data Operand [copy] {
     file: File;
     member: |views|::FieldSpan;
     // Empty for a bare declaration. A child Build's source buffer is
     // reused, so an applied operand must own its argument list here.
     arguments: |views|::FieldSpan;
+    first_arg: u32;
+    arg_count: u32;
 }
 
 public data ChildProvider [copy] {
@@ -77,6 +89,8 @@ public data Retained {
     provider_count: u64;
     natives: [ChildNative; MAX_CHILD_NATIVES];
     native_count: u64;
+    type_args: [TypeArg; MAX_CHILD_TYPE_ARGS];
+    type_arg_count: u64;
     packages: [|provenance|::PackageKeyIdentity; MAX_CAPTURED_PACKAGES];
     package_count: u64;
     text: [u8; MAX_SELECTION_TEXT];
@@ -88,6 +102,7 @@ public machine reset(
 ) {
     retained.provider_count = 0u64;
     retained.native_count = 0u64;
+    retained.type_arg_count = 0u64;
     retained.package_count = 0u64;
     retained.used = 0u64;
 }
@@ -220,7 +235,30 @@ machine resolve_operand_in_roots(
                                     transition {
                                         suffix.length == 0 || operand_start > operand_end || operand_end > source.length || written.length > operand_end - operand_start ->
                                             false,
-                                        _ -> retain_operand(@selected, suffix, @source[operand_start + written.length..operand_end], retained, output)
+                                        _ -> {
+                                            let arg_slice: @[u8] = @source[operand_start + written.length..operand_end];
+                                            mutable first_arg: u32 = 0u32;
+                                            mutable arg_count: u32 = 0u32;
+                                            let args_ok: bool8 = match arg_slice.length == 0u64 {
+                                                true -> true,
+                                                false ->
+                                                    capture_type_argument_list(
+                                                        source,
+                                                        source_id,
+                                                        roots.tables.text.sources[0].generation,
+                                                        @roots.imports[..import_count],
+                                                        @roots.members[..member_count],
+                                                        arg_slice,
+                                                        retained,
+                                                        @mutable first_arg,
+                                                        @mutable arg_count
+                                                    )
+                                            };
+                                            transition args_ok {
+                                                false -> false,
+                                                true -> retain_operand(@selected, suffix, arg_slice, first_arg, arg_count, retained, output)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -232,18 +270,13 @@ machine resolve_operand_in_roots(
     }
 }
 
-machine retain_operand(
+machine retain_file(
     selected: @|authored|::EntryImports,
-    member: @[u8],
-    arguments: @[u8],
     retained: @mutable Retained,
-    output: @mutable Operand
+    output: @mutable File
 ) -> bool8 {
-    let saved: |views|::FieldSpan = store_text(retained, member);
-    let application: |views|::FieldSpan = store_text(retained, arguments);
-    transition {
-        !span_ok(retained, saved) || !span_ok(retained, application) -> false,
-        selected.package_count == 1 -> {
+    transition selected.package_count == 1 {
+        true -> {
             let pending: |authored|::PendingPackage = selected.packages[0];
             let root: |custody|::TextSpan = pending.root;
             let path: |custody|::TextSpan = pending.path;
@@ -254,28 +287,445 @@ machine retain_operand(
                 _ -> {
                     let alias: |views|::FieldSpan = store_text(retained, @selected.paths[root.start..root.start + root.len]);
                     let file: |views|::FieldSpan = store_text(retained, @selected.paths[path.start..path.start + path.len]);
-                    $output = Operand {
-                        file: File { owner: Owner::Dependency { alias: alias }, path: file },
-                        member: saved,
-                        arguments: application
-                    };
+                    $output = File { owner: Owner::Dependency { alias: alias }, path: file };
                     span_ok(retained, alias) && span_ok(retained, file)
                 }
             }
         },
-        _ -> {
+        false -> {
             let path: @[u8] = |deferred|::selected_path(selected);
             let file: |views|::FieldSpan = store_text(retained, path);
             let owner: Owner = match selected.edges[0].target in |authored|::Target::Installed {
                 true -> Owner::Toolchain,
                 false -> Owner::Local
             };
-            $output = Operand {
-                file: File { owner: owner, path: file },
-                member: saved,
-                arguments: application
-            };
+            $output = File { owner: owner, path: file };
             path.length != 0 && span_ok(retained, file)
+        }
+    }
+}
+
+machine retain_operand(
+    selected: @|authored|::EntryImports,
+    member: @[u8],
+    arguments: @[u8],
+    first_arg: u32,
+    arg_count: u32,
+    retained: @mutable Retained,
+    output: @mutable Operand
+) -> bool8 {
+    let saved: |views|::FieldSpan = store_text(retained, member);
+    let application: |views|::FieldSpan = store_text(retained, arguments);
+    mutable file: File;
+    transition {
+        !span_ok(retained, saved) || !span_ok(retained, application) || !retain_file(selected, retained, @mutable file) -> false,
+        _ -> {
+            $output = Operand {
+                file: file,
+                member: saved,
+                arguments: application,
+                first_arg: first_arg,
+                arg_count: arg_count
+            };
+            true
+        }
+    }
+}
+
+machine is_ascii_space(
+    byte: u8
+) -> bool8 {
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+}
+
+machine trim_start(
+    text: @[u8],
+    index: u64
+) -> u64
+    requires index <= text.length
+    ensures result <= text.length
+    terminates by text.length - index {
+    transition {
+        index == text.length -> index,
+        is_ascii_space(text[index]) -> trim_start(text, index + 1u64),
+        _ -> index
+    }
+}
+
+machine trim_end(
+    text: @[u8],
+    end: u64
+) -> u64
+    requires end <= text.length
+    ensures result <= text.length
+    terminates by end {
+    transition {
+        end == 0u64 -> 0u64,
+        is_ascii_space(text[end - 1u64]) -> trim_end(text, end - 1u64),
+        _ -> end
+    }
+}
+
+machine find_angle_open(
+    text: @[u8],
+    index: u64
+) -> u64
+    requires index <= text.length
+    ensures result <= text.length
+    terminates by text.length - index {
+    transition {
+        index == text.length -> text.length,
+        text[index] == 60u8 -> index,
+        _ -> find_angle_open(text, index + 1u64)
+    }
+}
+
+machine count_type_arguments(
+    inner: @[u8],
+    index: u64,
+    nesting: u64,
+    count: u64
+) -> u64
+    terminates by inner.length -| index {
+    transition {
+        index >= inner.length ->
+            match nesting == 0u64 {
+                true -> count,
+                false -> 0u64
+            },
+        inner[index] == 60u8 -> count_type_arguments(inner, index + 1u64, nesting +| 1u64, count),
+        inner[index] == 62u8 ->
+            match nesting == 0u64 {
+                true -> 0u64,
+                false -> count_type_arguments(inner, index + 1u64, nesting - 1u64, count)
+            },
+        inner[index] == 44u8 && nesting == 0u64 -> count_type_arguments(inner, index + 1u64, nesting, count +| 1u64),
+        _ -> count_type_arguments(inner, index + 1u64, nesting, count)
+    }
+}
+
+machine find_next_comma(
+    inner: @[u8],
+    index: u64,
+    nesting: u64
+) -> u64
+    ensures result <= inner.length
+    terminates by inner.length -| index {
+    transition {
+        index >= inner.length -> inner.length,
+        inner[index] == 60u8 -> find_next_comma(inner, index + 1u64, nesting +| 1u64),
+        inner[index] == 62u8 -> find_next_comma(inner, index + 1u64, nesting -| 1u64),
+        inner[index] == 44u8 && nesting == 0u64 -> index,
+        _ -> find_next_comma(inner, index + 1u64, nesting)
+    }
+}
+
+machine capture_type_argument_list(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    imports: @[|import_paths|::Row],
+    members: @[|ids|::Identifier],
+    text: @[u8],
+    retained: @mutable Retained,
+    first_out: @mutable u32,
+    count_out: @mutable u32
+) -> bool8 {
+    mutable q_slot: [u64; 32];
+    mutable q_start: [u64; 32];
+    mutable q_end: [u64; 32];
+    q_slot[0u64] = MAX_CHILD_TYPE_ARGS;
+    q_start[0u64] = 0u64;
+    q_end[0u64] = text.length;
+    process_queue(
+        source,
+        source_id,
+        generation,
+        imports,
+        members,
+        text,
+        retained,
+        first_out,
+        count_out,
+        @mutable q_slot[..],
+        @mutable q_start[..],
+        @mutable q_end[..],
+        0u64,
+        1u64,
+        64u64
+    )
+
+    machine process_queue(
+        source: @[u8],
+        source_id: u64,
+        generation: u32,
+        imports: @[|import_paths|::Row],
+        members: @[|ids|::Identifier],
+        text: @[u8],
+        retained: @mutable Retained,
+        first_out: @mutable u32,
+        count_out: @mutable u32,
+        q_slot: @mutable [u64],
+        q_start: @mutable [u64],
+        q_end: @mutable [u64],
+        head_idx: u64,
+        tail_idx: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            head_idx == tail_idx -> true,
+            remaining == 0u64 || head_idx >= q_slot.length || head_idx >= q_start.length || head_idx >= q_end.length -> false,
+            _ -> {
+                let target_slot: u64 = q_slot[head_idx];
+                let raw_start: u64 = q_start[head_idx];
+                let raw_end: u64 = q_end[head_idx];
+                transition raw_start >= raw_end || raw_end > text.length {
+                    true -> false,
+                    false -> {
+                        let slice: @[u8] = @text[raw_start..raw_end];
+                        let trimmed_start: u64 = trim_start(slice, 0u64);
+                        let trimmed_end: u64 = trim_end(slice, slice.length);
+                        let last_idx: u64 = trimmed_end -| 1u64;
+                        transition {
+                            trimmed_start >= slice.length || trimmed_end == 0u64 || trimmed_end > slice.length || last_idx >= slice.length || trimmed_start >= trimmed_end || trimmed_end - trimmed_start < 3u64 ->
+                                false,
+                            slice[trimmed_start] != 60u8 || slice[last_idx] != 62u8 -> false,
+                            _ -> {
+                                let inner_base: u64 = raw_start +| trimmed_start +| 1u64;
+                                let inner_end: u64 = (raw_start +| trimmed_end) -| 1u64;
+                                transition inner_base >= inner_end || inner_end > text.length {
+                                    true -> false,
+                                    false -> {
+                                        let inner: @[u8] = @text[inner_base..inner_end];
+                                        let count: u64 = count_type_arguments(inner, 0u64, 0u64, 1u64);
+                                        let base: u64 = retained.type_arg_count;
+                                        transition {
+                                            count == 0u64 || base > retained.type_args.length || count > retained.type_args.length - base || base > 4294967295u64 || count > 4294967295u64 ->
+                                                false,
+                                            _ -> {
+                                                retained.type_arg_count = base + count;
+                                                match target_slot == MAX_CHILD_TYPE_ARGS {
+                                                    true -> {
+                                                        $first_out = base as u32;
+                                                        $count_out = count as u32;
+                                                    },
+                                                    false ->
+                                                        match target_slot < retained.type_args.length {
+                                                            true -> {
+                                                                retained.type_args[target_slot].first_arg = base as u32;
+                                                                retained.type_args[target_slot].arg_count = count as u32;
+                                                            },
+                                                            false -> {}
+                                                        }
+                                                };
+                                                let next_tail: u64 = fill_flat(
+                                                    source,
+                                                    source_id,
+                                                    generation,
+                                                    imports,
+                                                    members,
+                                                    text.length,
+                                                    inner,
+                                                    inner_base,
+                                                    0u64,
+                                                    base,
+                                                    count,
+                                                    retained,
+                                                    q_slot,
+                                                    q_start,
+                                                    q_end,
+                                                    tail_idx
+                                                );
+                                                transition next_tail > q_slot.length {
+                                                    true -> false,
+                                                    false ->
+                                                        process_queue(
+                                                            source,
+                                                            source_id,
+                                                            generation,
+                                                            imports,
+                                                            members,
+                                                            text,
+                                                            retained,
+                                                            first_out,
+                                                            count_out,
+                                                            q_slot,
+                                                            q_start,
+                                                            q_end,
+                                                            head_idx + 1u64,
+                                                            next_tail,
+                                                            remaining - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_flat(
+        source: @[u8],
+        source_id: u64,
+        generation: u32,
+        imports: @[|import_paths|::Row],
+        members: @[|ids|::Identifier],
+        text_length: u64,
+        inner: @[u8],
+        inner_base: u64,
+        cursor: u64,
+        slot: u64,
+        remaining: u64,
+        retained: @mutable Retained,
+        q_slot: @mutable [u64],
+        q_start: @mutable [u64],
+        q_end: @mutable [u64],
+        tail_idx: u64
+    ) -> u64
+        terminates by remaining {
+        let fail_tail: u64 = q_slot.length +| 1u64;
+        transition {
+            remaining == 0u64 -> tail_idx,
+            cursor > inner.length || slot >= retained.type_args.length -> fail_tail,
+            _ -> {
+                let comma: u64 = find_next_comma(inner, cursor, 0u64);
+                transition comma < cursor || comma > inner.length {
+                    true -> fail_tail,
+                    false -> {
+                        let raw_item: @[u8] = @inner[cursor..comma];
+                        let item_start: u64 = trim_start(raw_item, 0u64);
+                        let item_end: u64 = trim_end(raw_item, raw_item.length);
+                        transition item_start >= item_end || item_end > raw_item.length {
+                            true -> fail_tail,
+                            false -> {
+                                let item: @[u8] = @raw_item[item_start..item_end];
+                                let angle: u64 = find_angle_open(item, 0u64);
+                                let head_end: u64 = trim_end(item, angle);
+                                transition head_end == 0u64 || head_end > item.length {
+                                    true -> fail_tail,
+                                    false -> {
+                                        let head: @[u8] = @item[..head_end];
+                                        let has_nested: bool8 = angle < item.length;
+                                        let next_tail: u64 = match head[0u64] == 124u8 {
+                                            false -> {
+                                                let saved_name: |views|::FieldSpan = store_text(retained, head);
+                                                match has_nested || !span_ok(retained, saved_name) {
+                                                    true -> fail_tail,
+                                                    false -> {
+                                                        retained.type_args[slot] = TypeArg { is_primitive: true, member: saved_name, .. };
+                                                        tail_idx
+                                                    }
+                                                }
+                                            },
+                                            true -> {
+                                                mutable selected: |authored|::EntryImports;
+                                                let resolved: bool8 = |deferred|::request_operand(
+                                                    source,
+                                                    source_id,
+                                                    generation,
+                                                    imports,
+                                                    members,
+                                                    head,
+                                                    true,
+                                                    @mutable selected
+                                                );
+                                                let ordinal: u64 = match {
+                                                    !resolved -> imports.length,
+                                                    selected.package_count == 1 -> selected.packages[0].ordinal,
+                                                    _ -> selected.edges[0].ordinal
+                                                };
+                                                match ordinal >= imports.length {
+                                                    true -> fail_tail,
+                                                    false -> {
+                                                        let import_route: |import_paths|::Route = |import_paths|::route(imports[ordinal]);
+                                                        let alias_begin: u64 = import_route.alias_start;
+                                                        let alias_end: u64 = import_route.alias_end;
+                                                        match alias_begin >= alias_end || alias_end > source.length {
+                                                            true -> fail_tail,
+                                                            false -> {
+                                                                let suffix: @[u8] = |deferred|::member(head, @source[alias_begin..alias_end]);
+                                                                let saved_member: |views|::FieldSpan = store_text(retained, suffix);
+                                                                mutable file: File;
+                                                                match suffix.length == 0u64 || !span_ok(retained, saved_member) || !retain_file(
+                                                                        @selected,
+                                                                        retained,
+                                                                        @mutable file
+                                                                    ) {
+                                                                    true -> fail_tail,
+                                                                    false -> {
+                                                                        retained.type_args[slot] = TypeArg {
+                                                                            is_primitive: false,
+                                                                            file: file,
+                                                                            member: saved_member,
+                                                                            first_arg: 0u32,
+                                                                            arg_count: 0u32
+                                                                        };
+                                                                        match !has_nested {
+                                                                            true -> tail_idx,
+                                                                            false -> {
+                                                                                let nested_abs_start: u64 = inner_base +| cursor +| item_start +| angle;
+                                                                                let nested_abs_end: u64 = inner_base +| cursor +| item_end;
+                                                                                match tail_idx >= q_slot.length || tail_idx >= q_start.length
+                                                                                        || tail_idx >= q_end.length || nested_abs_start >= nested_abs_end
+                                                                                        || nested_abs_end > text_length {
+                                                                                    true -> fail_tail,
+                                                                                    false -> {
+                                                                                        q_slot[tail_idx] = slot;
+                                                                                        q_start[tail_idx] = nested_abs_start;
+                                                                                        q_end[tail_idx] = nested_abs_end;
+                                                                                        tail_idx + 1u64
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        };
+                                        transition next_tail > q_slot.length {
+                                            true -> fail_tail,
+                                            false -> {
+                                                let next_cursor: u64 = match comma < inner.length {
+                                                    true -> comma + 1u64,
+                                                    false -> inner.length
+                                                };
+                                                fill_flat(
+                                                    source,
+                                                    source_id,
+                                                    generation,
+                                                    imports,
+                                                    members,
+                                                    text_length,
+                                                    inner,
+                                                    inner_base,
+                                                    next_cursor,
+                                                    slot + 1u64,
+                                                    remaining - 1u64,
+                                                    retained,
+                                                    q_slot,
+                                                    q_start,
+                                                    q_end,
+                                                    next_tail
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -313,9 +763,11 @@ public machine capture(
         retained.package_count >= retained.packages.length -> false,
         !capture_providers(package_key, catalog_target, inputs, input_slabs, root_parsed, executed_providers, retained, 0u64) -> false,
         !capture_natives(package_key, catalog_target, inputs, input_slabs, root_parsed, executed_natives, retained, 0u64) -> false,
+        retained.package_count >= retained.packages.length -> false,
         _ -> {
-            retained.packages[retained.package_count] = package_key;
-            retained.package_count = retained.package_count + 1u64;
+            let slot: u64 = retained.package_count;
+            retained.packages[slot] = package_key;
+            retained.package_count = slot + 1u64;
             true
         }
     }
@@ -1038,9 +1490,42 @@ machine bind_providers(
                     transition {
                         subject == 0u32 -> BIND_ERR_PROVIDER_SUBJECT,
                         provider == 0u32 -> BIND_ERR_PROVIDER_CONFORMANCE,
-                        // The symbol pair only identifies the declarations.
-                        // Never bind an application as a bare trait.
-                        row.subject.arguments.length != 0 || row.provider.arguments.length != 0 -> BIND_ERR_PROVIDER_APPLICATION,
+                        row.provider.arguments.length != 0 -> BIND_ERR_PROVIDER_APPLICATION,
+                        row.subject.arguments.length != 0 -> {
+                            let provider_slot: u64 = (provider as u64) -| 1u64;
+                            transition row.subject.arg_count == 0u32 || provider_slot >= typed.sym_types.length {
+                                true -> BIND_ERR_PROVIDER_APPLICATION,
+                                false -> {
+                                    let receiver: u32 = typed.sym_types[provider_slot];
+                                    let matches: bool8 = |types|::type_kind(@typed.pool, receiver) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(
+                                        @typed.pool,
+                                        receiver
+                                    ) == subject && |types|::type_data_c(@typed.pool, receiver) == row.subject.arg_count && matches_captured_args(
+                                        retained,
+                                        pages,
+                                        page_slabs,
+                                        limit,
+                                        row.package_key,
+                                        resolved,
+                                        typed,
+                                        row.subject.first_arg as u64,
+                                        |types|::type_data_b(@typed.pool, receiver) as u64,
+                                        row.subject.arg_count as u64,
+                                        128u64
+                                    );
+                                    transition matches {
+                                        false -> BIND_ERR_PROVIDER_APPLICATION,
+                                        true -> {
+                                            let member_res: u8 = |members|::bind_applied_status(resolved, typed, program, subject, receiver, provider);
+                                            transition member_res == |members|::MEMBER_BIND_OK {
+                                                true -> bind_providers(retained, pages, page_slabs, resolved, typed, program, row_index + 1u64),
+                                                false -> 10u8 +| member_res
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         _ -> {
                             let member_res: u8 = |members|::bind_status(resolved, typed, program, subject, provider);
                             transition member_res == |members|::MEMBER_BIND_OK {
@@ -1104,6 +1589,215 @@ machine bind_natives(
                             transition recorded {
                                 true -> bind_natives(retained, pages, page_slabs, resolved, program, row_index + 1u64),
                                 false -> BIND_ERR_NATIVE_RECORD
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine primitive_type_id(
+    spelling: @[u8]
+) -> u32 {
+    match {
+        |targets|::bytes_eq(spelling, "bool") || |targets|::bytes_eq(spelling, "bool8") -> |types|::TYPE_BOOL,
+        |targets|::bytes_eq(spelling, "u8") -> |types|::TYPE_U8,
+        |targets|::bytes_eq(spelling, "u16") -> |types|::TYPE_U16,
+        |targets|::bytes_eq(spelling, "u32") -> |types|::TYPE_U32,
+        |targets|::bytes_eq(spelling, "u64") -> |types|::TYPE_U64,
+        |targets|::bytes_eq(spelling, "i8") -> |types|::TYPE_I8,
+        |targets|::bytes_eq(spelling, "i16") -> |types|::TYPE_I16,
+        |targets|::bytes_eq(spelling, "i32") -> |types|::TYPE_I32,
+        |targets|::bytes_eq(spelling, "i64") -> |types|::TYPE_I64,
+        |targets|::bytes_eq(spelling, "f32") -> |types|::TYPE_F32,
+        |targets|::bytes_eq(spelling, "f64") -> |types|::TYPE_F64,
+        |targets|::bytes_eq(spelling, "address") || |targets|::bytes_eq(spelling, "usize") -> |types|::TYPE_ADDRESS,
+        |targets|::bytes_eq(spelling, "isize") -> |types|::TYPE_ISIZE,
+        |targets|::bytes_eq(spelling, "unit") -> |types|::TYPE_UNIT,
+        |targets|::bytes_eq(spelling, "Never") -> |types|::TYPE_NEVER,
+        _ -> |types|::TYPE_NONE
+    }
+}
+
+machine lookup_type_symbol(
+    pages: @|sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
+    limit: u64,
+    page_index: u64,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    name: @[u8]
+) -> u32 {
+    let data_sym: u32 = lookup_root_symbol(pages, page_slabs, limit, page_index, resolved, name, |symbols|::KIND_DATA);
+    transition data_sym != 0u32 {
+        true -> data_sym,
+        false -> {
+            let domain_sym: u32 = lookup_root_symbol(pages, page_slabs, limit, page_index, resolved, name, |symbols|::KIND_DOMAIN);
+            transition domain_sym != 0u32 {
+                true -> domain_sym,
+                false -> lookup_root_symbol(pages, page_slabs, limit, page_index, resolved, name, |symbols|::KIND_TYPE_ALIAS)
+            }
+        }
+    }
+}
+
+machine push_captured_pairs(
+    pool: @|types|::TypePool,
+    cap_stack: @mutable [u64],
+    act_stack: @mutable [u32],
+    top: u64,
+    captured_pos: u64,
+    actual_pos: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        remaining == 0u64 -> top,
+        top >= cap_stack.length || top >= act_stack.length -> cap_stack.length +| 1u64,
+        actual_pos >= (pool.args_count as u64) || actual_pos >= pool.args.length -> cap_stack.length +| 1u64,
+        _ -> {
+            cap_stack[top] = captured_pos;
+            act_stack[top] = pool.args[actual_pos];
+            push_captured_pairs(pool, cap_stack, act_stack, top + 1u64, captured_pos +| 1u64, actual_pos +| 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine matches_captured_args(
+    retained: @Retained,
+    pages: @|sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
+    limit: u64,
+    issuer: |provenance|::PackageKeyIdentity,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    captured_pos: u64,
+    actual_pos: u64,
+    count: u64,
+    steps: u64
+) -> bool8 {
+    mutable cap_stack: [u64; 64];
+    mutable act_stack: [u32; 64];
+    let top: u64 = push_captured_pairs(@typed.pool, @mutable cap_stack[..], @mutable act_stack[..], 0u64, captured_pos, actual_pos, count);
+    drain_captured(retained, pages, page_slabs, limit, issuer, resolved, typed, @mutable cap_stack[..], @mutable act_stack[..], top, steps)
+
+    machine drain_captured(
+        retained: @Retained,
+        pages: @|sources|::Workspace,
+        page_slabs: @|page_slabs|::PageSlabs,
+        limit: u64,
+        issuer: |provenance|::PackageKeyIdentity,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        cap_stack: @mutable [u64],
+        act_stack: @mutable [u32],
+        top: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            top == 0u64 -> true,
+            remaining == 0u64 || top > cap_stack.length || top > act_stack.length -> false,
+            _ -> {
+                let arg_slot: u64 = cap_stack[top - 1u64];
+                let actual_ty: u32 = act_stack[top - 1u64];
+                let popped: u64 = top - 1u64;
+                transition arg_slot >= retained.type_arg_count || arg_slot >= retained.type_args.length || actual_ty == |types|::TYPE_NONE {
+                    true -> false,
+                    false -> {
+                        let arg: TypeArg = retained.type_args[arg_slot];
+                        transition arg.is_primitive {
+                            true -> {
+                                let expected_ty: u32 = primitive_type_id(span_bytes(retained, arg.member));
+                                transition expected_ty != |types|::TYPE_NONE && expected_ty == actual_ty {
+                                    true ->
+                                        drain_captured(
+                                            retained,
+                                            pages,
+                                            page_slabs,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            typed,
+                                            cap_stack,
+                                            act_stack,
+                                            popped,
+                                            remaining - 1u64
+                                        ),
+                                    false -> false
+                                }
+                            },
+                            false -> {
+                                let arg_page: u64 = operand_page(pages, limit, retained, issuer, arg.file);
+                                transition arg_page >= limit {
+                                    true -> false,
+                                    false -> {
+                                        let sym: u32 = lookup_type_symbol(pages, page_slabs, limit, arg_page, resolved, span_bytes(retained, arg.member));
+                                        let sym_slot: u64 = (sym as u64) -| 1u64;
+                                        transition sym == 0u32 || sym_slot >= resolved.symbol_kind.length {
+                                            true -> false,
+                                            false -> {
+                                                let kind: u8 = |types|::type_kind(@typed.pool, actual_ty);
+                                                transition arg.arg_count == 0u32 {
+                                                    true -> {
+                                                        let leaf_ok: bool8 = match resolved.symbol_kind[sym_slot] == |symbols|::KIND_DATA {
+                                                            true -> kind == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, actual_ty) == sym,
+                                                            false -> sym_slot < typed.sym_types.length && typed.sym_types[sym_slot] == actual_ty
+                                                        };
+                                                        transition leaf_ok {
+                                                            true ->
+                                                                drain_captured(
+                                                                    retained,
+                                                                    pages,
+                                                                    page_slabs,
+                                                                    limit,
+                                                                    issuer,
+                                                                    resolved,
+                                                                    typed,
+                                                                    cap_stack,
+                                                                    act_stack,
+                                                                    popped,
+                                                                    remaining - 1u64
+                                                                ),
+                                                            false -> false
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        transition kind == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, actual_ty) == sym
+                                                                && |types|::type_data_c(@typed.pool, actual_ty) == arg.arg_count {
+                                                            false -> false,
+                                                            true -> {
+                                                                let next_top: u64 = push_captured_pairs(
+                                                                    @typed.pool,
+                                                                    cap_stack,
+                                                                    act_stack,
+                                                                    popped,
+                                                                    arg.first_arg as u64,
+                                                                    |types|::type_data_b(@typed.pool, actual_ty) as u64,
+                                                                    arg.arg_count as u64
+                                                                );
+                                                                drain_captured(
+                                                                    retained,
+                                                                    pages,
+                                                                    page_slabs,
+                                                                    limit,
+                                                                    issuer,
+                                                                    resolved,
+                                                                    typed,
+                                                                    cap_stack,
+                                                                    act_stack,
+                                                                    next_top,
+                                                                    remaining - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -545,11 +545,12 @@ machine direct_signature(
     };
     let owner: u64 = symbol as u64;
     let args: |rel|::PageHandleSpan = call.machine_arguments;
+    let is_sealed_run: bool8 = |tside|::sealed_run_kind(typed, symbol) != |tside|::SEALED_RUN_NONE;
     transition {
         owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
         resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || |rside|::overloaded(resolved, symbol) ->
             raw,
-        !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) ->
+        !is_sealed_run && !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) ->
             raw,
         args.count > resolved.type_parameters[owner - 1].count -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1].count, args.count);
@@ -587,7 +588,6 @@ machine direct_signature(
                         true -> {
                             typed.expr_types[head - 1] = signature;
                             typed.call_targets[slot] = symbol;
-                            let is_sealed_run: bool8 = |tside|::sealed_run_kind(typed, symbol) != |tside|::SEALED_RUN_NONE;
                             match partial || is_sealed_run {
                                 true -> {
                                     typed.inferred_calls[slot] = receiver;

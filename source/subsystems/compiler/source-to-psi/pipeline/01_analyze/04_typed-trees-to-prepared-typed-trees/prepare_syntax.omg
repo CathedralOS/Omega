@@ -2185,7 +2185,6 @@ machine value_arguments(
 }
 
 machine target_generic_param_is_value(
-    tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     target_sym: u32,
     offset: u64
@@ -2198,12 +2197,13 @@ machine target_generic_param_is_value(
                 true -> false,
                 false -> {
                     let base: u64 = (params.start.arena_index - 1u32) as u64;
-                    transition base <= tables.generics.types.length && offset < tables.generics.types.length - base {
-                        false -> false,
-                        true -> {
-                            let param_slot: u64 = base + offset;
-                            let param_kind: |decl|::TypeParameterKind = tables.generics.types[param_slot].kind;
-                            param_kind in |decl|::TypeParameterKind::Value
+                    let param_slot: u64 = base +| offset;
+                    transition param_slot > MAX_U32_U64 {
+                        true -> false,
+                        false -> {
+                            let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, target_sym, param_slot as u32, |rside|::KIND_GENERIC_PARAM);
+                            let binder_slot: u64 = (binder as u64) -| 1u64;
+                            binder != 0u32 && binder_slot < resolved.parameter_role.length && resolved.parameter_role[binder_slot] == |rside|::PARAMETER_VALUE
                         }
                     }
                 }
@@ -2365,7 +2365,7 @@ machine extract_call_static_type_args(
                                         match {
                                             concrete != |rside|::SYMBOL_NONE -> concrete,
                                             |static_args|::caller_binder(resolved, caller, raw_sym) -> raw_sym,
-                                            target_generic_param_is_value(tables, resolved, target_sym, offset) && raw_sym > 0u32 && ((raw_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS -> {
+                                            target_generic_param_is_value(resolved, target_sym, offset) && raw_sym > 0u32 && ((raw_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS -> {
                                                 let raw_kind: u8 = resolved.symbol_kind[(raw_sym - 1u32) as u64];
                                                 match raw_kind == |rside|::KIND_LOCAL || raw_kind == |rside|::KIND_PARAMETER || raw_kind == |rside|::KIND_PATTERN_BINDING {
                                                     true -> raw_sym,
@@ -2748,6 +2748,7 @@ machine layout_operand(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    caller: u32,
     call: CallSite
 ) -> bool8 {
     let head: u64 = call.callee.arena_index as u64;
@@ -2767,6 +2768,7 @@ machine layout_operand(
                     path.count > 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && layout_type(
                         resolved,
                         typed,
+                        caller,
                         symbol,
                         argument
                     ),
@@ -2779,12 +2781,18 @@ machine layout_operand(
 machine layout_type(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    caller: u32,
     symbol: u32,
     argument: u32
 ) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
-        slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length || |static_args|::concrete_type_symbol(resolved, symbol) == 0 -> false,
+        slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length -> false,
+        |static_args|::caller_binder(resolved, caller, symbol) -> {
+            let declared: u32 = typed.sym_types[slot];
+            declared != |tside|::TYPE_NONE && argument == declared && |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_GENERIC_PARAM
+        },
+        |static_args|::concrete_type_symbol(resolved, symbol) == 0 -> false,
         _ -> {
             let kind: u8 = resolved.symbol_kind[slot];
             let declared: u32 = typed.sym_types[slot];
@@ -3165,7 +3173,7 @@ machine prepare_call_expression(
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 !location && call_value.arity != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
-                (!location && !layout_operand(tables, resolved, typed, call_value)) || typed.expr_types[expr_slot] != result || !permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, false) ->
+                (!location && !layout_operand(tables, resolved, typed, caller, call_value)) || typed.expr_types[expr_slot] != result || !permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, false) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
                 location -> {
                     prepared.calls[expr_slot].target = |pside|::CallTarget::StorageLocation { address_query: address_query };

@@ -1,5 +1,6 @@
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public const MEMBER_BIND_OK: u8 = 0u8;
@@ -17,17 +18,35 @@ public machine bind_status(
     subject: u32,
     provider: u32
 ) -> u8 {
+    bind_applied_status(resolved, typed, program, subject, 0u32, provider)
+}
+
+public machine bind_applied_status(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    subject: u32,
+    receiver: u32,
+    provider: u32
+) -> u8 {
     let owner: u64 = (subject as u64) -| 1;
     let slot: u64 = (provider as u64) -| 1;
+    let receiver_ok: bool8 = match receiver == 0u32 {
+        true -> true,
+        false ->
+            |types|::type_kind(@typed.pool, receiver) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, receiver) == subject
+                && slot < typed.sym_types.length && typed.sym_types[slot] == receiver
+    };
     transition {
         subject <= |symbols|::ROOT_SYMBOL || subject > resolved.symbol_count || owner >= |symbols|::MAX_SYMBOLS -> MEMBER_BIND_ERR_OWNER,
         provider <= |symbols|::ROOT_SYMBOL || provider > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> MEMBER_BIND_ERR_OWNER,
         !resolved.symbol_is_boundary_trait[owner] || resolved.symbol_kind[owner] != |symbols|::KIND_TRAIT || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE ->
             MEMBER_BIND_ERR_OWNER,
+        !receiver_ok -> MEMBER_BIND_ERR_OWNER,
         _ -> {
             let start: u64 = program.boundary_provider_selection_count;
             let first: u32 = |symbols|::first_child_symbol(resolved, subject);
-            let res: u8 = requirements(resolved, typed, program, subject, provider, first, false, resolved.symbol_count);
+            let res: u8 = requirements(resolved, typed, program, subject, receiver, provider, first, false, resolved.symbol_count);
             transition res == MEMBER_BIND_OK {
                 true -> MEMBER_BIND_OK,
                 false -> {
@@ -56,6 +75,7 @@ machine requirements(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
     subject: u32,
+    receiver: u32,
     provider: u32,
     member: u32,
     seen: bool8,
@@ -75,13 +95,24 @@ machine requirements(
             transition {
                 required && (slot >= typed.boundary_owner.length || typed.boundary_owner[slot] != subject) -> MEMBER_BIND_ERR_BOUNDARY_OWNER,
                 required -> {
-                    let bound: u8 = bind_member(resolved, typed, program, member, provider);
+                    let bound: u8 = bind_member(resolved, typed, program, member, receiver, provider);
                     transition bound == MEMBER_BIND_OK {
                         false -> bound,
-                        true -> requirements(resolved, typed, program, subject, provider, |symbols|::next_sibling_symbol(resolved, member), true, remaining - 1)
+                        true ->
+                            requirements(
+                                resolved,
+                                typed,
+                                program,
+                                subject,
+                                receiver,
+                                provider,
+                                |symbols|::next_sibling_symbol(resolved, member),
+                                true,
+                                remaining - 1
+                            )
                     }
                 },
-                _ -> requirements(resolved, typed, program, subject, provider, |symbols|::next_sibling_symbol(resolved, member), seen, remaining - 1)
+                _ -> requirements(resolved, typed, program, subject, receiver, provider, |symbols|::next_sibling_symbol(resolved, member), seen, remaining - 1)
             }
         }
     }
@@ -92,17 +123,18 @@ machine bind_member(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
     member: u32,
+    receiver: u32,
     provider: u32
 ) -> u8 {
     let signature: u32 = |types|::boundary_signature(typed, member);
-    let machine_id: u32 = implementation(resolved, typed, program, member, provider, signature, 0, 0);
+    let machine_id: u32 = implementation(resolved, typed, program, member, receiver, provider, signature, 0, 0);
     let count: u64 = program.boundary_provider_selection_count;
     transition {
         signature == |types|::TYPE_NONE -> MEMBER_BIND_ERR_SIGNATURE,
         machine_id == 0 -> MEMBER_BIND_ERR_IMPLEMENTATION,
         count > program.boundary_provider_selections.length -> MEMBER_BIND_ERR_RECORD,
         _ -> {
-            let previous: u32 = selected(@program.boundary_provider_selections[..count], member, 0);
+            let previous: u32 = selected(@program.boundary_provider_selections[..count], member, receiver, 0);
             transition previous == 0 {
                 false ->
                     match previous == machine_id {
@@ -110,7 +142,7 @@ machine bind_member(
                         false -> MEMBER_BIND_ERR_RECORD
                     },
                 true -> {
-                    |ir|::record_boundary_provider_selection(program, member, machine_id);
+                    |ir|::record_applied_boundary_provider_selection(program, member, receiver, machine_id);
                     match |ir|::is_ok(program) && program.boundary_provider_selection_count > count {
                         true -> MEMBER_BIND_OK,
                         false -> MEMBER_BIND_ERR_RECORD
@@ -126,6 +158,7 @@ machine implementation(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     member: u32,
+    receiver: u32,
     provider: u32,
     signature: u32,
     index: u64,
@@ -142,9 +175,242 @@ machine implementation(
             transition {
                 symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_parent.length -> 0,
                 program.machine_requirement[index] != member || resolved.symbol_parent[slot] != provider ->
-                    implementation(resolved, typed, program, member, provider, signature, index + 1, found),
-                found != 0 || slot >= typed.sym_types.length || typed.sym_types[slot] != signature -> 0,
-                _ -> implementation(resolved, typed, program, member, provider, signature, index + 1, (index + 1) as u32)
+                    implementation(resolved, typed, program, member, receiver, provider, signature, index + 1, found),
+                found != 0 || slot >= typed.sym_types.length || !matches_applied_type(resolved, @typed.pool, receiver, signature, typed.sym_types[slot], 128u64) ->
+                    0,
+                _ -> implementation(resolved, typed, program, member, receiver, provider, signature, index + 1, (index + 1) as u32)
+            }
+        }
+    }
+}
+
+machine substitute_receiver_param(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    receiver: u32,
+    param_symbol: u32
+) -> u32 {
+    let owner: u64 = |types|::type_data_a(pool, receiver) as u64;
+    let param: u64 = param_symbol as u64;
+    transition {
+        owner == 0u64 || owner > |symbols|::MAX_SYMBOLS || param == 0u64 || param > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
+        (resolved.symbol_parent[param - 1u64] as u64) != owner -> |types|::TYPE_NONE,
+        resolved.parameter_role[param - 1u64] == |symbols|::PARAMETER_WITNESS -> |types|::TYPE_NONE,
+        _ -> {
+            let parameters: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1u64];
+            let first: u64 = parameters.start.arena_index as u64;
+            let decl_slot: u64 = resolved.symbol_decl_index[param - 1u64] as u64;
+            let base: u64 = |types|::type_data_b(pool, receiver) as u64;
+            let count: u64 = |types|::type_data_c(pool, receiver) as u64;
+            transition first > 0u64 && decl_slot >= first - 1u64 && decl_slot - (first - 1u64) < (parameters.count as u64) {
+                false -> |types|::TYPE_NONE,
+                true -> {
+                    let offset: u64 = decl_slot - (first - 1u64);
+                    let position: u64 = match count < (parameters.count as u64) {
+                        true -> |symbols|::public_parameter_count(resolved, owner as u32, parameters, offset as u32) as u64,
+                        false -> offset
+                    };
+                    let arg_index: u64 = base +| position;
+                    transition position < count && arg_index < (pool.args_count as u64) && arg_index < pool.args.length {
+                        true -> pool.args[arg_index],
+                        false -> |types|::TYPE_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_type_pair(
+    d_stack: @mutable [u32],
+    a_stack: @mutable [u32],
+    top: u64,
+    declared_ty: u32,
+    actual_ty: u32
+) -> u64 {
+    transition top >= d_stack.length || top >= a_stack.length {
+        true -> d_stack.length +| 1u64,
+        false -> {
+            d_stack[top] = declared_ty;
+            a_stack[top] = actual_ty;
+            top + 1u64
+        }
+    }
+}
+
+machine push_type_arg_pairs(
+    pool: @|types|::TypePool,
+    d_stack: @mutable [u32],
+    a_stack: @mutable [u32],
+    top: u64,
+    declared_pos: u64,
+    actual_pos: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        remaining == 0u64 -> top,
+        top >= d_stack.length || top >= a_stack.length -> d_stack.length +| 1u64,
+        declared_pos >= pool.args.length || declared_pos >= (pool.args_count as u64) -> d_stack.length +| 1u64,
+        actual_pos >= pool.args.length || actual_pos >= (pool.args_count as u64) -> d_stack.length +| 1u64,
+        _ -> {
+            d_stack[top] = pool.args[declared_pos];
+            a_stack[top] = pool.args[actual_pos];
+            push_type_arg_pairs(pool, d_stack, a_stack, top + 1u64, declared_pos +| 1u64, actual_pos +| 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine matches_applied_type(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    receiver: u32,
+    declared: u32,
+    actual: u32,
+    steps: u64
+) -> bool8 {
+    transition {
+        receiver == 0u32 -> declared == actual,
+        declared == actual -> true,
+        _ -> {
+            mutable d_stack: [u32; 64];
+            mutable a_stack: [u32; 64];
+            d_stack[0u64] = declared;
+            a_stack[0u64] = actual;
+            drain(resolved, pool, receiver, @mutable d_stack[..], @mutable a_stack[..], 1u64, steps)
+        }
+    }
+
+    machine drain(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        receiver: u32,
+        d_stack: @mutable [u32],
+        a_stack: @mutable [u32],
+        top: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            top == 0u64 -> true,
+            remaining == 0u64 || top > d_stack.length || top > a_stack.length -> false,
+            _ -> {
+                let d_ty: u32 = d_stack[top - 1u64];
+                let a_ty: u32 = a_stack[top - 1u64];
+                let popped: u64 = top - 1u64;
+                transition {
+                    d_ty == a_ty -> drain(resolved, pool, receiver, d_stack, a_stack, popped, remaining - 1u64),
+                    d_ty == |types|::TYPE_NONE || a_ty == |types|::TYPE_NONE -> false,
+                    _ -> {
+                        let d_kind: u8 = |types|::type_kind(pool, d_ty);
+                        transition d_kind == |types|::TY_KIND_GENERIC_PARAM {
+                            true -> {
+                                let mapped: u32 = substitute_receiver_param(resolved, pool, receiver, |types|::type_data_a(pool, d_ty));
+                                transition mapped != |types|::TYPE_NONE && mapped == a_ty {
+                                    true -> drain(resolved, pool, receiver, d_stack, a_stack, popped, remaining - 1u64),
+                                    false -> false
+                                }
+                            },
+                            false -> {
+                                let a_kind: u8 = |types|::type_kind(pool, a_ty);
+                                transition d_kind != a_kind {
+                                    true -> false,
+                                    false -> {
+                                        transition {
+                                            d_kind == |types|::TY_KIND_REFERENCE -> {
+                                                transition |types|::type_data_b(pool, d_ty) == |types|::type_data_b(pool, a_ty) {
+                                                    false -> false,
+                                                    true -> {
+                                                        let next_top: u64 = push_type_pair(
+                                                            d_stack,
+                                                            a_stack,
+                                                            popped,
+                                                            |types|::type_data_a(pool, d_ty),
+                                                            |types|::type_data_a(pool, a_ty)
+                                                        );
+                                                        drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
+                                                    }
+                                                }
+                                            },
+                                            d_kind == |types|::TY_KIND_SLICE -> {
+                                                let next_top: u64 = push_type_pair(
+                                                    d_stack,
+                                                    a_stack,
+                                                    popped,
+                                                    |types|::type_data_a(pool, d_ty),
+                                                    |types|::type_data_a(pool, a_ty)
+                                                );
+                                                drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
+                                            },
+                                            d_kind == |types|::TY_KIND_ARRAY -> {
+                                                transition |types|::type_data_b(pool, d_ty) == |types|::type_data_b(pool, a_ty) {
+                                                    false -> false,
+                                                    true -> {
+                                                        let next_top: u64 = push_type_pair(
+                                                            d_stack,
+                                                            a_stack,
+                                                            popped,
+                                                            |types|::type_data_a(pool, d_ty),
+                                                            |types|::type_data_a(pool, a_ty)
+                                                        );
+                                                        drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
+                                                    }
+                                                }
+                                            },
+                                            d_kind == |types|::TY_KIND_GENERIC_INSTANCE -> {
+                                                let count: u64 = |types|::type_data_c(pool, d_ty) as u64;
+                                                transition |types|::type_data_a(pool, d_ty) == |types|::type_data_a(pool, a_ty) && count == (|types|::type_data_c(
+                                                        pool,
+                                                        a_ty
+                                                    ) as u64) {
+                                                    false -> false,
+                                                    true -> {
+                                                        let next_top: u64 = push_type_arg_pairs(
+                                                            pool,
+                                                            d_stack,
+                                                            a_stack,
+                                                            popped,
+                                                            |types|::type_data_b(pool, d_ty) as u64,
+                                                            |types|::type_data_b(pool, a_ty) as u64,
+                                                            count
+                                                        );
+                                                        drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
+                                                    }
+                                                }
+                                            },
+                                            d_kind == |types|::TY_KIND_MACHINE -> {
+                                                let arity: u64 = |types|::type_data_b(pool, d_ty) as u64;
+                                                transition arity == (|types|::type_data_b(pool, a_ty) as u64) {
+                                                    false -> false,
+                                                    true -> {
+                                                        let with_ret: u64 = push_type_pair(
+                                                            d_stack,
+                                                            a_stack,
+                                                            popped,
+                                                            |types|::type_data_c(pool, d_ty),
+                                                            |types|::type_data_c(pool, a_ty)
+                                                        );
+                                                        let next_top: u64 = push_type_arg_pairs(
+                                                            pool,
+                                                            d_stack,
+                                                            a_stack,
+                                                            with_ret,
+                                                            |types|::type_data_a(pool, d_ty) as u64,
+                                                            |types|::type_data_a(pool, a_ty) as u64,
+                                                            arity
+                                                        );
+                                                        drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
+                                                    }
+                                                }
+                                            },
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -153,13 +419,14 @@ machine implementation(
 machine selected(
     rows: @[|ir|::BoundaryProviderSelection],
     member: u32,
+    receiver: u32,
     index: u64
 ) -> u32
     requires index <= rows.length
     terminates by rows.length - index {
     transition {
         index == rows.length -> 0,
-        rows[index].requirement_member == member -> rows[index].provider_machine,
-        _ -> selected(rows, member, index + 1)
+        rows[index].requirement_member == member && rows[index].receiver == receiver -> rows[index].provider_machine,
+        _ -> selected(rows, member, receiver, index + 1)
     }
 }

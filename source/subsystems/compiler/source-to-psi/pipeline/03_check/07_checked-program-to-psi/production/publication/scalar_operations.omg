@@ -257,7 +257,7 @@ machine emit_exact_cast(
             transition {
                 carrier == |typed_table|::TYPE_NONE || !|scalar_body|::same_type(source_type, |storage|::scalar_type_for_type_id(typed, carrier)) ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
-                !fact.has_bounds || !|canonical_publish|::canonical_push_exact_cast_seal(@mutable workspace.input, state.machine_id, state.next_obligation_id, source, source_type, target_type, fact) ->
+                (!(source_type.is_address || target_type.is_address) && !fact.has_bounds) || !|canonical_publish|::canonical_push_exact_cast_seal(@mutable workspace.input, state.machine_id, state.next_obligation_id, source, source_type, target_type, fact) ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
                 _ -> {
                     workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {

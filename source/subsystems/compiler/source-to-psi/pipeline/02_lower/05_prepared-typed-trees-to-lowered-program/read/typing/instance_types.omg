@@ -113,10 +113,10 @@ machine project(
                                 false -> |tside|::TYPE_NONE
                             },
                         resolved.symbol_kind[owner - 1] != |rside|::KIND_DATA -> |tside|::TYPE_NONE,
-                        _ -> project_generic_instance(@typed.pool, bindings, slot, a, original, limit)
+                        _ -> project_generic_instance(resolved, @typed.pool, bindings, slot, a, original, limit)
                     }
                 },
-                kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT ->
+                kind == |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT ->
                     original,
                 _ -> |tside|::TYPE_NONE
             };
@@ -302,7 +302,31 @@ data MappedArgsOutcome [copy] {
     unchanged: bool8;
 }
 
+machine all_erased_data(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> bool8 {
+    check_children(resolved, |rside|::first_child_symbol(resolved, owner), resolved.symbol_count)
+
+    machine check_children(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        child: u32,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining {
+        let slot: u64 = (child as u64) -| 1u64;
+        transition {
+            child == 0u32 -> true,
+            remaining == 0u32 || slot >= resolved.symbol_kind.length || slot >= resolved.erased_field.length -> false,
+            resolved.symbol_kind[slot] == |rside|::KIND_VARIANT -> false,
+            resolved.symbol_kind[slot] == |rside|::KIND_FIELD && !resolved.erased_field[slot] -> false,
+            _ -> check_children(resolved, |rside|::next_sibling_symbol(resolved, child), remaining - 1u32)
+        }
+    }
+}
+
 machine project_generic_instance(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
     bindings: @Substitution,
     slot: u64,
@@ -318,16 +342,40 @@ machine project_generic_instance(
         count > MAX_INLINE_GENERIC_ARGS ->
             match arguments(pool, bindings, declared, declared, count) {
                 true -> original,
-                false -> find(pool, bindings, slot, owner, 0, limit)
+                false -> {
+                    let found: u32 = find(pool, bindings, slot, owner, 0, limit);
+                    match found != |tside|::TYPE_NONE {
+                        true -> found,
+                        false ->
+                            match all_erased_data(resolved, owner) {
+                                true -> original,
+                                false -> |tside|::TYPE_NONE
+                            }
+                    }
+                }
             },
         declared > pool.args.length || count > pool.args.length - declared || declared + count >(pool.args_count as u64) -> |tside|::TYPE_NONE,
         _ -> {
             mutable mapped: [u32; MAX_INLINE_GENERIC_ARGS] = zero_value::<[u32; MAX_INLINE_GENERIC_ARGS]>();
             let outcome: MappedArgsOutcome = fill_mapped(pool, bindings, declared, count, 0u64, true, @mutable mapped[..]);
             match {
-                !outcome.valid -> |tside|::TYPE_NONE,
+                !outcome.valid ->
+                    match all_erased_data(resolved, owner) {
+                        true -> original,
+                        false -> |tside|::TYPE_NONE
+                    },
                 outcome.unchanged -> original,
-                _ -> |tside|::find_generic_instance(pool, owner, @mapped[0u64..count])
+                _ -> {
+                    let found: u32 = |tside|::find_generic_instance(pool, owner, @mapped[0u64..count]);
+                    match found != |tside|::TYPE_NONE {
+                        true -> found,
+                        false ->
+                            match all_erased_data(resolved, owner) {
+                                true -> original,
+                                false -> |tside|::TYPE_NONE
+                            }
+                    }
+                }
             }
         }
     }

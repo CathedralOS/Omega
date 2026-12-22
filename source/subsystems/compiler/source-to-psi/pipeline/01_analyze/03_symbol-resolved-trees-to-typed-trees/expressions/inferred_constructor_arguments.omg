@@ -104,7 +104,7 @@ machine bind(
     let id: u64 = symbol as u64;
     transition {
         first == 0 || id == 0 || id > |symbols|::MAX_SYMBOLS || argument == |types|::TYPE_NONE -> {},
-        resolved.symbol_parent[id - 1] != arguments.owner || resolved.symbol_kind[id - 1] != |symbols|::KIND_GENERIC_PARAM || |type_declarations|::get_sym_type(typed, symbol) != |types|::TYPE_U64 -> {},
+        resolved.symbol_parent[id - 1] != arguments.owner || resolved.symbol_kind[id - 1] != |symbols|::KIND_GENERIC_PARAM || !|types|::is_int_type(@typed.pool, |type_declarations|::get_sym_type(typed, symbol)) -> {},
         _ -> {
             let slot: u64 = (resolved.symbol_decl_index[id - 1] as u64) + 1;
             transition slot >= first && slot - first < (arguments.parameters.count as u64) && slot - first < arguments.selected.length {

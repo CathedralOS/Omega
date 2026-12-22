@@ -225,7 +225,7 @@ machine field_result(
             remaining > fields.length -> false,
             _ -> {
                 let ty: |scalar|::ScalarType = fields[remaining - 1];
-                transition |scalar|::is_boolean(ty) || (|scalar|::fixed_integer(ty) && ty.width <= 64) {
+                transition |scalar|::is_boolean(ty) || (|scalar|::fixed_integer(ty) && ty.width <= 64) || |scalar|::same_type(ty, |scalar|::address_type()) {
                     true -> record_fields(fields, remaining - 1),
                     false -> false
                 }

@@ -75,7 +75,9 @@ public machine valid_scalar_operation(
         kind == |scalar|::CALL_MACHINE -> |scalar|::same_qualified_type(left, |scalar|::callable_type(operation.callee)),
         !native_checked_integer(kind) -> valid_leaf(operation, left, right),
         operation.kind != |structural|::OP_TRAPPING_INTEGER && operation.obligation == 0 -> false,
-        kind == |structural|::OP_INTEGER_EXACT_CAST -> operation.right == 0 && |scalar|::fixed_integer(left) && |scalar|::fixed_integer(result),
+        kind == |structural|::OP_INTEGER_EXACT_CAST ->
+            operation.right == 0 && (|scalar|::fixed_integer(left) || |scalar|::same_type(left, |scalar|::address_type())) && (|scalar|::fixed_integer(result)
+                || |scalar|::same_type(result, |scalar|::address_type())) && !(left.is_address && result.is_address),
         kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> valid_shift(left, right, result),
         _ -> |scalar|::fixed_integer(left) && |scalar|::same_type(left, right) && |scalar|::same_type(left, result)
     }
