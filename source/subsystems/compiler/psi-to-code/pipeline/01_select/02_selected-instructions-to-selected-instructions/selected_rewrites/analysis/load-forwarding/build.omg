@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use load_forwarding_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "load_forwarding" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|test|::LoadForwardingTests::run, |test|::run_load_forwarding_test>();
+}

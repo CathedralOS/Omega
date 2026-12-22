@@ -22,7 +22,6 @@ use {flag_ccmp_addr_cse}/flag_reuse_and_ccmp.omg as flag_ccmp;
 use {if_convert}/arm_lowering_and_branch_extract.omg as if_convert;
 use {licm_and_slot_analysis}/licm.omg as dominators;
 use {licm}/licm.omg;
-use {load_forwarding_and_dead_compare}/dead_compare_admission.omg as compares;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {operation_evidence}/value_ranges.omg as evidence;
 use {packed_inst_promotion}/aarch64_bitops_pack.omg as bit_pack;
@@ -436,30 +435,6 @@ machine check_sp_empty_reach(
     )
 }
 
-machine check_lfdc_sides_equal(
-    shadow_left_reg: u32
-) -> bool8 {
-    let victim: |compares|::CompareSides = |compares|::CompareSides {
-        left_reg: 1u32,
-        left_has_bits: false,
-        left_bits: 0u64,
-        right_kind: |compares|::RIGHT_REGISTER,
-        right_reg: 2u32,
-        right_has_bits: false,
-        right_bits: 0u64
-    };
-    let shadow: |compares|::CompareSides = |compares|::CompareSides {
-        left_reg: shadow_left_reg,
-        left_has_bits: false,
-        left_bits: 0u64,
-        right_kind: |compares|::RIGHT_REGISTER,
-        right_reg: 2u32,
-        right_has_bits: false,
-        right_bits: 0u64
-    };
-    |compares|::sides_equal(victim, shadow).equal
-}
-
 public machine test_address_and_condition_queries()
     crashes? Trap {
     let dom_bits: [u64; 2] = [1u64, 3u64];
@@ -500,7 +475,6 @@ machine test_rewrite_predicates()
     require_ok(|coalescing|::packed_mem_offset_supported(false, 0u32, 16u32));
     require_ok(check_ifc_empty_origin());
     require_ok(|licm|::min_u64(4u64, 8u64) == 4u64);
-    require_ok(check_lfdc_sides_equal(1u32));
     require_ok(!|bit_pack|::no_bsl_match().matched);
     require_ok(|pairs|::select_u16(true, 1u16, 2u16) == 1u16);
     require_ok(|pair_cleanup|::is_materialize_bool(1u8));
@@ -520,7 +494,6 @@ machine test_rewrite_predicates()
     require_ok(check_sp_empty_reach());
     require_ok(!|trial|::trial_spec_valid(2u8, 0u64));
     require_ok(!|booleans|::declared_bool_consumer(0u8));
-    require_ok(!check_lfdc_sides_equal(2u32));
     require_ok(!check_po_discovery(0u64));
     require_ok(|strength|::decompose_mul_constant(13u64, 3u8, 3u8).kind == 0u8);
 }

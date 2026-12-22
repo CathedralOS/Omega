@@ -34,7 +34,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup/licm" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup/licm-and-slot-analysis" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/literal-fold-rewrites" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/analysis/load-forwarding-and-dead-compare" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/vectors/packed-inst-promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/pair-memory" }));
     _ = Build::dependency(

@@ -1,17 +1,15 @@
 use {wire}/codec_bytes.omg as cb;
 use forwarding_index.omg as fi;
-use dead_compare_admission.omg as dc;
 use load_forwarding_admission.omg as lfa;
-use load_forwarding_and_dead_compare_entrypoints.omg as entry;
 
-public trait LoadForwardingAndDeadCompareTests {
+public trait LoadForwardingTests {
     machine run()
         crashes? Trap;
 }
 
-public data LoadForwardingAndDeadCompareTestFn = machine() crashes? Trap;
+public data LoadForwardingTestFn = machine() crashes? Trap;
 
-public machine run_load_forwarding_and_dead_compare_test<const Test: LoadForwardingAndDeadCompareTestFn>()
+public machine run_load_forwarding_test<const Test: LoadForwardingTestFn>()
     crashes? Trap {
     Test();
 }
@@ -35,7 +33,7 @@ machine require_true(
 }
 
 public machine test_forwarding_index_rows_and_constants()
-    satisfies LoadForwardingAndDeadCompareTests::run
+    satisfies LoadForwardingTests::run
     crashes? Trap {
     // Unsorted memory access rows for instruction IDs 20, 10, 20, 30, 20.
     mutable rows: [|fi|::InstAccessEntry; 5] = [
@@ -86,108 +84,8 @@ public machine test_forwarding_index_rows_and_constants()
     require_true(!bad_c5.some);
 }
 
-public machine test_dead_compare_units_sides_and_liveness()
-    satisfies LoadForwardingAndDeadCompareTests::run
-    crashes? Trap {
-    let a2: |cb|::OptU64 = |dc|::compare_operand_arity(|dc|::KIND_COMPARE_I64);
-    let a1: |cb|::OptU64 = |dc|::compare_operand_arity(|dc|::KIND_COMPARE_I64_ZERO);
-    let a0: |cb|::OptU64 = |dc|::compare_operand_arity(|dc|::KIND_OTHER);
-    require_true(a2.some && a2.value == 2u64 && a1.some && a1.value == 1u64 && !a0.some);
-
-    // Deduplicated unit collection.
-    let defs: [u32; 2] = [10u32, 3u32];
-    let clobs: [u32; 2] = [10u32, 7u32];
-    mutable units: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let u_res: |cb|::OptU64 = |dc|::collect_unique_units(@defs[..], 2u64, @clobs[..], 2u64, @mutable units[..]);
-    require_true(u_res.some && u_res.value == 3u64 && units[0u64] == 3u32 && units[1u64] == 7u32 && units[2u64] == 10u32);
-
-    // Equivalent compare side matching: same left register + equal materialized right literal.
-    let victim: |dc|::CompareSides = |dc|::CompareSides {
-        left_reg: 4u32,
-        left_has_bits: false,
-        left_bits: 0u64,
-        right_kind: |dc|::RIGHT_LITERAL,
-        right_reg: 0u32,
-        right_has_bits: true,
-        right_bits: 0u64
-    };
-    let shadow: |dc|::CompareSides = |dc|::CompareSides {
-        left_reg: 4u32,
-        left_has_bits: false,
-        left_bits: 0u64,
-        right_kind: |dc|::RIGHT_REGISTER,
-        right_reg: 9u32,
-        right_has_bits: true,
-        right_bits: 0u64
-    };
-    let m: |dc|::SideMatchResult = |dc|::sides_equal(victim, shadow);
-    require_true(m.equal && m.audited_count == 1u64 && m.audited_0 == 4u32);
-
-    // Forward dead-unit CFG audit:
-    //   B0 (inst 0 = compare, inst 1 = nop) -> B1, B2
-    //   B1 (inst 2 = kill, inst 3 = use) -> dead (killed before use!)
-    //   B2 (inst 4 = nop) -> B3 (inst 5 = kill) -> dead!
-    let blocks: [|dc|::UnitAuditBlock; 4] = [
-        |dc|::UnitAuditBlock {
-            inst_start: 0u64,
-            inst_len: 2u64,
-            succ_0: 1u64,
-            succ_1: 2u64,
-            succ_count: 2u64
-        },
-        |dc|::UnitAuditBlock {
-            inst_start: 2u64,
-            inst_len: 2u64,
-            succ_0: 0u64,
-            succ_1: 0u64,
-            succ_count: 0u64
-        },
-        |dc|::UnitAuditBlock {
-            inst_start: 4u64,
-            inst_len: 1u64,
-            succ_0: 3u64,
-            succ_1: 0u64,
-            succ_count: 1u64
-        },
-        |dc|::UnitAuditBlock {
-            inst_start: 5u64,
-            inst_len: 1u64,
-            succ_0: 0u64,
-            succ_1: 0u64,
-            succ_count: 0u64
-        }
-    ];
-    let safe_insts: [|dc|::UnitAuditInst; 6] = [
-        |dc|::UnitAuditInst { uses_unit: false, kills_unit: true },
-        |dc|::UnitAuditInst { uses_unit: false, kills_unit: false },
-        |dc|::UnitAuditInst { uses_unit: false, kills_unit: true },
-        |dc|::UnitAuditInst { uses_unit: true, kills_unit: false },
-        |dc|::UnitAuditInst { uses_unit: false, kills_unit: false },
-        |dc|::UnitAuditInst { uses_unit: false, kills_unit: true }
-    ];
-    require_true(|dc|::audit_dead_unit(@blocks[..], 4u64, @safe_insts[..], 6u64, 0u64, 1u64));
-
-    // If B3 uses the unit before killing it, audit must reject!
-    let live_insts: [|dc|::UnitAuditInst; 6] = [
-        |dc|::UnitAuditInst { uses_unit: false, kills_unit: true },
-        |dc|::UnitAuditInst { uses_unit: false, kills_unit: false },
-        |dc|::UnitAuditInst { uses_unit: false, kills_unit: true },
-        |dc|::UnitAuditInst { uses_unit: true, kills_unit: false },
-        |dc|::UnitAuditInst { uses_unit: false, kills_unit: false },
-        |dc|::UnitAuditInst { uses_unit: true, kills_unit: false }
-    ];
-    require_true(!|dc|::audit_dead_unit(@blocks[..], 4u64, @live_insts[..], 6u64, 0u64, 1u64));
-    // OOB start_pos, OOB successor, and >2 successors must fail closed.
-    require_true(!|dc|::audit_dead_unit(@blocks[..], 4u64, @safe_insts[..], 6u64, 0u64, 99u64));
-    let bad_blocks: [|dc|::UnitAuditBlock; 1] = [|dc|::UnitAuditBlock { inst_start: 0u64, inst_len: 1u64, succ_0: 5u64, succ_1: 0u64, succ_count: 1u64 }];
-    let passthrough: [|dc|::UnitAuditInst; 1] = [|dc|::UnitAuditInst { uses_unit: false, kills_unit: false }];
-    require_true(!|dc|::audit_dead_unit(@bad_blocks[..], 1u64, @passthrough[..], 1u64, 0u64, 0u64));
-    let wide_blocks: [|dc|::UnitAuditBlock; 1] = [|dc|::UnitAuditBlock { inst_start: 0u64, inst_len: 1u64, succ_0: 0u64, succ_1: 0u64, succ_count: 3u64 }];
-    require_true(!|dc|::audit_dead_unit(@wide_blocks[..], 1u64, @passthrough[..], 1u64, 0u64, 0u64));
-}
-
 public machine test_csr_predecessor_index_deduplication_and_lookup()
-    satisfies LoadForwardingAndDeadCompareTests::run
+    satisfies LoadForwardingTests::run
     crashes? Trap {
     // 4 blocks with duplicate parallel edge 0->2 (e.g., conditional with identical arms):
     //   0 -> 1, 0 -> 2, 0 -> 2 (dup), 1 -> 3, 2 -> 3.
@@ -203,7 +101,7 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
     mutable pred_write: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable pred_blocks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let dedup_total: u64 = |entry|::load_forwarding_build_csr_predecessors(
+    let dedup_total: u64 = |fi|::build_csr_predecessors(
         4u64,
         @edges[..],
         5u64,
@@ -214,11 +112,11 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
     );
     require_true(dedup_total == 4u64);
 
-    let b0: |fi|::RowSpan = |entry|::load_forwarding_lookup_csr_predecessors(@pred_offsets[..], 0u64);
-    let b1: |fi|::RowSpan = |entry|::load_forwarding_lookup_csr_predecessors(@pred_offsets[..], 1u64);
-    let b2: |fi|::RowSpan = |entry|::load_forwarding_lookup_csr_predecessors(@pred_offsets[..], 2u64);
-    let b3: |fi|::RowSpan = |entry|::load_forwarding_lookup_csr_predecessors(@pred_offsets[..], 3u64);
-    let oob: |fi|::RowSpan = |entry|::load_forwarding_lookup_csr_predecessors(@pred_offsets[..], 4u64);
+    let b0: |fi|::RowSpan = |fi|::lookup_csr_predecessors(@pred_offsets[..], 0u64);
+    let b1: |fi|::RowSpan = |fi|::lookup_csr_predecessors(@pred_offsets[..], 1u64);
+    let b2: |fi|::RowSpan = |fi|::lookup_csr_predecessors(@pred_offsets[..], 2u64);
+    let b3: |fi|::RowSpan = |fi|::lookup_csr_predecessors(@pred_offsets[..], 3u64);
+    let oob: |fi|::RowSpan = |fi|::lookup_csr_predecessors(@pred_offsets[..], 4u64);
 
     require_true(b0.len == 0u64);
     require_true(b1.len == 1u64 && b1.start < 5u64 && pred_blocks[b1.start] == 0u64);
@@ -231,7 +129,7 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
         |fi|::DirectedBlockEdge { source_block: 2u64, target_block: 3u64 },
         |fi|::DirectedBlockEdge { source_block: 1u64, target_block: 3u64 }
     ];
-    require_true(|entry|::load_forwarding_build_csr_predecessors(
+    require_true(|fi|::build_csr_predecessors(
         4u64,
         @unsorted_edges[..],
         2u64,
@@ -243,7 +141,7 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
     require_true(pred_offsets[4u64] == 0u64);
 
     let oob_edges: [|fi|::DirectedBlockEdge; 1] = [|fi|::DirectedBlockEdge { source_block: 0u64, target_block: 9u64 }];
-    require_true(|entry|::load_forwarding_build_csr_predecessors(
+    require_true(|fi|::build_csr_predecessors(
         4u64,
         @oob_edges[..],
         1u64,
@@ -255,7 +153,7 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
 }
 
 public machine test_deferred_index_head_cycle_detection()
-    satisfies LoadForwardingAndDeadCompareTests::run
+    satisfies LoadForwardingTests::run
     crashes? Trap {
     // 4 blocks: B0 (entry, non-deferred), B1 (head, deferred, preds=[0, 2]), B2 (deferred, preds=[1]), B3 (deferred, preds=[0]).
     let deferred_blocks: [u64; 3] = [1u64, 2u64, 3u64];
@@ -365,105 +263,8 @@ public machine test_deferred_index_head_cycle_detection()
     ));
 }
 
-public machine test_audit_dead_unit_above_16_dirty_scratch_and_fail_closed()
-    satisfies LoadForwardingAndDeadCompareTests::run
-    crashes? Trap {
-    // 20-block linear CFG (> MAX_AUDIT_BLOCKS = 16): B0 -> B1 -> ... -> B19.
-    // B19 kills the unit -> audit succeeds over dirty 20-element scratch slices.
-    mutable blocks: [|dc|::UnitAuditBlock; 20];
-    mutable insts: [|dc|::UnitAuditInst; 20];
-    mutable visited: [bool8; 20];
-    mutable queue: [u64; 20];
-    init_chain(@mutable blocks[..], @mutable insts[..], @mutable visited[..], @mutable queue[..], 0u64);
-    insts[19u64] = |dc|::UnitAuditInst { uses_unit: false, kills_unit: true };
-    require_true(|entry|::load_forwarding_audit_dead_unit_with_scratch(
-        @blocks[..],
-        20u64,
-        @insts[..],
-        20u64,
-        0u64,
-        1u64,
-        @mutable visited[..],
-        @mutable queue[..]
-    ));
-
-    // If B19 instead uses the unit before any kill -> audit rejects (false).
-    insts[19u64] = |dc|::UnitAuditInst { uses_unit: true, kills_unit: false };
-    require_true(!|entry|::load_forwarding_audit_dead_unit_with_scratch(
-        @blocks[..],
-        20u64,
-        @insts[..],
-        20u64,
-        0u64,
-        1u64,
-        @mutable visited[..],
-        @mutable queue[..]
-    ));
-
-    // Undersized scratch slices (19 < 20) fail closed (false) even when B19 kills.
-    insts[19u64] = |dc|::UnitAuditInst { uses_unit: false, kills_unit: true };
-    mutable short_visited: [bool8; 19];
-    mutable short_queue: [u64; 19];
-    require_true(!|entry|::load_forwarding_audit_dead_unit_with_scratch(
-        @blocks[..],
-        20u64,
-        @insts[..],
-        20u64,
-        0u64,
-        1u64,
-        @mutable short_visited[..],
-        @mutable queue[..]
-    ));
-    require_true(!|entry|::load_forwarding_audit_dead_unit_with_scratch(
-        @blocks[..],
-        20u64,
-        @insts[..],
-        20u64,
-        0u64,
-        1u64,
-        @mutable visited[..],
-        @mutable short_queue[..]
-    ));
-
-    machine init_chain(
-        blocks: @mutable [|dc|::UnitAuditBlock],
-        insts: @mutable [|dc|::UnitAuditInst],
-        visited: @mutable [bool8],
-        queue: @mutable [u64],
-        i: u64
-    )
-        requires
-        blocks.length == 20u64 && insts.length == 20u64 && visited.length == 20u64 && queue.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
-            true -> {
-                let sc: u64 = match i < 19u64 {
-                    true -> 1u64,
-                    _ -> 0u64
-                };
-                let s0: u64 = match i < 19u64 {
-                    true -> i + 1u64,
-                    _ -> 0u64
-                };
-                blocks[i] = |dc|::UnitAuditBlock {
-                    inst_start: i,
-                    inst_len: 1u64,
-                    succ_0: s0,
-                    succ_1: 0u64,
-                    succ_count: sc
-                };
-                insts[i] = |dc|::UnitAuditInst { uses_unit: false, kills_unit: false };
-                visited[i] = true;
-                queue[i] = 19u64;
-                init_chain(blocks, insts, visited, queue, i + 1u64)
-            },
-            _ -> {}
-        }
-    }
-}
-
 public machine test_load_forwarding_admission_same_block_diamond_loop_and_barriers()
-    satisfies LoadForwardingAndDeadCompareTests::run
+    satisfies LoadForwardingTests::run
     crashes? Trap {
     // Shared target constraint rows:
     //   key 1 = Load64: [Use(0), Def(1, cls 0)]
@@ -1149,23 +950,20 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
     require_true(adm_loop_bad.status == |lfa|::LF_ERR_ALIASING_WRITE);
 }
 
-public machine test_wired_all_load_forwarding_and_dead_compare_entrypoints()
-    satisfies LoadForwardingAndDeadCompareTests::run
+public machine test_forwarding_order_and_byte_overlap()
+    satisfies LoadForwardingTests::run
     crashes? Trap {
-    let arity: |cb|::OptU64 = |entry|::load_forwarding_compare_operand_arity(|dc|::KIND_COMPARE_I64);
-    require_true(arity.some && arity.value == 2u64);
-
     let a: |fi|::InstAccessEntry = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 0u64 };
     let b: |fi|::InstAccessEntry = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 2u64 };
-    require_true(|entry|::load_forwarding_index_entry_less(a, b));
-    require_true(!|entry|::load_forwarding_index_entry_less(b, a));
+    require_true(|fi|::entry_less(a, b));
+    require_true(!|fi|::entry_less(b, a));
 
-    require_true(|entry|::load_forwarding_extent_intersects(0u32, 8u32, false, 4u32, 4u32));
-    require_true(!|entry|::load_forwarding_extent_intersects(0u32, 4u32, false, 8u32, 4u32));
+    require_true(|lfa|::extent_intersects(0u32, 8u32, false, 4u32, 4u32));
+    require_true(!|lfa|::extent_intersects(0u32, 4u32, false, 8u32, 4u32));
 }
 
 public machine test_unbounded_load_forwarding_admission_slices()
-    satisfies LoadForwardingAndDeadCompareTests::run
+    satisfies LoadForwardingTests::run
     crashes? Trap {
     // 40-block chain (> MAX_LF_BLOCKS = 16, > MAX_LF_BETWEEN = 32, > MAX_LF_CROSSED = 32):
     //   block 0 (entry, id 100): Store64 v1 -> place 1 @ +8
@@ -1355,7 +1153,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
     );
 
     // Positive: 40-block chain admits forwarding v1 -> v2 across 39 edges & 39 between ranges!
-    let ok: |lfa|::AdmissionResult = |entry|::load_forwarding_admit_load_forwarding_slice(
+    let ok: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
         @blocks[..],
         100u32,
         39u64,
@@ -1430,7 +1228,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
     require_true(legacy_over.status == |lfa|::LF_ERR_SOURCE_MISMATCH);
 
     // Negative twin 2: undersized visited slice (< 40 blocks) -> LF_ERR_BUDGET_EXCEEDED.
-    let short_vis: |lfa|::AdmissionResult = |entry|::load_forwarding_admit_load_forwarding_slice(
+    let short_vis: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
         @blocks[..],
         100u32,
         39u64,
@@ -1477,7 +1275,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
     require_true(short_vis.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
 
     // Negative twin 3: undersized between slice (30 < 39) -> LF_ERR_BUDGET_EXCEEDED.
-    let short_between: |lfa|::AdmissionResult = |entry|::load_forwarding_admit_load_forwarding_slice(
+    let short_between: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
         @blocks[..],
         100u32,
         39u64,
@@ -1524,7 +1322,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
     require_true(short_between.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
 
     // Negative twin 4: undersized def_pred_blocks slice (10 < 39 deferred preds) -> LF_ERR_BUDGET_EXCEEDED (fail-closed CSR copy).
-    let short_csr: |lfa|::AdmissionResult = |entry|::load_forwarding_admit_load_forwarding_slice(
+    let short_csr: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
         @blocks[..],
         100u32,
         39u64,
@@ -1572,7 +1370,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
 
     // Negative twin 5: aliasing REACH_STORE in block 20 (beyond legacy 16-block cap) -> LF_ERR_ALIASING_WRITE.
     insts[20u64].unrostered_reach = |lfa|::REACH_STORE;
-    let alias_mid: |lfa|::AdmissionResult = |entry|::load_forwarding_admit_load_forwarding_slice(
+    let alias_mid: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
         @blocks[..],
         100u32,
         39u64,
@@ -1782,7 +1580,7 @@ machine fill_reverse_constant_carriers_80(
 }
 
 public machine test_forwarding_index_heapsorts_80()
-    satisfies LoadForwardingAndDeadCompareTests::run
+    satisfies LoadForwardingTests::run
     crashes? Trap {
     mutable inst_rows: [|fi|::InstAccessEntry; 80];
     fill_reverse_inst_rows_80(@mutable inst_rows[..], 0u64);
