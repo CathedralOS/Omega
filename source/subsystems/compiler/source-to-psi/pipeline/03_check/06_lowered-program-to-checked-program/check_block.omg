@@ -97,7 +97,10 @@ machine check_block(
     |check_workspace|::clear_active_loans(workspace);
 
     match ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase {
-        true -> loop_insts(program, facts, machine_idx, block_id, block_local_slot, ibase, 0u64, icount, local_start, local_count, states, workspace, verdict),
+        true -> {
+            |cverdict|::expose_value_count(verdict, ibase + icount);
+            loop_insts(program, facts, machine_idx, block_id, block_local_slot, ibase, 0u64, icount, local_start, local_count, states, workspace, verdict);
+        },
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_id, 0u32, 0u32)
     };
     match blk.terminator_kind != |lpir|::TERM_CRASH {

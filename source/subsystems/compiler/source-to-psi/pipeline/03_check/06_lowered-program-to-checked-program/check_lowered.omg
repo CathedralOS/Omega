@@ -76,7 +76,7 @@ machine admit_tables(
     program: @|lpir|::LoweredProgram,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    |cverdict|::init_checked_verdict(verdict);
+    |cverdict|::init_checked_verdict_for_values(verdict, program.inst_count as u64);
     let machine_count: u64 = program.machine_count as u64;
     transition !|lpir|::is_ok(program) {
         true -> false,

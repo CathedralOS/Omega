@@ -5,4 +5,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "checked_program" };
     _ = builder.tests.group::<|ctest|::CheckedProgramTests::run, |ctest|::with_checked_program_bufs>();
+    _ = builder.tests.group::<|ctest|::VerdictResetTests::run>();
 }
