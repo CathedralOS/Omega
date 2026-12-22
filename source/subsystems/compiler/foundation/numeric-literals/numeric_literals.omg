@@ -189,29 +189,25 @@ public machine landed_bit_width(
     }
 }
 
-public machine landed_admits_i64(
+// Membership of a host integer in a landed range. For signed carriers
+// all bits above the sign bit must be copies of that bit.
+public machine landed_admits_i128(
     lt: LandedIntegerType,
-    value: i64
+    value: i128
 ) -> bool8 {
-    match lt.kind {
-        1u8 -> |ic|::fixed_int_admits_i64(lt.carrier, value),
-        2u8 -> value >= 0i64,
-        3u8 -> true,
-        4u8 -> value >= 0i64,
-        _ -> false
-    }
-}
-
-public machine landed_admits_u64(
-    lt: LandedIntegerType,
-    value: u64
-) -> bool8 {
-    match lt.kind {
-        1u8 -> |ic|::fixed_int_admits_u64(lt.carrier, value),
-        2u8 -> true,
-        3u8 -> true,
-        4u8 -> true,
-        _ -> false
+    let width: u64 = lt.carrier.width;
+    match {
+        lt.kind == LANDED_UNBOUNDED_SIGNED -> true,
+        lt.kind == LANDED_UNBOUNDED_UNSIGNED -> value >= 0i128,
+        lt.kind == LANDED_ADDR -> value >= 0i128 && value <= 18446744073709551615i128,
+        lt.kind != LANDED_FIXED || width == 0u64 -> false,
+        lt.carrier.sign == |ic|::SIGN_UNSIGNED -> value >= 0i128 && (width >= 127u64 || (value >>(width as i128)) == 0i128),
+        lt.carrier.sign != |ic|::SIGN_SIGNED -> false,
+        width >= 128u64 -> true,
+        _ -> {
+            let high: i128 = value >>((width - 1u64) as i128);
+            high == 0i128 || high == -1i128
+        }
     }
 }
 
