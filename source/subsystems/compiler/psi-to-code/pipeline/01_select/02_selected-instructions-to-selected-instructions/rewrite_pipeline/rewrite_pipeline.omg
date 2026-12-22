@@ -4,6 +4,7 @@
 use pack_selected_blocks.omg as packing;
 use jump_targets.omg as jumps;
 use compare_flags.omg as flags;
+use available_comparisons.omg as available;
 use instruction_uses.omg as operands;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
 use {selected_constant_condition_rewrites}/constant_boolean.omg as boolean;
@@ -36,13 +37,18 @@ data RewriteRules [copy] {
     fold_booleans: bool8;
     fold_branches: bool8;
     dead_compares: bool8;
+    repeated_compares: bool8;
+    equivalent_compares: bool8;
 }
 
 machine rewrite_rules(
     selections: |selections|::OptimizationSelections
 ) -> RewriteRules {
     let scalar: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_SCALAR_CLEANUP);
+    let equivalent: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_EQUIVALENT_COMPARE_REMOVAL);
     RewriteRules {
+        repeated_compares: equivalent || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_REDUNDANT_COMPARE_REMOVAL),
+        equivalent_compares: equivalent,
         scalar: scalar,
         copies: scalar || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_SAME_BLOCK_COPY_I64_REMOVAL),
         extensions: scalar || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_REDUNDANT_EXTENSION_REMOVAL),
@@ -1886,13 +1892,6 @@ machine try_fold_constant_or_self_cancel_flag_free(
             ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
         _ -> none_res
     }
-}
-
-machine opcode_writes_destination(
-    opcode: u8
-) -> bool8 {
-    opcode != |selected_ir|::SEL_OP_NOP && opcode != |selected_ir|::SEL_OP_STORE_MEM && opcode != |selected_ir|::SEL_OP_CMP_RR && opcode != |selected_ir|::SEL_OP_CMP_RI
-        && opcode != |selected_ir|::SEL_OP_CMP_ZERO && opcode != |selected_ir|::SEL_OP_TEST_RR && opcode != |selected_ir|::SEL_OP_TEST_RI
 }
 
 machine is_valid_ccmp_cond(
@@ -3815,7 +3814,7 @@ machine rewrite_block_instructions_loop(
                             };
                             // 5. Update or invalidate tracked destination constant and copy aliases AFTER reading old operands.
                             let final_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
-                            match opcode_writes_destination(final_inst.opcode) {
+                            match |operands|::writes_destination(final_inst.opcode) {
                                 true -> {
                                     invalidate_definition(constants, final_inst.destination_vreg);
                                     let high: u64 = final_inst.high_result_vreg;
@@ -3912,7 +3911,7 @@ machine rewrite_block_instructions_loop(
                                             constants.signed_bits[final_inst.destination_vreg] = |clean_pass|::signed_bits_of_i64_bits(final_inst.immediate_value);
                                         },
                                         false ->
-                                            match opcode_writes_destination(final_inst.opcode) {
+                                            match |operands|::writes_destination(final_inst.opcode) {
                                                 true -> {
                                                     let next_cb: u8 = compute_result_clean_bits(final_inst, constants);
                                                     let next_sb: u8 = compute_result_signed_bits(final_inst, constants, next_cb);
@@ -4802,6 +4801,7 @@ machine rewrite_function(
     block_start: u64,
     block_end: u64,
     entry_block_id: u64,
+    parameters: u64,
     pass: FunctionPass,
     rules: RewriteRules
 ) -> bool8
@@ -4816,11 +4816,13 @@ machine rewrite_function(
     mutable reachable: [bool8; |selected_ir|::MAX_SELECTED_BLOCKS];
     mutable worklist: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
     let cleanup: bool8 = pass in FunctionPass::Cleanup;
+    let compare: bool8 = cleanup && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA;
     transition {
         entry < block_start || entry >= block_end -> false,
         !collect_successors(program, @mutable graph, block_start, block_end, block_start) -> false,
-        cleanup && rules.dead_compares && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && !|flags|::remove_dead(program, block_start, @graph.spans[..count], @graph.targets[..count * 2]) ->
+        compare && rules.repeated_compares && !|available|::remove_repeated(program, block_start, entry - block_start, parameters, @graph.spans[..count], @graph.targets[..count * 2], rules.equivalent_compares) ->
             false,
+        compare && rules.dead_compares && !|flags|::remove_dead(program, block_start, @graph.spans[..count], @graph.targets[..count * 2]) -> false,
         cleanup && !rules.scalar -> {
             let unknown: [bool8; 0] = [];
             compact_range(program, block_start, block_end, @unknown[..]);
@@ -5700,7 +5702,7 @@ machine rewrite_functions(
                 false -> false,
                 true -> {
                     let end: u64 = start + len;
-                    let ok: bool8 = rewrite_function(program, start, end, row.entry_block_id, pass, rules);
+                    let ok: bool8 = rewrite_function(program, start, end, row.entry_block_id, row.parameter_count, pass, rules);
                     transition ok {
                         false -> false,
                         true -> rewrite_functions(program, index + 1, limit, pass, rules)
@@ -5778,7 +5780,7 @@ public machine rewrite_selected_instructions(
     let rules: RewriteRules = rewrite_rules(selections);
     let local: bool8 = !alpha && (rules.copies || rules.extensions || rules.addresses || rules.call_operands || rules.stored_loads || rules.fold_booleans
         || rules.fold_branches);
-    let cleanup: bool8 = rules.scalar || (!alpha && rules.dead_compares);
+    let cleanup: bool8 = rules.scalar || (!alpha && (rules.dead_compares || rules.repeated_compares));
 
     transition {
         !program.admitted -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED, 0),

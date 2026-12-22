@@ -1,0 +1,296 @@
+// A comparison is available only if every incoming path guarantees the
+// same flags and neither input has changed. Solve before removing anything.
+// Each block goes from unreached to one fact, then at most once to no fact.
+use compare_flags.omg as flags;
+use instruction_uses.omg as uses;
+use {native_selected_instructions}/selected_instruction_program.omg as ir;
+use {selected_analyses_dataflow}/dataflow/reachability.omg;
+
+const BLOCKS: u64 = |ir|::MAX_SELECTED_BLOCKS;
+const REGISTERS: u64 = |ir|::MAX_SELECTED_VREGS;
+
+data Operand [copy] {
+    literal: bool8;
+    value: u64;
+}
+
+data Condition [copy] {
+    known: bool8;
+    opcode: u8;
+    left: Operand;
+    right: Operand;
+}
+
+data Definition [copy] {
+    seen: bool8;
+    literal: bool8;
+    bits: u64;
+}
+
+data Analysis {
+    equivalent: bool8;
+    definitions: [Definition; REGISTERS];
+    reached: [bool8; BLOCKS];
+    input: [Condition; BLOCKS];
+    queue: [u32; 2 * BLOCKS];
+    tail: u64;
+}
+
+machine reset(
+    state: @mutable Analysis,
+    parameters: u64,
+    i: u64
+)
+    requires i <= REGISTERS
+    terminates by REGISTERS - i {
+    transition i < REGISTERS {
+        false -> {},
+        true -> {
+            // Entry registers and the absent-register sentinel cannot have
+            // a unique in-function producer.
+            state.definitions[i] = Definition { seen: i <= parameters, .. };
+            reset(state, parameters, i + 1)
+        }
+    }
+}
+
+machine index_definitions(
+    state: @mutable Analysis,
+    rows: @[|ir|::SelectedInstructionEntry],
+    i: u64
+)
+    requires i <= rows.length
+    terminates by rows.length - i {
+    transition i < rows.length {
+        false -> {},
+        true -> {
+            let inst: |ir|::SelectedInstructionEntry = rows[i];
+            let dst: u64 = inst.destination_vreg;
+            let upper: u64 = inst.high_result_vreg;
+            match dst < REGISTERS && |uses|::writes_destination(inst.opcode) {
+                true -> {
+                    let single: bool8 = !state.definitions[dst].seen && inst.opcode == |ir|::SEL_OP_MOV_IMM64;
+                    state.definitions[dst] = Definition { seen: true, literal: single, bits: inst.immediate_value };
+                },
+                false -> {}
+            };
+            match upper > 0 && upper < REGISTERS {
+                true -> {
+                    state.definitions[upper] = Definition { seen: true, .. };
+                },
+                false -> {}
+            };
+            index_definitions(state, rows, i + 1)
+        }
+    }
+}
+
+machine operand(
+    state: @Analysis,
+    reg: u64
+) -> Operand {
+    match state.equivalent && reg < REGISTERS && state.definitions[reg].literal {
+        true -> Operand { literal: true, value: state.definitions[reg].bits },
+        false -> Operand { literal: false, value: reg }
+    }
+}
+
+machine comparison(
+    state: @Analysis,
+    inst: |ir|::SelectedInstructionEntry
+) -> Condition {
+    let right: Operand = match inst.opcode {
+        |ir|::SEL_OP_CMP_RR -> operand(state, inst.source_right_vreg),
+        |ir|::SEL_OP_CMP_RI -> Operand { literal: true, value: inst.immediate_value },
+        _ -> Operand { literal: true, value: 0 }
+    };
+    Condition {
+        known: true,
+        opcode: inst.opcode,
+        left: operand(state, inst.source_left_vreg),
+        right: right
+    }
+}
+
+machine agree(
+    a: Condition,
+    b: Condition,
+    equivalent: bool8
+) -> bool8 {
+    a.known && b.known && (equivalent || a.opcode == b.opcode) && a.left.literal == b.left.literal && a.left.value == b.left.value && a.right.literal == b.right.literal
+        && a.right.value == b.right.value
+}
+
+machine depends_on(
+    facts: Condition,
+    reg: u64
+) -> bool8 {
+    (!facts.left.literal && facts.left.value == reg) || (!facts.right.literal && facts.right.value == reg)
+}
+
+machine transfer(
+    state: @Analysis,
+    rows: @mutable [|ir|::SelectedInstructionEntry],
+    i: u64,
+    incoming: Condition,
+    publish: bool8
+) -> Condition
+    requires i <= rows.length
+    terminates by rows.length - i {
+    transition i < rows.length {
+        false -> incoming,
+        true -> {
+            let inst: |ir|::SelectedInstructionEntry = rows[i];
+            let op: u8 = inst.opcode;
+            let next: Condition = match {
+                |flags|::scalar_compare(inst) && inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0 -> {
+                    let candidate: Condition = comparison(state, inst);
+                    match publish && agree(incoming, candidate, state.equivalent) {
+                        true -> {
+                            rows[i] = |ir|::SelectedInstructionEntry { opcode: |ir|::SEL_OP_NOP, .. };
+                        },
+                        false -> {}
+                    };
+                    candidate
+                },
+                inst.writes_flags || op == |ir|::SEL_OP_CMP_RR || op == |ir|::SEL_OP_CMP_RI || op == |ir|::SEL_OP_CMP_ZERO || op == |ir|::SEL_OP_TEST_RR || op == |ir|::SEL_OP_TEST_RI || op == |ir|::SEL_OP_CALL_DIRECT || op == |ir|::SEL_OP_CALL_EXTERNAL ->
+                    Condition { .. },
+                |uses|::writes_destination(op) && depends_on(incoming, inst.destination_vreg) -> Condition { .. },
+                inst.high_result_vreg != 0 && depends_on(incoming, inst.high_result_vreg) -> Condition { .. },
+                _ -> incoming
+            };
+            transfer(state, rows, i + 1, next, publish)
+        }
+    }
+}
+
+machine offer(
+    state: @mutable Analysis,
+    target: u64,
+    count: u64,
+    facts: Condition
+) -> bool8 {
+    let tail: u64 = state.tail;
+    transition {
+        target >= count || target >= BLOCKS -> false,
+        state.reached[target] && (!state.input[target].known || agree(state.input[target], facts, state.equivalent)) -> true,
+        tail >= 2 * BLOCKS -> false,
+        _ -> {
+            state.input[target] = match
+            state.reached[target] {
+                true -> Condition { .. }, false -> facts
+            }
+            ;
+            state.reached[target] = true;
+            state.queue[tail] = target as u32;
+            state.tail = tail + 1;
+            true
+        }
+    }
+}
+
+machine solve(
+    program: @mutable |ir|::SelectedInstructionProgram,
+    start: u64,
+    spans: @[|reachability|::BlockSuccessorSpan],
+    targets: @[u32],
+    state: @mutable Analysis,
+    head: u64
+) -> bool8
+    requires head <= 2 * BLOCKS && start <= BLOCKS && spans.length <= BLOCKS - start
+    terminates by 2 * BLOCKS - head {
+    transition {
+        head == state.tail -> true,
+        head >= 2 * BLOCKS -> false,
+        _ -> {
+            let local: u64 = state.queue[head] as u64;
+            transition {
+                local >= spans.length || local >= BLOCKS || start + local >= BLOCKS -> false,
+                _ -> {
+                    let block: |ir|::SelectedBlockEntry = program.blocks[start + local];
+                    let first: u64 = block.instructions_start;
+                    let len: u64 = block.instructions_len;
+                    let slot: u64 = spans[local].successor_start as u64;
+                    let arms: u32 = spans[local].successor_count;
+                    transition {
+                        first > |ir|::MAX_SELECTED_INSTRUCTIONS || len > |ir|::MAX_SELECTED_INSTRUCTIONS - first -> false,
+                        slot > targets.length || (arms as u64) > targets.length - slot || arms > 2 -> false,
+                        _ -> {
+                            let output: Condition = transfer(state, @mutable program.instructions[first..first + len], 0, state.input[local], false);
+                            transition {
+                                arms >= 1 && slot < targets.length && !offer(state, targets[slot] as u64, spans.length, output) -> false,
+                                arms == 2 && slot + 1 < targets.length && !offer(state, targets[slot + 1] as u64, spans.length, output) -> false,
+                                _ -> solve(program, start, spans, targets, state, head + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine visit_blocks(
+    program: @mutable |ir|::SelectedInstructionProgram,
+    start: u64,
+    count: u64,
+    state: @mutable Analysis,
+    local: u64,
+    publish: bool8
+) -> bool8
+    requires start <= BLOCKS && count <= BLOCKS - start && local <= count
+    terminates by count - local {
+    transition {
+        local == count -> true,
+        local >= BLOCKS || start + local >= BLOCKS -> false,
+        publish && !state.reached[local] -> visit_blocks(program, start, count, state, local + 1, publish),
+        _ -> {
+            let block: |ir|::SelectedBlockEntry = program.blocks[start + local];
+            let first: u64 = block.instructions_start;
+            let len: u64 = block.instructions_len;
+            transition {
+                first > |ir|::MAX_SELECTED_INSTRUCTIONS || len > |ir|::MAX_SELECTED_INSTRUCTIONS - first -> false,
+                _ -> {
+                    match publish {
+                        false -> {
+                            state.reached[local] = false;
+                            match state.equivalent {
+                                true -> index_definitions(state, @program.instructions[first..first + len], 0),
+                                false -> {}
+                            };
+                        },
+                        true -> {
+                            _ = transfer(state, @mutable program.instructions[first..first + len], 0, state.input[local], true);
+                        }
+                    };
+                    visit_blocks(program, start, count, state, local + 1, publish)
+                }
+            }
+        }
+    }
+}
+
+public machine remove_repeated(
+    program: @mutable |ir|::SelectedInstructionProgram,
+    start: u64,
+    entry: u64,
+    parameters: u64,
+    spans: @[|reachability|::BlockSuccessorSpan],
+    targets: @[u32],
+    equivalent: bool8
+) -> bool8
+    requires start <= BLOCKS && spans.length <= BLOCKS - start {
+    mutable state: Analysis;
+    state.equivalent = equivalent;
+    state.tail = 0;
+    match equivalent {
+        true -> reset(@mutable state, parameters, 0),
+        false -> {}
+    };
+    transition {
+        !visit_blocks(program, start, spans.length, @mutable state, 0, false) -> false,
+        !offer(@mutable state, entry, spans.length, Condition { .. }) -> false,
+        !solve(program, start, spans, targets, @mutable state, 0) -> false,
+        _ -> visit_blocks(program, start, spans.length, @mutable state, 0, true)
+    }
+}

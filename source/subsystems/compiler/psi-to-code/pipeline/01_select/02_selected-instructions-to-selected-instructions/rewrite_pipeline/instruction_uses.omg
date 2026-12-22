@@ -25,6 +25,13 @@ data Trace {
     invalid: bool8;
 }
 
+public machine writes_destination(
+    opcode: u8
+) -> bool8 {
+    opcode != |selected_ir|::SEL_OP_NOP && opcode != |selected_ir|::SEL_OP_STORE_MEM && opcode != |selected_ir|::SEL_OP_CMP_RR && opcode != |selected_ir|::SEL_OP_CMP_RI
+        && opcode != |selected_ir|::SEL_OP_CMP_ZERO && opcode != |selected_ir|::SEL_OP_TEST_RR && opcode != |selected_ir|::SEL_OP_TEST_RI
+}
+
 machine opcode_is_pure_dce_candidate(
     opcode: u8
 ) -> bool8 {
