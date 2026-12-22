@@ -1,0 +1,25 @@
+use {audio}/pcm.omg;
+use {system}/audio/audio.omg as sound;
+use {omega}/language/core/process/process_exit.omg as exit;
+
+// Expected exit: 0
+// Play one stereo frame without a sound card or capture permission.
+public machine main()
+    blocks?
+    reaches |sound|::AudioOutput + |exit|::ProcessExit {
+    let format: |pcm|::Format = |pcm|::Format { channels: 2, rate: 48000, latency_us: 30000 };
+    transition blocks? |pcm|::open_output(|pcm|::Device::Null, format) {
+        |pcm|::OutputResult::Ok { stream } -> {
+            mutable sink: |pcm|::Output = move stream;
+            let frame: [i16; 2] = [0, 0];
+            let written: i64 = blocks? |pcm|::write(@mutable sink, @frame[..]);
+            let drained: i32 = blocks? |pcm|::drain(@mutable sink);
+            let closed: i32 = blocks? |pcm|::close_output(sink);
+            transition written == 1 && drained == 0 && closed == 0 {
+                true -> |exit|::ProcessExit::exit_process(0),
+                false -> |exit|::ProcessExit::exit_process(2)
+            }
+        },
+        |pcm|::OutputResult::Error { .. } -> |exit|::ProcessExit::exit_process(1)
+    }
+}

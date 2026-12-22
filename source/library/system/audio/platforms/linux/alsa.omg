@@ -1,0 +1,83 @@
+use audio/audio.omg as output;
+
+public boundary trait Alsa {
+    machine open(
+        handle: @mutable u64,
+        name: @[u8; 8],
+        stream: i32,
+        mode: i32
+    ) -> i32
+        requires stream == 0 && mode == 0 && name[7] == 0
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine configure(
+        handle: u64,
+        format: i32,
+        access: i32,
+        channels: u32,
+        rate: u32,
+        resample: i32,
+        latency: u32
+    ) -> i32
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine write(
+        handle: u64,
+        source: u64,
+        frames: u64
+    ) -> i64
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine drain(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |output|::AudioOutput;
+}
+
+public boundary trait AlsaCapture {
+    machine open(
+        handle: @mutable u64,
+        name: @[u8; 8],
+        stream: i32,
+        mode: i32
+    ) -> i32
+        requires stream == 1 && mode == 0 && name[7] == 0
+        blocks?
+        reaches |output|::AudioInput;
+
+    machine configure(
+        handle: u64,
+        format: i32,
+        access: i32,
+        channels: u32,
+        rate: u32,
+        resample: i32,
+        latency: u32
+    ) -> i32
+        blocks?
+        reaches |output|::AudioInput;
+
+    machine read(
+        handle: u64,
+        destination: u64,
+        frames: u64
+    ) -> i64
+        blocks?
+        reaches |output|::AudioInput;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |output|::AudioInput;
+}
