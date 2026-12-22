@@ -309,7 +309,7 @@ pub(in crate::planning::package_review) fn project(
         if row.materialization.supplier_package == package {
             let producer =
                 producer_from_materialization(&row.materialization, build_identity, package)?;
-            let projected_binding = evaluated_provider_binding(&row.binding, producer, target)?;
+            let mut projected_binding = evaluated_provider_binding(&row.binding, producer, target)?;
 
             // Registration binds the body at the operation. A registrar with
             // only callback slots can share a single unspecialized ABI.
@@ -341,6 +341,21 @@ pub(in crate::planning::package_review) fn project(
                 };
                 PackagePolicyNativeApplication::Concrete(Some(closed))
             };
+
+            if let PackagePolicyProviderBinding::FunctionField { selector, .. } =
+                &mut projected_binding
+                && selector.table.requirement_application
+                    == calling_app.abi.requirement_identity.as_bytes()
+            {
+                let expected = match &application {
+                    PackagePolicyNativeApplication::Concrete(Some(closed)) => closed.as_str(),
+                    PackagePolicyNativeApplication::Concrete(None)
+                    | PackagePolicyNativeApplication::UnusedGeneric { .. } => {
+                        &calling_plan.abi.requirement_identity
+                    }
+                };
+                selector.table.requirement_application = expected.as_bytes().to_vec();
+            }
 
             projected_bindings.push(PackagePolicyNativeBinding {
                 application,
@@ -810,6 +825,9 @@ fn build_native_service_method_and_calling(
                 BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal },
                 BoundaryNativeParameterShape::Semantic(shape_root),
             ) => {
+                if calling_app.dispatch_only_formal == Some(formal_ordinal) {
+                    continue;
+                }
                 let formal = semantic_parameters
                     .get(formal_ordinal as usize)
                     .ok_or_else(incomplete)?;
@@ -1336,8 +1354,12 @@ fn project_unused_generic_import(
             continue;
         }
         let mut methods = schema.surface.methods.iter().filter(|method| {
-            schema.surface.identity_text(method.requirement_identity)
-                == materialization.requirement_identity
+            let candidate = schema.surface.identity_text(method.requirement_identity);
+            candidate == materialization.requirement_identity
+                || materialization
+                    .requirement_identity
+                    .strip_prefix(candidate)
+                    .is_some_and(|rest| rest.starts_with('<') && rest.ends_with('>'))
         });
         let Some(method) = methods.next() else {
             continue;
@@ -1582,31 +1604,14 @@ fn project_unused_generic_import(
 
     let static_parameters = sig_type_params
         .iter()
-        .map(|param| match &param.kind {
-            TypeParameterKind::Type => Ok(PackagePolicyTypeParameter {
-                kind: PackagePolicyTypeParameterKind::Type,
-                bounds: PackageReviewDataProperties {
-                    multiplicity: param.bounds.multiplicity,
-                },
-            }),
-            TypeParameterKind::Const { type_reference } => {
-                let canonical =
-                    callables::declared_type(declarations, files, *type_reference, None)?;
-                Ok(PackagePolicyTypeParameter {
-                    kind: PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity {
-                        canonical,
-                    }),
-                    bounds: PackageReviewDataProperties {
-                        multiplicity: param.bounds.multiplicity,
-                    },
-                })
-            }
-            TypeParameterKind::Implementation
-            | TypeParameterKind::Value { .. }
-            | TypeParameterKind::Proof { .. }
-            | TypeParameterKind::Machine { .. }
-            | TypeParameterKind::Proposition { .. }
-            | TypeParameterKind::SomeType => Err(incomplete()),
+        .map(|param| {
+            super::super::traits::project_static_type_parameter(
+                declarations,
+                files,
+                &schema_declaration.path,
+                param,
+                &incomplete,
+            )
         })
         .collect::<Result<Vec<_>, _>>()?;
 

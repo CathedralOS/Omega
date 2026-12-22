@@ -21,13 +21,13 @@ public data Device [copy] {
     case Null;
 }
 
-data OutputState {
+public data OutputState {
     handle: u64;
     channels: u32;
     completion: u64;
 }
 
-domain OutputState::Open access OutputAccess;
+public domain OutputState::Open access OutputAccess;
 OutputAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
@@ -148,13 +148,13 @@ public machine close_output(
     closed
 }
 
-data InputState {
+public data InputState {
     handle: u64;
     channels: u32;
     completion: u64;
 }
 
-domain InputState::Open access InputAccess;
+public domain InputState::Open access InputAccess;
 InputAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema

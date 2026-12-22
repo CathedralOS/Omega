@@ -1223,14 +1223,47 @@ pub(super) fn project(
             let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
                 return false;
             };
-            if !is_reviewed_machine(registrar.id)
-                || !module.machines.iter().any(|body| {
+            if !is_reviewed_machine(registrar.id) {
+                return false;
+            }
+            let body_is_dependency_owned = module
+                .identities
+                .text(application.body.machine.identity())
+                .is_some_and(|raw| {
+                    super::authority_review::unsafe_authority::parse_nominal_identity_or_package(
+                        package, raw,
+                    )
+                    .owner
+                        != PackageReviewNominalOwner::Package(package)
+                });
+            let body_covered = body_is_dependency_owned
+                || module.machines.iter().any(|body| {
                     body.declaration.as_ref() == Some(&application.body)
                         && is_reviewed_machine(body.id)
-                })
-                || inventoried_boundaries.binary_search(&boundary).is_err()
-            {
+                });
+            if !body_covered {
                 return false;
+            }
+            if inventoried_boundaries.binary_search(&boundary).is_err() {
+                let dependency_owned_boundary = module
+                    .boundary_machine(boundary)
+                    .and_then(|header| header.owning_service)
+                    .and_then(|service_id| {
+                        reviewed_services
+                            .iter()
+                            .find(|service| service.id == service_id)
+                    })
+                    .is_some_and(|service| {
+                        service.identity.owner() != PackageReviewNominalOwner::Package(package)
+                    });
+                return dependency_owned_boundary
+                    && reviewed_boundary(
+                        module,
+                        boundary,
+                        &inventoried_boundaries,
+                        &reviewed_services,
+                        &private_service_ids,
+                    );
             }
             if checked.declared_only_for_other_targets(target.target_name(), boundary) {
                 return true;
