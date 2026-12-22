@@ -6,7 +6,6 @@ use {proofs_support}/derivation_gate.omg as gate_mod;
 use {proofs_support}/wire.omg as wire_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
 use {system}/time/time_host.omg;
@@ -69,11 +68,11 @@ public machine run_subject_shape(
         match prep {
             |runner_gate|::PreparedGateDynamic::Failed -> 1,
             |runner_gate|::PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
-                let eval_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@eval_path.arena.storage);
-                let chk_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@checker.arena.storage);
-                let defs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions.arena.storage);
-                let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@source_buffer.arena.storage);
-                let tape_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@tape_buffer.arena.storage);
+                let eval_raw: @[u8] = |stack_mod|::storage_slice(@eval_path.arena.storage);
+                let chk_raw: @[u8] = |stack_mod|::storage_slice(@checker.arena.storage);
+                let defs_raw: @[u8] = |stack_mod|::storage_slice(@definitions.arena.storage);
+                let src_raw: @[u8] = |stack_mod|::storage_slice(@source_buffer.arena.storage);
+                let tape_raw: @[u8] = |stack_mod|::storage_slice(@tape_buffer.arena.storage);
                 transition eval_path.length <= eval_raw.length && checker.length <= chk_raw.length && definitions.length <= defs_raw.length && source_buffer.length >= 1
                         && source_buffer.length <= src_raw.length && tape_buffer.length >= 1 && tape_buffer.length <= tape_raw.length {
                     false -> 1,
@@ -232,7 +231,7 @@ public machine run_subject_shape(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
-        let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
+        let request_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable tertiary_arena.storage);
         mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
         let env_start: u64 = |wire_mod|::begin_envelope(request_buffer, @mutable state);
         |wire_mod|::push_bytes(request_buffer, @mutable state, defs);

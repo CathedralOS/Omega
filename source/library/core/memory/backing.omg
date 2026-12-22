@@ -28,9 +28,7 @@ public boundary trait BackingAcquisition<Role, AddressSpace, Host, Request, Tick
         host: @mutable Host,
         request: Request
     ) -> BackingOutcome<AddressSpace, Ticket, Failure>
-        reaches none
-        crashes? Trap
-        crashes? Abort;
+        reaches none;
 }
 
 // Generic installed boot/firmware entry handoff bound via `Build::bind`.

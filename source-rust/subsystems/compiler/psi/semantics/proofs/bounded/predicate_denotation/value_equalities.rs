@@ -1024,7 +1024,9 @@ fn mathematical_cow<'a>(
                 return Err(PredicateDenotationError::InvalidValueEquality);
             }
             if let Some(lifted) =
-                crate::proof::integer_math_normalization::lift_exact_integer_term(&scalar)
+                crate::proof::integer_math_normalization::lift_exact_integer_term_with_applications(
+                    &scalar,
+                )
             {
                 if &lifted == original {
                     Cow::Borrowed(original)

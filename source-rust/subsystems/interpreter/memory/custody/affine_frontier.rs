@@ -169,6 +169,7 @@ pub(crate) fn exclude_linear_regions<'a>(
         .is_some_and(|entry| entry.place == first_place);
     // Avoid scanning or allocating a root roster in the common single-place case.
     let mut extra_affine_roots: Option<Vec<PlaceId>> = None;
+    let mut excluded_linear_prefixes: Vec<(PlaceId, Vec<StructuralPathSegment>)> = Vec::new();
     for (place, path) in std::iter::once(first_claim).chain(claims) {
         let place_is_affine = if place == first_place {
             first_is_affine
@@ -187,6 +188,14 @@ pub(crate) fn exclude_linear_regions<'a>(
         if !place_is_affine {
             continue;
         }
+        if excluded_linear_prefixes
+            .iter()
+            .any(|(excluded_place, prefix)| {
+                *excluded_place == place && path.starts_with(prefix.as_slice())
+            })
+        {
+            continue;
+        }
         let containing = frontier
             .range(frontier_place_start(place)..)
             .take_while(|entry| entry.place == place)
@@ -194,13 +203,16 @@ pub(crate) fn exclude_linear_regions<'a>(
             .cloned()
             .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
         frontier.remove(&containing);
-        split_affine_frontier_at_projection(
+        if let Some(excluded_prefix) = split_affine_frontier_at_projection_mode(
             structural_types,
             frontier,
             containing,
             path,
             case_membership,
-        )?;
+            true,
+        )? {
+            excluded_linear_prefixes.push((place, excluded_prefix));
+        }
     }
     Ok(())
 }
@@ -597,6 +609,26 @@ pub(super) fn cleanup_field_type(
 
 // Recursively replace `current` with its non-erased siblings at each step along `projected_path`,
 // removing only the target projection from the affine cleanup frontier.
+pub(crate) fn split_affine_frontier_at_linear_claim(
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    frontier: &mut impl AffineFrontier,
+    current: StructuralAffineDiscard,
+    projected_path: &[StructuralPathSegment],
+    case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<semantic_vocabulary::StructuralCaseId>,
+) -> Result<Option<Vec<StructuralPathSegment>>, TerminalInterpretError> {
+    split_affine_frontier_at_projection_mode(
+        structural_types,
+        frontier,
+        current,
+        projected_path,
+        case_membership,
+        true,
+    )
+}
+
 pub(crate) fn split_affine_frontier_at_projection(
     structural_types: &crate::embedding::program::ProgramDeclarations<
         '_,
@@ -607,13 +639,41 @@ pub(crate) fn split_affine_frontier_at_projection(
     projected_path: &[StructuralPathSegment],
     case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<semantic_vocabulary::StructuralCaseId>,
 ) -> Result<(), TerminalInterpretError> {
+    let _ = split_affine_frontier_at_projection_mode(
+        structural_types,
+        frontier,
+        current,
+        projected_path,
+        case_membership,
+        false,
+    )?;
+    Ok(())
+}
+
+fn split_affine_frontier_at_projection_mode(
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    frontier: &mut impl AffineFrontier,
+    current: StructuralAffineDiscard,
+    projected_path: &[StructuralPathSegment],
+    case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<semantic_vocabulary::StructuralCaseId>,
+    stop_at_linear: bool,
+) -> Result<Option<Vec<StructuralPathSegment>>, TerminalInterpretError> {
     if current.path == projected_path {
-        return Ok(());
+        return Ok(None);
     }
     let Some(next_segment) = projected_path.get(current.path.len()) else {
         return Err(TerminalInterpretError::AffineFrontierMismatch);
     };
     let declaration = structural_types.declaration(&current.structural_type)?;
+    if stop_at_linear
+        && !current.path.is_empty()
+        && declaration.multiplicity == StructuralMultiplicity::Linear
+    {
+        return Ok(Some(current.path));
+    }
     let selected = match &declaration.shape {
         StructuralTypeShape::Record { fields, .. } => {
             let mut selected = None;
@@ -721,11 +781,12 @@ pub(crate) fn split_affine_frontier_at_projection(
             ),
         },
     )?;
-    split_affine_frontier_at_projection(
+    split_affine_frontier_at_projection_mode(
         structural_types,
         frontier,
         selected,
         projected_path,
         case_membership,
+        stop_at_linear,
     )
 }

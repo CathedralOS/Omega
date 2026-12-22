@@ -4,7 +4,6 @@ use encoding.omg;
 use {proofs_support}/deep_stack.omg as stack_mod;
 use {proofs_support}/wire.omg as wire_mod;
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const FIXED_PACKAGE_BYTES: u64 = 116900;
@@ -639,7 +638,7 @@ public machine test_fixed_identity()
         },
         |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
             mutable live: |stack_mod|::ByteArena = move arena;
-            let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable live.storage);
+            let buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live.storage);
             mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
             mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
             build_complete_theory(@mutable catalog, buffer, @mutable state);

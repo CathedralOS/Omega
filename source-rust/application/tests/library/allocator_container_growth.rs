@@ -48,7 +48,7 @@ fn inspect(name: &str, machine: &str, source: &str) -> (bool, String, String) {
 #[test]
 fn within_capacity_uses_held_backing_and_growth_requires_matching_allocator_authority() {
     let source = r#"use {allocation}/container.omg as container;
-use {omega}/language/core/memory/allocator.omg as alloc;
+use {allocation}/allocator.omg as alloc;
 
 data RamBacking {}
 data DeviceBacking {}
@@ -147,7 +147,7 @@ machine main() {}
 
     // Negative 1: lost allocator authority (`reaches none` cannot acquire replacement backing).
     let lost_authority = r#"use {allocation}/container.omg as container;
-use {omega}/language/core/memory/allocator.omg as alloc;
+use {allocation}/allocator.omg as alloc;
 data RamBacking {}
 machine grow_without_authority<'a>(
     c: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
@@ -247,8 +247,8 @@ machine main() {}
 fn explicit_instance_bump_growth_accounts_for_cursor_exhaustion_and_retired_backing() {
     let source = r#"use {allocation}/bump/bump.omg as bump;
 use {allocation}/container.omg as container;
+use {allocation}/extent.omg as range;
 use {allocation}/main.omg as backing;
-use {omega}/language/core/memory/extent.omg as range;
 
 machine grow_and_reset_bump(whole: |backing|::VacantStorage) -> |bump|::Bump
 reaches none
@@ -258,20 +258,21 @@ ensures
     result.capacity == 24,
     result.remaining == 24
 {
-    mutable strategy: |bump|::Bump = |bump|::open(whole);
+    mutable strategy: |bump|::Bump = |bump|::open(move whole);
     let initial: |backing|::VacantStorage = |bump|::allocate(@mutable strategy, 8, 24);
-    let opened: |container|::BumpContainer = |container|::open_bump(initial, 2);
+    let opened: |container|::BumpContainer = |container|::open_bump(move initial, 2);
     // Within-capacity pushes use held backing without changing the bump cursor (remaining stays 16).
-    let one: |container|::BumpContainer = |container|::push_slot_bump(opened);
-    let full: |container|::BumpContainer = |container|::push_slot_bump(one);
+    let one: |container|::BumpContainer = |container|::push_slot_bump(move opened);
+    let full: |container|::BumpContainer = |container|::push_slot_bump(move one);
     |bump|::check_remaining(strategy.remaining, 24, 8);
     // Grow from the explicit-instance bump allocator (16 bytes -> remaining 0),
     // returning the replaced 8-byte backing so both halves recombine for reset.
-    let grown: |container|::BumpGrown = |container|::grow_with_bump(full, @mutable strategy, 4, 16);
+    let grown: |container|::BumpGrown = |container|::grow_with_bump(move full, @mutable strategy, 4, 16);
     |bump|::check_remaining(strategy.remaining, 16, 16);
-    let pushed: |container|::BumpContainer = |container|::push_slot_bump(grown.container);
-    let final_storage: |backing|::VacantStorage = |container|::close_bump(pushed);
-    recombine_and_reset(strategy, grown.retired_storage, final_storage)
+    let { container as grown_container, retired_storage } = move grown;
+    let pushed: |container|::BumpContainer = |container|::push_slot_bump(move grown_container);
+    let final_storage: |backing|::VacantStorage = |container|::close_bump(move pushed);
+    recombine_and_reset(move strategy, move retired_storage, move final_storage)
 
     machine recombine_and_reset(
         strategy: |bump|::Bump,
@@ -290,8 +291,8 @@ ensures
         result.capacity == 24,
         result.remaining == 24
     {
-        let combined: |backing|::VacantStorage = |range|::merge_vacant_extents(retired, final_storage);
-        |bump|::reset(strategy, combined)
+        let combined: |backing|::VacantStorage = |range|::merge_extents(move retired, move final_storage);
+        |bump|::reset(move strategy, move combined)
     }
 }
 
@@ -310,15 +311,15 @@ requires
     requested_capacity <= 10,
     requested_capacity >= 2
 {
-    mutable strategy: |bump|::Bump = |bump|::open(whole);
+    mutable strategy: |bump|::Bump = |bump|::open(move whole);
     let initial: |backing|::VacantStorage = |bump|::allocate(@mutable strategy, 8, 24);
-    let opened: |container|::BumpContainer = |container|::open_bump(initial, 2);
-    let full: |container|::BumpContainer = |container|::push_slot_bump(|container|::push_slot_bump(opened));
-    transition |container|::try_grow_with_bump(full, @mutable strategy, requested_capacity) {
+    let opened: |container|::BumpContainer = |container|::open_bump(move initial, 2);
+    let full: |container|::BumpContainer = |container|::push_slot_bump(|container|::push_slot_bump(move opened));
+    transition |container|::try_grow_with_bump(move full, @mutable strategy, requested_capacity) {
         |container|::BumpGrowOutcome::Grown { container as grown, retired_storage } ->
-            finish_grown(grown, retired_storage, strategy),
+            finish_grown(move grown, move retired_storage, move strategy),
         |container|::BumpGrowOutcome::Exhausted { container as kept } ->
-            finish_exhausted(kept, strategy)
+            finish_exhausted(move kept, move strategy)
     }
 
     machine finish_grown(
@@ -327,23 +328,26 @@ requires
         strategy: |bump|::Bump
     ) -> TryBumpResult
     {
-        let released: |bump|::Released = |bump|::release(strategy, retired);
-        let final_storage: |backing|::VacantStorage = |container|::close_bump(grown);
-        let released2: |bump|::Released = |bump|::release(released.strategy, final_storage);
+        let released: |bump|::Released = |bump|::release(move strategy, move retired);
+        let { strategy as s1, retired_storage as r1 } = move released;
+        let final_storage: |backing|::VacantStorage = |container|::close_bump(move grown);
+        let released2: |bump|::Released = |bump|::release(move s1, move final_storage);
+        let { strategy as s2, retired_storage as r2 } = move released2;
         TryBumpResult::Grew {
-            strategy: released2.strategy,
-            retired: released.retired_storage,
-            final_storage: released2.retired_storage
+            strategy: move s2,
+            retired: move r1,
+            final_storage: move r2
         }
     }
 
     machine finish_exhausted(kept: |container|::BumpContainer, strategy: |bump|::Bump) -> TryBumpResult
     {
-        let final_storage: |backing|::VacantStorage = |container|::close_bump(kept);
-        let released: |bump|::Released = |bump|::release(strategy, final_storage);
+        let final_storage: |backing|::VacantStorage = |container|::close_bump(move kept);
+        let released: |bump|::Released = |bump|::release(move strategy, move final_storage);
+        let { strategy as s1, retired_storage as r1 } = move released;
         TryBumpResult::Exhausted {
-            strategy: released.strategy,
-            final_storage: released.retired_storage
+            strategy: move s1,
+            final_storage: move r1
         }
     }
 }
@@ -364,8 +368,8 @@ machine main() {}
 
     // Negative 1: resetting bump allocator without merging `retired` is rejected.
     let omit_retired = source.replace(
-        "let combined: |backing|::VacantStorage = |range|::merge_vacant_extents(retired, final_storage);\n        |bump|::reset(strategy, combined)",
-        "|bump|::reset(strategy, final_storage)",
+        "let combined: |backing|::VacantStorage = |range|::merge_extents(move retired, move final_storage);\n        |bump|::reset(move strategy, move combined)",
+        "|bump|::reset(move strategy, move final_storage)",
     );
     let (ok, _, stderr) = inspect(
         "bump-growth-omit-retired",
@@ -379,9 +383,10 @@ machine main() {}
 
     // Negative 2: requesting growth beyond `strategy.remaining` on `grow_with_bump` is rejected.
     let over_remaining = source.replace(
-        "grow_with_bump(full, @mutable strategy, 4, 16)",
-        "grow_with_bump(full, @mutable strategy, 5, 16)",
+        "grow_with_bump(move full, @mutable strategy, 4, 16)",
+        "grow_with_bump(move full, @mutable strategy, 5, 16)",
     );
+    assert_ne!(over_remaining, source);
     let (ok, _, stderr) = inspect(
         "bump-growth-over-remaining",
         "grow_and_reset_bump",
@@ -395,9 +400,10 @@ machine main() {}
 
     // Negative 3: pushing into `full` without growing is rejected.
     let push_full = source.replace(
-        "let grown: |container|::BumpGrown = |container|::grow_with_bump(full, @mutable strategy, 4, 16);",
-        "let overflow: |container|::BumpContainer = |container|::push_slot_bump(full);\n    let grown: |container|::BumpGrown = |container|::grow_with_bump(overflow, @mutable strategy, 4, 16);",
+        "let grown: |container|::BumpGrown = |container|::grow_with_bump(move full, @mutable strategy, 4, 16);",
+        "let overflow: |container|::BumpContainer = |container|::push_slot_bump(move full);\n    let grown: |container|::BumpGrown = |container|::grow_with_bump(move overflow, @mutable strategy, 4, 16);",
     );
+    assert_ne!(push_full, source);
     let (ok, _, stderr) = inspect("bump-growth-push-full", "grow_and_reset_bump", &push_full);
     assert!(!ok, "pushing past bump container capacity must be rejected");
     assert!(
@@ -437,7 +443,7 @@ machine main() {}"#;
 #[test]
 fn incompatible_reclamation_is_rejected_on_growth_and_release() {
     let source = r#"use {allocation}/container.omg as container;
-use {omega}/language/core/memory/allocator.omg as alloc;
+use {allocation}/allocator.omg as alloc;
 
 data RamBacking {}
 
@@ -545,7 +551,7 @@ machine main() {}
 
     // Negative 2: applying an `ImplicitReclaim` allocation outcome to an `ExplicitRelease` container.
     let mismatched_outcome = r#"use {allocation}/container.omg as container;
-use {omega}/language/core/memory/allocator.omg as alloc;
+use {allocation}/allocator.omg as alloc;
 data RamBacking {}
 machine bad_growth_outcome<'a>(
     c: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
@@ -571,7 +577,7 @@ machine main() {}
 
     // Negative 3: closing an `ExplicitRelease` container and deallocating through `ImplicitReclaim`.
     let mismatched_deallocate = r#"use {allocation}/container.omg as container;
-use {omega}/language/core/memory/allocator.omg as alloc;
+use {allocation}/allocator.omg as alloc;
 data RamBacking {}
 machine bad_dealloc<'a>(
     c: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>

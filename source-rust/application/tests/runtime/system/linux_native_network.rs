@@ -373,13 +373,10 @@ machine build(builder: @mutable BuildPlan) {
             (
                 "main.omg",
                 r#"use {omega}/language/core/authority/network_authority.omg as net_auth;
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/network/network.omg as net;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-
-public domain<T> T::PagePlacement;
 
 public data Scratch {
     buf: [u8; 32];
@@ -395,13 +392,12 @@ reaches |proc_exit|::ProcessExit
     + |net_auth|::NetworkReceive
 crashes? Trap
 crashes? Abort {
-    let byte_count: u64 = |vm|::page_round_up_4k(size_of::<Scratch>());
-    transition |vm|::VirtualMemoryHost::try_allocate(byte_count) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> blocks? with_storage(move extent),
-        |vm|::VirtualMemoryResult::Failed { .. } -> |proc_exit|::ProcessExit::exit_process(1)
+    transition |pages|::allocate_zeroed::<Scratch>(1u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> blocks? with_storage(move storage),
+        |pages|::ZeroedAllocation::Failed -> |proc_exit|::ProcessExit::exit_process(1)
     }
 
-    machine with_storage(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    machine with_storage(storage: |pages|::PageBuffer<Scratch>)
     blocks?
     reaches |proc_exit|::ProcessExit
         + |vm|::OsPageMemory
@@ -411,25 +407,22 @@ crashes? Abort {
         + |net_auth|::NetworkReceive
     crashes? Trap
     crashes? Abort {
-        mutable scratch_run: |run|::Run<Scratch in PagePlacement, Scratch> in |run|::Run::Live<Scratch in PagePlacement, Scratch> =
-            |run|::Run::initialize_zeroed::<Scratch in PagePlacement, Scratch>(move storage);
+        mutable scratch_run: |pages|::PageBuffer<Scratch> = move storage;
         let ok: bool8 = blocks? run_loopback(@mutable scratch_run);
-        let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-            |run|::Run::retire_plain::<Scratch in PagePlacement, Scratch>(move scratch_run);
-        |vm|::VirtualMemoryHost::deallocate(move retired);
+        |pages|::release_plain::<Scratch>(move scratch_run);
         transition ok {
             true -> |proc_exit|::ProcessExit::exit_process(0),
             false -> |proc_exit|::ProcessExit::exit_process(1)
         }
     }
 
-    machine run_loopback(r: @mutable |run|::Run<Scratch in PagePlacement, Scratch> in |run|::Run::Live<Scratch in PagePlacement, Scratch>) -> bool8
+    machine run_loopback(r: @mutable |pages|::PageBuffer<Scratch>) -> bool8
     blocks?
     reaches |net_auth|::NetworkServe
         + |net_auth|::NetworkInitiateContact
         + |net_auth|::NetworkSend
         + |net_auth|::NetworkReceive {
-        let rw: @mutable [Scratch] = |run|::Run::as_mut_slice(r);
+        let rw: @mutable [Scratch] = |pages|::as_mut_slice(r);
         transition rw.length == 1u64 {
             true -> blocks? invoke_loopback(rw),
             false -> false

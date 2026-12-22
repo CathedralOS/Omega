@@ -284,6 +284,21 @@ pub(super) fn payload_contract_at_cut(
                                 }
                             }
                         }
+                        None if query.as_ref().is_some_and(|query| {
+                            retirement::writes_provider_access_view(
+                                machine, analysis, current, query,
+                            )
+                        }) =>
+                        {
+                            retirement::filter_private_grants(
+                                types,
+                                machine,
+                                content_independent,
+                                &mut after.values,
+                                |_| true,
+                                retirement::GrantSource::ProviderAccessViewStore,
+                            );
+                        }
                         None if step.byte_write.as_ref().is_some_and(|destination| {
                             writes_incoming_bytes(types, machine, analysis, current, destination)
                         }) || query.as_ref().is_some_and(|query| {

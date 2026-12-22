@@ -476,11 +476,14 @@ impl Inventory<'_> {
                 .type_references
                 .type_reference_handles(sig.service_reaches)
             {
-                reaches.push(super::traits::resolved_public_service_reach(
+                reaches.push(super::traits::resolved_service_reach_in_scope(
                     self.declarations,
                     self.files,
+                    owner_parameters,
+                    sig_type_params,
                     reach_ref,
                     owner_path,
+                    true,
                 )?);
             }
             reaches.sort();
@@ -557,8 +560,16 @@ impl Inventory<'_> {
                         })
                     }
                 }
+                TypeParameterKind::Value { type_reference } => {
+                    let canonical = declared_type(
+                        self.declarations,
+                        self.files,
+                        type_reference,
+                        Some(&identity.path),
+                    )?;
+                    PackagePolicyTypeParameterKind::Value(PackageReviewTypeIdentity { canonical })
+                }
                 TypeParameterKind::Implementation
-                | TypeParameterKind::Value { .. }
                 | TypeParameterKind::Proof { .. }
                 | TypeParameterKind::Machine { .. }
                 | TypeParameterKind::Proposition { .. }
@@ -625,9 +636,11 @@ impl Inventory<'_> {
             .type_references
             .type_reference_handles(machine.service_reaches)
         {
-            reaches.push(super::traits::resolved_service_reach(
+            reaches.push(super::traits::resolved_service_reach_in_scope(
                 self.declarations,
                 self.files,
+                &[],
+                raw_type_parameters,
                 reach_ref,
                 &identity.path,
                 false,

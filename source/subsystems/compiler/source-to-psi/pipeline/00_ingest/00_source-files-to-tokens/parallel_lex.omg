@@ -2,7 +2,7 @@
 Stage 00_ingest/00_source-files-to-tokens:
 Zero-Unsafe multi-core parallel SIMD corpus lexer built over `{system}` OS
 threads (`StripThreadHost` / `ThreadHost`), OS virtual memory (`OsPageMemory` +
-`Run<StripWorkerSlot>`), Apple Silicon P/E topology (`performance_concurrency`),
+`PageBuffer<StripWorkerSlot>`), Apple Silicon P/E topology (`performance_concurrency`),
 and `QOS_CLASS_USER_INTERACTIVE` priority hints (`set_current_thread_high_priority`).
 
 Architecture:
@@ -28,12 +28,11 @@ Architecture:
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {hardware}/simd/simd.omg;
 use {hardware}/simd/u8x16.omg;
 use {system}/strip_pool/strip_pool_state.omg as strip_state;
 use {system}/thread/thread.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {system}/worker_pool/worker_pool.omg;
 use {psi_tokens}/ingest.omg as ing;
@@ -54,22 +53,22 @@ public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
 public const FNV1A_PRIME: u64 = 1099511628211u64;
 
 public data ParallelLexPool [linear] {
-    s0: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s1: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s2: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s3: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s4: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s5: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s6: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s7: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s8: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s9: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s10: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s11: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s12: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s13: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s14: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s15: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s0: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s1: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s2: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s3: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s4: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s5: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s6: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s7: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s8: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s9: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s10: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s11: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s12: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s13: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s14: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s15: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
 }
 
 public data ParallelLexSummary [copy] {
@@ -501,23 +500,22 @@ public machine create_pool(
     reaches |vmem|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let slot_bytes: u64 = size_of::<|strip_state|::StripWorkerSlot>();
-    let r0: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r1: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r2: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r3: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r4: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r5: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r6: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r7: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r8: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r9: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r10: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r11: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r12: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r13: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r14: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r15: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r0: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r1: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r2: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r3: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r4: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r5: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r6: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r7: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r8: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r9: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r10: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r11: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r12: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r13: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r14: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r15: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     ParallelLexPool {
         s0: move r0,
         s1: move r1,
@@ -538,14 +536,12 @@ public machine create_pool(
     }
 
     machine alloc_slot(
-        slot_bytes: u64
-    ) -> |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
+    ) -> |pages|::PageBuffer<|strip_state|::StripWorkerSlot>
         reaches |vmem|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition |vmem|::VirtualMemoryHost::try_allocate(slot_bytes) {
-            |vmem|::VirtualMemoryResult::Ok { extent } -> |run|::Run::initialize_zeroed::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory,
-            |strip_state|::StripWorkerSlot>(move extent), _ -> {
+        crashes? Trap {
+        transition |pages|::allocate_zeroed::<|strip_state|::StripWorkerSlot>(1u64) {
+            |pages|::ZeroedAllocation::Ready { storage } -> move storage,
+            |pages|::ZeroedAllocation::Failed -> {
                 crash Trap;
             }
         }
@@ -576,32 +572,22 @@ public machine destroy_pool(
         s14,
         s15
     } = move pool;
-    free_slot(move s0);
-    free_slot(move s1);
-    free_slot(move s2);
-    free_slot(move s3);
-    free_slot(move s4);
-    free_slot(move s5);
-    free_slot(move s6);
-    free_slot(move s7);
-    free_slot(move s8);
-    free_slot(move s9);
-    free_slot(move s10);
-    free_slot(move s11);
-    free_slot(move s12);
-    free_slot(move s13);
-    free_slot(move s14);
-    free_slot(move s15);
-
-    machine free_slot(
-        r: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
-    )
-        reaches |vmem|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(move r);
-        |vmem|::VirtualMemoryHost::deallocate(move ext);
-    }
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s0);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s1);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s2);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s3);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s4);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s5);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s6);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s7);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s8);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s9);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s10);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s11);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s12);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s13);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s14);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s15);
 }
 
 // ---------------------------------------------------------------------------
@@ -761,22 +747,22 @@ public machine dispatch_staged_wave(
         true -> MAX_PARALLEL_WORKERS,
         _ -> active_workers
     };
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
-    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
-    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
-    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
-    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
-    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
-    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
-    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
 
     let h1: u64 = maybe_spawn(sl1, 1u64, w);
     let h2: u64 = maybe_spawn(sl2, 2u64, w);
@@ -1885,22 +1871,22 @@ machine stage_one(
         requires wid < MAX_PARALLEL_WORKERS, file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
         ensures result >= next_file && result <= file_count
         reaches none {
-        let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
-        let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
-        let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
-        let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
-        let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
-        let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
-        let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
-        let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
-        let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
-        let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
-        let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
-        let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
-        let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
-        let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
-        let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
-        let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+        let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+        let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+        let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+        let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+        let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+        let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+        let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+        let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+        let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+        let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+        let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+        let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+        let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+        let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+        let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+        let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
         transition wid {
             0u64 -> pack_sl(sl0, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
             1u64 -> pack_sl(sl1, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
@@ -2043,22 +2029,22 @@ machine gather_drain_all(
 )
     requires file_count <= out_counts.length
     reaches none {
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
-    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
-    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
-    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
-    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
-    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
-    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
-    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
     gather_drain_slot(sl0, 0u64, workers, w_starts[0u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
     gather_drain_slot(sl1, 1u64, workers, w_starts[1u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
     gather_drain_slot(sl2, 2u64, workers, w_starts[2u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
@@ -2282,22 +2268,22 @@ machine gather_soa_all(
 )
     requires file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length
     reaches none {
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
-    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
-    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
-    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
-    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
-    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
-    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
-    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
     gather_soa_slot(
         sl0,
         0u64,
@@ -3102,22 +3088,22 @@ machine gather_packed_all(
 )
     requires file_count <= out_counts.length, file_count <= out_hashes.length
     reaches none {
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
-    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
-    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
-    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
-    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
-    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
-    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
-    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
     gather_packed_slot(
         sl0,
         0u64,
@@ -3433,22 +3419,22 @@ public machine sum_staged_wave_tokens(
     reaches none {
     let w: u64 = clamp_workers(requested_workers);
     mutable acc: u64 = 0u64;
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s8);
-    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s9);
-    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s10);
-    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s11);
-    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s12);
-    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s13);
-    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s14);
-    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
     add_slot(sl0, 0u64, w, @mutable acc);
     add_slot(sl1, 1u64, w, @mutable acc);
     add_slot(sl2, 2u64, w, @mutable acc);

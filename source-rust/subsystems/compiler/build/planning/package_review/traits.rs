@@ -411,11 +411,14 @@ fn trait_requirement(
             .type_references
             .type_reference_handles(signature.service_reaches)
         {
-            reaches.push(resolved_public_service_reach(
+            reaches.push(resolved_service_reach_in_scope(
                 declarations,
                 files,
+                owner_parameters,
+                raw_signature_parameters,
                 reach_ref,
                 &owner.path,
+                true,
             )?);
         }
         reaches.sort();
@@ -462,7 +465,15 @@ fn trait_requirement(
             ));
         } else {
             synchronous_invocations.push(PackageReviewSynchronousInvocation::Service(
-                resolved_public_service_reach(declarations, files, invoke_ref, &owner.path)?,
+                resolved_service_reach_in_scope(
+                    declarations,
+                    files,
+                    owner_parameters,
+                    raw_signature_parameters,
+                    invoke_ref,
+                    &owner.path,
+                    true,
+                )?,
             ));
         }
     }
@@ -521,21 +532,46 @@ pub(super) fn resolved_public_service_reach(
     reference: TypeReferenceHandle,
     owner_path: &str,
 ) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
-    resolved_service_reach(declarations, files, reference, owner_path, true)
+    resolved_service_reach_in_scope(declarations, files, &[], &[], reference, owner_path, true)
 }
 
-pub(super) fn resolved_service_reach(
+pub(super) fn resolved_service_reach_in_scope(
     declarations: &PackageDeclarations,
     files: &SourceMap,
+    owner_parameters: &[TypeParameter],
+    signature_parameters: &[TypeParameter],
     reference: TypeReferenceHandle,
     owner_path: &str,
     require_public: bool,
 ) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
+    use application_identity::type_identity::{
+        encoding::{CoordinateTag, bare, byte_atom},
+        vocabulary::{NameForm, OwnerForm},
+    };
+
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let incomplete = || unavailable(format!("the service reach of {owner_path}"));
-    let TypeReferenceNode::Named(_) = ast.type_references.type_reference(reference) else {
-        return Err(incomplete());
+    let generic_arguments = match ast.type_references.type_reference(reference) {
+        TypeReferenceNode::Named(_) => None,
+        TypeReferenceNode::Generic {
+            lifetime_arguments,
+            arguments,
+            ..
+        } if lifetime_arguments.is_empty() => {
+            Some(ast.type_references.type_reference_handles(*arguments))
+        }
+        TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => return Err(incomplete()),
     };
     let symbol = syntax
         .resolved
@@ -551,11 +587,16 @@ pub(super) fn resolved_service_reach(
     let Item::Trait(target) = ast.root_item(handle) else {
         return Err(incomplete());
     };
-    if !target.is_boundary
-        || !target.lifetime_parameters.is_empty()
-        || !target.type_parameters.is_empty()
-    {
+    let target_type_parameters = ast.items.type_parameters(target.type_parameters);
+    if !target.is_boundary || !target.lifetime_parameters.is_empty() {
         return Err(incomplete());
+    }
+    match generic_arguments {
+        None if !target_type_parameters.is_empty() => return Err(incomplete()),
+        Some(args) if args.is_empty() || args.len() != target_type_parameters.len() => {
+            return Err(incomplete());
+        }
+        _ => {}
     }
     let file = files
         .file_at(target.name.source_span())
@@ -581,9 +622,56 @@ pub(super) fn resolved_service_reach(
         &path,
         files.toolchain_source_identities().map_err(unavailable)?,
     )?;
+    let application = if let Some(args) = generic_arguments {
+        let mut encoded_args = Vec::with_capacity(args.len());
+        let mut regions = TraitRegions {
+            names: &[],
+            count: 0,
+        };
+        for &arg_handle in args {
+            let encoded = if !owner_parameters.is_empty() || !signature_parameters.is_empty() {
+                trait_member_type(
+                    declarations,
+                    files,
+                    owner_parameters,
+                    signature_parameters,
+                    arg_handle,
+                    owner_path,
+                    &mut regions,
+                    false,
+                    0,
+                )?
+            } else {
+                callables::declared_type(declarations, files, arg_handle, Some(owner_path))?
+            };
+            encoded_args.push(encoded);
+        }
+        let owner_part = match declaration.owner {
+            PackageReviewNominalOwner::Package(package) => {
+                byte_atom(OwnerForm::Package, &package.digest())
+            }
+            PackageReviewNominalOwner::ToolchainSource(_) => bare(OwnerForm::Toolchain),
+            PackageReviewNominalOwner::Unresolved => return Err(incomplete()),
+        };
+        let nominal = compound(
+            NameForm::Nominal,
+            [owner_part, atom(Label::Path, &declaration.path)],
+        );
+        let canonical = format!(
+            "trait-application({},arguments({}),lifetimes())",
+            atom(CoordinateTag::Declaration, &nominal),
+            encoded_args.join(",")
+        );
+        if application_identity::type_identity::validate_trait_application(&canonical).is_err() {
+            return Err(incomplete());
+        }
+        Some(PackageReviewTypeIdentity { canonical })
+    } else {
+        None
+    };
     Ok(PackageReviewServiceIdentity {
         declaration,
-        application: None,
+        application,
     })
 }
 

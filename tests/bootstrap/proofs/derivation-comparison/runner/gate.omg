@@ -6,7 +6,6 @@ use {proofs_support}/derivation_gate.omg as gate_mod;
 use {proofs_support}/wire.omg as wire_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
@@ -26,8 +25,8 @@ public machine main()
             match |gate_mod|::read_argument_dynamic(2u64) {
                 |gate_mod|::ArgumentDynamicOutcome::Ok { buffer as gate_buffer } -> {
                     mutable live_gate: |stack_mod|::DynamicBuffer = move gate_buffer;
-                    let temp_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_temp.arena.storage);
-                    let gate_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_gate.arena.storage);
+                    let temp_slice: @[u8] = |stack_mod|::storage_slice(@live_temp.arena.storage);
+                    let gate_slice: @[u8] = |stack_mod|::storage_slice(@live_gate.arena.storage);
                     let exit_code: i32 = match |gate_mod|::check_no_extra_argument(3u64) {
                         false -> {
                             |stderr|::ErrorConsole::write_line("usage: derivation_comparison_gate PREPARED_DIRECTORY [GATE_DIRECTORY]");
@@ -44,7 +43,7 @@ public machine main()
                     |proc_exit|::ProcessExit::exit_process(exit_code);
                 },
                 |gate_mod|::ArgumentDynamicOutcome::End -> {
-                    let temp_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_temp.arena.storage);
+                    let temp_slice: @[u8] = |stack_mod|::storage_slice(@live_temp.arena.storage);
                     let exit_code: i32 = match live_temp.length > 0 && live_temp.length <= temp_slice.length {
                         true -> blocks? run_gate(temp_slice[0..live_temp.length], "tests/bootstrap/proofs/derivation-comparison"),
                         false -> 2
@@ -90,8 +89,8 @@ machine run_gate(
                 },
                 |stack_mod|::DynamicBufferOutcome::Ok { buffer as eval_buffer } -> {
                     mutable live_eval: |stack_mod|::DynamicBuffer = move eval_buffer;
-                    let impl_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_impl.arena.storage);
-                    let eval_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_eval.arena.storage);
+                    let impl_slice: @[u8] = |stack_mod|::storage_slice(@live_impl.arena.storage);
+                    let eval_slice: @[u8] = |stack_mod|::storage_slice(@live_eval.arena.storage);
                     let exit_code: i32 = match live_impl.length > 0 && live_impl.length <= impl_slice.length && live_eval.length > 0 && live_eval.length <= eval_slice.length {
                         false -> 1,
                         true -> {
@@ -118,7 +117,7 @@ machine run_gate(
                                 |gate_mod|::PreparedEntriesDynamicOutcome::Failed -> 1,
                                 |gate_mod|::PreparedEntriesDynamicOutcome::Ok { entries_arena as allocated_entries } -> {
                                     mutable entries_arena: |stack_mod|::ByteArena = move allocated_entries;
-                                    let entries_ro: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@entries_arena.storage);
+                                    let entries_ro: @[u8] = |stack_mod|::storage_slice(@entries_arena.storage);
                                     let code: i32 = blocks? run_with_request_arena(
                                         eval_slice[0..live_eval.length],
                                         entries_ro,
@@ -205,7 +204,7 @@ machine run_gate(
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
         mutable live_req_arena: |stack_mod|::SecondaryByteArena = move req_arena;
         let current_cap: u64 = live_req_arena.capacity;
-        let req_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable live_req_arena.storage);
+        let req_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live_req_arena.storage);
         mutable exp_buffer: [u8; 128];
         mutable req_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
         mutable exp_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };

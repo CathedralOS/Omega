@@ -6,8 +6,6 @@ use {conformance_vectors}/vectors.omg as vec;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
@@ -17,6 +15,7 @@ use {system}/console_process/console_process.omg as cp;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const POLL_MILLIS: u32 = 1u32;
@@ -68,9 +67,6 @@ data CheckWorkspace {
     expected_out: [u8; 4096];
     case_name: [u8; 128];
 }
-
-domain CheckWorkspace::Storage;
-domain RequestBuffer::Storage;
 
 data ReadOutcome [copy] {
     case Ok(length: u64);
@@ -2124,12 +2120,12 @@ machine run_with_workspace(
 machine dispatch_req(
     cfg: @CliConfig,
     workspace: @mutable CheckWorkspace,
-    req_storage: @mutable |run|::Run<RequestBuffer in RequestBuffer::Storage, RequestBuffer> in |run|::Run::Live<RequestBuffer in RequestBuffer::Storage, RequestBuffer>
+    req_storage: @mutable |pages|::PageBuffer<RequestBuffer>
 ) -> i32
     blocks?
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let req_slots: @mutable [RequestBuffer] = |run|::Run::as_mut_slice::<RequestBuffer in RequestBuffer::Storage, RequestBuffer>(req_storage);
+    let req_slots: @mutable [RequestBuffer] = |pages|::as_mut_slice::<RequestBuffer>(req_storage);
     transition req_slots.length == 0u64 {
         true -> 1,
         false -> blocks? run_with_workspace(cfg, workspace, @mutable req_slots[0])
@@ -2138,13 +2134,13 @@ machine dispatch_req(
 
 machine dispatch_ws(
     cfg: @CliConfig,
-    ws_storage: @mutable |run|::Run<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace> in |run|::Run::Live<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace>,
-    req_storage: @mutable |run|::Run<RequestBuffer in RequestBuffer::Storage, RequestBuffer> in |run|::Run::Live<RequestBuffer in RequestBuffer::Storage, RequestBuffer>
+    ws_storage: @mutable |pages|::PageBuffer<CheckWorkspace>,
+    req_storage: @mutable |pages|::PageBuffer<RequestBuffer>
 ) -> i32
     blocks?
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let ws_slots: @mutable [CheckWorkspace] = |run|::Run::as_mut_slice::<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace>(ws_storage);
+    let ws_slots: @mutable [CheckWorkspace] = |pages|::as_mut_slice::<CheckWorkspace>(ws_storage);
     transition ws_slots.length == 0u64 {
         true -> 1,
         false -> blocks? dispatch_req(cfg, @mutable ws_slots[0], req_storage)
@@ -2153,28 +2149,21 @@ machine dispatch_ws(
 
 machine run_with_ws_storage(
     cfg: @CliConfig,
-    ws_storage: @mutable |run|::Run<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace> in |run|::Run::Live<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace>
+    ws_storage: @mutable |pages|::PageBuffer<CheckWorkspace>
 ) -> i32
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let req_size: u64 = size_of::<RequestBuffer>();
-    let req_cap: u64 = |vm|::page_round_up_4k(req_size);
-    match req_cap == 0u64 || req_cap < req_size {
-        true -> 1,
-        false ->
-            match |vm|::VirtualMemoryHost::try_allocate(req_cap) {
-                |vm|::VirtualMemoryResult::Failed { .. } -> 1,
-                |vm|::VirtualMemoryResult::Ok { extent as req_ext } -> {
-                    mutable req_storage: |run|::Run<RequestBuffer in RequestBuffer::Storage, RequestBuffer> in |run|::Run::Live<RequestBuffer in RequestBuffer::Storage, RequestBuffer> = |run|::Run::initialize_zeroed::<RequestBuffer in RequestBuffer::Storage, RequestBuffer>(move req_ext);
-                    let res: i32 = blocks? dispatch_ws(cfg, ws_storage, @mutable req_storage);
-                    let req_ret: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<RequestBuffer in RequestBuffer::Storage, RequestBuffer>(move req_storage);
-                    |vm|::VirtualMemoryHost::deallocate(move req_ret);
-                    res
-                }
-            }
+    match |pages|::allocate_zeroed::<RequestBuffer>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> 1,
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            mutable req_storage: |pages|::PageBuffer<RequestBuffer> = move storage;
+            let res: i32 = blocks? dispatch_ws(cfg, ws_storage, @mutable req_storage);
+            |pages|::release_plain::<RequestBuffer>(move req_storage);
+            res
+        }
     }
 }
 
@@ -2199,24 +2188,16 @@ public machine main()
             |stderr|::ErrorConsole::write_line("usage: check {gamma,epsilon,omega} [--timeout N] ...");
             2
         },
-        true -> {
-            let ws_size: u64 = size_of::<CheckWorkspace>();
-            let ws_cap: u64 = |vm|::page_round_up_4k(ws_size);
-            match ws_cap == 0u64 || ws_cap < ws_size {
-                true -> 1,
-                false ->
-                    match |vm|::VirtualMemoryHost::try_allocate(ws_cap) {
-                        |vm|::VirtualMemoryResult::Failed { .. } -> 1,
-                        |vm|::VirtualMemoryResult::Ok { extent as ws_ext } -> {
-                            mutable ws_storage: |run|::Run<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace> in |run|::Run::Live<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace> = |run|::Run::initialize_zeroed::<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace>(move ws_ext);
-                            let inner: i32 = blocks? run_with_ws_storage(@cfg, @mutable ws_storage);
-                            let ws_ret: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace>(move ws_storage);
-                            |vm|::VirtualMemoryHost::deallocate(move ws_ret);
-                            inner
-                        }
-                    }
+        true ->
+            match |pages|::allocate_zeroed::<CheckWorkspace>(1u64) {
+                |pages|::ZeroedAllocation::Failed -> 1,
+                |pages|::ZeroedAllocation::Ready { storage } -> {
+                    mutable ws_storage: |pages|::PageBuffer<CheckWorkspace> = move storage;
+                    let inner: i32 = blocks? run_with_ws_storage(@cfg, @mutable ws_storage);
+                    |pages|::release_plain::<CheckWorkspace>(move ws_storage);
+                    inner
+                }
             }
-        }
     };
     |proc_exit|::ProcessExit::exit_process(code);
 }

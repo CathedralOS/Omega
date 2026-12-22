@@ -350,30 +350,29 @@ machine build(builder: @mutable BuildPlan) {
 
     const SOURCE: &str = r#"use {allocation}/owned.omg as owned;
 
-data Placement {}
 data PoolA {}
 data PoolB {}
 
 data Receipt<some S> [linear] {
-    returned: |owned|::ResidentOwner<Placement, PoolA, S>;
+    returned: |owned|::ResidentOwner<PoolA, S>;
 }
 
 data Finish<T> = machine(
-    owner: |owned|::ResidentOwner<Placement, PoolA, T>
+    owner: |owned|::ResidentOwner<PoolA, T>
 ) -> Receipt reaches none;
 
 data Job<some S> [linear] {
-    owner: |owned|::ResidentOwner<Placement, PoolA, S>;
+    owner: |owned|::ResidentOwner<PoolA, S>;
     finish: Finish<S>;
 }
 
 data Pending<some S> [linear] {
-    owner: |owned|::ResidentOwner<Placement, PoolA, S>;
+    owner: |owned|::ResidentOwner<PoolA, S>;
     finish: Finish<S>;
 }
 
 machine finish_byte(
-    owner: |owned|::ResidentOwner<Placement, PoolA, u8>
+    owner: |owned|::ResidentOwner<PoolA, u8>
 ) -> Receipt reaches none {
     Receipt { returned: move owner }
 }
@@ -389,7 +388,7 @@ machine settle_pending(pending: Pending) -> Receipt reaches none {
 }
 
 machine round_trip(
-    owner: |owned|::ResidentOwner<Placement, PoolA, u8>
+    owner: |owned|::ResidentOwner<PoolA, u8>
 ) -> Receipt reaches none {
     let job: Job = Job { owner: move owner, finish: finish_byte };
     let pending: Pending = defer_job(move job);
@@ -485,228 +484,100 @@ fn host_alloc_and_exit_bindings() -> (&'static str, &'static str, &'static str) 
 fn runtime_resident_backing_establishes_packs_mutates_and_retires_with_native_psi_agreement() {
     use std::process::{Command, Stdio};
 
-    let (target, alloc_binding, exit_binding) = host_alloc_and_exit_bindings();
+    let (target, _alloc_binding, exit_binding) = host_alloc_and_exit_bindings();
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/process/external_binding.omg as binding;
-use {{omega}}/language/core/memory/extent.omg as extent;
 use {{omega}}/language/core/process/process_exit.omg as process;
-use {{omega}}/language/core/memory/layout.omg as layout;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "owned_some_resident_runtime" }};
     let allocation: DependencyRegistration = Build::dependency(builder,
         |dependency|::from_source(Source::Bundled {{ name: "allocation" }}));
-    Build::accept_boundary::<|app|::MemorySupply>(builder);
-    Build::accept_boundary::<|layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder);
-    Build::accept_boundary::<|layout|::NativeAccess<|app|::CounterPlacement, |app|::Counter, |app|::CounterStorage, |app|::TestMemory>>(builder);
-    Build::accept_boundary::<|app|::TestRoots>(builder);
-    Build::accept_boundary::<|app|::TestVacant>(builder);
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, {target});
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, {target});
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, {target});
-    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, {target});
-    Build::select_provider::<|layout|::AccessLifecycle<|app|::CounterPlacement, |app|::Counter>, |layout|::NativeAccess<|app|::CounterPlacement, |app|::Counter, |app|::CounterStorage, |app|::TestMemory>>(builder, {target});
     Build::bind(builder, {target}::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, {target}, {alloc_binding});
     Build::bind_native::<|process|::ProcessExit::exit_process>(builder, {target}, {exit_binding});
 }}"#
     );
 
-    const SOURCE: &str = r#"use {allocation}/owned.omg as owned;
-use {omega}/language/core/proof/foundation.omg as proof;
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/measure.omg as content;
-use {omega}/language/core/math/nat.omg as nat;
+    const SOURCE: &str = r#"use {allocation}/extent.omg as ext;
+use {allocation}/owned.omg as owned;
+use {omega}/language/core/memory/region.omg as region;
+use {omega}/language/core/memory/resident.omg as resident;
 use {omega}/language/core/process/process_exit.omg as process;
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/memory/access.omg as access;
-use {omega}/language/core/types/reflect.omg as reflect;
 
-data TestMemory {}
 data PoolA {}
 
 public data Word { prefix: u64; value: u64; suffix: u64; }
-public data WordStorage = |layout|::LayoutStorage<Word, WordLayout>;
-public domain Word::Placed access WordAccess;
-public data WordPlacement = Word in Word::Placed;
-
 public data Counter { count: u64; bias: u64; }
-public data CounterStorage = |layout|::LayoutStorage<Counter, CounterLayout>;
-public domain Counter::Placed access CounterAccess;
-public data CounterPlacement = Counter in Counter::Placed;
-
-public WordLayout satisfies |layout|::Layout<Word> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none {
-        mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
-        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 16 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 24, size_is_dynamic: false, align: 8 }
-    }
-}
-
-public WordAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
-        |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
-            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
-        |access|::observe(@mutable plan, |reflect|::field(Word::value),
-            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
-        |access|::observe(@mutable plan, |reflect|::field(Word::suffix),
-            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
-        plan
-    }
-}
-
-public CounterLayout satisfies |layout|::Layout<Counter> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none {
-        mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 }
-    }
-}
-
-public CounterAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
-        |access|::observe(@mutable plan, |reflect|::field(Counter::count),
-            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
-        |access|::observe(@mutable plan, |reflect|::field(Counter::bias),
-            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
-        plan
-    }
-}
-
-MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
-    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile {
-        let services: [u64; 32];
-        mutable regions: [|layout|::ResourceRegion; 32];
-        regions[0] = |layout|::ResourceRegion {
-            range: |layout|::RelativeRange { offset: 0, length: storage.length },
-            peer: |layout|::PeerWritability::Exclusive,
-            stable: |layout|::StableCapability::ReadWrite,
-            external: |layout|::ExternalCapability::None,
-            atomic: |layout|::AtomicCapability::None,
-            reach: |layout|::BoundaryReach { services: services, service_count: 0 },
-        };
-        |layout|::ResourceProfile { regions: regions, region_count: 1 }
-    }
-}
-
-boundary trait NativeAllocation {
-    machine allocate(count: u64, width: u64) -> address reaches none;
-}
-
-TestRoots satisfies |extent|::ExtentRootProvider {
-    machine grant(root: |extent|::Extent) -> |extent|::Extent
-    reaches none
-    ensures |extent|::no_wrap(result.base, result.length)
-    crashes? Trap
-    {
-        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
-            true -> ok(root),
-            false -> reject_wrap(root)
-        }
-        machine ok(root: |extent|::Extent) -> |extent|::Extent
-        requires root.length <= 1048576, root.base <= 18446744073708503039
-        ensures |extent|::no_wrap(result.base, result.length)
-        { root }
-        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
-    }
-}
-
-TestVacant satisfies |extent|::VacantContentTransfer {
-    machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
-        ensures result in |extent|::Extent::Granted,
-            |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
-                |extent|::Granted::measure(old(@storage)),
-                |extent|::Granted::measure(@result)
-            )
-    { storage as - |extent|::Extent::Granted }
-}
 
 data Settled [linear] {
-    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+    storage: |ext|::Extent;
     align: u64;
     result: u64;
 }
 
 data SettleWord<T> = machine(
-    owner: |owned|::ResidentOwner<WordPlacement, PoolA, T>
+    owner: |owned|::ResidentOwner<PoolA, T>
 ) -> Settled reaches none crashes? Trap;
 
 data WordJob<some S> [linear] {
-    owner: |owned|::ResidentOwner<WordPlacement, PoolA, S>;
+    owner: |owned|::ResidentOwner<PoolA, S>;
     settle: SettleWord<S>;
 }
 
 data PendingWord<some S> [linear] {
-    owner: |owned|::ResidentOwner<WordPlacement, PoolA, S>;
+    owner: |owned|::ResidentOwner<PoolA, S>;
     settle: SettleWord<S>;
 }
 
 data SettleCounter<T> = machine(
-    owner: |owned|::ResidentOwner<CounterPlacement, PoolA, T>
+    owner: |owned|::ResidentOwner<PoolA, T>
 ) -> Settled reaches none crashes? Trap;
 
 data CounterJob<some S> [linear] {
-    owner: |owned|::ResidentOwner<CounterPlacement, PoolA, S>;
+    owner: |owned|::ResidentOwner<PoolA, S>;
     settle: SettleCounter<S>;
 }
 
 data PendingCounter<some S> [linear] {
-    owner: |owned|::ResidentOwner<CounterPlacement, PoolA, S>;
+    owner: |owned|::ResidentOwner<PoolA, S>;
     settle: SettleCounter<S>;
 }
 
 machine mutate_and_retire_word(
-    owner: |owned|::ResidentOwner<WordPlacement, PoolA, Word>
+    owner: |owned|::ResidentOwner<PoolA, Word>
 ) -> Settled reaches none crashes? Trap {
-    let { extent, align } = move owner;
-    mutable resident: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = move extent;
-    let view: @mutable WordStorage in Word::Placed =
-        |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable resident);
+    mutable current: |owned|::ResidentOwner<PoolA, Word> = move owner;
+    let view: @mutable Word = |owned|::borrow_resident_mut::<PoolA, Word>(@mutable current);
     let before: u64 = view.value;
     view.value = 29u64;
-    let rebuilt: |owned|::ResidentOwner<Word in Word::Placed, PoolA, Word> =
-        |owned|::ResidentOwner { extent: move resident, align: align };
     let retired: |owned|::RetiredResident<PoolA, Word> =
-        |owned|::retire_resident::<Word in Word::Placed, PoolA, Word>(move rebuilt);
+        |owned|::retire_resident::<PoolA, Word>(move current);
     let { storage, align as retired_align, value } = move retired;
     transition before == 17 && value.prefix == 101 && value.value == 29 && value.suffix == 103 && retired_align == 8 {
         true -> Settled { storage: move storage, align: retired_align, result: value.value },
         false -> bad_settle(move storage)
     }
-    machine bad_settle(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> Settled crashes Trap {
+    machine bad_settle(storage: |ext|::Extent) -> Settled crashes Trap {
         crash Trap;
     }
 }
 
 machine mutate_and_retire_counter(
-    owner: |owned|::ResidentOwner<CounterPlacement, PoolA, Counter>
+    owner: |owned|::ResidentOwner<PoolA, Counter>
 ) -> Settled reaches none crashes? Trap {
-    let { extent, align } = move owner;
-    mutable resident: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<CounterPlacement, Counter> = move extent;
-    let view: @mutable CounterStorage in Counter::Placed =
-        |access|::view_resident_mut::<CounterPlacement, Counter, CounterStorage in Counter::Placed>(@mutable resident);
+    mutable current: |owned|::ResidentOwner<PoolA, Counter> = move owner;
+    let view: @mutable Counter = |owned|::borrow_resident_mut::<PoolA, Counter>(@mutable current);
     let before: u64 = view.count;
     view.count = 40u64;
-    let rebuilt: |owned|::ResidentOwner<Counter in Counter::Placed, PoolA, Counter> =
-        |owned|::ResidentOwner { extent: move resident, align: align };
     let retired: |owned|::RetiredResident<PoolA, Counter> =
-        |owned|::retire_resident::<Counter in Counter::Placed, PoolA, Counter>(move rebuilt);
+        |owned|::retire_resident::<PoolA, Counter>(move current);
     let { storage, align as retired_align, value } = move retired;
     transition before == 10 && value.count == 40 && value.bias == 2 && retired_align == 8 {
         true -> Settled { storage: move storage, align: retired_align, result: value.count +% value.bias },
         false -> bad_settle(move storage)
     }
-    machine bad_settle(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> Settled crashes Trap {
+    machine bad_settle(storage: |ext|::Extent) -> Settled crashes Trap {
         crash Trap;
     }
 }
@@ -731,35 +602,34 @@ machine run_counter(pending: PendingCounter) -> Settled reaches none crashes? Tr
     (settle)(move owner)
 }
 
-const CAPACITY: u64 = 64;
-machine main() crashes? Trap crashes? Abort {
-    let address: address = NativeAllocation::allocate(1, CAPACITY);
-    transition address != 0 { true -> allocated(address), false -> bad() }
-    machine allocated(address: address) requires address != 0 crashes? Trap crashes? Abort {
-        let granted: |extent|::Extent in |extent|::Extent::Granted =
-            |extent|::ExtentRootProvider::grant(|extent|::Extent { base: address, length: CAPACITY })
-                as + |extent|::Extent::Granted;
-        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-            |extent|::VacantContentTransfer::transfer(granted)
-                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
-        transition vacant.length == CAPACITY { true -> split_and_run(vacant), false -> bad() }
-    }
-    machine split_and_run(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY crashes? Trap {
-        let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(vacant, 32);
-        transition |owned|::establish_resident::<Word in Word::Placed, PoolA, Word>(
-            move parts.taken,
-            8,
-            Word { prefix: 101, value: 17, suffix: 103 }
+data RunContext [copy] {}
+
+RunScope satisfies |resident|::StackRegionScope<64u64, RunContext, bool8> {
+    machine run<base: address>(
+        runtime_base: address,
+        backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 64u64> in |region|::Region::Backed & |region|::Region::Vacant,
+        context: RunContext
+    ) -> |resident|::StackRegionReturn<base, 64u64, bool8>
+        requires runtime_base == base, embed(base) % 8 == 0
+        reaches none {
+        let _ctx: RunContext = context;
+        let whole: |ext|::Extent = |ext|::from_region::<base, 64u64>(runtime_base, 64u64, move backing);
+        let parts: |ext|::VacantExtentParts = |ext|::split_extent(move whole, 32u64);
+        let { taken, rest } = move parts;
+        transition |owned|::establish_resident::<PoolA, Word>(
+            move taken,
+            8u64,
+            Word { prefix: 101u64, value: 17u64, suffix: 103u64 }
         ) {
             |owned|::ResidentOutcome::Ready { owner as word_owner } -> {
                 let word_job: WordJob = WordJob { owner: move word_owner, settle: mutate_and_retire_word };
                 let word_pending: PendingWord = defer_word(move word_job);
                 let word_settled: Settled = run_word(move word_pending);
                 let { storage as s1, align as a1, result as r1 } = move word_settled;
-                transition |owned|::establish_resident::<Counter in Counter::Placed, PoolA, Counter>(
-                    move parts.rest,
-                    8,
-                    Counter { count: 10, bias: 2 }
+                transition |owned|::establish_resident::<PoolA, Counter>(
+                    move rest,
+                    8u64,
+                    Counter { count: 10u64, bias: 2u64 }
                 ) {
                     |owned|::ResidentOutcome::Ready { owner as counter_owner } -> {
                         let counter_job: CounterJob = CounterJob {
@@ -769,30 +639,36 @@ machine main() crashes? Trap crashes? Abort {
                         let counter_pending: PendingCounter = defer_counter(move counter_job);
                         let counter_settled: Settled = run_counter(move counter_pending);
                         let { storage as s2, align as a2, result as r2 } = move counter_settled;
-                        transition r1 == 29 && r2 == 42 && a1 == 8 && a2 == 8 && s1.length == 32 && s2.length == 32 {
-                            true -> done(move s1, move s2),
-                            false -> bad_two(move s1, move s2)
-                        }
+                        let ok: bool8 = r1 == 29u64 && r2 == 42u64 && a1 == 8u64 && a2 == 8u64 && s1.length == 32u64 && s2.length == 32u64;
+                        let rejoined: |ext|::Extent = |ext|::merge_extents(move s1, move s2);
+                        let { base as _, length as _, region as returned_region } = move rejoined;
+                        |resident|::StackRegionReturn { region: move returned_region, output: ok }
                     },
-                    |owned|::ResidentOutcome::Rejected { storage, align as _, value as _, reason as _ } ->
-                        bad_two(move s1, move storage)
+                    |owned|::ResidentOutcome::Rejected { storage, align as _, value as _, reason as _ } -> {
+                        let rejoined: |ext|::Extent = |ext|::merge_extents(move s1, move storage);
+                        let { base as _, length as _, region as returned_region } = move rejoined;
+                        |resident|::StackRegionReturn { region: move returned_region, output: false }
+                    }
                 }
             },
-            |owned|::ResidentOutcome::Rejected { storage, align as _, value as _, reason as _ } ->
-                bad_two(move storage, move parts.rest)
+            |owned|::ResidentOutcome::Rejected { storage, align as _, value as _, reason as _ } -> {
+                let rejoined: |ext|::Extent = |ext|::merge_extents(move storage, move rest);
+                let { base as _, length as _, region as returned_region } = move rejoined;
+                |resident|::StackRegionReturn { region: move returned_region, output: false }
+            }
         }
     }
-    machine done(
-        s1: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
-        s2: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-    ) {
-        |process|::ProcessExit::exit_process(0);
-    }
-    machine bad_two(
-        s1: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
-        s2: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-    ) crashes Trap {
-        crash Trap;
+}
+
+machine main() crashes? Trap crashes? Abort {
+    mutable stack_words: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let ok: bool8 = |resident|::with_stack_region::<8u64, 64u64, RunContext, bool8, RunScope>(
+        @mutable stack_words,
+        RunContext {}
+    );
+    transition ok {
+        true -> |process|::ProcessExit::exit_process(0),
+        false -> bad()
     }
     machine bad() crashes Trap { crash Trap; }
 }

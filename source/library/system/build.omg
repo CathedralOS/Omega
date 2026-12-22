@@ -6,7 +6,7 @@ use filesystem/watch_bindings.omg as directory_changes;
 use network/poll_bindings.omg as socket_poll;
 use random/bindings.omg as os_random;
 use input/bindings.omg as user_input;
-use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/memory/unsafe.omg;
 use {omega}/language/core/process/process_exit.omg as process;
@@ -163,6 +163,8 @@ machine configure_bootstrap(
 ) {
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, alpha_bootstrap);
     Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, alpha_bootstrap);
-    Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, alpha_bootstrap);
-    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, alpha_bootstrap);
+    Build::select_provider::<|backing|::BackingAcquisition<|virtual_memory|::OsPageBackingRole, |region|::ActiveVirtual, |virtual_memory|::OsPageGrantHost, |virtual_memory|::PageGrantRequest, |virtual_memory|::OsPageUnit, i32>, |virtual_memory|::SystemBackingAcquisition>(
+        builder,
+        alpha_bootstrap
+    );
 }

@@ -6,6 +6,7 @@ use project_build/activation.omg;
 use project_build/query_handoff.omg as tracked;
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use project_build/bundled_input.omg as bundle;
 use project_build/bundled_query_pages.omg as pages;
 use project_build/local_build_imports.omg as local;
@@ -29,7 +30,6 @@ use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {omega_interpreter}/engine.omg;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Use page-backed command storage. The Build's own bindings and syntax
@@ -78,7 +78,7 @@ public machine answer(
     transition |page_slabs|::allocate_stage03() {
         |page_slabs|::Stage03Allocation::Failed -> stop(execution, |receiver|::Invocation::Capacity),
         |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
-            mutable storage: |vm_pages|::ZeroedPageRun<|frontend|::Stage03Workspace> = move owned;
+            mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage03Workspace> = move owned;
             let result: |receiver|::Invocation = answer_with_product(
                 paused,
                 entry,
@@ -93,7 +93,7 @@ public machine answer(
                 execution,
                 work,
                 work_slabs,
-                |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage03Workspace>(@mutable storage)
+                |vm_pages|::as_mut_slice::<|frontend|::Stage03Workspace>(@mutable storage)
             );
             |page_slabs|::release_stage03(move storage);
             result

@@ -1633,19 +1633,28 @@ impl Qualifications {
         }
         let mut rows = Vec::new();
         for id in added {
-            // A cast can transfer existing content, even in an issuer, but only
-            // the admitted boundary or installed entry can introduce a root.
-            let can_issue = self.structural_domain_row(*id).is_some_and(|domain| {
-                domain.establishment_routes.is_some() && domain.content_projection.is_none()
-            });
-            if !can_issue {
+            let Some(domain) = self.structural_domain_row(*id) else {
                 continue;
-            }
+            };
+            let Some(routes) = domain.establishment_routes.as_deref() else {
+                continue;
+            };
             let Some(route) = self.find_structural_issuer_route(machine, *id) else {
                 // Non-issuers claim no route; the checker must prove the domain
                 // already holds on the cast source.
                 continue;
             };
+            if domain.content_projection.is_some()
+                && !matches!(
+                    routes.get(route as usize),
+                    Some(StructuralEstablishmentRoute::BoundaryRequirement { .. })
+                )
+            {
+                // A cast can transfer existing content, even in an issuer, but
+                // only an admitted boundary requirement or installed entry can
+                // introduce a fresh root.
+                continue;
+            }
             rows.push(terminal_psi::ResultQualificationEstablishment { domain: *id, route });
         }
         if rows.len() > 1 && !rows.is_sorted() {

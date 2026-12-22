@@ -4,7 +4,6 @@ use encoding.omg;
 use stepper.omg;
 use {proofs_support}/deep_stack.omg as stack_mod;
 use {proofs_support}/wire.omg as wire_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const ENCODER_GROUP_COUNT: u64 = 15;
@@ -3176,7 +3175,7 @@ public machine build_encoder_case(
                 },
                 |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
                     mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
-                    let arena_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
+                    let arena_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable secondary_arena.storage);
                     |stepper|::reset_stepper(arena_buffer, @mutable layout);
                     let group_idx: u64 = match index < ENCODER_GROUP_COUNT {
                         true -> index,

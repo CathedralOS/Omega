@@ -6,22 +6,18 @@ use {alpha_ref_vm}/vm.omg as alpha_vm;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const INITIAL_BUF_CAP: u64 = 65536;
 const MAX_BUF_CAP: u64 = 67108864;
 const MAX_PAGES: u64 = 16384;
-
-domain<T> T::ByteStorage;
-domain VmPool::Storage;
 
 data VmPool {
     page_tags: [u64; 32768];
@@ -31,7 +27,7 @@ data VmPool {
 }
 
 data PageBuffer [linear] {
-    storage: |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8>;
+    storage: |pages|::PageBuffer<u8>;
 }
 
 data BufferAllocResult {
@@ -50,8 +46,8 @@ machine release_page_buffer(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in ByteStorage>(move buffer.storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    let { storage } = move buffer;
+    |pages|::release_plain::<u8>(move storage);
 }
 
 machine allocate_page_buffer(
@@ -64,12 +60,10 @@ machine allocate_page_buffer(
     transition rounded == 0u64 || rounded < byte_count {
         true -> BufferAllocResult::Failed,
         false -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    let live: |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in ByteStorage>(move extent);
-                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move live } }
-                },
-                _ -> BufferAllocResult::Failed
+            transition |pages|::allocate_zeroed::<u8>(rounded) {
+                |pages|::ZeroedAllocation::Ready { storage } ->
+                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
+                |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }
     }
@@ -98,7 +92,7 @@ machine transfer_page_prefix(
     used_len: u64
 ) -> bool8
     reaches none {
-    let source_slice: @[u8] = |run|::Run::as_slice::<u8 in ByteStorage, u8>(@source_buffer.storage);
+    let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_buffer.storage);
     transition used_len <= source_slice.length && used_len <= destination_slice.length {
         true -> {
             copy_bytes(destination_slice, @source_slice[0..used_len], 0u64);
@@ -130,7 +124,7 @@ machine grow_page_buffer(
                 },
                 BufferAllocResult::Ready { buffer as fresh } -> {
                     mutable new_buf: PageBuffer = move fresh;
-                    let copied: bool8 = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable new_buf.storage), @old_buf, used_len);
+                    let copied: bool8 = transfer_page_prefix(|pages|::as_mut_slice::<u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
                     transition copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },
@@ -152,7 +146,7 @@ machine read_file_chunk(
 ) -> |fs|::IoResult
     blocks?
     reaches |fs_auth|::FilesystemContentRead {
-    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable buf.storage);
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buf.storage);
     transition offset <= slice.length {
         false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> {
@@ -278,7 +272,7 @@ machine read_stdin_chunk(
 ) -> |fs|::IoResult
     blocks?
     reaches |proc_auth|::StandardInput {
-    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable buf.storage);
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buf.storage);
     transition offset <= slice.length {
         false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> blocks? |console|::Console::read_stdin_bytes(@mutable slice[offset..slice.length])
@@ -362,8 +356,8 @@ machine run_vm_with_pool(
 ) -> |alpha_vm|::VmOutcome
     terminates?
     reaches none {
-    let tape_slice: @[u8] = |run|::Run::as_slice::<u8 in ByteStorage, u8>(@tape_buf.storage);
-    let stdin_slice: @[u8] = |run|::Run::as_slice::<u8 in ByteStorage, u8>(@stdin_buf.storage);
+    let tape_slice: @[u8] = |pages|::as_slice::<u8>(@tape_buf.storage);
+    let stdin_slice: @[u8] = |pages|::as_slice::<u8>(@stdin_buf.storage);
     let safe_tape: u64 = match tape_len <= tape_slice.length {
         true -> tape_len,
         false -> tape_slice.length
@@ -453,27 +447,16 @@ public machine main()
                     },
                     ReadBytesOutcome::Loaded { buffer as stdin_owned, length as stdin_len } -> {
                         mutable stdin_buffer: PageBuffer = move stdin_owned;
-                        let pool_size: u64 = size_of::<VmPool>();
-                        let pool_cap: u64 = |vm|::page_round_up_4k(pool_size);
-                        let code: i32 = match pool_cap == 0u64 || pool_cap < pool_size {
-                            true -> {
-                                |stderr|::ErrorConsole::write_line("alpha_ref: failed to size VM memory");
+                        let code: i32 = match |pages|::allocate_zeroed::<VmPool>(1u64) {
+                            |pages|::ZeroedAllocation::Failed -> {
+                                |stderr|::ErrorConsole::write_line("alpha_ref: failed to allocate VM memory");
                                 1
                             },
-                            false -> {
-                                match |vm|::VirtualMemoryHost::try_allocate(pool_cap) {
-                                    |vm|::VirtualMemoryResult::Failed { .. } -> {
-                                        |stderr|::ErrorConsole::write_line("alpha_ref: failed to allocate VM memory");
-                                        1
-                                    },
-                                    |vm|::VirtualMemoryResult::Ok { extent } -> {
-                                        mutable storage: |run|::Run<VmPool in VmPool::Storage, VmPool> in |run|::Run::Live<VmPool in VmPool::Storage, VmPool> = |run|::Run::initialize_zeroed::<VmPool in VmPool::Storage, VmPool>(move extent);
-                                        let exit_val: i32 = dispatch_with_storage(@tape_buffer, tape_len, @stdin_buffer, stdin_len, @mutable storage);
-                                        let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<VmPool in VmPool::Storage, VmPool>(move storage);
-                                        |vm|::VirtualMemoryHost::deallocate(move retired);
-                                        exit_val
-                                    }
-                                }
+                            |pages|::ZeroedAllocation::Ready { storage } -> {
+                                mutable pool_storage: |pages|::PageBuffer<VmPool> = move storage;
+                                let exit_val: i32 = dispatch_with_storage(@tape_buffer, tape_len, @stdin_buffer, stdin_len, @mutable pool_storage);
+                                |pages|::release_plain::<VmPool>(move pool_storage);
+                                exit_val
                             }
                         };
                         release_page_buffer(move stdin_buffer);
@@ -505,11 +488,11 @@ public machine main()
         tape_len: u64,
         stdin_buf: @PageBuffer,
         stdin_len: u64,
-        storage: @mutable |run|::Run<VmPool in VmPool::Storage, VmPool> in |run|::Run::Live<VmPool in VmPool::Storage, VmPool>
+        storage: @mutable |pages|::PageBuffer<VmPool>
     ) -> i32
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
-        let slots: @mutable [VmPool] = |run|::Run::as_mut_slice::<VmPool in VmPool::Storage, VmPool>(storage);
+        let slots: @mutable [VmPool] = |pages|::as_mut_slice::<VmPool>(storage);
         transition slots.length == 0u64 {
             true -> 1,
             false -> {

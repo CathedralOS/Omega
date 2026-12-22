@@ -17,7 +17,6 @@ use project_build/page_slabs.omg;
 use project_build/staged_entry.omg as staged;
 use read_file.omg as input;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as host_paths;
@@ -404,7 +403,7 @@ machine load(
         |input|::Result::Failed { .. } -> |batch|::BatchResult::InvalidSource,
         |input|::Result::OutOfMemory -> |batch|::BatchResult::PageCapacity,
         |input|::Result::Loaded { buffer, length } -> {
-            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+            let storage: @[u8] = |input|::as_slice(@buffer);
             let result: |batch|::BatchResult = match {
                 length == 0 || length > storage.length -> |batch|::BatchResult::InvalidSource,
                 length > inputs.pool.length -> |batch|::BatchResult::PageCapacity,

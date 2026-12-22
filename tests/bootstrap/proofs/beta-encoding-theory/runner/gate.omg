@@ -7,7 +7,6 @@ use {proofs_support}/derivation_gate.omg as gate_mod;
 use {proofs_support}/wire.omg as wire_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
@@ -325,12 +324,12 @@ public machine prepare_and_emit_dynamic(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
-        let eval_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_eval.arena.storage);
-        let prod_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_prod.arena.storage);
-        let chk_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_chk.arena.storage);
-        let g_tsv_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_g_tsv.arena.storage);
-        let c_tsv_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_c_tsv.arena.storage);
-        let t_tsv_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_t_tsv.arena.storage);
+        let eval_slice: @[u8] = |stack_mod|::storage_slice(@live_eval.arena.storage);
+        let prod_slice: @[u8] = |stack_mod|::storage_slice(@live_prod.arena.storage);
+        let chk_slice: @[u8] = |stack_mod|::storage_slice(@live_chk.arena.storage);
+        let g_tsv_slice: @[u8] = |stack_mod|::storage_slice(@live_g_tsv.arena.storage);
+        let c_tsv_slice: @[u8] = |stack_mod|::storage_slice(@live_c_tsv.arena.storage);
+        let t_tsv_slice: @[u8] = |stack_mod|::storage_slice(@live_t_tsv.arena.storage);
         transition live_eval.length > 0 && live_eval.length <= eval_slice.length && live_prod.length > 0 && live_prod.length <= prod_slice.length
                 && live_chk.length > 0 && live_chk.length <= chk_slice.length && live_g_tsv.length <= g_tsv_slice.length && live_c_tsv.length <= c_tsv_slice.length
                 && live_t_tsv.length <= t_tsv_slice.length {
@@ -413,7 +412,7 @@ public machine prepare_and_emit_dynamic(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
-        let defs_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions_buffer.arena.storage);
+        let defs_slice: @[u8] = |stack_mod|::storage_slice(@definitions_buffer.arena.storage);
         transition definitions_buffer.length <= defs_slice.length {
             false -> false,
             true -> {
@@ -457,7 +456,7 @@ public machine prepare_and_emit_dynamic(
             |gate_mod|::EvaluatorDynamicResult::Completed { ok, timed_out, exited, exit_code, stdout_buffer, stderr_buffer, elapsed_millis as _ } -> {
                 mutable live_out: |stack_mod|::DynamicBuffer = move stdout_buffer;
                 mutable live_err: |stack_mod|::DynamicBuffer = move stderr_buffer;
-                let out_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_out.arena.storage);
+                let out_slice: @[u8] = |stack_mod|::storage_slice(@live_out.arena.storage);
                 let matched: bool8 = ok && !timed_out && exited && exit_code == 0 && live_err.length == 0 && live_out.length == defs_slice.length
                     && live_out.length <= out_slice.length && |gate_mod|::slices_equal(out_slice[0..live_out.length], defs_slice);
                 |stack_mod|::release_dynamic_buffer(move live_err);
@@ -560,9 +559,9 @@ public machine run_gate_vectors(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
-        let eval_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@eval_buffer.arena.storage);
-        let chk_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@chk_buffer.arena.storage);
-        let defs_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions_buffer.arena.storage);
+        let eval_slice: @[u8] = |stack_mod|::storage_slice(@eval_buffer.arena.storage);
+        let chk_slice: @[u8] = |stack_mod|::storage_slice(@chk_buffer.arena.storage);
+        let defs_slice: @[u8] = |stack_mod|::storage_slice(@definitions_buffer.arena.storage);
         transition eval_buffer.length <= eval_slice.length && chk_buffer.length <= chk_slice.length && definitions_buffer.length <= defs_slice.length {
             true -> blocks? run_cases_with_arena(eval_slice[0..eval_buffer.length], chk_slice[0..chk_buffer.length], defs_slice[0..definitions_buffer.length]),
             false -> 1
@@ -617,7 +616,7 @@ public machine run_gate_vectors(
                 mutable expected_buffer: [u8; 128];
                 mutable request_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
                 mutable exp_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
-                let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable live_req_arena.storage);
+                let request_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live_req_arena.storage);
                 let name: @[u8] = |fix_mod|::build_case(index, defs, request_buffer, @mutable request_state, @mutable expected_buffer[..], @mutable exp_state);
                 transition request_state.overflow {
                     true -> {
@@ -692,7 +691,7 @@ public machine run_gate_vectors(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
-            let request_readonly: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@request_arena.storage);
+            let request_readonly: @[u8] = |stack_mod|::storage_slice(@request_arena.storage);
             transition request_length <= request_readonly.length {
                 true ->
                     blocks? |gate_mod|::verify_and_log_case_dynamic(

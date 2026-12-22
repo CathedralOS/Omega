@@ -11,7 +11,6 @@ use roundtrip.omg;
 use words.omg;
 use {proofs_support}/deep_stack.omg as stack_mod;
 use {proofs_support}/wire.omg as wire_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const TOTAL_CASES: u64 = 203;
@@ -166,11 +165,11 @@ machine run_vector_range(
         },
         |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
             mutable definitions_arena: |stack_mod|::ByteArena = move arena;
-            let definitions_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable definitions_arena.storage);
+            let definitions_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable definitions_arena.storage);
             mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
             mutable definitions_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
             |identity|::build_complete_theory(@mutable catalog, definitions_buffer, @mutable definitions_state);
-            let definitions_readonly: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions_arena.storage);
+            let definitions_readonly: @[u8] = |stack_mod|::storage_slice(@definitions_arena.storage);
             let ok_all: bool8 = match !catalog.overflow && !definitions_state.overflow && definitions_state.length == |identity|::FIXED_PACKAGE_BYTES
                     && definitions_state.length <= definitions_readonly.length {
                 false -> false,
@@ -199,7 +198,7 @@ machine run_vector_range(
             |stack_mod|::TertiaryByteArenaOutcome::Failed -> false,
             |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
                 mutable request_arena: |stack_mod|::TertiaryByteArena = move arena;
-                let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable request_arena.storage);
+                let request_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable request_arena.storage);
                 let ok: bool8 = verify_loop(start_index, end_index, definitions, request_buffer);
                 |stack_mod|::release_tertiary_byte_arena(move request_arena);
                 ok

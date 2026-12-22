@@ -875,6 +875,19 @@ impl FlowAdapter<'_> {
                 (query, *self.graph.place_types.get(source)?),
                 (result.place, result.structural_type),
             );
+        } else if matches!(
+            &operation.kind,
+            OperationKind::MoveStructuralValue { source }
+                if self.graph.place_types.get(&source.place).is_some_and(|root_type| {
+                    super::super::invocation::erased_argument_runtime_prefix(
+                        types,
+                        *root_type,
+                        &source.path,
+                    )
+                    .is_some()
+                })
+        ) {
+            // Moving a zero-byte `[erased]` field carries no runtime descriptors.
         } else {
             step.may_escape = true;
         }

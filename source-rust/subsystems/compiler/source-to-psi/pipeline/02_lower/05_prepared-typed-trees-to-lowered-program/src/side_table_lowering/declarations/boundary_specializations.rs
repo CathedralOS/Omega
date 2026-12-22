@@ -426,26 +426,23 @@ fn record_is_zero_valid(
                     semantic_vocabulary::ScalarType::Callable(_) => false,
                 }
         }
-        crate::body::StorageShape::Sum(cases) if allow_address_and_sum => {
-            cases.iter().all(|case| {
-                case.fields.iter().all(|field| {
-                    field.byte_predicates.is_empty()
-                        && value_type_is_zero_valid(
-                            context,
-                            &field.value_type,
-                            allow_address_and_sum,
-                            visiting,
-                        )
-                })
+        crate::body::StorageShape::Sum(cases) => cases.first().is_some_and(|zero_case| {
+            zero_case.fields.iter().all(|field| {
+                field.byte_predicates.is_empty()
+                    && value_type_is_zero_valid(
+                        context,
+                        &field.value_type,
+                        allow_address_and_sum,
+                        visiting,
+                    )
             })
-        }
+        }),
         crate::body::StorageShape::Opaque
         | crate::body::StorageShape::BorrowingOpaque { .. }
         | crate::body::StorageShape::TypeParameter(_)
         | crate::body::StorageShape::Reference { .. }
         | crate::body::StorageShape::ByteSequence(_)
         | crate::body::StorageShape::ElementView { .. }
-        | crate::body::StorageShape::Sum(_)
         | crate::body::StorageShape::AtomicCell(_, _) => false,
     };
     visiting.pop();

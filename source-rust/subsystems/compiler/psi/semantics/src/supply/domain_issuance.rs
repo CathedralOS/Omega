@@ -178,6 +178,21 @@ pub(crate) fn issuer_route_authorizes(
     }
 }
 
+/// Whether `machine` implements a `BoundaryRequirement` issuer route for a
+/// conserved domain, authorizing external-root fresh content introduction
+/// (`authority.md`, "External roots and issuance").
+pub(crate) fn boundary_provider_authorizes_introduction(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    declaration: &terminal_psi::CheckedMachineDeclaration,
+    route: &StructuralEstablishmentRoute,
+) -> bool {
+    let StructuralEstablishmentRoute::BoundaryRequirement { .. } = route else {
+        return false;
+    };
+    issuer_route_authorizes(module, machine, declaration, route)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,7 +7,6 @@ use {application_test_groups}/engine_results.omg as results;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {product_publication}/components_wasm.omg as names;
 use {system}/console_process/console_process.omg as cp;
@@ -118,7 +117,7 @@ machine emit_and_execute_native(
                 entry_machine_id,
                 fingerprint,
                 emission,
-                |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable buffer.storage)
+                |input|::as_mut_slice(@mutable buffer)
             );
             let retry_size: u64 = next_test_image_size(emitted, image_size);
             transition retry_size != 0 {
@@ -139,7 +138,7 @@ machine emit_and_execute_native(
                 false -> {
                     let result: |results|::Native = match emitted {
                         |executable|::Outcome::Ready { length, wit_length as _, entry_machine_id as _ } -> {
-                            let bytes: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+                            let bytes: @[u8] = |input|::as_slice(@buffer);
                             match length > 0 && length <= bytes.length {
                                 false -> |results|::Native::EmissionFailed,
                                 true -> blocks? stage_and_run_native(directory, target, @bytes[..length], native_stdout, native_stderr)

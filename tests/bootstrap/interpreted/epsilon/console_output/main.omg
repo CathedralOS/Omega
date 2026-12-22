@@ -5,8 +5,6 @@
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
@@ -16,16 +14,15 @@ use {system}/console_process/console_process.omg as cp;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const TIMEOUT_SECS: u64 = 120u64;
 const POLL_MILLIS: u32 = 1u32;
 const INITIAL_CAP: u64 = 1048576u64;
 
-domain<T> T::ByteStorage;
-
 data PageBuffer [linear] {
-    storage: |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8>;
+    storage: |pages|::PageBuffer<u8>;
 }
 
 data BufferAllocResult {
@@ -65,8 +62,8 @@ machine release_page_buffer(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in ByteStorage>(move buffer.storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    let { storage } = move buffer;
+    |pages|::release_plain::<u8>(move storage);
 }
 
 machine allocate_page_buffer(
@@ -79,12 +76,10 @@ machine allocate_page_buffer(
     transition rounded == 0u64 || rounded < byte_count {
         true -> BufferAllocResult::Failed,
         false -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    let live: |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in ByteStorage>(move extent);
-                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move live } }
-                },
-                _ -> BufferAllocResult::Failed
+            transition |pages|::allocate_zeroed::<u8>(rounded) {
+                |pages|::ZeroedAllocation::Ready { storage } ->
+                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
+                |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }
     }
@@ -810,12 +805,12 @@ machine assemble_request(
 
 machine execute_check(
     cfg: @CliConfig,
-    buf_storage: @mutable |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8>
+    buf_storage: @mutable |pages|::PageBuffer<u8>
 ) -> i32
     blocks?
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
-    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(buf_storage);
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(buf_storage);
     match blocks? assemble_request(cfg, slice) {
         AppendOutcome::Failed -> {
             |stderr|::ErrorConsole::write_line("console_output: failed to load evaluator or runtime-invariants assets");

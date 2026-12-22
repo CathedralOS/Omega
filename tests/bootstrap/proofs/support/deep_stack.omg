@@ -3,14 +3,27 @@
 // page-backed storage so large derivations and request envelopes run cleanly
 // without stack overflow.
 
-use {omega}/language/core/memory/extent.omg as extent_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public domain<T> T::ArenaMemory;
+public machine storage_slice<'view>(
+    storage: @'view |pages|::PageBuffer<u8>
+) -> @'view [u8]
+    reaches none
+    ensures result.length == storage.count {
+    |pages|::as_slice::<u8>(storage)
+}
+
+public machine storage_slice_mut<'view>(
+    storage: @'view mutable |pages|::PageBuffer<u8>
+) -> @'view mutable [u8]
+    reaches none
+    ensures result.length == storage.count {
+    |pages|::as_mut_slice::<u8>(storage)
+}
 
 public data ByteArena {
-    storage: |run_mod|::Run<u8 in ArenaMemory, u8> in |run_mod|::Run::Live<u8 in ArenaMemory, u8>;
+    storage: |pages|::PageBuffer<u8>;
     capacity: u64;
 }
 
@@ -29,11 +42,10 @@ public machine allocate_byte_arena(
     transition aligned > 0 && aligned >= requested_bytes {
         false -> ByteArenaOutcome::Failed,
         true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(aligned) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> ByteArenaOutcome::Failed,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    let length: u64 = extent.length;
-                    mutable storage: |run_mod|::Run<u8 in ArenaMemory, u8> in |run_mod|::Run::Live<u8 in ArenaMemory, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in ArenaMemory>(move extent);
+            transition |pages|::allocate_zeroed::<u8>(aligned) {
+                |pages|::ZeroedAllocation::Failed -> ByteArenaOutcome::Failed,
+                |pages|::ZeroedAllocation::Ready { storage } -> {
+                    let length: u64 = storage.count;
                     ByteArenaOutcome::Ok { arena: ByteArena { storage: move storage, capacity: length } }
                 }
             }
@@ -48,14 +60,11 @@ public machine release_byte_arena(
     crashes? Trap
     crashes? Abort {
     let ByteArena { storage as live_storage, capacity as _ } = move arena;
-    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in ArenaMemory>(move live_storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move live_storage);
 }
 
-public domain<T> T::SecondaryArenaMemory;
-
 public data SecondaryByteArena {
-    storage: |run_mod|::Run<u8 in SecondaryArenaMemory, u8> in |run_mod|::Run::Live<u8 in SecondaryArenaMemory, u8>;
+    storage: |pages|::PageBuffer<u8>;
     capacity: u64;
 }
 
@@ -74,11 +83,10 @@ public machine allocate_secondary_byte_arena(
     transition aligned > 0 && aligned >= requested_bytes {
         false -> SecondaryByteArenaOutcome::Failed,
         true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(aligned) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> SecondaryByteArenaOutcome::Failed,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    let length: u64 = extent.length;
-                    mutable storage: |run_mod|::Run<u8 in SecondaryArenaMemory, u8> in |run_mod|::Run::Live<u8 in SecondaryArenaMemory, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in SecondaryArenaMemory>(move extent);
+            transition |pages|::allocate_zeroed::<u8>(aligned) {
+                |pages|::ZeroedAllocation::Failed -> SecondaryByteArenaOutcome::Failed,
+                |pages|::ZeroedAllocation::Ready { storage } -> {
+                    let length: u64 = storage.count;
                     SecondaryByteArenaOutcome::Ok {
                         arena: SecondaryByteArena { storage: move storage, capacity: length }
                     }
@@ -95,14 +103,11 @@ public machine release_secondary_byte_arena(
     crashes? Trap
     crashes? Abort {
     let SecondaryByteArena { storage as live_storage, capacity as _ } = move arena;
-    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in SecondaryArenaMemory>(move live_storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move live_storage);
 }
 
-public domain<T> T::TertiaryArenaMemory;
-
 public data TertiaryByteArena {
-    storage: |run_mod|::Run<u8 in TertiaryArenaMemory, u8> in |run_mod|::Run::Live<u8 in TertiaryArenaMemory, u8>;
+    storage: |pages|::PageBuffer<u8>;
     capacity: u64;
 }
 
@@ -121,11 +126,10 @@ public machine allocate_tertiary_byte_arena(
     transition aligned > 0 && aligned >= requested_bytes {
         false -> TertiaryByteArenaOutcome::Failed,
         true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(aligned) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> TertiaryByteArenaOutcome::Failed,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    let length: u64 = extent.length;
-                    mutable storage: |run_mod|::Run<u8 in TertiaryArenaMemory, u8> in |run_mod|::Run::Live<u8 in TertiaryArenaMemory, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in TertiaryArenaMemory>(move extent);
+            transition |pages|::allocate_zeroed::<u8>(aligned) {
+                |pages|::ZeroedAllocation::Failed -> TertiaryByteArenaOutcome::Failed,
+                |pages|::ZeroedAllocation::Ready { storage } -> {
+                    let length: u64 = storage.count;
                     TertiaryByteArenaOutcome::Ok {
                         arena: TertiaryByteArena { storage: move storage, capacity: length }
                     }
@@ -142,8 +146,7 @@ public machine release_tertiary_byte_arena(
     crashes? Trap
     crashes? Abort {
     let TertiaryByteArena { storage as live_storage, capacity as _ } = move arena;
-    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in TertiaryArenaMemory>(move live_storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move live_storage);
 }
 
 public data DynamicBuffer {
@@ -247,7 +250,7 @@ public machine grow_byte_arena(
         out_chunk: @mutable [u8]
     ) -> bool8
         requires chunk_len <= out_chunk.length {
-        let source_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in ArenaMemory, u8>(@source_arena.storage);
+        let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_arena.storage);
         transition offset <= source_slice.length && chunk_len <= source_slice.length - offset {
             false -> false,
             true -> {
@@ -262,7 +265,7 @@ public machine grow_byte_arena(
         offset: u64,
         in_chunk: @[u8]
     ) -> bool8 {
-        let destination_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in ArenaMemory, u8>(@mutable destination_arena.storage);
+        let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable destination_arena.storage);
         transition offset <= destination_slice.length && in_chunk.length <= destination_slice.length - offset {
             false -> false,
             true -> {
@@ -388,7 +391,7 @@ public machine grow_secondary_byte_arena(
         out_chunk: @mutable [u8]
     ) -> bool8
         requires chunk_len <= out_chunk.length {
-        let source_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in SecondaryArenaMemory, u8>(@source_arena.storage);
+        let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_arena.storage);
         transition offset <= source_slice.length && chunk_len <= source_slice.length - offset {
             false -> false,
             true -> {
@@ -403,7 +406,7 @@ public machine grow_secondary_byte_arena(
         offset: u64,
         in_chunk: @[u8]
     ) -> bool8 {
-        let destination_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in SecondaryArenaMemory, u8>(@mutable destination_arena.storage);
+        let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable destination_arena.storage);
         transition offset <= destination_slice.length && in_chunk.length <= destination_slice.length - offset {
             false -> false,
             true -> {
@@ -529,7 +532,7 @@ public machine grow_tertiary_byte_arena(
         out_chunk: @mutable [u8]
     ) -> bool8
         requires chunk_len <= out_chunk.length {
-        let source_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in TertiaryArenaMemory, u8>(@source_arena.storage);
+        let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_arena.storage);
         transition offset <= source_slice.length && chunk_len <= source_slice.length - offset {
             false -> false,
             true -> {
@@ -544,7 +547,7 @@ public machine grow_tertiary_byte_arena(
         offset: u64,
         in_chunk: @[u8]
     ) -> bool8 {
-        let destination_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in TertiaryArenaMemory, u8>(@mutable destination_arena.storage);
+        let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable destination_arena.storage);
         transition offset <= destination_slice.length && in_chunk.length <= destination_slice.length - offset {
             false -> false,
             true -> {
@@ -607,7 +610,7 @@ public machine test_byte_arena_roundtrip()
         },
         ByteArenaOutcome::Ok { arena } -> {
             mutable live: ByteArena = move arena;
-            let bytes: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in ArenaMemory, u8>(@mutable live.storage);
+            let bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable live.storage);
             transition bytes.length >= 8192 {
                 false -> {
                     release_byte_arena(move live);

@@ -47,10 +47,10 @@ public machine borrow_pages<'pages>(
 ) {
     $loan = Loan::Active {
         pages: PageSlabs {
-            additional: |pages|::as_zeroed_mut_slice::<|batch|::ParsedSource>(@mutable storage.additional),
-            additional_bindings: |pages|::as_zeroed_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.additional_bindings),
-            typed_pages: |pages|::as_zeroed_mut_slice::<|typing|::TypedPage>(@mutable storage.typed_pages),
-            prepared_pages: |pages|::as_zeroed_mut_slice::<|preparation|::PreparedPage>(@mutable storage.prepared_pages)
+            additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.additional),
+            additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.additional_bindings),
+            typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.typed_pages),
+            prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.prepared_pages)
         }
     };
 }
@@ -68,32 +68,32 @@ public machine borrow_project<'pages>(
     $loan = ProjectLoan::Active {
         pages: ProjectSlabs {
             root: PageSlabs {
-                additional: |pages|::as_zeroed_mut_slice::<|batch|::ParsedSource>(@mutable storage.root.additional),
-                additional_bindings: |pages|::as_zeroed_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.root.additional_bindings),
-                typed_pages: |pages|::as_zeroed_mut_slice::<|typing|::TypedPage>(@mutable storage.root.typed_pages),
-                prepared_pages: |pages|::as_zeroed_mut_slice::<|preparation|::PreparedPage>(@mutable storage.root.prepared_pages)
+                additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.root.additional),
+                additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.root.additional_bindings),
+                typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.root.typed_pages),
+                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.root.prepared_pages)
             },
             child: PageSlabs {
-                additional: |pages|::as_zeroed_mut_slice::<|batch|::ParsedSource>(@mutable storage.child.additional),
-                additional_bindings: |pages|::as_zeroed_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.child.additional_bindings),
-                typed_pages: |pages|::as_zeroed_mut_slice::<|typing|::TypedPage>(@mutable storage.child.typed_pages),
-                prepared_pages: |pages|::as_zeroed_mut_slice::<|preparation|::PreparedPage>(@mutable storage.child.prepared_pages)
+                additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.child.additional),
+                additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.child.additional_bindings),
+                typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.child.typed_pages),
+                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.child.prepared_pages)
             },
             query: PageSlabs {
-                additional: |pages|::as_zeroed_mut_slice::<|batch|::ParsedSource>(@mutable storage.query.additional),
-                additional_bindings: |pages|::as_zeroed_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.query.additional_bindings),
-                typed_pages: |pages|::as_zeroed_mut_slice::<|typing|::TypedPage>(@mutable storage.query.typed_pages),
-                prepared_pages: |pages|::as_zeroed_mut_slice::<|preparation|::PreparedPage>(@mutable storage.query.prepared_pages)
+                additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.query.additional),
+                additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.query.additional_bindings),
+                typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.query.typed_pages),
+                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.query.prepared_pages)
             }
         }
     };
 }
 
 public data PageStorage [linear] {
-    additional: |pages|::ZeroedPageRun<|batch|::ParsedSource>;
-    additional_bindings: |pages|::ZeroedPageRun<|resolver|::ResolvedPage>;
-    typed_pages: |pages|::ZeroedPageRun<|typing|::TypedPage>;
-    prepared_pages: |pages|::ZeroedPageRun<|preparation|::PreparedPage>;
+    additional: |pages|::PageBuffer<|batch|::ParsedSource>;
+    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>;
+    typed_pages: |pages|::PageBuffer<|typing|::TypedPage>;
+    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>;
 }
 
 public data Allocation {
@@ -163,7 +163,7 @@ machine allocate_with_parsed(
 
 machine allocate_with_resolved(
     page_count: u64,
-    additional: |pages|::ZeroedPageRun<|batch|::ParsedSource>
+    additional: |pages|::PageBuffer<|batch|::ParsedSource>
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -179,8 +179,8 @@ machine allocate_with_resolved(
 
 machine allocate_with_typed(
     page_count: u64,
-    additional: |pages|::ZeroedPageRun<|batch|::ParsedSource>,
-    additional_bindings: |pages|::ZeroedPageRun<|resolver|::ResolvedPage>
+    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -197,9 +197,9 @@ machine allocate_with_typed(
 
 machine allocate_with_prepared(
     page_count: u64,
-    additional: |pages|::ZeroedPageRun<|batch|::ParsedSource>,
-    additional_bindings: |pages|::ZeroedPageRun<|resolver|::ResolvedPage>,
-    typed_pages: |pages|::ZeroedPageRun<|typing|::TypedPage>
+    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
+    typed_pages: |pages|::PageBuffer<|typing|::TypedPage>
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -287,17 +287,17 @@ public machine next_product_capacity(
 // --- ParsedSource slab ------------------------------------------------------
 
 data ParsedAllocation {
-    case Ready(storage: |pages|::ZeroedPageRun<|batch|::ParsedSource>);
+    case Ready(storage: |pages|::PageBuffer<|batch|::ParsedSource>);
     case Failed;
 }
 
 machine release_parsed(
-    storage: |pages|::ZeroedPageRun<|batch|::ParsedSource>
+    storage: |pages|::PageBuffer<|batch|::ParsedSource>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    |pages|::release_zeroed_pages::<|batch|::ParsedSource>(move storage);
+    |pages|::release_plain::<|batch|::ParsedSource>(move storage);
 }
 
 machine allocate_parsed(
@@ -306,26 +306,26 @@ machine allocate_parsed(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed_pages::<|batch|::ParsedSource>(needed) {
-        |pages|::ZeroedPageAllocation::Failed -> ParsedAllocation::Failed,
-        |pages|::ZeroedPageAllocation::Ready { storage } -> ParsedAllocation::Ready { storage: move storage }
+    transition |pages|::allocate_zeroed::<|batch|::ParsedSource>(needed) {
+        |pages|::ZeroedAllocation::Failed -> ParsedAllocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> ParsedAllocation::Ready { storage: move storage }
     }
 }
 
 // --- ResolvedPage slab ------------------------------------------------------
 
 data ResolvedAllocation {
-    case Ready(storage: |pages|::ZeroedPageRun<|resolver|::ResolvedPage>);
+    case Ready(storage: |pages|::PageBuffer<|resolver|::ResolvedPage>);
     case Failed;
 }
 
 machine release_resolved(
-    storage: |pages|::ZeroedPageRun<|resolver|::ResolvedPage>
+    storage: |pages|::PageBuffer<|resolver|::ResolvedPage>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    |pages|::release_zeroed_pages::<|resolver|::ResolvedPage>(move storage);
+    |pages|::release_plain::<|resolver|::ResolvedPage>(move storage);
 }
 
 machine allocate_resolved(
@@ -334,26 +334,26 @@ machine allocate_resolved(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed_pages::<|resolver|::ResolvedPage>(needed) {
-        |pages|::ZeroedPageAllocation::Failed -> ResolvedAllocation::Failed,
-        |pages|::ZeroedPageAllocation::Ready { storage } -> ResolvedAllocation::Ready { storage: move storage }
+    transition |pages|::allocate_zeroed::<|resolver|::ResolvedPage>(needed) {
+        |pages|::ZeroedAllocation::Failed -> ResolvedAllocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> ResolvedAllocation::Ready { storage: move storage }
     }
 }
 
 // --- TypedPage slab ---------------------------------------------------------
 
 data TypedAllocation {
-    case Ready(storage: |pages|::ZeroedPageRun<|typing|::TypedPage>);
+    case Ready(storage: |pages|::PageBuffer<|typing|::TypedPage>);
     case Failed;
 }
 
 machine release_typed(
-    storage: |pages|::ZeroedPageRun<|typing|::TypedPage>
+    storage: |pages|::PageBuffer<|typing|::TypedPage>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    |pages|::release_zeroed_pages::<|typing|::TypedPage>(move storage);
+    |pages|::release_plain::<|typing|::TypedPage>(move storage);
 }
 
 machine allocate_typed(
@@ -362,26 +362,26 @@ machine allocate_typed(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed_pages::<|typing|::TypedPage>(needed) {
-        |pages|::ZeroedPageAllocation::Failed -> TypedAllocation::Failed,
-        |pages|::ZeroedPageAllocation::Ready { storage } -> TypedAllocation::Ready { storage: move storage }
+    transition |pages|::allocate_zeroed::<|typing|::TypedPage>(needed) {
+        |pages|::ZeroedAllocation::Failed -> TypedAllocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> TypedAllocation::Ready { storage: move storage }
     }
 }
 
 // --- PreparedPage slab ------------------------------------------------------
 
 data PreparedAllocation {
-    case Ready(storage: |pages|::ZeroedPageRun<|preparation|::PreparedPage>);
+    case Ready(storage: |pages|::PageBuffer<|preparation|::PreparedPage>);
     case Failed;
 }
 
 machine release_prepared(
-    storage: |pages|::ZeroedPageRun<|preparation|::PreparedPage>
+    storage: |pages|::PageBuffer<|preparation|::PreparedPage>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    |pages|::release_zeroed_pages::<|preparation|::PreparedPage>(move storage);
+    |pages|::release_plain::<|preparation|::PreparedPage>(move storage);
 }
 
 machine allocate_prepared(
@@ -390,26 +390,26 @@ machine allocate_prepared(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed_pages::<|preparation|::PreparedPage>(needed) {
-        |pages|::ZeroedPageAllocation::Failed -> PreparedAllocation::Failed,
-        |pages|::ZeroedPageAllocation::Ready { storage } -> PreparedAllocation::Ready { storage: move storage }
+    transition |pages|::allocate_zeroed::<|preparation|::PreparedPage>(needed) {
+        |pages|::ZeroedAllocation::Failed -> PreparedAllocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> PreparedAllocation::Ready { storage: move storage }
     }
 }
 
 // --- Stage03Workspace slab --------------------------------------------------
 
 public data Stage03Allocation {
-    case Ready(storage: |pages|::ZeroedPageRun<|frontend|::Stage03Workspace>);
+    case Ready(storage: |pages|::PageBuffer<|frontend|::Stage03Workspace>);
     case Failed;
 }
 
 public machine release_stage03(
-    storage: |pages|::ZeroedPageRun<|frontend|::Stage03Workspace>
+    storage: |pages|::PageBuffer<|frontend|::Stage03Workspace>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    |pages|::release_zeroed_pages::<|frontend|::Stage03Workspace>(move storage);
+    |pages|::release_plain::<|frontend|::Stage03Workspace>(move storage);
 }
 
 public machine allocate_stage03(
@@ -417,26 +417,26 @@ public machine allocate_stage03(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed_pages::<|frontend|::Stage03Workspace>(1u64) {
-        |pages|::ZeroedPageAllocation::Failed -> Stage03Allocation::Failed,
-        |pages|::ZeroedPageAllocation::Ready { storage } -> Stage03Allocation::Ready { storage: move storage }
+    transition |pages|::allocate_zeroed::<|frontend|::Stage03Workspace>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> Stage03Allocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> Stage03Allocation::Ready { storage: move storage }
     }
 }
 
 // --- Stage06Workspace slab --------------------------------------------------
 
 public data Stage06Allocation {
-    case Ready(storage: |pages|::ZeroedPageRun<|frontend|::Stage06Workspace>);
+    case Ready(storage: |pages|::PageBuffer<|frontend|::Stage06Workspace>);
     case Failed;
 }
 
 public machine release_stage06(
-    storage: |pages|::ZeroedPageRun<|frontend|::Stage06Workspace>
+    storage: |pages|::PageBuffer<|frontend|::Stage06Workspace>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    |pages|::release_zeroed_pages::<|frontend|::Stage06Workspace>(move storage);
+    |pages|::release_plain::<|frontend|::Stage06Workspace>(move storage);
 }
 
 public machine allocate_stage06(
@@ -444,9 +444,9 @@ public machine allocate_stage06(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed_pages::<|frontend|::Stage06Workspace>(1u64) {
-        |pages|::ZeroedPageAllocation::Failed -> Stage06Allocation::Failed,
-        |pages|::ZeroedPageAllocation::Ready { storage } -> Stage06Allocation::Ready { storage: move storage }
+    transition |pages|::allocate_zeroed::<|frontend|::Stage06Workspace>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> Stage06Allocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> Stage06Allocation::Ready { storage: move storage }
     }
 }
 
@@ -456,17 +456,17 @@ public machine allocate_stage06(
 // only the table prefixes the program uses; the rest is never faulted in.
 
 public data CheckScratchAllocation {
-    case Ready(storage: |pages|::ZeroedPageRun<|frontend|::Stage06Scratch>);
+    case Ready(storage: |pages|::PageBuffer<|frontend|::Stage06Scratch>);
     case Failed;
 }
 
 public machine release_check_scratch(
-    storage: |pages|::ZeroedPageRun<|frontend|::Stage06Scratch>
+    storage: |pages|::PageBuffer<|frontend|::Stage06Scratch>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    |pages|::release_zeroed_pages::<|frontend|::Stage06Scratch>(move storage);
+    |pages|::release_plain::<|frontend|::Stage06Scratch>(move storage);
 }
 
 public machine allocate_check_scratch(
@@ -474,26 +474,26 @@ public machine allocate_check_scratch(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed_pages::<|frontend|::Stage06Scratch>(1u64) {
-        |pages|::ZeroedPageAllocation::Failed -> CheckScratchAllocation::Failed,
-        |pages|::ZeroedPageAllocation::Ready { storage } -> CheckScratchAllocation::Ready { storage: move storage }
+    transition |pages|::allocate_zeroed::<|frontend|::Stage06Scratch>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> CheckScratchAllocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> CheckScratchAllocation::Ready { storage: move storage }
     }
 }
 
 // --- executable::Workspace slab ---------------------------------------------
 
 public data EmissionAllocation {
-    case Ready(storage: |pages|::ZeroedPageRun<|executable|::Workspace>);
+    case Ready(storage: |pages|::PageBuffer<|executable|::Workspace>);
     case Failed;
 }
 
 public machine release_emission(
-    storage: |pages|::ZeroedPageRun<|executable|::Workspace>
+    storage: |pages|::PageBuffer<|executable|::Workspace>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    |pages|::release_zeroed_pages::<|executable|::Workspace>(move storage);
+    |pages|::release_plain::<|executable|::Workspace>(move storage);
 }
 
 public machine allocate_emission(
@@ -501,26 +501,26 @@ public machine allocate_emission(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed_pages::<|executable|::Workspace>(1u64) {
-        |pages|::ZeroedPageAllocation::Failed -> EmissionAllocation::Failed,
-        |pages|::ZeroedPageAllocation::Ready { storage } -> EmissionAllocation::Ready { storage: move storage }
+    transition |pages|::allocate_zeroed::<|executable|::Workspace>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> EmissionAllocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> EmissionAllocation::Ready { storage: move storage }
     }
 }
 
 // --- entry_candidates::InstalledProjection slab -----------------------------
 
 public data InstalledPolicyAllocation {
-    case Ready(storage: |pages|::ZeroedPageRun<|entry_candidates|::InstalledProjection>);
+    case Ready(storage: |pages|::PageBuffer<|entry_candidates|::InstalledProjection>);
     case Failed;
 }
 
 public machine release_installed_policy(
-    storage: |pages|::ZeroedPageRun<|entry_candidates|::InstalledProjection>
+    storage: |pages|::PageBuffer<|entry_candidates|::InstalledProjection>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    |pages|::release_zeroed_pages::<|entry_candidates|::InstalledProjection>(move storage);
+    |pages|::release_plain::<|entry_candidates|::InstalledProjection>(move storage);
 }
 
 public machine allocate_installed_policy(
@@ -528,8 +528,8 @@ public machine allocate_installed_policy(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed_pages::<|entry_candidates|::InstalledProjection>(1u64) {
-        |pages|::ZeroedPageAllocation::Failed -> InstalledPolicyAllocation::Failed,
-        |pages|::ZeroedPageAllocation::Ready { storage } -> InstalledPolicyAllocation::Ready { storage: move storage }
+    transition |pages|::allocate_zeroed::<|entry_candidates|::InstalledProjection>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> InstalledPolicyAllocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> InstalledPolicyAllocation::Ready { storage: move storage }
     }
 }

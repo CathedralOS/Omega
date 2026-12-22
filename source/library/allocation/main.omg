@@ -1,5 +1,5 @@
-use {omega}/language/core/memory/extent.omg as range;
+use extent.omg as range;
 
-// Both strategies receive backing granted by its owner and free of live values.
-// Splitting or rejoining that backing must conserve each qualification.
-public data VacantStorage = |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant;
+// Both strategies receive vacant backing over core memory `Region`.
+// Splitting or rejoining that backing conserves interval custody.
+public data VacantStorage = |range|::Extent;

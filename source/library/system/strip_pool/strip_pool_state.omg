@@ -2,9 +2,6 @@
 // worker pool (`strip_pool.omg`). Kept in a separate file from `strip_pool.omg`
 // so `thread.omg` and target thread providers can reference `StripWorkerSlot`
 // and `run_strip_worker` without a circular import.
-// Placement domain for heap-allocated `StripWorkerSlot` pages.
-public domain StripWorkerSlot::StripSlotMemory;
-
 // Exclusive per-worker strip context passed to each OS thread as
 // `@mutable StripWorkerSlot`. Allocated in OS virtual memory (`OsPageMemory`)
 // rather than on the stack, with 1 MiB input, 1 MiB output, and 256 KiB

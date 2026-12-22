@@ -1,4 +1,4 @@
 [
   {"name": "app", "files": ["main.omg"], "uses": ["types"]},
-  {"name": "types", "root": "source/library/system", "files": ["strip_pool/strip_pool_state.omg"]}
+  {"name": "types", "files": ["strip_pool/strip_pool_state.omg"]}
 ]

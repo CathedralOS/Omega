@@ -9,14 +9,11 @@ use {application_test_groups}/entries.omg as test_entries;
 use {application_test_groups}/results.omg as outcomes;
 use {build_planning}/observations.omg as limits;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Allocate once per suite. Each invocation observes only the written
 // prefix of each stream, even when the previous invocation wrote more.
-domain PsiStreams::Storage;
-
 data PsiStreams {
     stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
     stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
@@ -39,34 +36,26 @@ public machine execute<'a>(
     crashes? Trap
     crashes? Abort {
     report.count = 0;
-    let size: u64 = size_of::<PsiStreams>();
-    let capacity: u64 = |vm|::page_round_up_4k(size);
-    transition {
-        capacity < size || capacity == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        _ -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> |test_entries|::GroupRunResult::DiscoveryFailed,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<PsiStreams in PsiStreams::Storage, PsiStreams> in |run|::Run::Live<PsiStreams in PsiStreams::Storage, PsiStreams> = |run|::Run::initialize_zeroed::<PsiStreams in PsiStreams::Storage, PsiStreams>(move extent);
-                    let slots: @mutable [PsiStreams] = |run|::Run::as_mut_slice::<PsiStreams in PsiStreams::Storage, PsiStreams>(@mutable storage);
-                    let result: |test_entries|::GroupRunResult = execute_with_streams(
-                        report,
-                        slots,
-                        roster,
-                        input,
-                        pages,
-                        product,
-                        target,
-                        publication,
-                        artifact,
-                        work_budget,
-                        execution
-                    );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<PsiStreams in PsiStreams::Storage, PsiStreams>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    result
-                }
-            }
+    transition |vm_pages|::allocate_zeroed::<PsiStreams>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<PsiStreams> = move owned;
+            let slots: @mutable [PsiStreams] = |vm_pages|::as_mut_slice::<PsiStreams>(@mutable storage);
+            let result: |test_entries|::GroupRunResult = execute_with_streams(
+                report,
+                slots,
+                roster,
+                input,
+                pages,
+                product,
+                target,
+                publication,
+                artifact,
+                work_budget,
+                execution
+            );
+            |vm_pages|::release_plain::<PsiStreams>(move storage);
+            result
         }
     }
 }

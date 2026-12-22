@@ -8,7 +8,6 @@ use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/console/console.omg;
@@ -542,7 +541,7 @@ public machine read_argument_dynamic(
         arena: @mutable |stack_mod|::ByteArena
     ) -> |args_svc|::ArgumentRead
         reaches |proc_auth|::ProcessArguments {
-        let slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
+        let slice: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable arena.storage);
         |args_svc|::ProcessArgumentReader::read_argument(index, slice)
     }
 }
@@ -596,7 +595,7 @@ public machine join_path2_dynamic(
         needs_separator: bool8,
         separator: u8
     ) {
-        let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
+        let buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable arena.storage);
         |wire_mod|::push_bytes(buffer, state, directory);
         match needs_separator {
             true -> |wire_mod|::push_byte(buffer, state, separator),
@@ -651,7 +650,7 @@ public machine join_path4_dynamic(
         part2: @[u8],
         part3: @[u8]
     ) {
-        let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
+        let buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable arena.storage);
         |wire_mod|::push_bytes(buffer, state, part0);
         |wire_mod|::push_bytes(buffer, state, part1);
         |wire_mod|::push_bytes(buffer, state, part2);
@@ -670,7 +669,7 @@ machine join_entry_gamma_path(
         |stack_mod|::DynamicBufferOutcome::Failed -> |stack_mod|::DynamicBufferOutcome::Failed,
         |stack_mod|::DynamicBufferOutcome::Ok { buffer as entries_dir_buffer } -> {
             mutable live_entries_dir: |stack_mod|::DynamicBuffer = move entries_dir_buffer;
-            let dir_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_entries_dir.arena.storage);
+            let dir_slice: @[u8] = |stack_mod|::storage_slice(@live_entries_dir.arena.storage);
             let separator_slice: [u8; 1] = [path_separator_for(gate_dir)];
             transition live_entries_dir.length <= dir_slice.length {
                 false -> {
@@ -714,7 +713,7 @@ public machine read_file_from_dynamic_path(
         crashes? Trap
         crashes? Abort
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let path_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@arena.storage);
+        let path_slice: @[u8] = |stack_mod|::storage_slice(@arena.storage);
         transition path_length <= path_slice.length {
             true -> blocks? read_file_dynamic(path_slice[0..path_length]),
             false -> |stack_mod|::DynamicBufferOutcome::Failed
@@ -855,7 +854,7 @@ public machine read_file_dynamic(
     ) -> |fs|::IoResult
         blocks?
         reaches |fs_auth|::FilesystemContentRead {
-        let slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
+        let slice: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable arena.storage);
         transition cap <= slice.length && offset < cap {
             false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
             true -> blocks? |fs|::Filesystem::read(file, @mutable slice[offset..cap], cap - offset)
@@ -945,7 +944,7 @@ public machine write_file_atomic(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let staging: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable staging_arena.storage);
+        let staging: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable staging_arena.storage);
         mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
         |wire_mod|::push_bytes(staging, @mutable state, path);
         |wire_mod|::push_bytes(staging, @mutable state, ".partial");
@@ -1220,7 +1219,7 @@ machine load_one_entry_source(
     ) -> u64
         requires arena_pos <= entries_arena.length
         reaches |proc_auth|::StandardError {
-        let entry_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@entry_arena.storage);
+        let entry_slice: @[u8] = |stack_mod|::storage_slice(@entry_arena.storage);
         transition entry_length <= entry_slice.length {
             false -> 0xFFFFFFFFFFFFFFFFu64,
             true ->
@@ -1562,7 +1561,7 @@ public machine prepare_entry_sources_dynamic(
         tsv_arena: @|stack_mod|::ByteArena,
         tsv_length: u64
     ) -> u64 {
-        let tsv_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@tsv_arena.storage);
+        let tsv_slice: @[u8] = |stack_mod|::storage_slice(@tsv_arena.storage);
         transition tsv_length <= tsv_slice.length {
             false -> 0,
             true -> {
@@ -1591,7 +1590,7 @@ public machine prepare_entry_sources_dynamic(
         crashes? Trap
         crashes? Abort
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
-        let entries_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable entries_arena.storage);
+        let entries_slice: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable entries_arena.storage);
         blocks? prepare_entry_sources(label, gate_dir, impl_path, expected_entries, entries_slice, entry_offsets, entry_lengths)
     }
 
@@ -1732,7 +1731,7 @@ public machine prepare_entry_sources(
         crashes? Trap
         crashes? Abort
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
-        let tsv_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@tsv_arena.storage);
+        let tsv_slice: @[u8] = |stack_mod|::storage_slice(@tsv_arena.storage);
         transition tsv_length <= tsv_slice.length {
             false -> false,
             true -> blocks? after_tsv(label, gate_dir, impl_path, expected_entries, entries_arena, entry_offsets, entry_lengths, tsv_slice[0..tsv_length])
@@ -1812,7 +1811,7 @@ public machine prepare_entry_sources(
         blocks?
         terminates?
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
-        let dir_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@dir_arena.storage);
+        let dir_slice: @[u8] = |stack_mod|::storage_slice(@dir_arena.storage);
         transition dir_length <= dir_slice.length {
             false -> false,
             true -> blocks? open_entries_dir_checked(label, dir_slice[0..dir_length], expected_entries)
@@ -1997,7 +1996,7 @@ public machine prepare_entry_sources(
         crashes? Trap
         crashes? Abort
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let shared_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@shared_arena.storage);
+        let shared_slice: @[u8] = |stack_mod|::storage_slice(@shared_arena.storage);
         transition shared_length <= shared_slice.length {
             false -> false,
             true ->
@@ -2076,7 +2075,7 @@ public machine prepare_entry_sources(
         crashes? Trap
         crashes? Abort
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let impl_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@impl_arena.storage);
+        let impl_slice: @[u8] = |stack_mod|::storage_slice(@impl_arena.storage);
         transition impl_length <= impl_slice.length {
             false -> false,
             true ->
@@ -2732,7 +2731,7 @@ machine drain_available_dynamic(
     ) -> |cp|::PipeTransferOutcome
         requires remaining <= end && end <= cap
         blocks? {
-        let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
+        let buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable arena.storage);
         transition end <= buffer.length {
             false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::InvalidInput },
             true -> {
@@ -3683,8 +3682,8 @@ public machine verify_and_log_case_dynamic(
         EvaluatorDynamicResult::Completed { ok, timed_out, exited, exit_code, stdout_buffer, stderr_buffer, elapsed_millis } -> {
             mutable live_stdout: |stack_mod|::DynamicBuffer = move stdout_buffer;
             mutable live_stderr: |stack_mod|::DynamicBuffer = move stderr_buffer;
-            let stdout_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_stdout.arena.storage);
-            let stderr_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_stderr.arena.storage);
+            let stdout_slice: @[u8] = |stack_mod|::storage_slice(@live_stdout.arena.storage);
+            let stderr_slice: @[u8] = |stack_mod|::storage_slice(@live_stderr.arena.storage);
             let result_ok: bool8 = verify_completed_buffers(
                 label,
                 result_word,

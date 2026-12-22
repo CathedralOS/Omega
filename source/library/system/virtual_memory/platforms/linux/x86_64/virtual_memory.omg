@@ -3,7 +3,7 @@ use calling/calling.omg as abi;
 use virtual_memory/platforms/linux/virtual_memory.omg as linux_vm;
 use calling/platforms/posix/byte_view_calling.omg as byte_views;
 use virtual_memory/virtual_memory.omg as vm;
-use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
 
 // Linux x86-64 raw `mmap` (SYS 9) and `munmap` (SYS 11).
@@ -71,26 +71,10 @@ public LinuxX64VirtualMemory satisfies |vm|::VirtualMemoryHost {
     }
 
     machine deallocate(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>
     )
         reaches |vm|::OsPageMemory {
-        |linux_vm|::deallocate::<LinuxX64VirtualMemorySyscalls>(storage);
-    }
-}
-
-public LinuxX64ZeroedVirtualMemory satisfies |vm|::ZeroedVirtualMemoryHost {
-    machine try_allocate_zeroed(
-        byte_count: u64
-    ) -> |vm|::ZeroedVirtualMemoryResult
-        reaches |vm|::OsPageMemory {
-        |linux_vm|::try_allocate_zeroed::<LinuxX64VirtualMemorySyscalls>(byte_count)
-    }
-
-    machine deallocate_region(
-        page: |vm|::VacatedPage
-    )
-        reaches |vm|::OsPageMemory {
-        |linux_vm|::deallocate_region::<LinuxX64VirtualMemorySyscalls>(move page);
+        |linux_vm|::deallocate::<LinuxX64VirtualMemorySyscalls>(move storage);
     }
 }
 

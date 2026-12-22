@@ -282,7 +282,7 @@ pub(crate) mod windows {
                     .cloned()
                 {
                     frontier.remove(&containing);
-                    super::split_affine_frontier_at_projection(
+                    super::split_affine_frontier_at_linear_claim(
                         &self.structural_types(),
                         frontier,
                         containing,

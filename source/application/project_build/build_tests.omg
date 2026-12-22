@@ -24,10 +24,9 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine execute<'a>(
@@ -71,8 +70,6 @@ public machine execute<'a>(
     }
 }
 
-domain StreamBuffers::Storage;
-
 data StreamBuffers {
     psi_stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
     psi_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
@@ -99,37 +96,29 @@ machine allocate_and_run<'a>(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let size: u64 = size_of::<StreamBuffers>();
-    let capacity: u64 = |vm|::page_round_up_4k(size);
-    transition capacity >= size && capacity > 0u64 {
-        false -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> |test_entries|::GroupRunResult::DiscoveryFailed,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<StreamBuffers in StreamBuffers::Storage, StreamBuffers> in |run|::Run::Live<StreamBuffers in StreamBuffers::Storage, StreamBuffers> = |run|::Run::initialize_zeroed::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move extent);
-                    let slots: @mutable [StreamBuffers] = |run|::Run::as_mut_slice::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(@mutable storage);
-                    let result: |test_entries|::GroupRunResult = blocks? run_roster(
-                        report,
-                        compare,
-                        roster,
-                        input,
-                        source,
-                        product,
-                        binding,
-                        directory,
-                        target,
-                        emission,
-                        work_budget,
-                        execution,
-                        slots,
-                        |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
-                    );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    result
-                }
-            }
+    transition |vm_pages|::allocate_zeroed::<StreamBuffers>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<StreamBuffers> = move owned;
+            let slots: @mutable [StreamBuffers] = |vm_pages|::as_mut_slice::<StreamBuffers>(@mutable storage);
+            let result: |test_entries|::GroupRunResult = blocks? run_roster(
+                report,
+                compare,
+                roster,
+                input,
+                source,
+                product,
+                binding,
+                directory,
+                target,
+                emission,
+                work_budget,
+                execution,
+                slots,
+                |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
+            );
+            |vm_pages|::release_plain::<StreamBuffers>(move storage);
+            result
         }
     }
 }

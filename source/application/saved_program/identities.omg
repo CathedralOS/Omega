@@ -1,21 +1,34 @@
 // The artifact is immutable while its decoder scratch is live. Allocate the
 // index once and reuse it for the manifest, each target and output retries.
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {psi_artifact_codec}/inspection/inspection_records.omg as records;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public domain<T> T::IndexMemory;
-
 public data Index [linear] {
-    storage: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>;
+    storage: |vm_pages|::PageBuffer<|prefix|::IdentitySlot>;
 }
 
 public data Allocation {
     case Ready(index: Index);
     case Failed;
+}
+
+public machine as_slice<'view>(
+    index: @'view Index
+) -> @'view [|prefix|::IdentitySlot]
+    reaches none
+    ensures result.length == index.storage.count {
+    |vm_pages|::as_slice::<|prefix|::IdentitySlot>(@index.storage)
+}
+
+public machine as_mut_slice<'view>(
+    index: @'view mutable Index
+) -> @'view mutable [|prefix|::IdentitySlot]
+    reaches none
+    ensures result.length == index.storage.count {
+    |vm_pages|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable index.storage)
 }
 
 public machine release(
@@ -24,8 +37,7 @@ public machine release(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(move index.storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    |vm_pages|::release_plain::<|prefix|::IdentitySlot>(move index.storage);
 }
 
 public machine required(
@@ -40,76 +52,19 @@ public machine allocate(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let stride: u64 = size_of::<|prefix|::IdentitySlot>();
-    transition {
-        stride == 0 || stride > 16 || needed > 576460752303423487u64 -> Allocation::Failed,
-        _ -> {
-            let size: u64 = match needed == 0 {
-                true -> 4096,
-                false -> |vm|::page_round_up_4k(needed * stride)
-            };
-            transition |vm|::VirtualMemoryHost::try_allocate(size) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> Allocation::Failed,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    transition extent.length == 0 {
-                        true -> {
-                            |vm|::VirtualMemoryHost::deallocate(move extent);
-                            Allocation::Failed
-                        },
-                        false -> {
-                            let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
-                            let empty: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> = |run|::empty::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(move parts.taken);
-                            let index: Index = populate(Builder { live: empty, spare: move parts.rest }, stride);
-                            transition index.storage.count < needed {
-                                true -> {
-                                    release(move index);
-                                    Allocation::Failed
-                                },
-                                false -> Allocation::Ready { index: move index }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// initialize_zeroed adopts a single cell. Join adjacent initialized cells
-// in place. The last cell retains page padding for exact deallocation.
-data Builder [linear]
-    requires self.spare.length > 0, self.live.count <= self.live.storage.length, embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615, embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length) {
-    live: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>;
-    spare: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
-}
-
-machine populate(
-    builder: Builder,
-    stride: u64
-) -> Index
-    requires stride > 0
-    crashes? Trap
-    terminates by builder.spare.length {
-    let { live, spare } = move builder;
-    transition spare.length <= stride {
-        true -> {
-            let last: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> = |run|::Run::initialize_zeroed::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(move spare);
-            Index {
-                storage: |run|::merge::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(live, last)
-            }
-        },
-        false -> {
-            let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
-            let cell: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> = |run|::Run::initialize_zeroed::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(move parts.taken);
-            let joined: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> = |run|::merge::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(
-                live,
-                cell
-            );
-            transition joined.count <= joined.storage.length {
-                true -> populate(Builder { live: joined, spare: move parts.rest }, stride),
-                false -> {
-                    crash Trap;
-                }
+    let slots: u64 = match needed == 0u64 {
+        true -> 1u64,
+        false -> needed
+    };
+    transition |vm_pages|::allocate_zeroed::<|prefix|::IdentitySlot>(slots) {
+        |vm_pages|::ZeroedAllocation::Failed -> Allocation::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage } -> {
+            transition storage.count < needed {
+                true -> {
+                    |vm_pages|::release_plain::<|prefix|::IdentitySlot>(move storage);
+                    Allocation::Failed
+                },
+                false -> Allocation::Ready { index: Index { storage: move storage } }
             }
         }
     }

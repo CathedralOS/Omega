@@ -6,17 +6,14 @@ use {beta_root_audit_core}/audit.omg as audit_core;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-
-domain AuditSlotBox::Storage;
 
 data AuditSlotBox {
     source_bytes: [u8; 16384];
@@ -377,12 +374,12 @@ machine run_audit_in_slot(
 
 machine dispatch_slot(
     audit_paths: @AuditPaths,
-    storage: @mutable |run|::Run<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox> in |run|::Run::Live<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox>
+    storage: @mutable |pages|::PageBuffer<AuditSlotBox>
 ) -> i32
     blocks?
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let slots: @mutable [AuditSlotBox] = |run|::Run::as_mut_slice::<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox>(storage);
+    let slots: @mutable [AuditSlotBox] = |pages|::as_mut_slice::<AuditSlotBox>(storage);
     transition slots.length == 0u64 {
         true -> 1,
         false -> blocks? run_audit_in_slot(audit_paths, @mutable slots[0])
@@ -401,24 +398,16 @@ public machine main()
             |stderr|::ErrorConsole::write_line("Beta root audit: could not locate bootstrap/beta/beta_compiler.beta");
             1
         },
-        true -> {
-            let box_size: u64 = size_of::<AuditSlotBox>();
-            let box_cap: u64 = |vm|::page_round_up_4k(box_size);
-            match box_cap == 0u64 || box_cap < box_size {
-                true -> 1,
-                false ->
-                    match |vm|::VirtualMemoryHost::try_allocate(box_cap) {
-                        |vm|::VirtualMemoryResult::Failed { .. } -> 1,
-                        |vm|::VirtualMemoryResult::Ok { extent } -> {
-                            mutable slot_storage: |run|::Run<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox> in |run|::Run::Live<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox> = |run|::Run::initialize_zeroed::<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox>(move extent);
-                            let audit_result: i32 = blocks? dispatch_slot(@audit_paths, @mutable slot_storage);
-                            let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox>(move slot_storage);
-                            |vm|::VirtualMemoryHost::deallocate(move retired);
-                            audit_result
-                        }
-                    }
+        true ->
+            match |pages|::allocate_zeroed::<AuditSlotBox>(1u64) {
+                |pages|::ZeroedAllocation::Failed -> 1,
+                |pages|::ZeroedAllocation::Ready { storage } -> {
+                    mutable slot_storage: |pages|::PageBuffer<AuditSlotBox> = move storage;
+                    let audit_result: i32 = blocks? dispatch_slot(@audit_paths, @mutable slot_storage);
+                    |pages|::release_plain::<AuditSlotBox>(move slot_storage);
+                    audit_result
+                }
             }
-        }
     };
     |proc_exit|::ProcessExit::exit_process(code);
 }

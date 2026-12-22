@@ -7,11 +7,10 @@ use read_file.omg as input;
 use filesystem_error.omg as errors;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega_source}/source.omg as src;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Query [copy] {
@@ -40,7 +39,7 @@ public machine inspect(
             (false)
         },
         |input|::Result::Loaded { buffer, length } -> {
-            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+            let storage: @[u8] = |input|::as_slice(@buffer);
             let success: bool8 = match length <= storage.length {
                 true -> {
                     parse_bytes(query, path, @storage[0..length])
@@ -130,7 +129,7 @@ machine allocation_failed(
 }
 
 // Keep the token columns and syntax tables in the same owner across all
-// outcomes. Retire the run before returning the status to the file reader.
+// outcomes. Retire the buffer before returning the status to the file reader.
 machine parse_valid_source(
     query: Query,
     path: @[u8],
@@ -139,26 +138,13 @@ machine parse_valid_source(
     reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let size: u64 = size_of::<|syntax|::ParsedText>();
-    let rounded: u64 = |vm|::page_round_up_4k(size);
-    transition rounded >= size && rounded > 0 {
-        false -> allocation_failed(),
-        true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Failed { code } -> allocation_failed(),
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> in |run|::Run::Live<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> = |run|::Run::initialize_zeroed::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move extent);
-                    let success: bool8 = inspect_in_slots(
-                        query,
-                        path,
-                        bytes,
-                        |run|::Run::as_mut_slice::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(@mutable storage)
-                    );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    (success)
-                }
-            }
+    transition |vm_pages|::allocate_zeroed::<|syntax|::ParsedText>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> allocation_failed(),
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<|syntax|::ParsedText> = move owned;
+            let success: bool8 = inspect_in_slots(query, path, bytes, |vm_pages|::as_mut_slice::<|syntax|::ParsedText>(@mutable storage));
+            |vm_pages|::release_plain::<|syntax|::ParsedText>(move storage);
+            (success)
         }
     }
 }

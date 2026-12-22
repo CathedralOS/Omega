@@ -13,7 +13,6 @@ use {proofs_support}/derivation_gate.omg as gate_mod;
 use {proofs_support}/wire.omg as wire_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
@@ -128,7 +127,7 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
-        let raw_mode: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mode_buffer.arena.storage);
+        let raw_mode: @[u8] = |stack_mod|::storage_slice(@mode_buffer.arena.storage);
         transition mode_buffer.length <= raw_mode.length {
             false -> 2,
             true -> {
@@ -204,7 +203,7 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-        let dir_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@dir_buffer.arena.storage);
+        let dir_raw: @[u8] = |stack_mod|::storage_slice(@dir_buffer.arena.storage);
         transition dir_buffer.length <= dir_raw.length && check_no_extra_arg(3u64) {
             false -> 2,
             true -> {
@@ -261,8 +260,8 @@ public machine main()
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-            let s2_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b2.arena.storage);
-            let s3_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b3.arena.storage);
+            let s2_raw: @[u8] = |stack_mod|::storage_slice(@b2.arena.storage);
+            let s3_raw: @[u8] = |stack_mod|::storage_slice(@b3.arena.storage);
             transition b2.length <= s2_raw.length && b3.length <= s3_raw.length && check_no_extra_arg(4u64) {
                 false -> 2,
                 true ->
@@ -331,9 +330,9 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let s2_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b2.arena.storage);
-        let s3_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b3.arena.storage);
-        let s4_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b4.arena.storage);
+        let s2_raw: @[u8] = |stack_mod|::storage_slice(@b2.arena.storage);
+        let s3_raw: @[u8] = |stack_mod|::storage_slice(@b3.arena.storage);
+        let s4_raw: @[u8] = |stack_mod|::storage_slice(@b4.arena.storage);
         transition b2.length <= s2_raw.length && b3.length <= s3_raw.length && b4.length <= s4_raw.length && check_no_extra_arg(5u64) {
             false -> 2,
             true ->
@@ -421,10 +420,10 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let s2_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b2.arena.storage);
-        let s3_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b3.arena.storage);
-        let s4_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b4.arena.storage);
-        let s5_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b5.arena.storage);
+        let s2_raw: @[u8] = |stack_mod|::storage_slice(@b2.arena.storage);
+        let s3_raw: @[u8] = |stack_mod|::storage_slice(@b3.arena.storage);
+        let s4_raw: @[u8] = |stack_mod|::storage_slice(@b4.arena.storage);
+        let s5_raw: @[u8] = |stack_mod|::storage_slice(@b5.arena.storage);
         transition b2.length <= s2_raw.length && b3.length <= s3_raw.length && b4.length <= s4_raw.length && b5.length <= s5_raw.length && check_no_extra_arg(6u64) {
             false -> 2,
             true -> blocks? |runner_counter_cost|::run_counter_cost(s2_raw[0..b2.length], s3_raw[0..b3.length], s4_raw[0..b4.length], s5_raw[0..b5.length])
@@ -516,11 +515,11 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let s2_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b2.arena.storage);
-        let s3_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b3.arena.storage);
-        let s4_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b4.arena.storage);
-        let s5_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b5.arena.storage);
-        let s6_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@b6.arena.storage);
+        let s2_raw: @[u8] = |stack_mod|::storage_slice(@b2.arena.storage);
+        let s3_raw: @[u8] = |stack_mod|::storage_slice(@b3.arena.storage);
+        let s4_raw: @[u8] = |stack_mod|::storage_slice(@b4.arena.storage);
+        let s5_raw: @[u8] = |stack_mod|::storage_slice(@b5.arena.storage);
+        let s6_raw: @[u8] = |stack_mod|::storage_slice(@b6.arena.storage);
         transition b2.length <= s2_raw.length && b3.length <= s3_raw.length && b4.length <= s4_raw.length && b5.length <= s5_raw.length && b6.length <= s6_raw.length
                 && check_no_extra_arg(7u64) {
             false -> 2,
@@ -556,7 +555,7 @@ machine run_check_identity(
         |stack_mod|::ByteArenaOutcome::Failed -> 1,
         |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
             mutable live: |stack_mod|::ByteArena = move arena;
-            let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable live.storage);
+            let buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live.storage);
             mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
             mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
             |identity|::build_complete_theory(@mutable catalog, buffer, @mutable state);
@@ -635,7 +634,7 @@ machine run_emit_gamma(
                 |stack_mod|::ByteArenaOutcome::Failed -> 1,
                 |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
                     mutable live: |stack_mod|::ByteArena = move arena;
-                    let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable live.storage);
+                    let buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live.storage);
                     mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
                     |identity|::populate_complete_theory(@mutable catalog);
                     let ok_all: bool8 = blocks? emit_catalog_files(@catalog, definitions_dir, buffer);
@@ -731,7 +730,7 @@ machine run_emit_gamma(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-        let enc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@enc_buffer.arena.storage);
+        let enc_raw: @[u8] = |stack_mod|::storage_slice(@enc_buffer.arena.storage);
         transition enc_buffer.length > 0 && enc_buffer.length <= enc_raw.length {
             false -> false,
             true -> blocks? |gate_mod|::ensure_directory_all(enc_raw[0..enc_buffer.length])
@@ -749,7 +748,7 @@ machine run_emit_gamma(
         crashes? Trap
         crashes? Abort
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let enc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@enc_buffer.arena.storage);
+        let enc_raw: @[u8] = |stack_mod|::storage_slice(@enc_buffer.arena.storage);
         transition enc_buffer.length <= enc_raw.length {
             false -> false,
             true -> {
@@ -775,7 +774,7 @@ machine run_emit_gamma(
         crashes? Trap
         crashes? Abort
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@path_buffer.arena.storage);
+        let path_raw: @[u8] = |stack_mod|::storage_slice(@path_buffer.arena.storage);
         transition path_buffer.length > 0 && path_buffer.length <= path_raw.length {
             false -> false,
             true -> blocks? |gate_mod|::write_file_atomic(path_raw[0..path_buffer.length], payload)

@@ -6,7 +6,6 @@ use roots.omg;
 use sessions.omg;
 use {proofs_support}/deep_stack.omg as stack_mod;
 use {proofs_support}/wire.omg as wire_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const TOTAL_CASES: u64 = 39;
@@ -94,7 +93,7 @@ public machine test_all_39_comparison_vectors()
         },
         |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
             mutable live: |stack_mod|::ByteArena = move arena;
-            let req_buf: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable live.storage);
+            let req_buf: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live.storage);
             let ok: bool8 = verify_loop(0u64, req_buf);
             |stack_mod|::release_byte_arena(move live);
             transition ok {
