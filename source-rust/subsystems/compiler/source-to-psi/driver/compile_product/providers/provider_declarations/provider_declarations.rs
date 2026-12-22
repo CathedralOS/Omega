@@ -17,7 +17,6 @@
 mod record;
 mod requests;
 mod retained;
-pub(crate) use record::resolve_provider_operand_in_scope;
 pub use record::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
 pub use retained::rejoin_provider_defaults_from_side_tables;
 pub(crate) use retained::{
