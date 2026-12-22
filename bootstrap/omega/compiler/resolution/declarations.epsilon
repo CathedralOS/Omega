@@ -449,7 +449,7 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
         _ -> OmegaTypeVisibility::Private
     }
     machine application(row: OmegaTypeReferenceSyntax) {
-        transition (self.aliases_ready == 1) && (self.record_application(source, row, 1) > 0) {
+        transition (self.atomic_cell(source, index) == 1) || ((self.aliases_ready == 1) && (self.record_application(source, row, 1) > 0)) {
             true -> OmegaTypeVisibility::Public
             _ -> OmegaTypeVisibility::Private
         }
@@ -506,7 +506,7 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
         }
     }
     machine ordinary(row: OmegaTypeReferenceSyntax) {
-        transition self.primitive_type(source, index) > 0 {
+        transition (self.primitive_type(source, index) > 0) || (self.atomic_cell(source, index) == 1) {
             true -> OmegaTypeVisibility::Public
             _ -> record(self.resolve_data(source, row.payload0, row.payload1))
         }
