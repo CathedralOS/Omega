@@ -85,8 +85,8 @@ public machine select_requirement(
     }
 }
 
-// A native formation retains the entire written operand. Only its verified
-// declaration path addresses a member on the selected Product page.
+// Native and child provider operands address a Product page through the
+// declaration path. The caller retains the application for binding.
 public machine requirement_path<'page>(
     source: @'page [u8],
     operand: |types|::ProductOperand,

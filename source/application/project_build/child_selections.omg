@@ -44,6 +44,9 @@ public data File [copy] {
 public data Operand [copy] {
     file: File;
     member: |views|::FieldSpan;
+    // Empty for a bare declaration. A child Build's source buffer is
+    // reused, so an applied operand must own its argument list here.
+    arguments: |views|::FieldSpan;
 }
 
 public data ChildProvider [copy] {
@@ -136,12 +139,11 @@ machine resolve_operand_path(
     source_id: u64,
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool,
-    is_requirement: bool8,
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8 {
     let additional: @[|batch|::ParsedSource] = @input_slabs.additional[..];
-    resolve_operand_path_with_additional(inputs, additional, root_parsed, source_id, operand, names, is_requirement, retained, output)
+    resolve_operand_path_with_additional(inputs, additional, root_parsed, source_id, operand, names, retained, output)
 }
 
 machine resolve_operand_path_with_additional(
@@ -151,16 +153,15 @@ machine resolve_operand_path_with_additional(
     source_id: u64,
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool,
-    is_requirement: bool8,
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8 {
     mutable restored: |batch|::ParsedSource;
     transition {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
-        source_id == 0u64 -> resolve_operand_in_roots(inputs, root_parsed, source_id, operand, names, is_requirement, retained, output),
+        source_id == 0u64 -> resolve_operand_in_roots(inputs, root_parsed, source_id, operand, names, retained, output),
         !|packed|::read(additional, source_id - 1u64, @mutable restored.parsed) -> false,
-        _ -> resolve_operand_in_roots(inputs, @restored.parsed.roots, source_id, operand, names, is_requirement, retained, output)
+        _ -> resolve_operand_in_roots(inputs, @restored.parsed.roots, source_id, operand, names, retained, output)
     }
 }
 
@@ -170,7 +171,6 @@ machine resolve_operand_in_roots(
     source_id: u64,
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool,
-    is_requirement: bool8,
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8 {
@@ -188,10 +188,7 @@ machine resolve_operand_in_roots(
                 import_count > roots.imports.length || member_count > roots.members.length -> false,
                 _ -> {
                     let source: @[u8] = @inputs.pool[start..start + size];
-                    let written: @[u8] = match is_requirement {
-                        true -> |deferred|::requirement_path(source, operand, names),
-                        false -> |deferred|::spelling(source, operand, names)
-                    };
+                    let written: @[u8] = |deferred|::requirement_path(source, operand, names);
                     mutable selected: |authored|::EntryImports;
                     let resolved: bool8 = |deferred|::request_operand(
                         source,
@@ -218,7 +215,13 @@ machine resolve_operand_in_roots(
                                 begin >= end || end > source.length -> false,
                                 _ -> {
                                     let suffix: @[u8] = |deferred|::member(written, @source[begin..end]);
-                                    suffix.length != 0 && retain_operand(@selected, suffix, retained, output)
+                                    let operand_start: u64 = operand.written.start;
+                                    let operand_end: u64 = operand.written.end;
+                                    transition {
+                                        suffix.length == 0 || operand_start > operand_end || operand_end > source.length || written.length > operand_end - operand_start ->
+                                            false,
+                                        _ -> retain_operand(@selected, suffix, @source[operand_start + written.length..operand_end], retained, output)
+                                    }
                                 }
                             }
                         }
@@ -232,12 +235,14 @@ machine resolve_operand_in_roots(
 machine retain_operand(
     selected: @|authored|::EntryImports,
     member: @[u8],
+    arguments: @[u8],
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8 {
     let saved: |views|::FieldSpan = store_text(retained, member);
+    let application: |views|::FieldSpan = store_text(retained, arguments);
     transition {
-        !span_ok(retained, saved) -> false,
+        !span_ok(retained, saved) || !span_ok(retained, application) -> false,
         selected.package_count == 1 -> {
             let pending: |authored|::PendingPackage = selected.packages[0];
             let root: |custody|::TextSpan = pending.root;
@@ -251,7 +256,8 @@ machine retain_operand(
                     let file: |views|::FieldSpan = store_text(retained, @selected.paths[path.start..path.start + path.len]);
                     $output = Operand {
                         file: File { owner: Owner::Dependency { alias: alias }, path: file },
-                        member: saved
+                        member: saved,
+                        arguments: application
                     };
                     span_ok(retained, alias) && span_ok(retained, file)
                 }
@@ -264,7 +270,11 @@ machine retain_operand(
                 true -> Owner::Toolchain,
                 false -> Owner::Local
             };
-            $output = Operand { file: File { owner: owner, path: file }, member: saved };
+            $output = Operand {
+                file: File { owner: owner, path: file },
+                member: saved,
+                arguments: application
+            };
             path.length != 0 && span_ok(retained, file)
         }
     }
@@ -359,7 +369,6 @@ machine capture_providers(
                                     source_id,
                                     row.request.subject,
                                     @executed.names,
-                                    false,
                                     retained,
                                     @mutable subject
                                 ) && resolve_operand_path(
@@ -369,7 +378,6 @@ machine capture_providers(
                                     source_id,
                                     row.request.provider,
                                     @executed.names,
-                                    false,
                                     retained,
                                     @mutable provider
                                 ) {
@@ -460,7 +468,6 @@ machine capture_natives(
                                             source_id,
                                             row.declaration.operand.subject,
                                             @executed.names,
-                                            true,
                                             retained,
                                             @mutable declaration
                                         ) {
@@ -950,6 +957,7 @@ public const BIND_ERR_PROVIDER_CONFORMANCE: u8 = 3u8;
 public const BIND_ERR_PROVIDER_MEMBERS: u8 = 4u8;
 public const BIND_ERR_NATIVE_SYMBOL: u8 = 5u8;
 public const BIND_ERR_NATIVE_RECORD: u8 = 6u8;
+public const BIND_ERR_PROVIDER_APPLICATION: u8 = 7u8;
 
 // Bind all retained child package provider selections and native bindings whose
 // declaring files were loaded into `pages` during Product lowering.
@@ -1030,6 +1038,9 @@ machine bind_providers(
                     transition {
                         subject == 0u32 -> BIND_ERR_PROVIDER_SUBJECT,
                         provider == 0u32 -> BIND_ERR_PROVIDER_CONFORMANCE,
+                        // The symbol pair only identifies the declarations.
+                        // Never bind an application as a bare trait.
+                        row.subject.arguments.length != 0 || row.provider.arguments.length != 0 -> BIND_ERR_PROVIDER_APPLICATION,
                         _ -> {
                             let member_res: u8 = |members|::bind_status(resolved, typed, program, subject, provider);
                             transition member_res == |members|::MEMBER_BIND_OK {
