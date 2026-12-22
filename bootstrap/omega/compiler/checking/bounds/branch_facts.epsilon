@@ -700,11 +700,40 @@ machine OmegaScalarCompiler::syntax_no_mut_pass(
             OmegaExpressionKind::StructLiteral -> fields(self.parser.struct_literals[row.payload0], 0)
             OmegaExpressionKind::Match -> match_expr(row)
             OmegaExpressionKind::CaseMatch -> case_match_expr(row)
+            OmegaExpressionKind::JoinedMatchValue -> joined_match_local(row)
             OmegaExpressionKind::MatchPatternTest -> self.syntax_no_mut_pass(source, state, before, row.payload0, 0, depth - 1)
             OmegaExpressionKind::Membership -> self.syntax_no_mut_pass(source, state, before, row.payload0, 0, depth - 1)
             OmegaExpressionKind::Call -> call_expr(self.parser.call_expressions[row.payload0])
             _ -> 0
         }
+    }
+    // JoinedMatchValue evaluates its arms in the preceding MatchTest..MatchEnd
+    // statements (whose mutations are already checked at MatchEnd rejoin). When
+    // it initializes the immediately following LocalData statement, reading the
+    // joined result performs no calls or writes.
+    machine joined_match_local(row: OmegaExpressionSyntax) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (is_call_arg == 0) && (before > 0) && (before < body.statement_count) {
+            true -> joined_match_prev(row,
+                self.parser.statements[body.first_statement + before - 1],
+                self.parser.statements[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine joined_match_prev(row: OmegaExpressionSyntax, prev: OmegaStatementSyntax, cur: OmegaStatementSyntax) {
+        transition prev.kind {
+            OmegaStatementKind::MatchEnd -> joined_match_cur(row, prev.item_index, cur)
+            _ -> 0
+        }
+    }
+    machine joined_match_cur(row: OmegaExpressionSyntax, test: i32, cur: OmegaStatementSyntax) {
+        transition cur.kind {
+            OmegaStatementKind::LocalData -> joined_match_owner(row, test, self.parser.local_data_statements[cur.item_index])
+            _ -> 0
+        }
+    }
+    machine joined_match_owner(row: OmegaExpressionSyntax, test: i32, local: OmegaLocalDataStatementSyntax) {
+        return (test == row.payload0) && (local.has_initial_value == 1) && (local.initial_value == expression);
     }
     machine path_check(row: OmegaExpressionSyntax) {
         transition (is_call_arg == 1) && (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
