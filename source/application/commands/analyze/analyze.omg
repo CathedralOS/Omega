@@ -632,15 +632,15 @@ machine read_successor_edge_target(
         false -> eid
     };
     let s1: u8 = match tid.status == |codec|::CODEC_OK {
-        true -> |mbody|::skip_counted_ids_pub(reader, semantic),
+        true -> |mbody|::skip_counted_ids(reader, semantic),
         false -> tid.status
     };
     let s2: u8 = match s1 == |codec|::CODEC_OK {
-        true -> |mbody|::skip_scalar_terms_pub(reader, semantic),
+        true -> |mbody|::skip_scalar_terms(reader, semantic),
         false -> s1
     };
     let s3: u8 = match s2 == |codec|::CODEC_OK {
-        true -> |mbody|::skip_proof_terms_pub(reader, semantic),
+        true -> |mbody|::skip_proof_terms(reader, semantic),
         false -> s2
     };
     let s4: u8 = match s3 == |codec|::CODEC_OK {
@@ -668,7 +668,7 @@ machine read_case_edge_target(
         false -> |wire|::ReadU64Result { status: tid.status, value: 0u64 }
     };
     let s1: u8 = match cid.status == |codec|::CODEC_OK {
-        true -> |mbody|::skip_counted_ids_pub(reader, semantic),
+        true -> |mbody|::skip_counted_ids(reader, semantic),
         false -> cid.status
     };
     let s2: u8 = match s1 == |codec|::CODEC_OK {
@@ -740,7 +740,7 @@ machine decode_terminator_edges(
         ttag == 16u8 -> {
             let src_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let ps: u8 = match src_id.status == |codec|::CODEC_OK {
-                true -> |mbody|::skip_structural_path_pub(reader, semantic),
+                true -> |mbody|::skip_path_no_sites(reader, semantic),
                 false -> src_id.status
             };
             let ccnt: |wire|::ReadU64Result = match ps == |codec|::CODEC_OK {
@@ -838,13 +838,13 @@ machine scan_machine_blocks_loop(
                         true -> blk_off,
                         false -> b1_off
                     };
-                    let s0: u8 = |mbody|::skip_value_declarations_pub(reader, semantic);
+                    let s0: u8 = |mbody|::skip_value_declarations(reader, semantic);
                     let s1: u8 = match s0 == |codec|::CODEC_OK {
-                        true -> |mbody|::skip_value_declarations_pub(reader, semantic),
+                        true -> |mbody|::skip_value_declarations(reader, semantic),
                         false -> s0
                     };
                     let s2: u8 = match s1 == |codec|::CODEC_OK {
-                        true -> |mbody|::skip_proof_formals_pub(reader, semantic),
+                        true -> |mbody|::skip_proof_formals(reader, semantic),
                         false -> s1
                     };
                     let s3: u8 = match s2 == |codec|::CODEC_OK {
@@ -877,7 +877,7 @@ machine scan_machine_blocks_loop(
                                         ecount
                                     );
                                     let exit_status: u8 = match terminator.status == |codec|::CODEC_OK {
-                                        true -> |mbody|::skip_optional_assembly_exit_pub(reader, semantic),
+                                        true -> |mbody|::decode_optional_assembly_exit(reader, semantic),
                                         false -> terminator.status
                                     };
                                     let is_entry_jump: bool8 = idx == 0u64 && is_entry && operation_count.value == 0u64 && terminator_tag.value == 14u8
@@ -1199,9 +1199,9 @@ machine structural_argument_count(
         tag == |operation_tags|::OP_CALL_SCALAR -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0 },
         tag == |operation_tags|::OP_BOUNDARY_CALL || tag == |operation_tags|::OP_CALL_STRUCTURAL -> |wire|::read_bounded_count(reader, bytes, 13),
         _ -> {
-            let scalars: u8 = |mbody|::skip_scalar_terms_pub(reader, bytes);
+            let scalars: u8 = |mbody|::skip_scalar_terms(reader, bytes);
             let proofs: u8 = match scalars == |codec|::CODEC_OK {
-                true -> |mbody|::skip_proof_terms_pub(reader, bytes),
+                true -> |mbody|::skip_proof_terms(reader, bytes),
                 false -> scalars
             };
             transition proofs == |codec|::CODEC_OK {
@@ -1593,7 +1593,7 @@ machine read_structural_param_places_loop(
                 false -> s1
             };
             let s3: u8 = match s2 == |codec|::CODEC_OK {
-                true -> |mbody|::skip_counted_ids_pub(reader, semantic),
+                true -> |mbody|::skip_counted_ids(reader, semantic),
                 false -> s2
             };
             let s4: u8 = match s3 == |codec|::CODEC_OK {
@@ -1718,11 +1718,11 @@ machine collect_blocks_places_and_params_loop(
                 false -> st.bparam_used
             };
             let s1: u8 = match bid.status == |codec|::CODEC_OK {
-                true -> |mbody|::skip_value_declarations_pub(@mutable r, semantic),
+                true -> |mbody|::skip_value_declarations(@mutable r, semantic),
                 false -> bid.status
             };
             let s2: u8 = match s1 == |codec|::CODEC_OK {
-                true -> |mbody|::skip_proof_formals_pub(@mutable r, semantic),
+                true -> |mbody|::skip_proof_formals(@mutable r, semantic),
                 false -> s1
             };
             let p1: u64 = match s2 == |codec|::CODEC_OK {
@@ -2916,9 +2916,9 @@ machine decode_sparse_successor_edge(
                 @scratch.blk_param_ids[..],
                 pf_used
             );
-            let s1: u8 = |mbody|::skip_scalar_terms_pub(reader, semantic);
+            let s1: u8 = |mbody|::skip_scalar_terms(reader, semantic);
             let s2: u8 = match s1 == |codec|::CODEC_OK {
-                true -> |mbody|::skip_proof_terms_pub(reader, semantic),
+                true -> |mbody|::skip_proof_terms(reader, semantic),
                 false -> s1
             };
             let sacnt: |wire|::ReadU64Result = match s2 == |codec|::CODEC_OK {

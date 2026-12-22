@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/terms/proposition_table.omg as propositions;
 use codecs/proofs/crash_routes.omg as routes;
 use {wire}/record_views.omg as views;
 // Streaming wire decoder for TerminalMachine header and control-flow blocks
@@ -196,13 +197,6 @@ public machine decode_body_with_sites(
 
 // Public streaming skip helpers used by validated-module consumers (such as
 // observation profile derivation) to avoid duplicating wire payload skippers.
-public machine skip_proof_formals_pub(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    skip_proof_formals(reader, bytes)
-}
-
 public machine skip_block_structural_params_pub(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -294,34 +288,6 @@ public machine skip_terminator_payload_pub(
     }
 }
 
-public machine skip_optional_assembly_exit_pub(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    decode_optional_assembly_exit(reader, bytes)
-}
-
-public machine skip_value_declarations_pub(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    skip_value_declarations(reader, bytes)
-}
-
-public machine skip_counted_ids_pub(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    skip_counted_ids(reader, bytes)
-}
-
-public machine skip_structural_path_pub(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    skip_path_no_sites(reader, bytes)
-}
-
 public machine skip_structural_argument_pub(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
@@ -338,20 +304,6 @@ public machine skip_structural_arguments_pub(
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
     skip_structural_arguments(reader, bytes, @empty[..0], @mutable sites)
-}
-
-public machine skip_scalar_terms_pub(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    skip_scalar_terms(reader, bytes)
-}
-
-public machine skip_proof_terms_pub(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    skip_proof_terms(reader, bytes)
 }
 
 public machine skip_claim_transfers_pub(
@@ -1236,7 +1188,7 @@ machine decode_block_contents(
     }
 }
 
-machine skip_value_declarations(
+public machine skip_value_declarations(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
@@ -1279,7 +1231,7 @@ public machine read_values(
     }
 }
 
-machine skip_proof_formals(
+public machine skip_proof_formals(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
@@ -3566,7 +3518,7 @@ machine decode_terminator_privilege_exit(
     }
 }
 
-machine decode_optional_assembly_exit(
+public machine decode_optional_assembly_exit(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
@@ -4453,10 +4405,10 @@ machine skip_content_address_transport_rows(
 }
 
 // ============================================================================
-// Streaming ScalarTerm, IntegerMathTerm, ProofTerm, Proposition, CrashRoutes
+// Scalar and proof term lists and proof payloads
 // ============================================================================
 
-machine skip_scalar_terms(
+public machine skip_scalar_terms(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
@@ -4476,7 +4428,7 @@ machine skip_scalar_term_rows(
     match remaining_terms == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let term_status: u8 = decode_scalar_term_stream(reader, bytes);
+            let term_status: u8 = |propositions|::decode_scalar_term(reader, bytes);
             match term_status != |codec|::CODEC_OK {
                 true -> term_status,
                 false -> skip_scalar_term_rows(reader, bytes, remaining_terms - 1u64)
@@ -4485,347 +4437,7 @@ machine skip_scalar_term_rows(
     }
 }
 
-machine decode_scalar_term_stream(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let begin: |term_table|::TermTableBeginResult = |term_table|::term_table_begin(reader, bytes, 1u64);
-    match begin.status != |codec|::CODEC_OK {
-        true -> begin.status,
-        false -> {
-            mutable stack: |term_table|::TermTableStack = begin.stack;
-            decode_scalar_table_rows(reader, bytes, @mutable stack, begin.stack.row_count)
-        }
-    }
-}
-
-machine decode_scalar_table_rows(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack,
-    remaining_rows: u32
-) -> u8
-    terminates by remaining_rows {
-    match remaining_rows == 0u32 {
-        true -> |term_table|::term_table_finish_single_root(stack),
-        false -> {
-            let row_status: u8 = decode_single_scalar_row(reader, bytes, stack);
-            match row_status != |codec|::CODEC_OK {
-                true -> row_status,
-                false -> {
-                    let push_status: u8 = |term_table|::term_table_push_row(stack);
-                    match push_status != |codec|::CODEC_OK {
-                        true -> push_status,
-                        false -> decode_scalar_table_rows(reader, bytes, stack, remaining_rows - 1u32)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine decode_single_scalar_row(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack
-) -> u8 {
-    let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    match tag_result.status != |codec|::CODEC_OK {
-        true -> tag_result.status,
-        false -> {
-            let row_tag: u8 = tag_result.value;
-            transition {
-                row_tag == 1u8 || row_tag == 41u8 -> {
-                    let id_status: u8 = |wire|::read_id(reader, bytes).status;
-                    match id_status == |codec|::CODEC_OK {
-                        true -> |places|::decode_scalar_type_wire(reader, bytes).status,
-                        false -> id_status
-                    }
-                },
-                row_tag == 2u8 -> |wire|::read_bool(reader, bytes).status,
-                row_tag == 3u8 -> {
-                    let type_status: u8 = |places|::decode_integer_type_wire(reader, bytes).status;
-                    match type_status == |codec|::CODEC_OK {
-                        true -> skip_integer_value(reader, bytes),
-                        false -> type_status
-                    }
-                },
-                (row_tag >= 4u8 && row_tag <= 9u8) || (row_tag >= 12u8 && row_tag <= 17u8) || (row_tag >= 25u8 && row_tag <= 33u8) -> {
-                    let type_status: u8 = |places|::decode_integer_type_wire(reader, bytes).status;
-                    match type_status == |codec|::CODEC_OK {
-                        true -> |term_table|::term_table_take_n(stack, reader, bytes, 2u64),
-                        false -> type_status
-                    }
-                },
-                row_tag == 10u8 -> |term_table|::term_table_take_n(stack, reader, bytes, 1u64),
-                row_tag == 11u8 -> |term_table|::term_table_take_n(stack, reader, bytes, 2u64),
-                row_tag == 18u8 || row_tag == 19u8 || row_tag == 23u8 || row_tag == 24u8 -> {
-                    let first_status: u8 = |places|::decode_integer_type_wire(reader, bytes).status;
-                    let second_status: u8 = match first_status == |codec|::CODEC_OK {
-                        true -> |places|::decode_integer_type_wire(reader, bytes).status,
-                        false -> first_status
-                    };
-                    match second_status == |codec|::CODEC_OK {
-                        true -> |term_table|::term_table_take_n(stack, reader, bytes, 2u64),
-                        false -> second_status
-                    }
-                },
-                row_tag == 20u8 -> {
-                    let type_status: u8 = |places|::decode_integer_type_wire(reader, bytes).status;
-                    match type_status == |codec|::CODEC_OK {
-                        true -> |term_table|::term_table_take_n(stack, reader, bytes, 1u64),
-                        false -> type_status
-                    }
-                },
-                row_tag == 21u8 || row_tag == 22u8 -> {
-                    let source_status: u8 = |places|::decode_integer_type_wire(reader, bytes).status;
-                    let target_status: u8 = match source_status == |codec|::CODEC_OK {
-                        true -> |places|::decode_integer_type_wire(reader, bytes).status,
-                        false -> source_status
-                    };
-                    match target_status == |codec|::CODEC_OK {
-                        true -> |term_table|::term_table_take_n(stack, reader, bytes, 1u64),
-                        false -> target_status
-                    }
-                },
-                row_tag == 34u8 || row_tag == 42u8 -> skip_canonical_structural_field(reader, bytes),
-                row_tag == 35u8 || row_tag == 36u8 || row_tag == 43u8 -> {
-                    let field_status: u8 = skip_canonical_structural_field(reader, bytes);
-                    match field_status == |codec|::CODEC_OK {
-                        true -> |places|::decode_integer_type_wire(reader, bytes).status,
-                        false -> field_status
-                    }
-                },
-                row_tag == 37u8 -> skip_ieee_float_value(reader, bytes),
-                row_tag == 38u8 || row_tag == 44u8 -> {
-                    let field_status: u8 = skip_canonical_structural_field(reader, bytes);
-                    match field_status == |codec|::CODEC_OK {
-                        true -> skip_ieee_float_format(reader, bytes),
-                        false -> field_status
-                    }
-                },
-                row_tag == 39u8 -> {
-                    let predicate_status: u8 = skip_byte_sequence_predicate_tag(reader, bytes);
-                    match predicate_status == |codec|::CODEC_OK {
-                        true -> skip_canonical_structural_field(reader, bytes),
-                        false -> predicate_status
-                    }
-                },
-                row_tag == 40u8 -> decode_scalar_structural_read_row(reader, bytes, stack),
-                row_tag == 45u8 -> decode_wide_integer_row(reader, bytes),
-                row_tag == 46u8 -> {
-                    let format_status: u8 = skip_ieee_float_format(reader, bytes);
-                    match format_status == |codec|::CODEC_OK {
-                        true -> |term_table|::term_table_take_n(stack, reader, bytes, 1u64),
-                        false -> format_status
-                    }
-                },
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
-            }
-        }
-    }
-}
-
-machine decode_scalar_structural_read_row(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack
-) -> u8 {
-    let root_status: u8 = |wire|::read_id(reader, bytes).status;
-    let type_status: u8 = match root_status == |codec|::CODEC_OK {
-        true -> |places|::decode_scalar_type_wire(reader, bytes).status,
-        false -> root_status
-    };
-    match type_status != |codec|::CODEC_OK {
-        true -> type_status,
-        false -> {
-            let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-            match segment_count.status != |codec|::CODEC_OK {
-                true -> segment_count.status,
-                false -> {
-                    let dynamic_count: |wire|::ReadU64Result = count_scalar_read_projections(reader, bytes, segment_count.value, 0u64);
-                    transition {
-                        dynamic_count.status != |codec|::CODEC_OK -> dynamic_count.status,
-                        dynamic_count.value == 0u64 -> |codec|::CODEC_OK,
-                        _ -> |term_table|::term_table_take_n(stack, reader, bytes, dynamic_count.value)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine count_scalar_read_projections(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_segments: u64,
-    dynamic_indices: u64
-) -> |wire|::ReadU64Result
-    terminates by remaining_segments {
-    match remaining_segments == 0u64 {
-        true -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: dynamic_indices },
-        false -> {
-            let projection_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                projection_tag.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: projection_tag.status, value: 0u64 },
-                projection_tag.value == 1u8 || projection_tag.value == 3u8 -> {
-                    let id_status: u8 = |wire|::read_id(reader, bytes).status;
-                    match id_status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: id_status, value: 0u64 },
-                        false -> count_scalar_read_projections(reader, bytes, remaining_segments - 1u64, dynamic_indices)
-                    }
-                },
-                projection_tag.value == 2u8 -> {
-                    let index_status: u8 = |wire|::read_u64(reader, bytes).status;
-                    match index_status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: index_status, value: 0u64 },
-                        false -> count_scalar_read_projections(reader, bytes, remaining_segments - 1u64, dynamic_indices)
-                    }
-                },
-                projection_tag.value == 4u8 ->
-                    match dynamic_indices < MAX_U64 {
-                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0u64 },
-                        true -> count_scalar_read_projections(reader, bytes, remaining_segments - 1u64, dynamic_indices + 1u64)
-                    },
-                projection_tag.value == 5u8 || projection_tag.value == 6u8 || projection_tag.value == 7u8 ->
-                    count_scalar_read_projections(reader, bytes, remaining_segments - 1u64, dynamic_indices),
-                _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
-            }
-        }
-    }
-}
-
-machine decode_wide_integer_row(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let integer_type: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
-    match integer_type.status != |codec|::CODEC_OK {
-        true -> integer_type.status,
-        false -> {
-            let is_negative: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            let is_unsigned: bool8 = integer_type.value.sub_tag == 2u8 || integer_type.value.sub_tag == 3u8 || integer_type.value.sub_tag == 5u8;
-            transition {
-                is_negative.status != |codec|::CODEC_OK -> is_negative.status,
-                is_negative.value && is_unsigned -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
-                _ -> {
-                    let limb_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
-                    transition {
-                        limb_count.status != |codec|::CODEC_OK -> limb_count.status,
-                        limb_count.value == 0u64 && is_negative.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        limb_count.value == 0u64 -> |codec|::CODEC_OK,
-                        _ -> skip_wide_integer_limbs(reader, bytes, limb_count.value, 0u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine skip_wide_integer_limbs(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_limbs: u64,
-    last_limb: u64
-) -> u8
-    terminates by remaining_limbs {
-    match remaining_limbs == 0u64 {
-        true ->
-            match last_limb == 0u64 {
-                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                false -> |codec|::CODEC_OK
-            },
-        false -> {
-            let limb_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-            match limb_result.status != |codec|::CODEC_OK {
-                true -> limb_result.status,
-                false -> skip_wide_integer_limbs(reader, bytes, remaining_limbs - 1u64, limb_result.value)
-            }
-        }
-    }
-}
-
-machine decode_integer_math_term_stream(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let begin: |term_table|::TermTableBeginResult = |term_table|::term_table_begin(reader, bytes, 1u64);
-    match begin.status != |codec|::CODEC_OK {
-        true -> begin.status,
-        false -> {
-            mutable stack: |term_table|::TermTableStack = begin.stack;
-            decode_integer_math_rows(reader, bytes, @mutable stack, begin.stack.row_count)
-        }
-    }
-}
-
-machine decode_integer_math_rows(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack,
-    remaining_rows: u32
-) -> u8
-    terminates by remaining_rows {
-    match remaining_rows == 0u32 {
-        true -> |term_table|::term_table_finish_single_root(stack),
-        false -> {
-            let row_status: u8 = decode_single_integer_math_row(reader, bytes, stack);
-            match row_status != |codec|::CODEC_OK {
-                true -> row_status,
-                false -> {
-                    let push_status: u8 = |term_table|::term_table_push_row(stack);
-                    match push_status != |codec|::CODEC_OK {
-                        true -> push_status,
-                        false -> decode_integer_math_rows(reader, bytes, stack, remaining_rows - 1u32)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine decode_single_integer_math_row(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack
-) -> u8 {
-    let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        tag_result.status != |codec|::CODEC_OK -> tag_result.status,
-        tag_result.value == 1u8 -> {
-            let sign_byte: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                sign_byte.status != |codec|::CODEC_OK -> sign_byte.status,
-                sign_byte.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                _ -> {
-                    let low_word: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    let high_word: |wire|::ReadU64Result = match low_word.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u64(reader, bytes),
-                        false -> |wire|::ReadU64Result { status: low_word.status, value: 0u64 }
-                    };
-                    transition {
-                        high_word.status != |codec|::CODEC_OK -> high_word.status,
-                        sign_byte.value == 1u8 && low_word.value == 0u64 && high_word.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
-                        _ -> |codec|::CODEC_OK
-                    }
-                }
-            }
-        },
-        tag_result.value == 2u8 -> {
-            let type_status: u8 = |places|::decode_integer_type_wire(reader, bytes).status;
-            match type_status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(reader, bytes).status,
-                false -> type_status
-            }
-        },
-        tag_result.value == 7u8 -> decode_scalar_term_stream(reader, bytes),
-        (tag_result.value >= 3u8 && tag_result.value <= 6u8) || tag_result.value == 8u8 || tag_result.value == 9u8 ->
-            |term_table|::term_table_take_n(stack, reader, bytes, 2u64),
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
-}
-
-machine skip_proof_terms(
+public machine skip_proof_terms(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
@@ -4926,7 +4538,7 @@ machine decode_single_proof_row(
             }
         },
         tag_result.value == 2u8 || tag_result.value == 7u8 -> |wire|::read_u32(reader, bytes).status,
-        tag_result.value == 3u8 -> decode_scalar_term_stream(reader, bytes),
+        tag_result.value == 3u8 -> |propositions|::decode_scalar_term(reader, bytes),
         tag_result.value == 4u8 -> {
             // Array
             let type_status: u8 = |wire|::read_string_span(reader, bytes).status;
@@ -5015,7 +4627,7 @@ machine skip_mathematical_arguments(
                         kind_tag.value == 1u8 -> {
                             let carrier_status: u8 = |wire|::read_string_span(reader, bytes).status;
                             match carrier_status == |codec|::CODEC_OK {
-                                true -> decode_scalar_term_stream(reader, bytes),
+                                true -> |propositions|::decode_scalar_term(reader, bytes),
                                 false -> carrier_status
                             }
                         },
@@ -5338,343 +4950,10 @@ machine skip_proposition_rows(
     match remaining_propositions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let prop_status: u8 = decode_proposition_stream(reader, bytes);
+            let prop_status: u8 = |propositions|::read(reader, bytes).status;
             match prop_status != |codec|::CODEC_OK {
                 true -> prop_status,
                 false -> skip_proposition_rows(reader, bytes, remaining_propositions - 1u64)
-            }
-        }
-    }
-}
-
-machine decode_proposition_stream(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let begin: |term_table|::TermTableBeginResult = |term_table|::term_table_begin(reader, bytes, 1u64);
-    match begin.status != |codec|::CODEC_OK {
-        true -> begin.status,
-        false -> {
-            mutable stack: |term_table|::TermTableStack = begin.stack;
-            decode_proposition_table_rows(reader, bytes, @mutable stack, begin.stack.row_count)
-        }
-    }
-}
-
-machine decode_proposition_table_rows(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack,
-    remaining_rows: u32
-) -> u8
-    terminates by remaining_rows {
-    match remaining_rows == 0u32 {
-        true -> |term_table|::term_table_finish_single_root(stack),
-        false -> {
-            let row_status: u8 = decode_single_proposition_row(reader, bytes, stack);
-            match row_status != |codec|::CODEC_OK {
-                true -> row_status,
-                false -> {
-                    let push_status: u8 = |term_table|::term_table_push_row(stack);
-                    match push_status != |codec|::CODEC_OK {
-                        true -> push_status,
-                        false -> decode_proposition_table_rows(reader, bytes, stack, remaining_rows - 1u32)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine decode_single_proposition_row(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack
-) -> u8 {
-    let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    match tag_result.status != |codec|::CODEC_OK {
-        true -> tag_result.status,
-        false -> {
-            let row_tag: u8 = tag_result.value;
-            transition {
-                row_tag == 1u8 || row_tag == 2u8 -> |codec|::CODEC_OK,
-                row_tag == 3u8 -> |wire|::read_id(reader, bytes).status,
-                (row_tag >= 4u8 && row_tag <= 6u8) || row_tag == 28u8 || row_tag == 29u8 -> skip_two_scalar_terms(reader, bytes),
-                row_tag == 7u8 || row_tag == 10u8 -> {
-                    let member_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
-                    match member_count.status != |codec|::CODEC_OK {
-                        true -> member_count.status,
-                        false -> |term_table|::term_table_take_n(stack, reader, bytes, member_count.value)
-                    }
-                },
-                row_tag == 8u8 -> |term_table|::term_table_take_n(stack, reader, bytes, 2u64),
-                row_tag == 9u8 -> skip_content_conservation(reader, bytes),
-                row_tag == 11u8 -> decode_proposition_float_field_compare(reader, bytes),
-                row_tag == 13u8 -> {
-                    let field_status: u8 = skip_canonical_structural_field(reader, bytes);
-                    match field_status == |codec|::CODEC_OK {
-                        true -> |wire|::read_id(reader, bytes).status,
-                        false -> field_status
-                    }
-                },
-                row_tag >= 14u8 && row_tag <= 16u8 -> skip_two_integer_math_terms(reader, bytes),
-                row_tag == 17u8 -> decode_proposition_scalar_float_compare(reader, bytes),
-                row_tag == 20u8 -> decode_proposition_float_integer_conversion(reader, bytes),
-                row_tag == 21u8 -> {
-                    let source_status: u8 = decode_scalar_term_stream(reader, bytes);
-                    match source_status == |codec|::CODEC_OK {
-                        true -> |places|::decode_integer_type_wire(reader, bytes).status,
-                        false -> source_status
-                    }
-                },
-                row_tag == 22u8 -> {
-                    let source_status: u8 = decode_scalar_term_stream(reader, bytes);
-                    match source_status == |codec|::CODEC_OK {
-                        true -> skip_ieee_float_format(reader, bytes),
-                        false -> source_status
-                    }
-                },
-                row_tag == 23u8 -> decode_declaration_identity_clause(reader, bytes),
-                row_tag == 24u8 || row_tag == 26u8 || row_tag == 27u8 -> |term_table|::term_table_take_n(stack, reader, bytes, 1u64),
-                row_tag == 25u8 -> {
-                    let ids_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
-                    match ids_status == |codec|::CODEC_OK {
-                        true -> |term_table|::term_table_take_n(stack, reader, bytes, 1u64),
-                        false -> ids_status
-                    }
-                },
-                row_tag == 30u8 -> |cpu_feature|::skip(reader, bytes),
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
-            }
-        }
-    }
-}
-
-machine skip_two_scalar_terms(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let left_status: u8 = decode_scalar_term_stream(reader, bytes);
-    match left_status == |codec|::CODEC_OK {
-        true -> decode_scalar_term_stream(reader, bytes),
-        false -> left_status
-    }
-}
-
-machine skip_two_integer_math_terms(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let left_status: u8 = decode_integer_math_term_stream(reader, bytes);
-    match left_status == |codec|::CODEC_OK {
-        true -> decode_integer_math_term_stream(reader, bytes),
-        false -> left_status
-    }
-}
-
-machine decode_proposition_float_field_compare(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let kind_status: u8 = skip_ieee_float_comparison_kind(reader, bytes);
-    let format_status: u8 = match kind_status == |codec|::CODEC_OK {
-        true -> skip_ieee_float_format(reader, bytes),
-        false -> kind_status
-    };
-    let left_status: u8 = match format_status == |codec|::CODEC_OK {
-        true -> skip_canonical_structural_field(reader, bytes),
-        false -> format_status
-    };
-    match left_status == |codec|::CODEC_OK {
-        true -> skip_canonical_structural_field(reader, bytes),
-        false -> left_status
-    }
-}
-
-machine decode_proposition_scalar_float_compare(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let kind_status: u8 = skip_ieee_float_comparison_kind(reader, bytes);
-    let format_status: u8 = match kind_status == |codec|::CODEC_OK {
-        true -> skip_ieee_float_format(reader, bytes),
-        false -> kind_status
-    };
-    match format_status == |codec|::CODEC_OK {
-        true -> skip_two_scalar_terms(reader, bytes),
-        false -> format_status
-    }
-}
-
-machine decode_proposition_float_integer_conversion(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let operands_status: u8 = skip_two_scalar_terms(reader, bytes);
-    let projection_status: u8 = match operands_status == |codec|::CODEC_OK {
-        true -> skip_fixed_bytes(reader, bytes, 38u64),
-        false -> operands_status
-    };
-    match projection_status == |codec|::CODEC_OK {
-        true -> skip_float_application_contract(reader, bytes),
-        false -> projection_status
-    }
-}
-
-machine skip_float_application_contract(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let operation_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let operation_status: u8 = match {
-        operation_tag.status != |codec|::CODEC_OK -> operation_tag.status,
-        operation_tag.value == 0u8 -> |wire|::read_u8(reader, bytes).status,
-        operation_tag.value >= 1u8 && operation_tag.value <= 3u8 -> {
-            let sign_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            match {
-                sign_tag.status != |codec|::CODEC_OK -> sign_tag.status,
-                sign_tag.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                _ -> {
-                    let width_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    match {
-                        width_result.status != |codec|::CODEC_OK -> width_result.status,
-                        width_result.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        _ -> |codec|::CODEC_OK
-                    }
-                }
-            }
-        },
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    };
-    match operation_status == |codec|::CODEC_OK {
-        true -> skip_fixed_bytes(reader, bytes, 34u64),
-        false -> operation_status
-    }
-}
-
-machine decode_declaration_identity_clause(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let value_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 2u64);
-    match value_count.status != |codec|::CODEC_OK {
-        true -> value_count.status,
-        false -> {
-            let values_status: u8 = skip_clause_identity_values(reader, bytes, value_count.value);
-            match values_status == |codec|::CODEC_OK {
-                true -> skip_fixed_bytes(reader, bytes, 8u64),
-                false -> values_status
-            }
-        }
-    }
-}
-
-machine skip_clause_identity_values(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_values: u64
-) -> u8
-    terminates by remaining_values {
-    match remaining_values == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let carrier_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            let carrier_status: u8 = match {
-                carrier_tag.status != |codec|::CODEC_OK -> carrier_tag.status,
-                carrier_tag.value == 1u8 -> |places|::decode_scalar_type_wire(reader, bytes).status,
-                carrier_tag.value == 2u8 -> |wire|::read_id(reader, bytes).status,
-                carrier_tag.value == 3u8 -> skip_ieee_float_format(reader, bytes),
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
-            };
-            match carrier_status != |codec|::CODEC_OK {
-                true -> carrier_status,
-                false -> {
-                    let operand_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    let operand_status: u8 = match {
-                        operand_tag.status != |codec|::CODEC_OK -> operand_tag.status,
-                        operand_tag.value == 0u8 -> skip_canonical_structural_field(reader, bytes),
-                        operand_tag.value == 1u8 -> decode_scalar_term_stream(reader, bytes),
-                        operand_tag.value == 4u8 -> skip_float_meaning_clause_value(reader, bytes),
-                        operand_tag.value == 5u8 -> {
-                            let selection_status: u8 = skip_fixed_bytes(reader, bytes, 32u64);
-                            match selection_status != |codec|::CODEC_OK {
-                                true -> selection_status,
-                                false -> {
-                                    let argument_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
-                                    match argument_count.status != |codec|::CODEC_OK {
-                                        true -> argument_count.status,
-                                        false -> skip_u32_entries(reader, bytes, argument_count.value)
-                                    }
-                                }
-                            }
-                        },
-                        _ -> |codec|::CODEC_ERR_INVALID_TAG
-                    };
-                    match operand_status != |codec|::CODEC_OK {
-                        true -> operand_status,
-                        false -> skip_clause_identity_values(reader, bytes, remaining_values - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine skip_float_meaning_clause_value(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let value_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        value_tag.status != |codec|::CODEC_OK -> value_tag.status,
-        value_tag.value == 0u8 -> {
-            let source_status: u8 = decode_scalar_term_stream(reader, bytes);
-            match source_status == |codec|::CODEC_OK {
-                true -> skip_fixed_bytes(reader, bytes, 38u64),
-                false -> source_status
-            }
-        },
-        value_tag.value == 1u8 -> {
-            let contract_status: u8 = skip_float_application_contract(reader, bytes);
-            let format_status: u8 = match contract_status == |codec|::CODEC_OK {
-                true -> skip_ieee_float_format(reader, bytes),
-                false -> contract_status
-            };
-            match format_status != |codec|::CODEC_OK {
-                true -> format_status,
-                false -> {
-                    let operand_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 2u64);
-                    match operand_count.status != |codec|::CODEC_OK {
-                        true -> operand_count.status,
-                        false -> skip_float_meaning_clause_operands(reader, bytes, operand_count.value)
-                    }
-                }
-            }
-        },
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
-}
-
-machine skip_float_meaning_clause_operands(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_operands: u64
-) -> u8
-    terminates by remaining_operands {
-    match remaining_operands == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let operand_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            let operand_status: u8 = match {
-                operand_tag.status != |codec|::CODEC_OK -> operand_tag.status,
-                operand_tag.value == 0u8 -> skip_ieee_float_format(reader, bytes),
-                operand_tag.value == 1u8 -> |wire|::read_u32(reader, bytes).status,
-                operand_tag.value == 2u8 -> decode_scalar_term_stream(reader, bytes),
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
-            };
-            match operand_status != |codec|::CODEC_OK {
-                true -> operand_status,
-                false -> skip_float_meaning_clause_operands(reader, bytes, remaining_operands - 1u64)
             }
         }
     }
@@ -5716,7 +4995,7 @@ machine skip_fixed_ids(
     }
 }
 
-machine skip_counted_ids(
+public machine skip_counted_ids(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
@@ -5724,24 +5003,6 @@ machine skip_counted_ids(
     match id_count.status != |codec|::CODEC_OK {
         true -> id_count.status,
         false -> skip_fixed_ids(reader, bytes, id_count.value)
-    }
-}
-
-machine skip_u32_entries(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_entries: u64
-) -> u8
-    terminates by remaining_entries {
-    match remaining_entries == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let entry_status: u8 = |wire|::read_u32(reader, bytes).status;
-            match entry_status != |codec|::CODEC_OK {
-                true -> entry_status,
-                false -> skip_u32_entries(reader, bytes, remaining_entries - 1u64)
-            }
-        }
     }
 }
 
@@ -5854,30 +5115,6 @@ machine skip_ieee_float_value(
         format_tag.status != |codec|::CODEC_OK -> format_tag.status,
         format_tag.value == 1u8 -> |wire|::read_u32(reader, bytes).status,
         format_tag.value == 2u8 -> |wire|::read_u64(reader, bytes).status,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
-}
-
-machine skip_ieee_float_format(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let format_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        format_tag.status != |codec|::CODEC_OK -> format_tag.status,
-        format_tag.value == 1u8 || format_tag.value == 2u8 -> |codec|::CODEC_OK,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
-}
-
-machine skip_ieee_float_comparison_kind(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let comparison_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        comparison_tag.status != |codec|::CODEC_OK -> comparison_tag.status,
-        comparison_tag.value >= 1u8 && comparison_tag.value <= 6u8 -> |codec|::CODEC_OK,
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -7480,7 +6717,7 @@ public machine scan_machine_body_sync(
 // Zero-SiteMatches streaming skip helpers for inspection reporting
 // ============================================================================
 
-machine skip_path_no_sites(
+public machine skip_path_no_sites(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {

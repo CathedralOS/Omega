@@ -685,7 +685,7 @@ machine collect_blocks_values_loop(
                     match s1 != PROFILE_OK {
                         true -> s1,
                         false -> {
-                            let pf_status: u8 = |machine_body|::skip_proof_formals_pub(reader, semantic);
+                            let pf_status: u8 = |machine_body|::skip_proof_formals(reader, semantic);
                             let sp_status: u8 = match pf_status == |codec|::CODEC_OK {
                                 true -> |machine_body|::skip_block_structural_params_pub(reader, semantic, is_entry),
                                 false -> pf_status
@@ -707,7 +707,7 @@ machine collect_blocks_values_loop(
                                                         false -> term_tag.status
                                                     };
                                                     let a_status: u8 = match t_status == |codec|::CODEC_OK {
-                                                        true -> |machine_body|::skip_optional_assembly_exit_pub(reader, semantic),
+                                                        true -> |machine_body|::decode_optional_assembly_exit(reader, semantic),
                                                         false -> t_status
                                                     };
                                                     match a_status != |codec|::CODEC_OK {
@@ -1463,7 +1463,7 @@ machine emit_blocks_loop(
                         false -> s0
                     };
                     let s2: u8 = match s1 == |codec|::CODEC_OK {
-                        true -> |machine_body|::skip_proof_formals_pub(reader, semantic),
+                        true -> |machine_body|::skip_proof_formals(reader, semantic),
                         false -> s1
                     };
                     let s3: u8 = match s2 == |codec|::CODEC_OK {
@@ -1578,7 +1578,7 @@ machine emit_blocks_loop(
                                                     match t_status != PROFILE_OK {
                                                         true -> t_status,
                                                         false ->
-                                                            match |machine_body|::skip_optional_assembly_exit_pub(reader, semantic) != |codec|::CODEC_OK {
+                                                            match |machine_body|::decode_optional_assembly_exit(reader, semantic) != |codec|::CODEC_OK {
                                                                 true -> PROFILE_ERR_MALFORMED_MODULE,
                                                                 false ->
                                                                     emit_blocks_loop(
