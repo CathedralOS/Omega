@@ -1056,10 +1056,20 @@ machine lower_extent(
             let id: u64 = type_reference.arena_index as u64;
             transition id > 0 && type_reference.generation == handle.generation && id <= tables.type_references.count && id <= tables.type_references.nodes.length
                     && tables.type_references.nodes[id - 1] in |types|::TypeReferenceNode::ConstExpression {
-                true -> |tside|::FixedArrayLength::Expression {
-                        module: resolved.active_module,
-                        type_reference: type_reference
-                    },
+                true -> {
+                    let extent: |tside|::IndexValue = match tables.type_references.nodes[id - 1] {
+                        |types|::TypeReferenceNode::ConstExpression { expression } if expression.generation == handle.generation ->
+                            constant_extent(tables, resolved, typed, expression, |tside|::TYPE_U64, 64),
+                        _ -> |tside|::IndexValue::Unknown
+                    };
+                    match extent {
+                        |tside|::IndexValue::Literal { value } -> |tside|::FixedArrayLength::Literal { value: value },
+                        _ -> |tside|::FixedArrayLength::Expression {
+                                module: resolved.active_module,
+                                type_reference: type_reference
+                            }
+                    }
+                },
                 false -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
                     |tside|::FixedArrayLength::Missing
@@ -3448,7 +3458,17 @@ machine constant_extent(
                 },
                 _ -> {
                     mutable no_types: [u32; 0];
-                    |closed_extents|::evaluate_unsigned(@tables.expressions, root, @mutable no_types[..], ty, width)
+                    |closed_extents|::evaluate_bound(
+                        @tables.expressions,
+                        root,
+                        @mutable no_types[..],
+                        ty,
+                        width,
+                        @resolved.expr_syms[..],
+                        @resolved.symbol_kind[..],
+                        @typed.sym_types[..],
+                        @typed.index_values[..]
+                    )
                 }
             }
     }
@@ -3468,17 +3488,11 @@ machine constant_extent(
             false -> |tside|::IndexValue::Unknown,
             true -> {
                 let target: u32 = resolved.expr_syms[slot];
-                let index: u64 = (target as u64) -| 1;
                 let source: u32 = get_sym_type(typed, target);
                 let bits: u32 = index_width(typed, source);
-                transition target != 0 && index < typed.index_values.length && lookup_symbol_kind(resolved, target) == |rside|::KIND_CONSTANT
-                        && (source == ty || (converted && bits > 0 && bits < width)) {
+                transition source == ty || (converted && bits > 0 && bits < width) {
                     false -> |tside|::IndexValue::Unknown,
-                    true ->
-                        match typed.index_values[index] {
-                            |tside|::IndexValue::NarrowUnsigned { value } -> |tside|::IndexValue::Literal { value: value },
-                            _ -> typed.index_values[index]
-                        }
+                    true -> |closed_extents|::constant_value(target, @resolved.symbol_kind[..], @typed.index_values[..])
                 }
             }
         }
