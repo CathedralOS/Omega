@@ -994,6 +994,7 @@ pub(crate) fn lower_operation(
                     target_operations::BoundaryExecutionBinding::CompilerBuiltin(
                         target_operations::CompilerBuiltinExecution::FixedActivation(_)
                             | target_operations::CompilerBuiltinExecution::AccessLifecycle { .. }
+                            | target_operations::CompilerBuiltinExecution::CoreResident(_)
                     )
                 )
             {

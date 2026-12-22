@@ -1,37 +1,99 @@
-machine reject_move<T>(value: T, first: Vacant, second: Vacant) -> Recovered<T>
-    crashes? Trap
-{
-    match |run|::initialize_cell::<T in Placement, T, RwMemory>(first, value) {
-        |layout|::AccessOutcome::Ready { view } -> {
-            let live: |run|::Run<T in Placement, T> in |run|::Run::Live<T in Placement, T> =
-                |run|::forget_singleton::<T in Placement, T>(view);
-            match |run|::relocate::<T in Placement, T, RwMemory, RoMemory>(live, second) {
-                |layout|::AccessOutcome::Rejected { returned, reason as _ } -> match returned {
-                    |layout|::AccessReturn { source, custody } -> match source.count == 1 {
-                        true -> match |run|::extract_cell::<T in Placement, T, RwMemory>(source) {
-                            |layout|::AccessExtraction::Moved { storage, value as recovered } ->
-                                Recovered { first: storage, second: custody, value: recovered }
-                        },
-                        false -> { crash Trap; }
-                    }
-                },
+public data RejectedRecovered<T> {
+    first: Vacant;
+    second: ReadOnlyVacant;
+    value: T;
+}
 
-                _ -> { crash Trap; }
-            }
-        },
-        _ -> { crash Trap; }
+machine reject_move<T>(
+    value: T,
+    first: Vacant,
+    second: ReadOnlyVacant
+) -> RejectedRecovered<T>
+    crashes? Trap {
+    transition initialize_cell::<T>(move first, move value) {
+        CellOutcome::Ready { view as live } -> after_init(move live, move second),
+        CellOutcome::Rejected { returned } -> fail_init(move returned, move second)
+    }
+
+    machine after_init(
+        live: CellRun<T>,
+        second: ReadOnlyVacant
+    ) -> RejectedRecovered<T>
+        crashes? Trap {
+        transition relocate_to_read_only::<T>(move live, move second) {
+            CellOutcome::Rejected { returned } -> after_reject(move returned),
+            CellOutcome::Ready { view } -> fail_ready(move view)
+        }
+    }
+
+    machine after_reject(
+        returned: CellReturn<CellRun<T>, ReadOnlyVacant>
+    ) -> RejectedRecovered<T>
+        crashes? Trap {
+        let { source, custody } = move returned;
+        transition source.count == 1u64 {
+            true -> extract_ok(move source, move custody),
+            false -> fail_count(move source, move custody)
+        }
+    }
+
+    machine extract_ok(
+        source: CellRun<T>,
+        custody: ReadOnlyVacant
+    ) -> RejectedRecovered<T>
+        requires source.count == 1u64 {
+        match extract_cell::<T>(move source) {
+            CellExtraction::Moved { storage, value as recovered } -> RejectedRecovered {
+                    first: move storage,
+                    second: move custody,
+                    value: move recovered
+                }
+        }
+    }
+
+    machine fail_init(
+        returned: CellReturn<Vacant, T>,
+        second: ReadOnlyVacant
+    ) -> RejectedRecovered<T>
+        crashes Trap {
+        crash Trap;
+    }
+
+    machine fail_ready(
+        view: CellRelocation<T>
+    ) -> RejectedRecovered<T>
+        crashes Trap {
+        crash Trap;
+    }
+
+    machine fail_count(
+        source: CellRun<T>,
+        custody: ReadOnlyVacant
+    ) -> RejectedRecovered<T>
+        crashes Trap {
+        crash Trap;
     }
 }
 
-machine main() crashes? Trap crashes? Abort {
+machine main()
+    crashes? Trap
+    crashes? Abort {
     let first: Vacant = acquire_vacant(8);
-    let second: Vacant = acquire_vacant(8);
-    let result_cell: Recovered<Token> = reject_move::<Token>(Token { code: 42 }, first, second);
+    let second: ReadOnlyVacant = to_read_only(acquire_vacant(8));
+    let result_cell: RejectedRecovered<Token> = reject_move::<Token>(Token { code: 42 }, first, second);
     let { first as left, second as right, value } = move result_cell;
     let Token { code } = move value;
     transition code == 42 && left.length == 8 && right.length == 8 {
         true -> done(left, right),
-        false -> { crash Trap; }
+        false -> {
+            crash Trap;
+        }
     }
-    machine done(left: Vacant, right: Vacant) { |process|::ProcessExit::exit_process(0); }
+
+    machine done(
+        left: Vacant,
+        right: ReadOnlyVacant
+    ) {
+        |process|::ProcessExit::exit_process(0);
+    }
 }

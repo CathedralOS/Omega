@@ -823,25 +823,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .push((target, arg_pos, actual));
                 pushed_qualified_generic = true;
             }
+            let unwrap_reference_record = |record: semantic_vocabulary::StructuralTypeId| match self
+                .context
+                .records
+                .get(record)
+                .map(|record| &record.shape)
+            {
+                Some(StorageShape::Reference { referent, .. }) => *referent,
+                _ => record,
+            };
+            let base_record = |record: semantic_vocabulary::StructuralTypeId| {
+                self.context
+                    .qualified_record_bases
+                    .iter()
+                    .find_map(|&(base, qualified)| (qualified == record).then_some(base))
+                    .unwrap_or(record)
+            };
             let effective_actual_record = match arg_expr.result {
                 Some(ValueType::Record(actual_record, actual_qual, _)) => {
-                    let unwrapped = match self
-                        .context
-                        .records
-                        .get(actual_record)
-                        .map(|record| &record.shape)
-                    {
-                        Some(StorageShape::Reference { referent, .. }) => *referent,
-                        _ => actual_record,
-                    };
-                    Some((unwrapped, actual_qual))
+                    Some((unwrap_reference_record(actual_record), actual_qual))
                 }
                 _ => None,
             };
             if !pushed_qualified_generic
                 && let Some(ValueType::Record(expected_record, expected_qual, _)) = expected
                 && let Some((actual_record, actual_qual)) = effective_actual_record
-                && expected_record == actual_record
+                && base_record(unwrap_reference_record(expected_record))
+                    == base_record(actual_record)
                 && expected_qual.domains != actual_qual.domains
             {
                 let carrier = self

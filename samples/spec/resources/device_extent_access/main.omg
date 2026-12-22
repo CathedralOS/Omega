@@ -1,14 +1,15 @@
 // Device extent access vocabulary exercise. A DMA transfer is an external
-// borrow of a `Granted` extent range by a device: the admitted provider
-// reserves the range, lends it as the linear `DeviceLoan` proxy
+// borrow of a backed `AcquiredRegion` by a device: the admitted provider
+// reserves the region, lends it as the linear `DeviceLoan` proxy
 // direction-qualified by domain, carries the ordering occurrences
 // (publication, cache maintenance, notification, completion), and only
-// `acquire` restores `Extent::Granted` custody after borrower release is
+// `acquire` restores `AcquiredRegion` custody after borrower release is
 // proven.
 //
 // Checked-provider sample — `DeviceLoan` and `DeviceOrderingEvent` are
-// provider-issued opaque data, and `build.omg` accepts `DeviceLoanProvider`
-// and selects concrete representations for both opaque carriers.
+// provider-issued opaque data declared locally over primitive core memory
+// (`Region` + `AcquiredRegion`), and `build.omg` selects concrete
+// representations for both opaque carriers.
 //
 // The two drivers below check the full protocol — reserve, lend, publish,
 // notify, settle, maintain_cache, complete, acquire, release — including
@@ -21,9 +22,102 @@
 //
 // Expected exit: 0.
 
-use {omega}/language/core/hardware/device.omg;
-use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/memory/representation.omg;
+use {omega}/language/core/types/reflect.omg;
+
+// Linear reclamation ticket pairing every reserved DMA region with this
+// sample's `DeviceLoanProvider`.
+public data DmaTicket [linear] {}
+
+// Provider-issued linear handle for an active DMA borrow. Program code can
+// pass a loan across calls, but cannot construct, copy, or inspect one.
+public boundary data DeviceLoan [linear];
+
+public domain DeviceLoan::DeviceReads access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::lend_for_read)>;
+public domain DeviceLoan::DeviceWrites access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::lend_for_write)>;
+
+// Provider-issued linear handle for one DMA ordering step.
+public boundary data DeviceOrderingEvent [linear];
+
+public domain DeviceOrderingEvent::Publication access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::publish)>;
+public domain DeviceOrderingEvent::CacheMaintenance access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::maintain_cache)>;
+public domain DeviceOrderingEvent::Notification access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::notify)>;
+public domain DeviceOrderingEvent::Completion;
+
+public data DeviceCompletionAttempt {
+    case Completed(completion: DeviceOrderingEvent in DeviceOrderingEvent::Completion);
+    case Pending(loan: DeviceLoan);
+}
+
+public data DeviceAcquisitionAttempt {
+    case Acquired(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>);
+    case Pending(completion: DeviceOrderingEvent in DeviceOrderingEvent::Completion);
+}
+
+public data DeviceReservation {
+    case Reserved(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>);
+    case Rejected;
+}
+
+public boundary trait DeviceLoanProvider {
+    machine reserve(
+        length: u64
+    ) -> DeviceReservation
+        reaches none;
+
+    machine release(
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
+    )
+        reaches none;
+
+    machine lend_for_read(
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
+    ) -> DeviceLoan
+        reaches none
+        ensures result in DeviceLoan::DeviceReads;
+
+    machine lend_for_write(
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
+    ) -> DeviceLoan
+        reaches none
+        ensures result in DeviceLoan::DeviceWrites;
+
+    machine publish(
+        loan: @DeviceLoan
+    ) -> DeviceOrderingEvent
+        reaches none
+        ensures result in DeviceOrderingEvent::Publication;
+
+    machine maintain_cache(
+        loan: @DeviceLoan
+    ) -> DeviceOrderingEvent
+        reaches none
+        ensures result in DeviceOrderingEvent::CacheMaintenance;
+
+    machine notify(
+        publication: DeviceOrderingEvent in DeviceOrderingEvent::Publication
+    ) -> DeviceOrderingEvent
+        reaches none
+        ensures result in DeviceOrderingEvent::Notification;
+
+    machine settle(
+        event: DeviceOrderingEvent
+    )
+        reaches none;
+
+    machine complete(
+        loan: DeviceLoan
+    ) -> DeviceCompletionAttempt
+        reaches none;
+
+    machine acquire(
+        completion: DeviceOrderingEvent in DeviceOrderingEvent::Completion
+    ) -> DeviceAcquisitionAttempt
+        reaches none;
+}
 
 // The byte representation `DeviceLoan` materializes across the provider
 // boundary: a carrier the opaque proxy selects through
@@ -33,80 +127,80 @@ use {omega}/language/core/memory/representation.omg;
 public data DeviceLoanCarrier {
     token: u64;
 }
-public DeviceLoanRepresentation satisfies |representation|::OpaqueRepresentation<|device|::DeviceLoan, DeviceLoanCarrier> {}
+public DeviceLoanRepresentation satisfies |representation|::OpaqueRepresentation<DeviceLoan, DeviceLoanCarrier> {}
 
 // The same selected byte representation for the ordering occurrences.
 public data DeviceOrderingEventCarrier {
     token: u64;
 }
-public DeviceOrderingEventRepresentation satisfies |representation|::OpaqueRepresentation<|device|::DeviceOrderingEvent, DeviceOrderingEventCarrier> {}
+public DeviceOrderingEventRepresentation satisfies |representation|::OpaqueRepresentation<DeviceOrderingEvent, DeviceOrderingEventCarrier> {}
 
 data DmaHarness {}
 
-// The shared-borrow chain: reserve a pool range, lend it to the device for
+// The shared-borrow chain: reserve a pool region, lend it to the device for
 // reads, run publication -> notification -> settlement and cache
 // maintenance -> settlement, then complete -> acquire with Pending-retry
-// custody, and release the restored range.
+// custody, and release the restored region.
 machine stage_dma_read(
     dma_harness: @DmaHarness
 ) -> bool8
     terminates?
-    reaches |device|::DeviceLoanProvider {
-    transition |device|::DeviceLoanProvider::reserve(4096) {
-        |device|::DeviceReservation::Reserved { extent as range } -> {
+    reaches DeviceLoanProvider {
+    transition DeviceLoanProvider::reserve(4096) {
+        DeviceReservation::Reserved { storage as range } -> {
             transfer(dma_harness, move range);
             true
         },
-        |device|::DeviceReservation::Rejected -> false
+        DeviceReservation::Rejected -> false
     }
 
     machine transfer(
         dma_harness: @DmaHarness,
-        range: |extent|::Extent in |extent|::Extent::Granted
+        range: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
     )
         terminates? {
-        let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_read(move range);
-        let publication: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::publish(@loan);
-        let notification: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::notify(publication as + |device|::DeviceOrderingEvent::Publication);
-        |device|::DeviceLoanProvider::settle(notification);
-        let maintenance: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::maintain_cache(@loan);
-        |device|::DeviceLoanProvider::settle(maintenance);
-        let consumed: |device|::DeviceLoan = loan;
-        let attempt: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(consumed);
+        let loan: DeviceLoan = DeviceLoanProvider::lend_for_read(move range);
+        let publication: DeviceOrderingEvent = DeviceLoanProvider::publish(@loan);
+        let notification: DeviceOrderingEvent = DeviceLoanProvider::notify(publication as + DeviceOrderingEvent::Publication);
+        DeviceLoanProvider::settle(notification);
+        let maintenance: DeviceOrderingEvent = DeviceLoanProvider::maintain_cache(@loan);
+        DeviceLoanProvider::settle(maintenance);
+        let consumed: DeviceLoan = loan;
+        let attempt: DeviceCompletionAttempt = DeviceLoanProvider::complete(consumed);
         transition attempt {
-            |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
-            |device|::DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
+            DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
+            DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
         }
     }
 
     machine retry(
         dma_harness: @DmaHarness,
-        pending: |device|::DeviceLoan
+        pending: DeviceLoan
     )
         terminates? {
-        transition |device|::DeviceLoanProvider::complete(pending) {
-            |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
-            |device|::DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
+        transition DeviceLoanProvider::complete(pending) {
+            DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
+            DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
         }
     }
 
     machine acquire(
         dma_harness: @DmaHarness,
-        completion: |device|::DeviceOrderingEvent in |device|::DeviceOrderingEvent::Completion
+        completion: DeviceOrderingEvent in DeviceOrderingEvent::Completion
     )
         terminates? {
-        let acquired: |device|::DeviceAcquisitionAttempt = |device|::DeviceLoanProvider::acquire(completion);
+        let acquired: DeviceAcquisitionAttempt = DeviceLoanProvider::acquire(completion);
         transition acquired {
-            |device|::DeviceAcquisitionAttempt::Acquired { extent } -> release(dma_harness, extent),
-            |device|::DeviceAcquisitionAttempt::Pending { completion as pending_completion } -> acquire(dma_harness, pending_completion)
+            DeviceAcquisitionAttempt::Acquired { storage } -> release(dma_harness, move storage),
+            DeviceAcquisitionAttempt::Pending { completion as pending_completion } -> acquire(dma_harness, pending_completion)
         }
     }
 
     machine release(
         dma_harness: @DmaHarness,
-        restored: |extent|::Extent in |extent|::Extent::Granted
+        restored: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
     ) {
-        |device|::DeviceLoanProvider::release(restored);
+        DeviceLoanProvider::release(move restored);
     }
 }
 
@@ -116,62 +210,62 @@ machine stage_dma_write(
     dma_harness: @DmaHarness
 ) -> bool8
     terminates?
-    reaches |device|::DeviceLoanProvider {
-    transition |device|::DeviceLoanProvider::reserve(4096) {
-        |device|::DeviceReservation::Reserved { extent as range } -> {
+    reaches DeviceLoanProvider {
+    transition DeviceLoanProvider::reserve(4096) {
+        DeviceReservation::Reserved { storage as range } -> {
             transfer(dma_harness, move range);
             true
         },
-        |device|::DeviceReservation::Rejected -> false
+        DeviceReservation::Rejected -> false
     }
 
     machine transfer(
         dma_harness: @DmaHarness,
-        range: |extent|::Extent in |extent|::Extent::Granted
+        range: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
     )
         terminates? {
-        let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_write(move range);
-        let publication: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::publish(@loan);
-        let notification: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::notify(publication as + |device|::DeviceOrderingEvent::Publication);
-        |device|::DeviceLoanProvider::settle(notification);
-        let maintenance: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::maintain_cache(@loan);
-        |device|::DeviceLoanProvider::settle(maintenance);
-        let consumed: |device|::DeviceLoan = loan;
-        let attempt: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(consumed);
+        let loan: DeviceLoan = DeviceLoanProvider::lend_for_write(move range);
+        let publication: DeviceOrderingEvent = DeviceLoanProvider::publish(@loan);
+        let notification: DeviceOrderingEvent = DeviceLoanProvider::notify(publication as + DeviceOrderingEvent::Publication);
+        DeviceLoanProvider::settle(notification);
+        let maintenance: DeviceOrderingEvent = DeviceLoanProvider::maintain_cache(@loan);
+        DeviceLoanProvider::settle(maintenance);
+        let consumed: DeviceLoan = loan;
+        let attempt: DeviceCompletionAttempt = DeviceLoanProvider::complete(consumed);
         transition attempt {
-            |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
-            |device|::DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
+            DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
+            DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
         }
     }
 
     machine retry(
         dma_harness: @DmaHarness,
-        pending: |device|::DeviceLoan
+        pending: DeviceLoan
     )
         terminates? {
-        transition |device|::DeviceLoanProvider::complete(pending) {
-            |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
-            |device|::DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
+        transition DeviceLoanProvider::complete(pending) {
+            DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
+            DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
         }
     }
 
     machine acquire(
         dma_harness: @DmaHarness,
-        completion: |device|::DeviceOrderingEvent in |device|::DeviceOrderingEvent::Completion
+        completion: DeviceOrderingEvent in DeviceOrderingEvent::Completion
     )
         terminates? {
-        let acquired: |device|::DeviceAcquisitionAttempt = |device|::DeviceLoanProvider::acquire(completion);
+        let acquired: DeviceAcquisitionAttempt = DeviceLoanProvider::acquire(completion);
         transition acquired {
-            |device|::DeviceAcquisitionAttempt::Acquired { extent } -> release(dma_harness, extent),
-            |device|::DeviceAcquisitionAttempt::Pending { completion as pending_completion } -> acquire(dma_harness, pending_completion)
+            DeviceAcquisitionAttempt::Acquired { storage } -> release(dma_harness, move storage),
+            DeviceAcquisitionAttempt::Pending { completion as pending_completion } -> acquire(dma_harness, pending_completion)
         }
     }
 
     machine release(
         dma_harness: @DmaHarness,
-        restored: |extent|::Extent in |extent|::Extent::Granted
+        restored: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
     ) {
-        |device|::DeviceLoanProvider::release(restored);
+        DeviceLoanProvider::release(move restored);
     }
 }
 

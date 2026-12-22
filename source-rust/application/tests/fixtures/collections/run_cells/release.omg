@@ -1,4 +1,12 @@
-machine invalid(live: |run|::Run<Ticket in Placement, Ticket> in |run|::Run::Live<Ticket in Placement, Ticket>) -> Vacant
-requires live.count == 1
-{ |run|::release_empty::<Ticket in Placement, Ticket>(live) }
-machine main() {}
+machine invalid(
+    live: CellRun<Ticket>
+)
+    requires live.count == 1 {
+    release_empty::<Ticket>(live);
+}
+
+machine main()
+    crashes? Trap
+    crashes? Abort {
+    discard_vacant(acquire_vacant(8));
+}

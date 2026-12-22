@@ -139,8 +139,8 @@ fn assert_transferred_claim(module: &terminal_psi::TerminalModule) {
         .access
         .access_view_plans
         .iter()
-        .find(|plan| plan.placement.layout().offsets.as_deref() == Some(&[24, 0, 16][..]))
-        .expect("the received view preserves the permuted Word layout");
+        .find(|plan| plan.placement.layout().offsets.as_deref() == Some(&[0, 8, 24][..]))
+        .expect("the received view preserves the Word layout");
     let token = placement
         .fields
         .iter()

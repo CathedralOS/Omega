@@ -1,19 +1,19 @@
 // Checked provider-contract sample. No package dependencies: the bound
-// entry is inert and every declaration it checks comes from the bundled
-// core vocabulary — the protocol drivers stay unreachable because
+// entry is inert and every declaration it checks comes from this sample's
+// local DMA loan contract over primitive core memory (`Region` +
+// `AcquiredRegion`) — the protocol drivers stay unreachable because
 // BoundaryOpaque values cannot cross a reachable state signature until
 // Terminal unit plans admit them, and native realization of the ten loan
 // crossings is still the toolchain's next edge.
 
 use main.omg as app;
-use {omega}/language/core/hardware/device.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "device_extent_access" };
-    Build::select_representation::<|device|::DeviceLoan, |app|::DeviceLoanRepresentation>(builder);
-    Build::select_representation::<|device|::DeviceOrderingEvent, |app|::DeviceOrderingEventRepresentation>(builder);
+    Build::select_representation::<|app|::DeviceLoan, |app|::DeviceLoanRepresentation>(builder);
+    Build::select_representation::<|app|::DeviceOrderingEvent, |app|::DeviceOrderingEventRepresentation>(builder);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_main);

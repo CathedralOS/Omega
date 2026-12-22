@@ -1,14 +1,24 @@
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/memory/measure.omg as algebra;
-use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/math/nat.omg as nat;
+// Opening a granted span without a partition law diagnoses `storage` at line 10, col 28.
 
-machine shrink(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
+machine shrink(storage: Span in Span::Granted) -> Span
 ensures |proof|::Identity::<|algebra|::IntervalSet<|nat|::Nat>>(
-    |extent|::Granted::measure(old(@storage)), |extent|::Granted::measure(@result))
+    Granted::measure(old(@storage)), Granted::measure(@result))
 {
     let { base, length } = storage;
-    |extent|::Extent { base: base, length: 0u64 }
+    Span { base: base, length: 0u64 }
+}
+
+data Span [linear] { base: address; length: u64; }
+domain Span::Granted;
+machine Granted::measure(subject: @Span) -> |algebra|::IntervalSet<|nat|::Nat>
+satisfies |algebra|::Measure<Span, |algebra|::IntervalSet<|nat|::Nat>>::project {
+    |algebra|::IntervalSet {
+        start: embed(subject.base) as |nat|::Nat,
+        end: (embed(subject.base) + embed(subject.length)) as |nat|::Nat
+    }
 }
 
 machine main() {}

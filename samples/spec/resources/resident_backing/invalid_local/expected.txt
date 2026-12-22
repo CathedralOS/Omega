@@ -1,1 +1,2 @@
-fresh content needs an authorized introduction: this cast adds `Extent::Vacant`, which carries content, and no conservation law of this machine transfers it
+fresh content needs an authorized introduction: this cast adds
+Region::Backed

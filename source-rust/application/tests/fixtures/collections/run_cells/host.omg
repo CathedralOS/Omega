@@ -1,58 +1,135 @@
 use main.omg as app;
-use {omega}/build/dependency.omg;
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/process/external_binding.omg as binding;
 use {omega}/language/core/process/process_exit.omg as process;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "run_cell_test" };
-    let system_reach: [BoundaryServiceReference; 1] = [
-        Build::service::<|process|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_reach[..]);
-    Build::accept_boundary::<|app|::RwMemorySupply>(builder);
-    Build::accept_boundary::<|app|::RoMemorySupply>(builder);
-    Build::accept_boundary::<|app|::TestRoots>(builder);
-    Build::accept_boundary::<|app|::TestVacant>(builder);
+    Build::accept_boundary::<|app|::TestBacking>(builder);
 
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, linux_x86_64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, linux_x86_64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RwMemory>, |app|::RwMemorySupply>(builder, linux_x86_64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, linux_x86_64);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(
+        builder,
+        linux_x86_64
+    );
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, linux_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.2.5" } });
+    Build::bind_native::<|app|::NativeAllocation::allocate>(
+        builder,
+        linux_x86_64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "calloc",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|process|::ProcessExit::exit_process>(
+        builder,
+        linux_x86_64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "exit", version: "GLIBC_2.2.5" }
+        }
+    );
 
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, linux_arm64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, linux_arm64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RwMemory>, |app|::RwMemorySupply>(builder, linux_arm64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, linux_arm64);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(
+        builder,
+        linux_arm64
+    );
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, linux_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.17" } });
+    Build::bind_native::<|app|::NativeAllocation::allocate>(
+        builder,
+        linux_arm64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|process|::ProcessExit::exit_process>(
+        builder,
+        linux_arm64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "exit", version: "GLIBC_2.17" }
+        }
+    );
 
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, macos_arm64);
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, macos_x86_64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, macos_arm64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, macos_x86_64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RwMemory>, |app|::RwMemorySupply>(builder, macos_arm64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RwMemory>, |app|::RwMemorySupply>(builder, macos_x86_64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, macos_arm64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, macos_x86_64);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(
+        builder,
+        macos_arm64
+    );
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(
+        builder,
+        macos_x86_64
+    );
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, macos_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_calloc" } });
+    Build::bind_native::<|app|::NativeAllocation::allocate>(
+        builder,
+        macos_arm64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_calloc" }
+        }
+    );
+    Build::bind_native::<|app|::NativeAllocation::allocate>(
+        builder,
+        macos_x86_64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_calloc" }
+        }
+    );
+    Build::bind_native::<|process|::ProcessExit::exit_process>(
+        builder,
+        macos_arm64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_exit" }
+        }
+    );
+    Build::bind_native::<|process|::ProcessExit::exit_process>(
+        builder,
+        macos_x86_64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_exit" }
+        }
+    );
 
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, windows_x86_64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, windows_x86_64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RwMemory>, |app|::RwMemorySupply>(builder, windows_x86_64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, windows_x86_64);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(
+        builder,
+        windows_x86_64
+    );
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, windows_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "msvcrt.dll", export: "calloc" } });
+    Build::bind_native::<|app|::NativeAllocation::allocate>(
+        builder,
+        windows_x86_64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::PeByName { library: "msvcrt.dll", export: "calloc" }
+        }
+    );
+    Build::bind_native::<|process|::ProcessExit::exit_process>(
+        builder,
+        windows_x86_64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::PeByName { library: "kernel32.dll", export: "ExitProcess" }
+        }
+    );
 
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, windows_arm64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, windows_arm64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RwMemory>, |app|::RwMemorySupply>(builder, windows_arm64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, windows_arm64);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(
+        builder,
+        windows_arm64
+    );
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, windows_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "msvcrt.dll", export: "calloc" } });
+    Build::bind_native::<|app|::NativeAllocation::allocate>(
+        builder,
+        windows_arm64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::PeByName { library: "msvcrt.dll", export: "calloc" }
+        }
+    );
+    Build::bind_native::<|process|::ProcessExit::exit_process>(
+        builder,
+        windows_arm64,
+        |binding|::ForeignBinding::DllImport {
+            import: |binding|::DllImport::PeByName { library: "kernel32.dll", export: "ExitProcess" }
+        }
+    );
 }

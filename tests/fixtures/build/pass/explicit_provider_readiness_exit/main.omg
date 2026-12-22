@@ -1,9 +1,18 @@
 // Expected exit: 0
 // Build must prepare its explicitly named provider before reaching this product.
-use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/region.omg;
 
-machine main() {}
+data FirmwareTicket [copy] {}
+
+machine main() {
+}
 
 // The alternate provider selects only this firmware entry. Linux then has no root.
-machine firmware(image: |extent|::Extent in |extent|::Extent::Granted, initial_storage: |extent|::Extent in |extent|::Extent::Granted)
-crashes? Abort { crash Abort; }
+machine firmware(
+    image: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareTicket>,
+    initial_storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareTicket>
+)
+    crashes? Abort {
+    crash Abort;
+}

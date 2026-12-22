@@ -1,155 +1,411 @@
 use {omega}/language/core/process/process_exit.omg as process;
-use {omega}/language/core/proof/foundation.omg as proof;
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/measure.omg as measure;
-use {omega}/language/core/math/nat.omg as nat;
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/memory/run.omg as run;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/each.omg;
+use {omega}/language/core/memory/region.omg;
+use {omega}/language/core/memory/resident.omg;
 
-public data Vacant = |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
-domain<T> T::Placement;
-
-data RwMemory {}
-data RoMemory {}
-
-RwMemorySupply satisfies |layout|::ResourceProfileSupply<RwMemory> {
-    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
-    reaches none
-    {
-        let services: [u64; 32];
-        mutable regions: [|layout|::ResourceRegion; 32];
-        match storage.length == 0 {
-            true -> |layout|::ResourceProfile { regions: regions, region_count: 0 },
-            false -> {
-                regions[0] = |layout|::ResourceRegion {
-                    range: |layout|::RelativeRange { offset: 0, length: storage.length },
-                    peer: |layout|::PeerWritability::Exclusive,
-                    stable: |layout|::StableCapability::ReadWrite,
-                    external: |layout|::ExternalCapability::None,
-                    atomic: |layout|::AtomicCapability::None,
-                    reach: |layout|::BoundaryReach { services: services, service_count: 0 },
-                };
-                |layout|::ResourceProfile { regions: regions, region_count: 1 }
-            },
-        }
-    }
+public data BackingRole {}
+public data BackingHost {}
+public data BackingTicket [copy] {}
+public data BackingRequest {
+    base: address;
+    length: u64;
 }
 
-RoMemorySupply satisfies |layout|::ResourceProfileSupply<RoMemory> {
-    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
-    reaches none
-    {
-        let services: [u64; 32];
-        mutable regions: [|layout|::ResourceRegion; 32];
-        match storage.length == 0 {
-            true -> |layout|::ResourceProfile { regions: regions, region_count: 0 },
-            false -> {
-                regions[0] = |layout|::ResourceRegion {
-                    range: |layout|::RelativeRange { offset: 0, length: storage.length },
-                    peer: |layout|::PeerWritability::Exclusive,
-                    stable: |layout|::StableCapability::Read,
-                    external: |layout|::ExternalCapability::None,
-                    atomic: |layout|::AtomicCapability::None,
-                    reach: |layout|::BoundaryReach { services: services, service_count: 0 },
-                };
-                |layout|::ResourceProfile { regions: regions, region_count: 1 }
-            },
-        }
-    }
+public data Vacant [linear]
+    requires |region|::no_wrap(self.base, self.length) {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+public data ReadOnlyVacant [linear]
+    requires |region|::no_wrap(self.base, self.length) {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+public data VacantParts [linear] {
+    taken: Vacant;
+    rest: Vacant;
+}
+
+public data CellRun<T> [linear]
+    requires self.stride == size_of::<T>(), embed(self.byte_length) == embed(self.count) * embed(self.stride), |region|::no_wrap(self.base, self.byte_length), embed(self.base) % embed(align_of::<T>()) == 0 {
+    base: address;
+    count: u64;
+    stride [erased]: u64;
+    byte_length [erased]: u64;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
+}
+
+public data CellReturn<Source, Custody> [linear] {
+    source: Source;
+    custody: Custody;
+}
+
+public data CellOutcome<View, Returned> {
+    case Ready(view: View);
+    case Rejected(returned: Returned);
+}
+
+public data CellRelocation<T> [linear] {
+    run: CellRun<T>;
+    vacated: Vacant;
+}
+
+public data CellExtraction<T> [linear] {
+    case Moved(storage: Vacant, value: T);
 }
 
 boundary trait NativeAllocation {
-    machine allocate(count: u64, width: u64) -> address reaches none;
+    machine allocate(
+        count: u64,
+        width: u64
+    ) -> address
+        reaches none;
 }
 
-TestRoots satisfies |extent|::ExtentRootProvider {
-    machine grant(root: |extent|::Extent) -> |extent|::Extent
-    reaches none
-    ensures |extent|::no_wrap(result.base, result.length)
-    crashes? Trap
-    {
-        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
-            true -> ok(root),
-            false -> reject_wrap(root)
+public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64> {
+    machine acquire(
+        host: @mutable BackingHost,
+        request: BackingRequest
+    ) -> |backing|::BackingOutcome<|region|::ActiveVirtual, BackingTicket, u64>
+        reaches none {
+        let _host: @mutable BackingHost = host;
+        let { base, length } = request;
+        transition base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {
+            true -> {
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
+                |backing|::BackingOutcome::Acquired {
+                    mapping: |backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: move granted,
+                        ticket: BackingTicket {}
+                    }
+                }
+            },
+            false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
         }
-        machine ok(root: |extent|::Extent) -> |extent|::Extent
-        requires root.length <= 1048576, root.base <= 18446744073708503039
-        ensures |extent|::no_wrap(result.base, result.length)
-        { root }
-        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
     }
 }
 
-TestVacant satisfies |extent|::VacantContentTransfer {
-    machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
-    reaches none
-    ensures result in |extent|::Extent::Granted,
-        |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
-            |extent|::Granted::measure(old(@storage)),
-            |extent|::Granted::measure(@result)
-        )
-    { storage as - |extent|::Extent::Granted }
-}
-
-public data Recovered<T> { first: Vacant; second: Vacant; value: T; }
-public data Token [linear] { code: u64; }
-public data Ticket [linear] {}
-public data Loan<'a> [linear] { source: @'a Token; }
-
-machine round_trip<T>(value: T, first: Vacant, second: Vacant) -> Recovered<T>
-    crashes? Trap
-{
-    match |run|::initialize_cell::<T in Placement, T, RwMemory>(first, value) {
-        |layout|::AccessOutcome::Ready { view } -> {
-            let live: |run|::Run<T in Placement, T> in |run|::Run::Live<T in Placement, T> =
-                |run|::forget_singleton::<T in Placement, T>(view);
-            match |run|::relocate::<T in Placement, T, RwMemory, RwMemory>(live, second) {
-                |layout|::AccessOutcome::Ready { view as relocated } -> {
-                    match relocated {
-                        |run|::RunRelocation { run as moved, vacated } -> match moved.count == 1 {
-                                true -> match |run|::extract_cell::<T in Placement, T, RwMemory>(moved) {
-                                    |layout|::AccessExtraction::Moved { storage, value as recovered } ->
-                                        Recovered { first: vacated, second: storage, value: recovered }
-                                },
-                                false -> { crash Trap; }
-                        }
-                    }
-                },
-                _ -> { crash Trap; }
+machine split_vacant(
+    whole: Vacant,
+    requested: u64
+) -> VacantParts
+    requires requested <= whole.length
+    ensures result.taken.base == whole.base, result.taken.length == requested, result.rest.length == whole.length - requested
+    reaches none {
+    let { base, length, region as r } = move whole;
+    let rest_length: u64 = length - requested;
+    match requested == length {
+        true -> {
+            let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, requested, base, rest_length>(move r);
+            let { left, right } = move parts;
+            VacantParts {
+                taken: Vacant { base: base, length: requested, region: move left },
+                rest: Vacant { base: base, length: rest_length, region: move right }
             }
         },
-        _ -> { crash Trap; }
+        false ->
+            match requested == 0u64 {
+                true -> {
+                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, requested, base, rest_length>(move r);
+                    let { left, right } = move parts;
+                    VacantParts {
+                        taken: Vacant { base: base, length: requested, region: move left },
+                        rest: Vacant { base: base, length: rest_length, region: move right }
+                    }
+                },
+                false -> {
+                    let rest_base: address = ((base as u64) + requested) as address;
+                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, requested, rest_base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, requested, rest_base, rest_length>(move r);
+                    let { left, right } = move parts;
+                    VacantParts {
+                        taken: Vacant { base: base, length: requested, region: move left },
+                        rest: Vacant { base: rest_base, length: rest_length, region: move right }
+                    }
+                }
+            }
+    }
+}
+
+machine to_read_only(
+    storage: Vacant
+) -> ReadOnlyVacant
+    ensures result.base == storage.base, result.length == storage.length
+    reaches none {
+    let { base, length, region as r } = move storage;
+    let ro: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::attenuate_read_only::<|region|::ActiveVirtual, |region|::UnknownFill, base, length>(move r);
+    ReadOnlyVacant { base: base, length: length, region: move ro }
+}
+
+machine initialize_cell_checked<T>(
+    storage: Vacant,
+    value: T
+) -> CellRun<T>
+    requires embed(storage.length) == embed(size_of::<T>()), embed(storage.base) % embed(align_of::<T>()) == 0
+    reaches none {
+    let element_size: u64 = size_of::<T>();
+    let { base, length, region as r } = move storage;
+    let live_res: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, T, base, length>(
+        base,
+        move r,
+        move value
+    );
+    let live_each: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_size, 0u64, 1u64> in |each|::EachAt::Custody = |each|::from_one_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_size, 0u64, 1u64>(move live_res);
+    CellRun {
+        base: base,
+        count: 1u64,
+        stride: element_size,
+        byte_length: length,
+        live: move live_each
+    }
+}
+
+machine initialize_cell<T>(
+    storage: Vacant,
+    value: T
+) -> CellOutcome<CellRun<T>, CellReturn<Vacant, T>>
+    reaches none {
+    let element_size: u64 = size_of::<T>();
+    let element_align: u64 = align_of::<T>();
+    match storage.length == element_size && element_align > 0u64 && (storage.base as u64) % element_align == 0u64 {
+        true -> {
+            let ready: CellOutcome<CellRun<T>, CellReturn<Vacant, T>> = CellOutcome::Ready { view: initialize_cell_checked::<T>(move storage, move value) };
+            move ready
+        },
+        false -> {
+            let rejected: CellOutcome<CellRun<T>, CellReturn<Vacant, T>> = CellOutcome::Rejected {
+                returned: CellReturn { source: move storage, custody: move value }
+            };
+            move rejected
+        }
+    }
+}
+
+machine relocate_cell<T>(
+    run: CellRun<T>,
+    destination: Vacant
+) -> CellOutcome<CellRelocation<T>, CellReturn<CellRun<T>, Vacant>>
+    reaches none {
+    let element_size: u64 = size_of::<T>();
+    let element_align: u64 = align_of::<T>();
+    match run.count == 1u64 && destination.length == element_size && element_align > 0u64 && (destination.base as u64) % element_align == 0u64 {
+        true ->
+            match element_size == 0u64 {
+                true ->
+                    match extract_cell::<T>(move run) {
+                        CellExtraction::Moved { storage as vacated_source, value } -> {
+                            let moved: CellRun<T> = initialize_cell_checked::<T>(move destination, move value);
+                            let ready: CellOutcome<CellRelocation<T>, CellReturn<CellRun<T>, Vacant>> = CellOutcome::Ready {
+                                view: CellRelocation { run: move moved, vacated: move vacated_source }
+                            };
+                            move ready
+                        }
+                    },
+                false -> {
+                    let { base as src_base, count as src_count, live } = move run;
+                    let { base as dst_base, length as dst_length, region as dst_region } = move destination;
+                    let relocated: |resident|::Relocated<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ActiveVirtual, T, src_base, dst_base, element_size, src_count, dst_length> = |resident|::relocate::<|region|::ReadWrite, |region|::UnknownFill, T, src_base, dst_base, element_size, src_count, dst_length>(
+                        src_base,
+                        dst_base,
+                        dst_length,
+                        move live,
+                        move dst_region
+                    );
+                    let { destination as new_live, vacated_source } = move relocated;
+                    let ready: CellOutcome<CellRelocation<T>, CellReturn<CellRun<T>, Vacant>> = CellOutcome::Ready {
+                        view: CellRelocation {
+                            run: CellRun {
+                                base: dst_base,
+                                count: src_count,
+                                stride: element_size,
+                                byte_length: dst_length,
+                                live: move new_live
+                            },
+                            vacated: Vacant {
+                                base: src_base,
+                                length: dst_length,
+                                region: move vacated_source
+                            }
+                        }
+                    };
+                    move ready
+                }
+            },
+        false -> {
+            let rejected: CellOutcome<CellRelocation<T>, CellReturn<CellRun<T>, Vacant>> = CellOutcome::Rejected {
+                returned: CellReturn { source: move run, custody: move destination }
+            };
+            move rejected
+        }
+    }
+}
+
+machine relocate_to_read_only<T>(
+    run: CellRun<T>,
+    destination: ReadOnlyVacant
+) -> CellOutcome<CellRelocation<T>, CellReturn<CellRun<T>, ReadOnlyVacant>>
+    reaches none {
+    CellOutcome::Rejected {
+        returned: CellReturn { source: move run, custody: move destination }
+    }
+}
+
+machine extract_cell<T>(
+    run: CellRun<T>
+) -> CellExtraction<T>
+    requires run.count == 1u64
+    reaches none {
+    let { base, count as _, live } = move run;
+    let element_size: u64 = size_of::<T>();
+    let live_res: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |each|::into_one_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_size, 0u64, 1u64, 0u64, base>(move live);
+    let moved: |resident|::MovedOut<|region|::ActiveVirtual, T, base, element_size> = |resident|::move_out::<T, base, element_size>(base, move live_res);
+    let { value, vacated } = move moved;
+    CellExtraction::Moved {
+        storage: Vacant { base: base, length: element_size, region: move vacated },
+        value: move value
+    }
+}
+
+machine release_empty<T>(
+    run: CellRun<T>
+)
+    requires run.count == 0u64
+    reaches none {
+    let { base, count as _, live } = move run;
+    let element_size: u64 = size_of::<T>();
+    |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_size, 0u64, 0u64>(move live);
+}
+
+public data Recovered<T> {
+    first: Vacant;
+    second: Vacant;
+    value: T;
+}
+public data Token [linear] {
+    code: u64;
+}
+public data Ticket [linear] {}
+public data Loan<'a> [linear] {
+    source: @'a Token;
+}
+
+machine round_trip<T>(
+    value: T,
+    first: Vacant,
+    second: Vacant
+) -> Recovered<T>
+    crashes? Trap {
+    match initialize_cell::<T>(move first, move value) {
+        CellOutcome::Ready { view as live } -> {
+            match relocate_cell::<T>(move live, move second) {
+                CellOutcome::Ready { view as relocated } -> {
+                    match relocated {
+                        CellRelocation { run as moved, vacated } ->
+                            match moved.count == 1u64 {
+                                true ->
+                                    match extract_cell::<T>(move moved) {
+                                        CellExtraction::Moved { storage, value as recovered } ->
+                                            Recovered {
+                                                first: move vacated,
+                                                second: move storage,
+                                                value: move recovered
+                                            }
+                                    },
+                                false -> {
+                                    crash Trap;
+                                }
+                            }
+                    }
+                },
+                CellOutcome::Rejected { returned as _ } -> {
+                    crash Trap;
+                }
+            }
+        },
+        CellOutcome::Rejected { returned as _ } -> {
+            crash Trap;
+        }
     }
 }
 
 const MAX_BASE: address = 18446744073708503039;
 
-machine acquire_vacant(bytes: u64) -> Vacant
-requires bytes <= 1048576
-ensures result.length == bytes, result.base <= MAX_BASE
-crashes? Trap crashes? Abort
-{
-    let addr: address = NativeAllocation::allocate(1, bytes);
+machine discard_vacant(
+    storage: Vacant
+)
+    reaches none {
+    let { base, length, region as r } = move storage;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw;
+}
+
+machine acquire_vacant(
+    bytes: u64
+) -> Vacant
+    requires bytes <= 1048576u64
+    ensures result.length == bytes, result.base <= MAX_BASE
+    crashes? Trap
+    crashes? Abort {
+    let addr: address = NativeAllocation::allocate(1u64, bytes);
     transition addr != 0 && addr <= MAX_BASE {
         true -> make(addr, bytes),
         false -> fail()
     }
-    machine make(addr: address, bytes: u64) -> Vacant
-    requires addr != 0, addr <= MAX_BASE, bytes <= 1048576
-    ensures result.length == bytes, result.base <= MAX_BASE
-    crashes? Trap crashes? Abort
-    {
-        let granted: |extent|::Extent in |extent|::Extent::Granted =
-            |extent|::ExtentRootProvider::grant(|extent|::Extent { base: addr, length: bytes })
-                as + |extent|::Extent::Granted;
-        let vacant: Vacant =
-            |extent|::VacantContentTransfer::transfer(granted)
-                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
-        transition vacant.length == bytes && vacant.base <= MAX_BASE {
-            true -> vacant,
-            false -> fail_vacant(vacant)
+
+    machine make(
+        addr: address,
+        bytes: u64
+    ) -> Vacant
+        requires addr != 0, addr <= MAX_BASE, bytes <= 1048576u64
+        ensures result.length == bytes, result.base <= MAX_BASE
+        crashes? Trap
+        crashes? Abort {
+        mutable host: BackingHost = BackingHost {};
+        transition |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(
+                @mutable host,
+                BackingRequest { base: addr, length: bytes }
+            ) {
+            |backing|::BackingOutcome::Acquired { mapping } -> {
+                let { base, length, region as r, ticket as _ } = move mapping;
+                let vacant: Vacant = Vacant { base: base, length: length, region: move r };
+                transition vacant.length == bytes && vacant.base <= MAX_BASE {
+                    true -> move vacant,
+                    false -> fail_vacant(move vacant)
+                }
+            },
+            |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
+                let { base, length, region as zeroed, ticket as _ } = move mapping;
+                let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+                let vacant: Vacant = Vacant { base: base, length: length, region: move unknown };
+                transition vacant.length == bytes && vacant.base <= MAX_BASE {
+                    true -> move vacant,
+                    false -> fail_vacant(move vacant)
+                }
+            },
+            |backing|::BackingOutcome::Failed { reason as _ } -> fail()
         }
     }
-    machine fail_vacant(v: Vacant) -> Vacant crashes Trap { crash Trap; }
-    machine fail() -> Vacant crashes Trap { crash Trap; }
+
+    machine fail_vacant(
+        v: Vacant
+    ) -> Vacant
+        crashes Trap
+        ensures false {
+        discard_vacant(move v);
+        crash Trap;
+    }
+
+    machine fail(
+    ) -> Vacant
+        crashes Trap
+        ensures false {
+        crash Trap;
+    }
 }

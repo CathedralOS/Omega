@@ -1,9 +1,15 @@
-use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/memory/each.omg;
+use {omega}/language/core/memory/region.omg;
+use {omega}/language/core/memory/resident.omg;
 
-// The application and the test instantiate the same run operation with
-// different resource types. The inline borrow has no provider call record.
-public data Bytes<T> [linear] {
-    bytes: |run|::Run<T, u8> in |run|::Run::Live<T, u8>;
+// The application and the test instantiate the same slice borrow operation with
+// different element types. The inline borrow has no provider call record.
+public data Bytes<T> [linear]
+    requires self.stride == size_of::<T>(), embed(self.base) % embed(align_of::<T>()) == 0 {
+    base: address;
+    count: u64;
+    stride [erased]: u64;
+    bytes [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
 }
 public data Buffer<T> {
     case Empty;
@@ -19,11 +25,16 @@ machine capacity<T>(
 ) -> u64 {
     transition storage {
         Buffer::Empty -> 0,
-        Buffer::Ready { buffer } -> size(|run|::Run::as_mut_slice(@mutable buffer.bytes))
+        Buffer::Ready { buffer } -> {
+            let base: address = buffer.base;
+            let count: u64 = buffer.count;
+            let stride: u64 = size_of::<T>();
+            size(|resident|::borrow_slice_mut::<T, base, stride, count>(base, count, @mutable buffer.bytes))
+        }
     }
 
     machine size(
-        bytes: @mutable [u8]
+        bytes: @mutable [T]
     ) -> u64 {
         bytes.length
     }

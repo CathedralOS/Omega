@@ -1,12 +1,24 @@
-machine main() crashes? Trap crashes? Abort {
-    let |extent|::VacantExtentParts { taken as first, rest as tail_one } = |extent|::split_vacant_extent(acquire_vacant(8), 0);
-    let |extent|::VacantExtentParts { taken as second, rest as tail_two } = |extent|::split_vacant_extent(acquire_vacant(8), 0);
-    let result_cell: Recovered<Ticket> = round_trip::<Ticket>(Ticket {}, first, second);
+machine main()
+    crashes? Trap
+    crashes? Abort {
+    let VacantParts { taken as first, rest as tail_one } = split_vacant(acquire_vacant(8), 0);
+    let VacantParts { taken as second, rest as tail_two } = split_vacant(acquire_vacant(8), 0);
+    let result_cell: Recovered<Ticket> = round_trip::<Ticket>(Ticket { }, first, second);
     let { first as left, second as right, value } = move result_cell;
     let Ticket {} = move value;
     transition left.length == 0 && right.length == 0 {
         true -> done(left, right, tail_one, tail_two),
-        false -> { crash Trap; }
+        false -> {
+            crash Trap;
+        }
     }
-    machine done(left: Vacant, right: Vacant, tail_one: Vacant, tail_two: Vacant) { |process|::ProcessExit::exit_process(0); }
+
+    machine done(
+        left: Vacant,
+        right: Vacant,
+        tail_one: Vacant,
+        tail_two: Vacant
+    ) {
+        |process|::ProcessExit::exit_process(0);
+    }
 }
