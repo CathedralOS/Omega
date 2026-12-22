@@ -16,18 +16,14 @@ use crate::refusal;
 
 /// Prepares declared and inferred block-entry predicates for both normal checking
 /// and private-input inference; `check` verifies every arrival before downstream use.
-pub(super) fn prepare<'a, 'proof>(
-    plan: &JoinPlan,
+pub(super) fn admit_authored<'a, 'proof>(
     lowered: &TerminalMachine,
     id: MachineId,
     tables: &mut MachineTables,
     graph: &Graph,
-    context: &PropositionContext,
     invariants: &'proof [ScalarBlockInvariant],
     storage: &crate::places::Storage<'a>,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
-    allow_nested_parallel: bool,
-    activity: &mut crate::ProofSearchActivity,
     predicates: &mut BlockPredicates<'proof>,
 ) -> Checked<()> {
     for invariant in invariants.iter().filter(|row| row.machine == id) {
@@ -64,6 +60,76 @@ pub(super) fn prepare<'a, 'proof>(
         predicates.record_required(invariant.header, predicate);
         predicates.record_authored(invariant);
     }
+    Ok(())
+}
+
+pub(super) fn install_settled_inferred(
+    lowered: &TerminalMachine,
+    tables: &mut MachineTables,
+    settled: &[(BlockId, Proposition)],
+    predicates: &mut BlockPredicates<'_>,
+) -> bool {
+    for &(block_id, ref proposal) in settled {
+        let valid_block = usize::try_from(block_id.get() - 1)
+            .ok()
+            .and_then(|pos| lowered.blocks.get(pos))
+            .is_some_and(|row| row.id == block_id);
+        if !valid_block {
+            return false;
+        }
+        let has_missing_or_rigid = proposal.any_value_id(
+            |value| !matches!(tables.values.get(value), Some(row) if row.rigid.is_none()),
+        );
+        if has_missing_or_rigid {
+            return false;
+        }
+        if let Some(row) = predicates.row(block_id) {
+            let required_id = predicates.required(block_id);
+            let Some(required) = tables.propositions.get(required_id) else {
+                return false;
+            };
+            let combined = if crate::discharge::contract_covers_goal(proposal, &required) {
+                proposal.clone()
+            } else {
+                connective(vec![required, proposal.clone()], true)
+            };
+            if proof_admission::check_predicate_evaluation_size(std::iter::once(&combined)).is_err()
+            {
+                continue;
+            }
+            let interned = tables.propositions.intern(combined);
+            if let Some(entry) = tables.knowledge.get_mut(row) {
+                entry.proposition = interned;
+            }
+        } else {
+            if proof_admission::check_predicate_evaluation_size(std::iter::once(proposal)).is_err()
+            {
+                continue;
+            }
+            let interned = tables.propositions.intern(proposal.clone());
+            predicates.append(tables, block_id, interned);
+        }
+    }
+    true
+}
+
+pub(super) fn prepare<'a, 'proof>(
+    plan: &JoinPlan,
+    lowered: &TerminalMachine,
+    id: MachineId,
+    tables: &mut MachineTables,
+    graph: &Graph,
+    context: &PropositionContext,
+    invariants: &'proof [ScalarBlockInvariant],
+    storage: &crate::places::Storage<'a>,
+    references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    allow_nested_parallel: bool,
+    activity: &mut crate::ProofSearchActivity,
+    predicates: &mut BlockPredicates<'proof>,
+) -> Checked<()> {
+    admit_authored(
+        lowered, id, tables, graph, invariants, storage, references, predicates,
+    )?;
     infer(
         plan,
         lowered,
@@ -297,7 +363,7 @@ fn infer<'a>(
                             activity,
                         )
                     });
-                    disjuncts.push(describe(
+                    let d = describe(
                         lowered,
                         id,
                         tables,
@@ -312,7 +378,8 @@ fn infer<'a>(
                         snapshot_bindings,
                         &entry_read_values,
                         bounds,
-                    )?);
+                    )?;
+                    disjuncts.push(d);
                 }
             }
             if !jobs.is_empty() {
@@ -435,7 +502,16 @@ fn infer<'a>(
                 if predicate != Proposition::Truth {
                     let predicate = tables.propositions.intern(predicate);
                     let row = predicates.append(tables, join.id, predicate);
-                    dirty_blocks.push(join.id);
+                    let pushed = if dirty_blocks.is_empty()
+                        && let Some(index) = &mut cached_knowledge
+                    {
+                        index.try_push_block_entry_row(graph, tables, join.id, row)?
+                    } else {
+                        false
+                    };
+                    if !pushed {
+                        dirty_blocks.push(join.id);
+                    }
                     if let Some(index) = &mut dom_index {
                         index.push_block_entry(join.id, row);
                     }

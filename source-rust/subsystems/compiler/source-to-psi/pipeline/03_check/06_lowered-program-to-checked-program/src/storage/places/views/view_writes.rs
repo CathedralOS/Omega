@@ -304,13 +304,11 @@ impl<'a> Storage<'a> {
                         let mut fallback_aliases = !is_inline;
                         if is_inline {
                             if let Shape::Typed(backing_type) = self.shape(&place, concerns)?
-                                && let Some(carried) =
-                                    terminal_semantics::borrowed_storage::carried_writable_referents_indexed(
-                                        self.type_index,
-                                        backing_type,
-                                        StructuralAccess::MutableBorrow,
-                                        write.may_upgrade,
-                                    )
+                                && let Some(carried) = self.carried_writable_referents(
+                                    backing_type,
+                                    StructuralAccess::MutableBorrow,
+                                    write.may_upgrade,
+                                )
                                 && let Some(base) = place.descriptor_location()
                             {
                                 let root_type = self.root_type(base.root, concerns)?;
@@ -798,15 +796,9 @@ impl<'a> Storage<'a> {
         if !may_upgrade && access != StructuralAccess::MutableBorrow {
             return Ok(false);
         }
-        Ok(
-            terminal_semantics::borrowed_storage::carried_writable_referents_indexed(
-                self.type_index,
-                element,
-                StructuralAccess::MutableBorrow,
-                may_upgrade,
-            )
-            .is_none_or(|carried| !carried.is_empty()),
-        )
+        Ok(self
+            .carried_writable_referents(element, StructuralAccess::MutableBorrow, may_upgrade)
+            .is_none_or(|carried| !carried.is_empty()))
     }
 
     fn payload_descriptors(

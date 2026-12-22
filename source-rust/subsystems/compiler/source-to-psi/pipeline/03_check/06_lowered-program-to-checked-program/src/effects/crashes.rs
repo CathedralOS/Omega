@@ -711,6 +711,8 @@ fn narrow_undeclared_machine<'module>(
                     identities: None,
                 },
                 true,
+                None,
+                None,
                 activity,
             )?;
             let mut sites = Vec::new();
@@ -782,6 +784,8 @@ fn narrow_undeclared_machine<'module>(
                             knowledge: &mut knowledge,
                             id,
                             activity,
+                            proof_hints: None,
+                            verified_goals: None,
                         },
                         crate::discharge::ObligationTarget {
                             obligation,

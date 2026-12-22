@@ -116,6 +116,14 @@ impl<'a> Prover<'a> {
             (_, term @ IntegerMathTerm::Add(..)) => (term, left, Direction::Lower),
             _ => return Err("arithmetic goal between two open terms"),
         };
+        if self.assumptions.scoped_depth == 0
+            && let Some(Ok(cached)) = self.arithmetic_image_table[direction.index()]
+                .get(term)
+                .cloned()
+            && let Ok(proof) = self.land(cached, term, limit, direction)
+        {
+            return Ok(proof);
+        }
         let (interval, related) = self.arithmetic_images(term, direction, Some(limit))?;
         let interval = interval.and_then(|image| self.land(image, term, limit, direction));
         if interval.is_ok() {
@@ -136,15 +144,44 @@ impl<'a> Prover<'a> {
         term: &IntegerMathTerm,
         direction: Direction,
     ) -> Result<ProofNode, Unproven> {
-        let (interval, related) = self.arithmetic_images(term, direction, None)?;
-        let Some(related) = related else {
-            return interval;
-        };
-        let Ok(interval) = interval else {
-            return Ok(related);
-        };
-        let stronger = direction.improves_image(&related, Some(&interval));
-        Ok(if stronger { related } else { interval })
+        if self.assumptions.scoped_depth == 0
+            && let Some(cached) = self.arithmetic_image_table[direction.index()].get(term)
+        {
+            return cached.clone();
+        }
+        let saved_hit_mask = std::mem::replace(&mut self.active_goal_hit_mask, 0);
+        let saved_hit_overflow = std::mem::replace(&mut self.active_goal_hit_overflow, false);
+        let saved_landing_truncated = std::mem::replace(&mut self.subgoal_landing_truncated, false);
+        let saved_hit_in_progress = std::mem::replace(&mut self.bound_hit_in_progress, false);
+        let result = (|| {
+            let (interval, related) = self.arithmetic_images(term, direction, None)?;
+            let Some(related) = related else {
+                return interval;
+            };
+            let Ok(interval) = interval else {
+                return Ok(related);
+            };
+            let stronger = direction.improves_image(&related, Some(&interval));
+            Ok(if stronger { related } else { interval })
+        })();
+        let inner_hit_mask = self.active_goal_hit_mask;
+        let inner_hit_overflow = self.active_goal_hit_overflow;
+        let inner_landing_truncated = self.subgoal_landing_truncated;
+        let inner_hit_in_progress = self.bound_hit_in_progress;
+        self.active_goal_hit_mask = saved_hit_mask | inner_hit_mask;
+        self.active_goal_hit_overflow = saved_hit_overflow || inner_hit_overflow;
+        self.subgoal_landing_truncated = saved_landing_truncated || inner_landing_truncated;
+        self.bound_hit_in_progress = saved_hit_in_progress || inner_hit_in_progress;
+        if self.assumptions.scoped_depth == 0
+            && !self.steps_exhausted
+            && !inner_hit_in_progress
+            && inner_hit_mask == 0
+            && !inner_hit_overflow
+            && !inner_landing_truncated
+        {
+            self.arithmetic_image_table[direction.index()].insert(term.clone(), result.clone());
+        }
+        result
     }
 
     /// Bound the mathematical expression itself. A correlated premise can

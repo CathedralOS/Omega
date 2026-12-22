@@ -38,7 +38,7 @@ pub(crate) struct ResultWitness {
 
 /// One direct call site inside a caller machine whose callee has proved
 /// concrete return witnesses.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CallResultWitness {
     pub(crate) result: ValueId,
     pub(crate) actuals: Vec<ValueId>,

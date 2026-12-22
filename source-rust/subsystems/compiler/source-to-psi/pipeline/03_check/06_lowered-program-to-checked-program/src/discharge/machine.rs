@@ -1,7 +1,8 @@
 // Checks one prepared machine end to end: populates body and contract facts, discharges obligations, and tracks storage uses and invariant windows.
 
 use super::goals::{
-    decide_case_goal, decide_identity, decide_indexed, goal, unproved_conservation,
+    SealHintMode, decide_case_goal, decide_identity, decide_indexed, decide_indexed_discharged,
+    goal, unproved_conservation,
 };
 use super::knowledge_index::KnowledgeIndex;
 use super::preparation::{ModuleCheckContext, PreparedMachine, with_prepared_machine};
@@ -51,6 +52,7 @@ pub(super) fn machine(
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
+    proof_hints: Option<super::MachineProofHints<'_>>,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
@@ -88,6 +90,7 @@ pub(super) fn machine(
                 borrow_ends,
                 retention,
                 allow_nested_parallel,
+                proof_hints,
                 activity,
                 monitor,
             )
@@ -116,9 +119,66 @@ fn check_prepared_machine(
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
+    proof_hints: Option<super::MachineProofHints<'_>>,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
+    fn seal_hint_mode(
+        retention: DischargeRetention,
+        tables: &MachineTables,
+        obligation: ObligationId,
+        kind: &ObligationKind,
+    ) -> SealHintMode {
+        match retention {
+            DischargeRetention::RetainAll => SealHintMode::Retained,
+            DischargeRetention::ReleaseProofEvidence {
+                fact_accounting: crate::FactAccountingMode::AccountPublicationBoundary,
+                ..
+            } => SealHintMode::Retained,
+            DischargeRetention::ReleaseProofEvidence {
+                seal_operations: false,
+                ..
+            } => SealHintMode::None,
+            DischargeRetention::ReleaseProofEvidence {
+                seal_operations: true,
+                fact_accounting: crate::FactAccountingMode::Disabled,
+                ..
+            } => match kind {
+                ObligationKind::OperationSafety { .. } => SealHintMode::OperationSafety,
+                ObligationKind::CollectionRequirement { contract, .. } => {
+                    if tables
+                        .collection_contracts
+                        .get(*contract)
+                        .is_some_and(|row| row.terminal_obligation == Some(obligation))
+                    {
+                        SealHintMode::CollectionRequirement
+                    } else {
+                        SealHintMode::None
+                    }
+                }
+                ObligationKind::Claim { .. }
+                | ObligationKind::Loan { .. }
+                | ObligationKind::RestorationWindow { .. }
+                | ObligationKind::DomainDebt { .. }
+                | ObligationKind::EstablishmentDebt { .. }
+                | ObligationKind::ExecutableMembership { .. }
+                | ObligationKind::IrrefutableCase { .. }
+                | ObligationKind::IntegerWidthPositive { .. }
+                | ObligationKind::RecordIndexCompatibility { .. }
+                | ObligationKind::TheoremRequirement { .. }
+                | ObligationKind::CallRequirement { .. }
+                | ObligationKind::AssemblyInstructionContract { .. }
+                | ObligationKind::DataDomain { .. }
+                | ObligationKind::ArrivalInvariant { .. }
+                | ObligationKind::NormalGuarantee { .. }
+                | ObligationKind::PublishedGuarantee { .. }
+                | ObligationKind::CrashCoverage { .. }
+                | ObligationKind::WellFoundedness { .. }
+                | ObligationKind::RankComparison { .. } => SealHintMode::None,
+            },
+        }
+    }
+
     fn keep_proof_evidence(
         retention: DischargeRetention,
         tables: &MachineTables,
@@ -168,7 +228,14 @@ fn check_prepared_machine(
     }
     let mut decided: Vec<Option<Checked<Discharged>>> =
         (0..tables.obligations.len()).map(|_| None).collect();
+    let mut reused_seals: Vec<terminal_codec::ObligationEvidenceSeal> = Vec::new();
+    let verified_goals = super::goals::VerifiedGoalTable::default();
     let (module, id) = (prepared.module, prepared.id);
+    if let Some(super::MachineProofHints::Capture(sink)) = proof_hints
+        && let Ok(mut guard) = sink.lock()
+    {
+        guard.context = Some(prepared.context.clone());
+    }
     monitor.set_subphase("membership_tests", tables.knowledge.len());
     for (index, verdict) in membership_tests::judge(analyses, id, prepared.graph, tables)? {
         decided[index] = Some(verdict);
@@ -194,6 +261,8 @@ fn check_prepared_machine(
         unreached,
         law_instances,
         allow_nested_parallel,
+        proof_hints,
+        Some(&verified_goals),
         activity,
     )?;
     monitor.set_subphase("loans", tables.knowledge.len());
@@ -291,6 +360,8 @@ fn check_prepared_machine(
                 knowledge: &mut knowledge,
                 id,
                 activity,
+                proof_hints: None,
+                verified_goals: None,
             },
             Construct::Machine,
         ),
@@ -462,6 +533,8 @@ fn check_prepared_machine(
                         knowledge: &mut knowledge,
                         id,
                         activity,
+                        proof_hints,
+                        verified_goals: Some(&verified_goals),
                     },
                     super::goals::ObligationTarget {
                         obligation,
@@ -493,6 +566,8 @@ fn check_prepared_machine(
                     knowledge: &mut knowledge,
                     id,
                     activity,
+                    proof_hints,
+                    verified_goals: Some(&verified_goals),
                 },
                 super::goals::ObligationTarget {
                     obligation,
@@ -556,9 +631,9 @@ fn check_prepared_machine(
         }
         let verdict = formed_goal.and_then(|goal| {
             let expansion_terms = activity.index_expansion_terms();
-            let retain = keep_proof_evidence(retention, tables, obligation, &row.kind);
+            let seal_mode = seal_hint_mode(retention, tables, obligation, &row.kind);
             let mut certify = |goal| {
-                decide_indexed(
+                let (discharged, maybe_seal) = decide_indexed_discharged(
                     &mut super::goals::DecisionContext {
                         context,
                         graph,
@@ -566,6 +641,8 @@ fn check_prepared_machine(
                         knowledge: &mut knowledge,
                         id,
                         activity,
+                        proof_hints,
+                        verified_goals: Some(&verified_goals),
                     },
                     super::goals::ObligationTarget {
                         obligation,
@@ -575,14 +652,12 @@ fn check_prepared_machine(
                     },
                     call_witnesses,
                     Some(&mut counterexamples),
-                )
-                .map(|evidence| {
-                    if retain {
-                        Discharged::ProofEvidence(Box::new(evidence))
-                    } else {
-                        Discharged::Verified
-                    }
-                })
+                    seal_mode,
+                )?;
+                if let Some(seal) = maybe_seal {
+                    reused_seals.push(seal);
+                }
+                Ok(discharged)
             };
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
@@ -1040,10 +1115,13 @@ fn check_prepared_machine(
                 |knowledge, (index, obligation, created_at, goal)| {
                     let mut local_activity = activity.continuation();
                     let mut local_counterexamples = Vec::new();
-                    let retain = tables.obligations.get(obligation).is_none_or(|row| {
-                        keep_proof_evidence(retention, tables, obligation, &row.kind)
-                    });
-                    let verdict = decide_indexed(
+                    let seal_mode = tables
+                        .obligations
+                        .get(obligation)
+                        .map_or(SealHintMode::Retained, |row| {
+                            seal_hint_mode(retention, tables, obligation, &row.kind)
+                        });
+                    let verdict = decide_indexed_discharged(
                         &mut super::goals::DecisionContext {
                             context,
                             graph,
@@ -1051,6 +1129,8 @@ fn check_prepared_machine(
                             knowledge,
                             id,
                             activity: &mut local_activity,
+                            proof_hints,
+                            verified_goals: Some(&verified_goals),
                         },
                         super::goals::ObligationTarget {
                             obligation,
@@ -1060,14 +1140,8 @@ fn check_prepared_machine(
                         },
                         call_witnesses,
                         Some(&mut local_counterexamples),
-                    )
-                    .map(|evidence| {
-                        if retain {
-                            Discharged::ProofEvidence(Box::new(evidence))
-                        } else {
-                            Discharged::Verified
-                        }
-                    });
+                        seal_mode,
+                    );
                     (index, verdict, local_activity, local_counterexamples)
                 },
             )
@@ -1079,15 +1153,22 @@ fn check_prepared_machine(
         for (index, verdict, local_activity, local_counterexamples) in results {
             activity.finish_continuation(local_activity);
             counterexamples.extend(local_counterexamples);
-            decided[index] = Some(verdict);
+            decided[index] = Some(verdict.map(|(discharged, maybe_seal)| {
+                if let Some(seal) = maybe_seal {
+                    reused_seals.push(seal);
+                }
+                discharged
+            }));
         }
     } else {
         for (index, obligation, created_at, goal) in parallel_obligations {
-            let retain = tables
+            let seal_mode = tables
                 .obligations
                 .get(obligation)
-                .is_none_or(|row| keep_proof_evidence(retention, tables, obligation, &row.kind));
-            let verdict = decide_indexed(
+                .map_or(SealHintMode::Retained, |row| {
+                    seal_hint_mode(retention, tables, obligation, &row.kind)
+                });
+            let verdict = decide_indexed_discharged(
                 &mut super::goals::DecisionContext {
                     context,
                     graph,
@@ -1095,6 +1176,8 @@ fn check_prepared_machine(
                     knowledge: &mut knowledge,
                     id,
                     activity,
+                    proof_hints,
+                    verified_goals: Some(&verified_goals),
                 },
                 super::goals::ObligationTarget {
                     obligation,
@@ -1104,13 +1187,13 @@ fn check_prepared_machine(
                 },
                 call_witnesses,
                 Some(&mut counterexamples),
+                seal_mode,
             )
-            .map(|evidence| {
-                if retain {
-                    Discharged::ProofEvidence(Box::new(evidence))
-                } else {
-                    Discharged::Verified
+            .map(|(discharged, maybe_seal)| {
+                if let Some(seal) = maybe_seal {
+                    reused_seals.push(seal);
                 }
+                discharged
             });
             decided[index] = Some(verdict);
         }
@@ -1139,6 +1222,8 @@ fn check_prepared_machine(
                     knowledge: &mut knowledge,
                     id,
                     activity,
+                    proof_hints,
+                    verified_goals: Some(&verified_goals),
                 },
                 super::goals::ObligationTarget {
                     obligation,
@@ -1189,6 +1274,8 @@ fn check_prepared_machine(
                     knowledge: &mut knowledge,
                     id,
                     activity,
+                    proof_hints,
+                    verified_goals: Some(&verified_goals),
                 },
                 super::goals::ObligationTarget {
                     obligation,
@@ -1429,6 +1516,8 @@ fn check_prepared_machine(
                                 knowledge: &mut knowledge,
                                 id,
                                 activity,
+                                proof_hints: None,
+                                verified_goals: None,
                             };
                             super::goals::decide_storage_predicate(
                                 &mut decision_context,
@@ -1499,6 +1588,8 @@ fn check_prepared_machine(
                         knowledge: &mut knowledge,
                         id,
                         activity,
+                        proof_hints: None,
+                        verified_goals: None,
                     };
                     super::goals::decide_storage_predicate(
                         &mut decision_context,
@@ -1616,6 +1707,8 @@ fn check_prepared_machine(
                     knowledge: &mut knowledge,
                     id,
                     activity,
+                    proof_hints,
+                    verified_goals: Some(&verified_goals),
                 },
                 super::goals::ObligationTarget {
                     obligation: window.obligation,
@@ -1683,6 +1776,7 @@ fn check_prepared_machine(
         conflicts,
         counterexamples,
         branch_warnings: branch_warnings::Deferred::default(),
+        reused_seals,
     })
 }
 

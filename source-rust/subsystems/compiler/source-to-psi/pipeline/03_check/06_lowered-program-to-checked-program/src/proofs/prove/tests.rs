@@ -5860,3 +5860,47 @@ fn unit_disjunction_refute_guard_and_min_integer_fast_paths_preserve_verdicts() 
     );
     assert!(neg.prove(&goal).is_err());
 }
+
+#[test]
+fn open_order_disjunction_unit_propagates_strict_order_from_le() {
+    let integer = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let x_id = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 0 },
+        rigid: None,
+    });
+    let y_id = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 1 },
+        rigid: None,
+    });
+    let context =
+        PropositionContext::from_value_types([(x_id, scalar_type), (y_id, scalar_type)]).unwrap();
+    let tx = ScalarTerm::value(x_id, scalar_type);
+    let ty = ScalarTerm::value(y_id, scalar_type);
+
+    let assumptions = [
+        Proposition::LessOrEqual(tx.clone(), ty.clone()),
+        Proposition::Disjunction(vec![
+            Proposition::LessThan(tx.clone(), ty.clone()),
+            Proposition::LessThan(ty.clone(), tx.clone()),
+        ]),
+    ];
+    let goal = Proposition::LessThan(tx.clone(), ty.clone());
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover
+        .prove(&goal)
+        .expect("x <= y && (x < y || y < x) proves x < y");
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+
+    let neg_assumptions = [Proposition::Disjunction(vec![
+        Proposition::LessThan(tx.clone(), ty.clone()),
+        Proposition::LessThan(ty, tx),
+    ])];
+    let mut neg_activity = ProofSearchActivity::default();
+    let mut neg_prover = Prover::new(&context, &neg_assumptions, &[], &values, &mut neg_activity);
+    assert!(neg_prover.prove(&goal).is_err());
+}

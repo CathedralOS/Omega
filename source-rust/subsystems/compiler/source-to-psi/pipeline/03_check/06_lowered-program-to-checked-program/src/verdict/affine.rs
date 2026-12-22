@@ -45,9 +45,11 @@ fn reference_end_refusal_reason(kind: ErrorKind) -> RefusalReason {
 pub(super) fn check_affine(
     elaboration: &Elaboration,
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    pass_one_reuse: Option<&crate::PassOneMachineReuse>,
+    capture_empty_candidates: bool,
     further: &mut Vec<Refusal>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
-) -> Result<(Vec<UnestablishedUse>, crate::VerifiedAffine), Checked<RouteVerdict>> {
+) -> Result<(Vec<UnestablishedUse>, crate::VerifiedAffine, Vec<bool>), Checked<RouteVerdict>> {
     let _phase = monitor.phase("check_affine");
     let mut affine_unestablished = Vec::new();
     let mut verified_borrow_ends = Vec::new();
@@ -93,7 +95,35 @@ pub(super) fn check_affine(
     };
     // Plans are computed on the workers, then read in machine order: the
     // first deciding refusal and the noted machines are those one pass meets.
-    let plans = plan_affine_machines(analyses, &reference_ends, monitor);
+    let empty_candidates = if capture_empty_candidates {
+        let mut flags = vec![false; elaboration.module.machines.len()];
+        for (slot, machine) in elaboration.module.machines.iter().enumerate() {
+            if usize::try_from(machine.id.get() - 1).ok() == Some(slot)
+                && reference_ends
+                    .get(machine.id)
+                    .is_some_and(terminal_semantics::reference_ends::Candidates::is_empty)
+            {
+                flags[slot] = true;
+            }
+        }
+        flags
+    } else {
+        Vec::new()
+    };
+    let affected_by_cfg_change = pass_one_reuse.map(|reuse| {
+        crate::discharge::compute_affected_by_cfg_change(
+            &elaboration.module,
+            &elaboration.tables,
+            &reuse.changed_cfg_or_non_scalar,
+        )
+    });
+    let plans = plan_affine_machines(
+        analyses,
+        &reference_ends,
+        pass_one_reuse,
+        affected_by_cfg_change.as_deref(),
+        monitor,
+    );
     for (machine, planned) in plans {
         let (unavailable, borrowed_header_ends) = match planned {
             Some(Ok(verified)) => {
@@ -177,6 +207,7 @@ pub(super) fn check_affine(
             borrow_ends: verified_borrow_ends,
             claims,
         },
+        empty_candidates,
     ))
 }
 
@@ -226,6 +257,8 @@ struct VerifiedMachineAffine {
 fn plan_affine_machines(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     reference_ends: &arena::IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
+    pass_one_reuse: Option<&crate::PassOneMachineReuse>,
+    affected_by_cfg_change: Option<&[bool]>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Vec<(
     MachineId,
@@ -233,7 +266,24 @@ fn plan_affine_machines(
 )> {
     let plan = |machine: MachineId| {
         let _guard = monitor.machine("check_affine", machine, 0, 0);
-        affine_plan(analyses, machine, reference_ends.get(machine))
+        let candidates = reference_ends.get(machine);
+        if let (Some(reuse), Some(affected), Some(cands)) =
+            (pass_one_reuse, affected_by_cfg_change, candidates)
+            && cands.is_empty()
+            && let Ok(slot) = usize::try_from(machine.get() - 1)
+            && reuse.changed_machines.get(slot).copied() == Some(false)
+            && affected.get(slot).copied() == Some(false)
+            && let Some(cell) = reuse.affine_entries.get(slot)
+            && let Ok(mut guard) = cell.lock()
+            && let Some(entry) = guard.take()
+        {
+            return Ok(VerifiedMachineAffine {
+                unavailable: Vec::new(),
+                borrowed_header_ends: entry.borrowed_header_ends,
+                claims: entry.claims,
+            });
+        }
+        affine_plan(analyses, machine, candidates)
     };
     let machines = &analyses.module().machines;
     if worker_budget::current_workers() == 1 || machines.len() < 2 {

@@ -1,3 +1,4 @@
+use arena::NumericId;
 // Indexes dominating knowledge rows for fast variable-component and cone-of-influence narrowing, and runs proof evidence search.
 
 use super::goals::concrete;
@@ -137,6 +138,8 @@ pub(crate) struct SharedKnowledgeIndex {
     // Decoding is required for symbolic-application detection. Keep that
     // same tree for every obligation in this immutable wave.
     propositions: Vec<Option<Proposition>>,
+    // Lazily cached nonzero hashes of `propositions[idx]` (0 = uncomputed).
+    row_prop_hashes: Vec<std::sync::atomic::AtomicU64>,
     row_locations: Vec<RowLocation>,
     bad_rows: Vec<(KnowledgeId, ProgramPoint)>,
     block_row_offsets: Vec<u32>,
@@ -157,6 +160,8 @@ pub(crate) struct SharedKnowledgeIndex {
     row_val_ranges: Vec<(u32, u32)>,
     row_vals: Vec<u32>,
     always_kept: Vec<u32>,
+    extra_rows: Vec<u32>,
+    row_is_incomplete: Vec<bool>,
     has_incomplete_rows: bool,
 }
 
@@ -253,6 +258,25 @@ impl Drop for KnowledgeIndexGuard<'_> {
 }
 
 impl SharedKnowledgeIndex {
+    /// Computes and caches a nonzero hash for `row_id`'s proposition on first use.
+    #[inline]
+    pub(crate) fn row_prop_hash(&self, row_id: KnowledgeId, proposition: &Proposition) -> u64 {
+        use std::hash::BuildHasher;
+        if let Ok(idx) = usize::try_from(row_id.get() - 1)
+            && self.row_ids.get(idx) == Some(&row_id)
+            && let Some(slot) = self.row_prop_hashes.get(idx)
+        {
+            let cached = slot.load(std::sync::atomic::Ordering::Relaxed);
+            if cached != 0 {
+                return cached;
+            }
+            let hash = arena::BuildIndexHasher.hash_one(proposition) | 1;
+            slot.store(hash, std::sync::atomic::Ordering::Relaxed);
+            return hash;
+        }
+        arena::BuildIndexHasher.hash_one(proposition) | 1
+    }
+
     pub(crate) fn new(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
         Self::new_reusing(None, graph, tables)
     }
@@ -272,6 +296,7 @@ impl SharedKnowledgeIndex {
         let mut row_points = Vec::with_capacity(row_count);
         let mut row_is_axiom = Vec::with_capacity(row_count);
         let mut propositions = Vec::with_capacity(row_count);
+        let mut row_prop_hashes = Vec::with_capacity(row_count);
         let mut row_locations = Vec::with_capacity(row_count);
         let mut bad_rows = Vec::new();
         let mut block_row_offsets = vec![0u32; block_count + 1];
@@ -281,6 +306,7 @@ impl SharedKnowledgeIndex {
         let mut exact_edge_rows = Vec::new();
         let mut cleanup_rows = Vec::new();
         let mut always_kept = Vec::new();
+        let mut row_is_incomplete: Vec<bool> = Vec::with_capacity(row_count);
         let mut raw_row_vals: Vec<(ValueId, usize, usize, u32)> = Vec::new();
         let mut distinct_values = Vec::new();
         let mut row_def_raw: Vec<Option<ValueId>> = Vec::with_capacity(row_count);
@@ -314,19 +340,21 @@ impl SharedKnowledgeIndex {
                 {
                     let prop = prev.propositions[row_pos].take();
                     let sym = prev.row_has_symbolic_app[row_pos];
-                    Some((prop, sym))
+                    let hash =
+                        prev.row_prop_hashes[row_pos].load(std::sync::atomic::Ordering::Relaxed);
+                    Some((prop, sym, hash))
                 } else {
                     None
                 }
             });
-            let (proposition, has_symbolic_app) = match reused {
-                Some((prop, sym)) => (prop, sym),
+            let (proposition, has_symbolic_app, cached_hash) = match reused {
+                Some((prop, sym, hash)) => (prop, sym, hash),
                 None => {
                     let prop = tables.propositions.get(knowledge_row.proposition);
                     let sym = prop
                         .as_ref()
                         .is_some_and(proposition_has_symbolic_application);
-                    (prop, sym)
+                    (prop, sym, 0u64)
                 }
             };
             row_has_symbolic_app.push(has_symbolic_app);
@@ -370,6 +398,7 @@ impl SharedKnowledgeIndex {
             let start = flat_raw_vals.len() as u32;
             if let Some((values, raw_complete)) = inputs {
                 let complete = raw_complete && !has_symbolic_app;
+                row_is_incomplete.push(!complete);
                 if !complete {
                     has_incomplete_rows = true;
                 }
@@ -393,10 +422,13 @@ impl SharedKnowledgeIndex {
                     row_seeds_constraint.push(seeds);
                 }
             } else {
+                row_is_incomplete.push(true);
+                has_incomplete_rows = true;
                 row_def_raw.push(None);
                 row_seeds_constraint.push(false);
             }
             propositions.push(proposition);
+            row_prop_hashes.push(std::sync::atomic::AtomicU64::new(cached_hash));
             row_val_slices.push((start, flat_raw_vals.len() as u32));
         }
 
@@ -655,6 +687,7 @@ impl SharedKnowledgeIndex {
             row_points,
             row_is_axiom,
             propositions,
+            row_prop_hashes,
             row_locations,
             bad_rows,
             block_row_offsets,
@@ -675,6 +708,8 @@ impl SharedKnowledgeIndex {
             row_val_ranges,
             row_vals,
             always_kept,
+            extra_rows: Vec::new(),
+            row_is_incomplete,
             has_incomplete_rows,
         })
     }
@@ -779,6 +814,18 @@ impl SharedKnowledgeIndex {
             + self
                 .block_rows_of(used_slot)
                 .partition_point(|row| row.pos <= used_pos);
+        for &row_idx in &self.extra_rows {
+            if self.dominates_row(
+                graph,
+                row_idx as usize,
+                point,
+                used_block,
+                used_pos,
+                used_dom,
+            )? {
+                total += 1;
+            }
+        }
         if !self.has_edge_or_cleanup_rows {
             return Ok(total);
         }
@@ -881,6 +928,89 @@ impl KnowledgeIndex {
         )))
     }
 
+    /// Appends one newly added `BlockEntry` knowledge row into this uniquely-owned
+    /// index without rebuilding the CSR tables. Returns `Ok(false)` when a full
+    /// rebuild is required (e.g. shared `Arc`, unseen `ValueId`, or overlay cap).
+    pub(crate) fn try_push_block_entry_row(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        block: BlockId,
+        row: KnowledgeId,
+    ) -> Checked<bool> {
+        let Some(shared) = std::sync::Arc::get_mut(&mut self.shared) else {
+            return Ok(false);
+        };
+        if shared.extra_rows.len() >= 128 || shared.row_ids.len() + 1 != tables.knowledge.len() {
+            return Ok(false);
+        }
+        let Some(knowledge_row) = tables.knowledge.get(row) else {
+            return Ok(false);
+        };
+        if knowledge_row.available_from != ProgramPoint::BlockEntry(block) {
+            return Ok(false);
+        }
+        let Some((values, raw_complete)) = tables
+            .propositions
+            .value_inputs(knowledge_row.proposition)
+            .filter(|(values, _)| {
+                !values.iter().any(|value| {
+                    tables
+                        .values
+                        .get(*value)
+                        .is_some_and(|row| row.rigid.is_some())
+                })
+            })
+        else {
+            return Ok(false);
+        };
+        let proposition = tables.propositions.get(knowledge_row.proposition);
+        let (is_axiom, defined) = definition(tables, knowledge_row, proposition.as_ref(), values);
+        if is_axiom || defined.is_some() {
+            return Ok(false);
+        }
+        let mut dense_vals = Vec::with_capacity(values.len());
+        for &val in values {
+            let Some(dense) = shared.lookup_val(val) else {
+                return Ok(false);
+            };
+            dense_vals.push(dense);
+        }
+        let has_symbolic_app = proposition
+            .as_ref()
+            .is_some_and(proposition_has_symbolic_application);
+        let complete = raw_complete && !has_symbolic_app;
+        let row_idx = u32::try_from(shared.row_ids.len()).unwrap_or(u32::MAX);
+        if row_idx == u32::MAX {
+            return Ok(false);
+        }
+        let (_, pos, _) = graph.locate_with_dominance_info(knowledge_row.available_from)?;
+        let val_start = shared.row_vals.len() as u32;
+        shared.row_vals.extend(dense_vals);
+        let val_end = shared.row_vals.len() as u32;
+        shared.row_ids.push(row);
+        shared.row_facts.push(knowledge_row.proposition);
+        shared.row_has_symbolic_app.push(has_symbolic_app);
+        shared.row_points.push(knowledge_row.available_from);
+        shared.row_is_axiom.push(false);
+        shared.propositions.push(proposition);
+        shared
+            .row_prop_hashes
+            .push(std::sync::atomic::AtomicU64::new(0));
+        shared.row_locations.push(RowLocation::Block { block, pos });
+        shared.row_is_incomplete.push(!complete);
+        shared.row_val_ranges.push((val_start, val_end));
+        if !complete {
+            shared.has_incomplete_rows = true;
+        }
+        if !complete || values.is_empty() {
+            shared.always_kept.push(row_idx);
+        }
+        shared.extra_rows.push(row_idx);
+        self.visited_row.push(0);
+        Ok(true)
+    }
+
     pub(crate) fn rebuild_reusing(
         previous: Option<Self>,
         graph: &Graph,
@@ -891,6 +1021,19 @@ impl KnowledgeIndex {
         Ok(Self::from_shared(std::sync::Arc::new(
             SharedKnowledgeIndex::new_reusing(reused_shared, graph, tables)?,
         )))
+    }
+
+    pub(crate) fn shared_handle(&self) -> std::sync::Arc<SharedKnowledgeIndex> {
+        std::sync::Arc::clone(&self.shared)
+    }
+
+    pub(crate) fn save_kept_rows(&self) -> Vec<u32> {
+        self.kept_rows.clone()
+    }
+
+    pub(crate) fn restore_kept_rows_borrowed(&mut self, saved: Vec<u32>) -> BorrowedHypotheses<'_> {
+        self.kept_rows = saved;
+        self.shared.materialize_borrowed(&self.kept_rows)
     }
 
     pub(crate) fn from_shared(shared: std::sync::Arc<SharedKnowledgeIndex>) -> Self {
@@ -998,6 +1141,18 @@ impl KnowledgeIndex {
                 self.kept_rows.push(row_idx);
             }
         }
+        for &row_idx in &shared.extra_rows {
+            if shared.dominates_row(
+                graph,
+                row_idx as usize,
+                point,
+                used_block,
+                used_pos,
+                used_dom,
+            )? {
+                self.kept_rows.push(row_idx);
+            }
+        }
         if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
             self.kept_rows.sort_unstable();
         }
@@ -1038,13 +1193,14 @@ impl KnowledgeIndex {
         let edge_seeds = self.shared.edge_target_rows_of(slot);
         let block_rows = self.shared.block_rows_of(slot);
         let block_limit = block_rows.partition_point(|row| row.pos <= used_pos);
-        if edge_seeds.is_empty() && block_limit == 0 {
+        let has_extra_seed = self.shared.extra_rows.iter().any(|&row_idx| {
+            matches!(
+                self.shared.row_locations[row_idx as usize],
+                RowLocation::Block { block: row_block, pos } if row_block == used_block && pos <= used_pos
+            )
+        });
+        if edge_seeds.is_empty() && block_limit == 0 && !has_extra_seed {
             return Ok(None);
-        }
-        if self.shared.has_incomplete_rows {
-            return self
-                .full_borrowed(graph, tables, id, concerns, point)
-                .map(|known| Some((known, Vec::new())));
         }
         let val_stamp = self.next_val_stamp();
         let (visit_stamp, kept_stamp) = self.next_row_stamps();
@@ -1054,10 +1210,14 @@ impl KnowledgeIndex {
         let block_rows = shared.block_rows_of(slot);
         self.queue.clear();
         self.kept_rows.clear();
+        let mut touched_incomplete = false;
         let mut seed_row = |row_idx: u32| {
             let idx = row_idx as usize;
             if self.visited_row[idx] >= visit_stamp {
                 return;
+            }
+            if shared.row_is_incomplete[idx] {
+                touched_incomplete = true;
             }
             self.visited_row[idx] = kept_stamp;
             self.kept_rows.push(row_idx);
@@ -1075,6 +1235,14 @@ impl KnowledgeIndex {
         for row in &block_rows[..block_limit] {
             seed_row(row.row_idx);
         }
+        for &row_idx in &shared.extra_rows {
+            if matches!(
+                shared.row_locations[row_idx as usize],
+                RowLocation::Block { block: row_block, pos } if row_block == used_block && pos <= used_pos
+            ) {
+                seed_row(row_idx);
+            }
+        }
         let seed_ids: Vec<KnowledgeId> = self
             .kept_rows
             .iter()
@@ -1082,39 +1250,145 @@ impl KnowledgeIndex {
                 (!shared.row_is_axiom[row_idx as usize]).then_some(shared.row_ids[row_idx as usize])
             })
             .collect();
-        while let Some(dense) = self.queue.pop() {
-            let (start, end) = shared.cone_val_row_ranges[dense as usize];
-            let entries = &shared.cone_val_rows[start as usize..end as usize];
-            let limit = entries.partition_point(|entry| {
-                (entry.traversal_start, entry.pos) <= (used_start, used_pos)
-            });
-            for entry in &entries[..limit] {
-                let row_idx = entry.row_idx as usize;
-                if self.visited_row[row_idx] >= visit_stamp {
-                    continue;
+        let (be_adj_ranges, be_adj_rows) = if shared.extra_rows.is_empty() {
+            (&shared.cone_val_row_ranges, &shared.cone_val_rows)
+        } else {
+            (&shared.val_row_ranges, &shared.val_rows)
+        };
+        let drain_queue = |queue: &mut Vec<u32>,
+                           visited_val: &mut [u32],
+                           visited_row: &mut [u32],
+                           kept_rows: &mut Vec<u32>|
+         -> Checked<()> {
+            loop {
+                while let Some(dense) = queue.pop() {
+                    let (start, end) = be_adj_ranges[dense as usize];
+                    let entries = &be_adj_rows[start as usize..end as usize];
+                    let limit = entries.partition_point(|entry| {
+                        (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+                    });
+                    for entry in &entries[..limit] {
+                        let row_idx = entry.row_idx as usize;
+                        if visited_row[row_idx] >= visit_stamp {
+                            continue;
+                        }
+                        visited_row[row_idx] = visit_stamp;
+                        if !shared
+                            .dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)?
+                        {
+                            continue;
+                        }
+                        visited_row[row_idx] = kept_stamp;
+                        kept_rows.push(entry.row_idx);
+                        let (val_start, val_end) = shared.row_val_ranges[row_idx];
+                        for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
+                            if visited_val[other_val as usize] != val_stamp {
+                                visited_val[other_val as usize] = val_stamp;
+                                queue.push(other_val);
+                            }
+                        }
+                    }
                 }
-                self.visited_row[row_idx] = visit_stamp;
-                if !shared.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
-                    continue;
+                let mut added_extra = false;
+                for &row_idx in &shared.extra_rows {
+                    let idx = row_idx as usize;
+                    if shared.row_is_incomplete[idx] || visited_row[idx] >= visit_stamp {
+                        continue;
+                    }
+                    let (val_start, val_end) = shared.row_val_ranges[idx];
+                    let vals = &shared.row_vals[val_start as usize..val_end as usize];
+                    if !vals
+                        .iter()
+                        .any(|&dense| visited_val[dense as usize] == val_stamp)
+                    {
+                        continue;
+                    }
+                    visited_row[idx] = visit_stamp;
+                    if !shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)? {
+                        continue;
+                    }
+                    visited_row[idx] = kept_stamp;
+                    kept_rows.push(row_idx);
+                    added_extra = true;
+                    for &other_val in vals {
+                        if visited_val[other_val as usize] != val_stamp {
+                            visited_val[other_val as usize] = val_stamp;
+                            queue.push(other_val);
+                        }
+                    }
                 }
-                self.visited_row[row_idx] = kept_stamp;
-                self.kept_rows.push(entry.row_idx);
-                let (val_start, val_end) = shared.row_val_ranges[row_idx];
-                for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
-                    if self.visited_val[other_val as usize] != val_stamp {
-                        self.visited_val[other_val as usize] = val_stamp;
-                        self.queue.push(other_val);
+                if !added_extra {
+                    break;
+                }
+            }
+            Ok(())
+        };
+        drain_queue(
+            &mut self.queue,
+            &mut self.visited_val,
+            &mut self.visited_row,
+            &mut self.kept_rows,
+        )?;
+        if shared.has_incomplete_rows {
+            if !touched_incomplete {
+                for &row_idx in &shared.always_kept {
+                    let idx = row_idx as usize;
+                    if !shared.row_is_incomplete[idx] {
+                        continue;
+                    }
+                    let (val_start, val_end) = shared.row_val_ranges[idx];
+                    let shares_value = shared.row_vals[val_start as usize..val_end as usize]
+                        .iter()
+                        .any(|&dense| self.visited_val[dense as usize] == val_stamp);
+                    if shares_value
+                        && shared
+                            .dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+                    {
+                        touched_incomplete = true;
+                        break;
                     }
                 }
             }
-        }
-        for &row_idx in &shared.always_kept {
-            let idx = row_idx as usize;
-            if self.visited_row[idx] < visit_stamp
-                && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
-            {
+            for &row_idx in &shared.always_kept {
+                let idx = row_idx as usize;
+                if self.visited_row[idx] >= visit_stamp {
+                    continue;
+                }
+                if shared.row_is_incomplete[idx] && !touched_incomplete {
+                    continue;
+                }
+                if !shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)? {
+                    continue;
+                }
                 self.visited_row[idx] = kept_stamp;
                 self.kept_rows.push(row_idx);
+                if shared.row_is_incomplete[idx] {
+                    let (val_start, val_end) = shared.row_val_ranges[idx];
+                    for &dense in &shared.row_vals[val_start as usize..val_end as usize] {
+                        if self.visited_val[dense as usize] != val_stamp {
+                            self.visited_val[dense as usize] = val_stamp;
+                            self.queue.push(dense);
+                        }
+                    }
+                }
+            }
+            if !self.queue.is_empty() {
+                drain_queue(
+                    &mut self.queue,
+                    &mut self.visited_val,
+                    &mut self.visited_row,
+                    &mut self.kept_rows,
+                )?;
+            }
+        } else {
+            for &row_idx in &shared.always_kept {
+                let idx = row_idx as usize;
+                if self.visited_row[idx] < visit_stamp
+                    && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+                {
+                    self.visited_row[idx] = kept_stamp;
+                    self.kept_rows.push(row_idx);
+                }
             }
         }
         if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
@@ -1228,7 +1502,7 @@ impl KnowledgeIndex {
         let (visit_stamp, kept_stamp) = self.next_row_stamps();
         self.last_kept_stamp = kept_stamp;
         let shared = &*self.shared;
-        let (adj_ranges, adj_rows) = if use_cone {
+        let (adj_ranges, adj_rows) = if use_cone && shared.extra_rows.is_empty() {
             (&shared.cone_val_row_ranges, &shared.cone_val_rows)
         } else {
             (&shared.val_row_ranges, &shared.val_rows)
@@ -1243,39 +1517,166 @@ impl KnowledgeIndex {
                 self.queue.push(dense);
             }
         }
-        while let Some(dense) = self.queue.pop() {
-            let (start, end) = adj_ranges[dense as usize];
-            let entries = &adj_rows[start as usize..end as usize];
-            let limit = entries.partition_point(|entry| {
-                (entry.traversal_start, entry.pos) <= (used_start, used_pos)
-            });
-            for entry in &entries[..limit] {
-                let row_idx = entry.row_idx as usize;
-                if self.visited_row[row_idx] >= visit_stamp {
+        loop {
+            while let Some(dense) = self.queue.pop() {
+                let (start, end) = adj_ranges[dense as usize];
+                let entries = &adj_rows[start as usize..end as usize];
+                let limit = entries.partition_point(|entry| {
+                    (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+                });
+                for entry in &entries[..limit] {
+                    let row_idx = entry.row_idx as usize;
+                    if self.visited_row[row_idx] >= visit_stamp {
+                        continue;
+                    }
+                    self.visited_row[row_idx] = visit_stamp;
+                    if !shared
+                        .dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)?
+                    {
+                        continue;
+                    }
+                    self.visited_row[row_idx] = kept_stamp;
+                    self.kept_rows.push(entry.row_idx);
+                    let (val_start, val_end) = shared.row_val_ranges[row_idx];
+                    for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
+                        if self.visited_val[other_val as usize] != val_stamp {
+                            self.visited_val[other_val as usize] = val_stamp;
+                            self.queue.push(other_val);
+                        }
+                    }
+                }
+            }
+            let mut added_extra = false;
+            for &row_idx in &shared.extra_rows {
+                let idx = row_idx as usize;
+                if shared.row_is_incomplete[idx] || self.visited_row[idx] >= visit_stamp {
                     continue;
                 }
-                self.visited_row[row_idx] = visit_stamp;
-                if !shared.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
+                let (val_start, val_end) = shared.row_val_ranges[idx];
+                let vals = &shared.row_vals[val_start as usize..val_end as usize];
+                if !vals
+                    .iter()
+                    .any(|&dense| self.visited_val[dense as usize] == val_stamp)
+                {
                     continue;
                 }
-                self.visited_row[row_idx] = kept_stamp;
-                self.kept_rows.push(entry.row_idx);
-                let (val_start, val_end) = shared.row_val_ranges[row_idx];
-                for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
+                self.visited_row[idx] = visit_stamp;
+                if !shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)? {
+                    continue;
+                }
+                self.visited_row[idx] = kept_stamp;
+                self.kept_rows.push(row_idx);
+                added_extra = true;
+                for &other_val in vals {
                     if self.visited_val[other_val as usize] != val_stamp {
                         self.visited_val[other_val as usize] = val_stamp;
                         self.queue.push(other_val);
                     }
                 }
             }
+            if !added_extra {
+                break;
+            }
+        }
+        let mut touched_incomplete = false;
+        if shared.has_incomplete_rows {
+            for &row_idx in &shared.always_kept {
+                let idx = row_idx as usize;
+                if !shared.row_is_incomplete[idx] {
+                    continue;
+                }
+                let (val_start, val_end) = shared.row_val_ranges[idx];
+                let shares_value = shared.row_vals[val_start as usize..val_end as usize]
+                    .iter()
+                    .any(|&dense| self.visited_val[dense as usize] == val_stamp);
+                if shares_value
+                    && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+                {
+                    touched_incomplete = true;
+                    break;
+                }
+            }
         }
         for &row_idx in &shared.always_kept {
             let idx = row_idx as usize;
+            if shared.row_is_incomplete[idx] && !touched_incomplete {
+                continue;
+            }
             if self.visited_row[idx] < visit_stamp
                 && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
             {
                 self.visited_row[idx] = kept_stamp;
                 self.kept_rows.push(row_idx);
+                if shared.row_is_incomplete[idx] {
+                    let (val_start, val_end) = shared.row_val_ranges[idx];
+                    for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
+                        if self.visited_val[other_val as usize] != val_stamp {
+                            self.visited_val[other_val as usize] = val_stamp;
+                            self.queue.push(other_val);
+                        }
+                    }
+                }
+            }
+        }
+        loop {
+            while let Some(dense) = self.queue.pop() {
+                let (start, end) = adj_ranges[dense as usize];
+                let entries = &adj_rows[start as usize..end as usize];
+                let limit = entries.partition_point(|entry| {
+                    (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+                });
+                for entry in &entries[..limit] {
+                    let row_idx = entry.row_idx as usize;
+                    if self.visited_row[row_idx] >= visit_stamp {
+                        continue;
+                    }
+                    self.visited_row[row_idx] = visit_stamp;
+                    if !shared
+                        .dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)?
+                    {
+                        continue;
+                    }
+                    self.visited_row[row_idx] = kept_stamp;
+                    self.kept_rows.push(entry.row_idx);
+                    let (val_start, val_end) = shared.row_val_ranges[row_idx];
+                    for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
+                        if self.visited_val[other_val as usize] != val_stamp {
+                            self.visited_val[other_val as usize] = val_stamp;
+                            self.queue.push(other_val);
+                        }
+                    }
+                }
+            }
+            let mut added_extra = false;
+            for &row_idx in &shared.extra_rows {
+                let idx = row_idx as usize;
+                if shared.row_is_incomplete[idx] || self.visited_row[idx] >= visit_stamp {
+                    continue;
+                }
+                let (val_start, val_end) = shared.row_val_ranges[idx];
+                let vals = &shared.row_vals[val_start as usize..val_end as usize];
+                if !vals
+                    .iter()
+                    .any(|&dense| self.visited_val[dense as usize] == val_stamp)
+                {
+                    continue;
+                }
+                self.visited_row[idx] = visit_stamp;
+                if !shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)? {
+                    continue;
+                }
+                self.visited_row[idx] = kept_stamp;
+                self.kept_rows.push(row_idx);
+                added_extra = true;
+                for &other_val in vals {
+                    if self.visited_val[other_val as usize] != val_stamp {
+                        self.visited_val[other_val as usize] = val_stamp;
+                        self.queue.push(other_val);
+                    }
+                }
+            }
+            if !added_extra {
+                break;
             }
         }
         if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
@@ -1357,6 +1758,20 @@ impl KnowledgeIndex {
                 disconnected.push(row_idx);
             }
         }
+        for &row_idx in &shared.extra_rows {
+            if self.visited_row[row_idx as usize] != kept_stamp
+                && shared.dominates_row(
+                    graph,
+                    row_idx as usize,
+                    point,
+                    used_block,
+                    used_pos,
+                    used_dom,
+                )?
+            {
+                disconnected.push(row_idx);
+            }
+        }
         if shared.has_incomplete_rows && !disconnected.is_empty() {
             let mut always_val_stamp: Option<u32> = None;
             let always_kept_count = shared.always_kept.len();
@@ -1417,39 +1832,168 @@ impl KnowledgeIndex {
                 self.queue.push(dense);
             }
         }
-        while let Some(dense) = self.queue.pop() {
-            let (start, end) = shared.val_row_ranges[dense as usize];
-            let entries = &shared.val_rows[start as usize..end as usize];
-            let limit = entries.partition_point(|entry| {
-                (entry.traversal_start, entry.pos) <= (used_start, used_pos)
-            });
-            for entry in &entries[..limit] {
-                let row_idx = entry.row_idx as usize;
-                if self.visited_row[row_idx] >= visit_stamp {
+        loop {
+            while let Some(dense) = self.queue.pop() {
+                let (start, end) = shared.val_row_ranges[dense as usize];
+                let entries = &shared.val_rows[start as usize..end as usize];
+                let limit = entries.partition_point(|entry| {
+                    (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+                });
+                for entry in &entries[..limit] {
+                    let row_idx = entry.row_idx as usize;
+                    if self.visited_row[row_idx] >= visit_stamp {
+                        continue;
+                    }
+                    self.visited_row[row_idx] = visit_stamp;
+                    if !shared
+                        .dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)?
+                    {
+                        continue;
+                    }
+                    self.visited_row[row_idx] = kept_stamp;
+                    self.kept_rows.push(entry.row_idx);
+                    let (val_start, val_end) = shared.row_val_ranges[row_idx];
+                    for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
+                        if self.visited_val[other_val as usize] != val_stamp {
+                            self.visited_val[other_val as usize] = val_stamp;
+                            self.queue.push(other_val);
+                        }
+                    }
+                }
+            }
+            let mut added_extra = false;
+            for &row_idx in &shared.extra_rows {
+                let idx = row_idx as usize;
+                if shared.row_is_incomplete[idx] || self.visited_row[idx] >= visit_stamp {
                     continue;
                 }
-                self.visited_row[row_idx] = visit_stamp;
-                if !shared.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
+                let (val_start, val_end) = shared.row_val_ranges[idx];
+                let vals = &shared.row_vals[val_start as usize..val_end as usize];
+                if !vals
+                    .iter()
+                    .any(|&dense| self.visited_val[dense as usize] == val_stamp)
+                {
                     continue;
                 }
-                self.visited_row[row_idx] = kept_stamp;
-                self.kept_rows.push(entry.row_idx);
-                let (val_start, val_end) = shared.row_val_ranges[row_idx];
-                for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
+                self.visited_row[idx] = visit_stamp;
+                if !shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)? {
+                    continue;
+                }
+                self.visited_row[idx] = kept_stamp;
+                self.kept_rows.push(row_idx);
+                added_extra = true;
+                for &other_val in vals {
                     if self.visited_val[other_val as usize] != val_stamp {
                         self.visited_val[other_val as usize] = val_stamp;
                         self.queue.push(other_val);
                     }
                 }
             }
+            if !added_extra {
+                break;
+            }
+        }
+        let mut touched_incomplete = false;
+        if shared.has_incomplete_rows {
+            for &row_idx in &shared.always_kept {
+                let idx = row_idx as usize;
+                if !shared.row_is_incomplete[idx] {
+                    continue;
+                }
+                let (val_start, val_end) = shared.row_val_ranges[idx];
+                let shares_value = shared.row_vals[val_start as usize..val_end as usize]
+                    .iter()
+                    .any(|&dense| self.visited_val[dense as usize] == val_stamp);
+                if shares_value
+                    && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+                {
+                    touched_incomplete = true;
+                    break;
+                }
+            }
         }
         for &row_idx in &shared.always_kept {
             let idx = row_idx as usize;
+            if shared.row_is_incomplete[idx] && !touched_incomplete {
+                continue;
+            }
             if self.visited_row[idx] < visit_stamp
                 && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
             {
                 self.visited_row[idx] = kept_stamp;
                 self.kept_rows.push(row_idx);
+                if shared.row_is_incomplete[idx] {
+                    let (val_start, val_end) = shared.row_val_ranges[idx];
+                    for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
+                        if self.visited_val[other_val as usize] != val_stamp {
+                            self.visited_val[other_val as usize] = val_stamp;
+                            self.queue.push(other_val);
+                        }
+                    }
+                }
+            }
+        }
+        if !self.queue.is_empty() {
+            loop {
+                while let Some(dense) = self.queue.pop() {
+                    let (start, end) = shared.val_row_ranges[dense as usize];
+                    let entries = &shared.val_rows[start as usize..end as usize];
+                    let limit = entries.partition_point(|entry| {
+                        (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+                    });
+                    for entry in &entries[..limit] {
+                        let row_idx = entry.row_idx as usize;
+                        if self.visited_row[row_idx] >= visit_stamp {
+                            continue;
+                        }
+                        self.visited_row[row_idx] = visit_stamp;
+                        if !shared
+                            .dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)?
+                        {
+                            continue;
+                        }
+                        self.visited_row[row_idx] = kept_stamp;
+                        self.kept_rows.push(entry.row_idx);
+                        let (val_start, val_end) = shared.row_val_ranges[row_idx];
+                        for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
+                            if self.visited_val[other_val as usize] != val_stamp {
+                                self.visited_val[other_val as usize] = val_stamp;
+                                self.queue.push(other_val);
+                            }
+                        }
+                    }
+                }
+                let mut added_extra = false;
+                for &row_idx in &shared.extra_rows {
+                    let idx = row_idx as usize;
+                    if shared.row_is_incomplete[idx] || self.visited_row[idx] >= visit_stamp {
+                        continue;
+                    }
+                    let (val_start, val_end) = shared.row_val_ranges[idx];
+                    let vals = &shared.row_vals[val_start as usize..val_end as usize];
+                    if !vals
+                        .iter()
+                        .any(|&dense| self.visited_val[dense as usize] == val_stamp)
+                    {
+                        continue;
+                    }
+                    self.visited_row[idx] = visit_stamp;
+                    if !shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)? {
+                        continue;
+                    }
+                    self.visited_row[idx] = kept_stamp;
+                    self.kept_rows.push(row_idx);
+                    added_extra = true;
+                    for &other_val in vals {
+                        if self.visited_val[other_val as usize] != val_stamp {
+                            self.visited_val[other_val as usize] = val_stamp;
+                            self.queue.push(other_val);
+                        }
+                    }
+                }
+                if !added_extra {
+                    break;
+                }
             }
         }
         if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
@@ -1638,6 +2182,38 @@ pub(crate) fn search_proof_evidence(
     )
 }
 
+/// Searches with the full goal budget while omitting diagnostic refusal
+/// classification (`diagnose = false`). Used for required obligations on
+/// narrowed hypothesis sets so complex proofs do not artificially exhaust the
+/// speculative join budget and fall back to full knowledge.
+pub(crate) fn search_proof_evidence_full_budget(
+    context: &PropositionContext,
+    values: &dyn known::ProofValues,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: &Proposition,
+    assumptions: PropositionSlice<'_>,
+    axioms: &[Proposition],
+    unreached: &[ValueId],
+    activity: &mut ProofSearchActivity,
+) -> Checked<ProofEvidenceEnvelope> {
+    search_proof_evidence_inner(
+        context,
+        values,
+        id,
+        obligation,
+        goal,
+        assumptions,
+        axioms,
+        unreached,
+        &[],
+        activity,
+        None,
+        false,
+        false,
+    )
+}
+
 pub(crate) fn search_proof_evidence_with_witnesses(
     context: &PropositionContext,
     values: &dyn known::ProofValues,
@@ -1651,6 +2227,39 @@ pub(crate) fn search_proof_evidence_with_witnesses(
     activity: &mut ProofSearchActivity,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
     diagnose: bool,
+) -> Checked<ProofEvidenceEnvelope> {
+    search_proof_evidence_inner(
+        context,
+        values,
+        id,
+        obligation,
+        goal,
+        assumptions,
+        axioms,
+        unreached,
+        call_witnesses,
+        activity,
+        counterexamples,
+        diagnose,
+        !diagnose,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_proof_evidence_inner(
+    context: &PropositionContext,
+    values: &dyn known::ProofValues,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: &Proposition,
+    assumptions: PropositionSlice<'_>,
+    axioms: &[Proposition],
+    unreached: &[ValueId],
+    call_witnesses: &[prove::CallResultWitness],
+    activity: &mut ProofSearchActivity,
+    counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
+    diagnose: bool,
+    speculative_budget: bool,
 ) -> Checked<ProofEvidenceEnvelope> {
     #[cfg(feature = "publication-profile")]
     crate::reports::profile::search_inputs((
@@ -1668,7 +2277,7 @@ pub(crate) fn search_proof_evidence_with_witnesses(
         direct
     } else {
         let mut prover = prove::Prover::from_slice(context, assumptions, axioms, values, activity);
-        if !diagnose {
+        if speculative_budget {
             prover = prover.with_speculative_join_budget();
         }
         prover.prove(goal).map_err(|reason| {

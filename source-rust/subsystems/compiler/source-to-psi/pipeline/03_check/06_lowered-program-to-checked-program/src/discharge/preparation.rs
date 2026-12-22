@@ -34,6 +34,8 @@ pub(crate) struct ModuleCheckContext<'r, 'm> {
     /// What the affine check received for each machine's claim walk, sorted
     /// by machine; empty when no affine check ran on this module.
     pub(super) received_claims: &'r [(MachineId, minted::ReceivedClaims)],
+    /// Shared per-module cache of `carried_writable_referents_indexed` results.
+    pub(super) carried_referents: places::CarriedReferentsTable,
 }
 
 impl<'r, 'm> ModuleCheckContext<'r, 'm> {
@@ -205,6 +207,8 @@ impl PreparedMachine<'_, '_> {
         unreached: &[ValueId],
         law_instances: equality::LawScope<'_>,
         allow_nested_parallel: bool,
+        proof_hints: Option<super::MachineProofHints<'_>>,
+        verified_goals: Option<&super::goals::VerifiedGoalTable>,
         activity: &mut ProofSearchActivity,
     ) -> Checked<(Vec<BlockId>, Option<crate::KnowledgeIndex>)> {
         joins::check(
@@ -222,6 +226,8 @@ impl PreparedMachine<'_, '_> {
                 ranking_bindings: self.ranking_bindings,
                 unreached,
                 law_instances,
+                proof_hints,
+                verified_goals,
             },
             tables,
             decided.as_ref().is_some_and(|output| output.release_proofs),
@@ -429,12 +435,14 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 tables,
                 types,
                 type_index,
+                shared.map(|(_, summaries)| &summaries.carried_referents),
                 &mut references,
                 storage_boundaries.clone()?,
             )?,
         };
         storage.formed = Some(formed);
         storage.layout_properties = Some(layout_properties);
+        storage.carried_referents = shared.map(|(_, summaries)| &summaries.carried_referents);
         // Form the body facts during the first real check. The descriptor
         // analysis and storage are already live here, including for a witness.
         // Requirements with no body never request these facts.

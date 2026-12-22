@@ -764,6 +764,41 @@ pub(super) fn verify_indexed(
     )
 }
 
+pub(super) fn verify_indexed_capturing_hint(
+    context: &PropositionContext,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: Proposition,
+    mut hypotheses: Hypotheses<&Proposition>,
+    mut proof_evidence: ProofEvidenceEnvelope,
+) -> Checked<(Evidence, super::PassOneProofHint)> {
+    compact_for_verification(&mut hypotheses, &mut proof_evidence);
+    let assumptions: Vec<Proposition> = hypotheses.assumptions.iter().copied().cloned().collect();
+    let fact = verify_proof_evidence(
+        context,
+        id,
+        obligation,
+        &goal,
+        &assumptions,
+        &hypotheses.axioms_for(&goal),
+        &proof_evidence,
+    )?;
+    let hint = super::PassOneProofHint::with_proof(
+        goal.clone(),
+        assumptions,
+        hypotheses.axioms,
+        proof_evidence.clone(),
+    );
+    let evidence = Evidence {
+        goal,
+        assumptions: hypotheses.assumption_rows,
+        axioms: hypotheses.axiom_rows,
+        proof_evidence,
+        fact,
+    };
+    Ok((evidence, hint))
+}
+
 // Materialize borrowed assumptions only after the proof selects its premises.
 fn verify_with<Assumption>(
     context: &PropositionContext,
@@ -854,7 +889,7 @@ pub(super) fn verify_compacted_only(
     goal: &Proposition,
     mut hypotheses: Hypotheses<&Proposition>,
     mut proof_evidence: ProofEvidenceEnvelope,
-) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
+) -> Checked<(Vec<Proposition>, Vec<Proposition>, ProofEvidenceEnvelope)> {
     compact_for_verification(&mut hypotheses, &mut proof_evidence);
     let assumptions: Vec<_> = hypotheses.assumptions.iter().copied().cloned().collect();
     artifacts::compile_timings::counters::record_kernel_verification();
@@ -876,7 +911,7 @@ pub(super) fn verify_compacted_only(
             format!("kernel {error}"),
         )
     })?;
-    Ok((assumptions, hypotheses.axioms))
+    Ok((assumptions, hypotheses.axioms, proof_evidence))
 }
 
 /// The kernel checks the exact goal and independent premises before this
