@@ -129,6 +129,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     mutable scratch_frames: [|tc|::JudgmentFrame; 16];
 
     // Record 1: checks [decl0] (1 checked, 0 skipped).
+    mutable checked_entries: [|tw|::SignatureEntry; 3];
     mutable block_members: [|rules|::Member; 0];
     mutable block_constructors: [|rules|::Constructor; 0];
     mutable block_storage: [u32; 0];
@@ -142,6 +143,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable levels[..],
         2u32,
         @batch1[..],
+        @mutable checked_entries[..],
         @mutable prefix_cache,
         @mutable prefix_nodes[..],
         0u32,
@@ -176,6 +178,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable levels[..],
         r1.next_level_len,
         @batch2[..],
+        @mutable checked_entries[..],
         @mutable prefix_cache,
         @mutable prefix_nodes[..],
         0u32,
@@ -210,6 +213,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable levels[..],
         r2.next_level_len,
         @batch3[..],
+        @mutable checked_entries[..],
         @mutable prefix_cache,
         @mutable prefix_nodes[..],
         0u32,
@@ -245,6 +249,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable levels[..],
         r3.next_level_len,
         @batch1[..],
+        @mutable checked_entries[..],
         @mutable prefix_cache,
         @mutable prefix_nodes[..],
         0,
@@ -276,6 +281,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable levels[..],
         shorter.next_level_len,
         @batch3[..],
+        @mutable checked_entries[..],
         @mutable prefix_cache,
         @mutable prefix_nodes[..],
         0,
@@ -310,6 +316,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable levels[..],
         again.next_level_len,
         @bad_batch[..],
+        @mutable checked_entries[..],
         @mutable prefix_cache,
         @mutable prefix_nodes[..],
         0u32,
@@ -346,6 +353,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable levels[..],
         again.next_level_len,
         @batch3[..],
+        @mutable checked_entries[..],
         @mutable tiny,
         @mutable one_node[..],
         0,
@@ -386,8 +394,8 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
     let ord1: |tw|::Declaration = |tw|::Declaration {
         level_arity: 0u32,
         ty: 1u32,
-        has_body: false,
-        body: 0u32,
+        has_body: true,
+        body: 7u32,
         kind: |tw|::DeclarationKind::Ordinary
     };
     let ord2: |tw|::Declaration = |tw|::Declaration {
@@ -452,32 +460,56 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
     mutable trie: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable trie_nodes: [|prefixes|::PrefixTrieNode; 32];
 
+    mutable cached: [|tw|::SignatureEntry; 7];
     let sig_a: [|tw|::Declaration; 3] = [ord0, ord1, ord2];
-    require_true(|prefixes|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_a[..], |prefixes|::NO_TRIE_NODE, 0u64));
+    require_true(|tw|::introduce(@sig_a[..], @mutable cached[..], 0));
+    require_true(|prefixes|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_a[..], @cached[..], |prefixes|::NO_TRIE_NODE, 0u64));
 
     let sig_b: [|tw|::Declaration; 3] = [ord0, ord1, ord3];
-    let hit_b: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_b[..]);
+    // Scramble the output so a lookup that merely counts a prefix fails.
+    cached[0] = |tw|::entry(ord3);
+    cached[1] = |tw|::entry(ord3);
+    cached[2] = |tw|::entry(ord0);
+    let hit_b: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_b[..], @mutable cached[..]);
+    require_true(cached[0].ty == ord0.ty && cached[1].ty == ord1.ty && cached[2].ty == ord0.ty);
+    match cached[1].rule {
+        |tw|::Rule::Definition { value } -> {
+            require_true(value == 7);
+        },
+        |tw|::Rule::Opaque -> {
+            crash Trap;
+        }
+    };
     require_true(hit_b.found && hit_b.prefix_len == 2u64 && hit_b.owner_signature == 0u32);
-    require_true(|prefixes|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_b[..], hit_b.node_index, hit_b.prefix_len));
+    require_true(|tw|::introduce(@sig_b[..], @mutable cached[..], hit_b.prefix_len));
+    require_true(|prefixes|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_b[..], @cached[..], hit_b.node_index, hit_b.prefix_len));
     require_true(trie.node_len == 4u64);
 
     // Two mutual heads, one constructor and two recursors form one atomic block.
     mutable rec1: |tw|::Declaration = rec0;
     rec1.kind = |tw|::DeclarationKind::Recursor { inductive: 2 };
     let sig_ind: [|tw|::Declaration; 6] = [ord0, ind0, ind1, ctor0, rec0, rec1];
-    let hit_ind0: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..]);
+    let hit_ind0: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..], @mutable cached[..]);
     require_true(hit_ind0.found && hit_ind0.prefix_len == 1u64);
-    require_true(|prefixes|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_ind[..], hit_ind0.node_index, hit_ind0.prefix_len));
+    require_true(|tw|::introduce(@sig_ind[..], @mutable cached[..], hit_ind0.prefix_len));
+    require_true(|prefixes|::prefix_trie_insert_from(
+        @mutable trie,
+        @mutable trie_nodes[..],
+        @sig_ind[..],
+        @cached[..],
+        hit_ind0.node_index,
+        hit_ind0.prefix_len
+    ));
 
-    let head_only: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..2]);
-    let through_ctor: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..4]);
-    let short_rec: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..5]);
+    let head_only: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..2], @mutable cached[..]);
+    let through_ctor: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..4], @mutable cached[..]);
+    let short_rec: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..5], @mutable cached[..]);
     require_true(head_only.found && head_only.prefix_len == 1);
     require_true(through_ctor.found && through_ctor.prefix_len == 1);
     require_true(short_rec.found && short_rec.prefix_len == 1);
 
     let extension: [|tw|::Declaration; 7] = [ord0, ind0, ind1, ctor0, rec0, rec1, ord2];
-    let complete: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @extension[..]);
+    let complete: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @extension[..], @mutable cached[..]);
     require_true(complete.found && complete.prefix_len == 6);
 
     mutable changed: [|tw|::Declaration; 6] = sig_ind;
@@ -489,7 +521,7 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
             num_constructors: 1
         }
     };
-    let mismatch: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..]);
+    let mismatch: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(!mismatch.found);
     changed = sig_ind;
     changed[1].kind = |tw|::DeclarationKind::Inductive {
@@ -500,7 +532,7 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
             num_constructors: 2
         }
     };
-    let more_ctors: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..]);
+    let more_ctors: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(more_ctors.found && more_ctors.prefix_len == 1);
     changed = sig_ind;
     changed[1].kind = |tw|::DeclarationKind::Inductive {
@@ -511,28 +543,28 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
             num_constructors: 1
         }
     };
-    let parameterized: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..]);
+    let parameterized: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(parameterized.found && parameterized.prefix_len == 1);
     changed = sig_ind;
     changed[3].kind = |tw|::DeclarationKind::Constructor {
         slot: |tw|::Constructor { inductive: 2, constructor_index: 0 }
     };
-    let other_owner: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..]);
+    let other_owner: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(other_owner.found && other_owner.prefix_len == 1);
     changed = sig_ind;
     changed[3].kind = |tw|::DeclarationKind::Constructor {
         slot: |tw|::Constructor { inductive: 1, constructor_index: 1 }
     };
-    let other_slot: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..]);
+    let other_slot: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(other_slot.found && other_slot.prefix_len == 1);
     changed = sig_ind;
     changed[5].kind = |tw|::DeclarationKind::Recursor { inductive: 1 };
-    let other_recursor: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..]);
+    let other_recursor: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(other_recursor.found && other_recursor.prefix_len == 1);
 
     // Capacity refusal cannot publish a partial branch.
     mutable tiny_trie: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable tiny_nodes: [|prefixes|::PrefixTrieNode; 1];
-    require_true(!|prefixes|::prefix_trie_insert_from(@mutable tiny_trie, @mutable tiny_nodes[..], @sig_a[..], |prefixes|::NO_TRIE_NODE, 0u64));
+    require_true(!|prefixes|::prefix_trie_insert_from(@mutable tiny_trie, @mutable tiny_nodes[..], @sig_a[..], @cached[..], |prefixes|::NO_TRIE_NODE, 0u64));
     require_true(tiny_trie.node_len == 0 && tiny_trie.signature_count == 0 && tiny_trie.root_first_child == |prefixes|::NO_TRIE_NODE);
 }

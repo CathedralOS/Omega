@@ -39,7 +39,7 @@ machine telescope(
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
-    signature: @[|tw|::Declaration],
+    signature: @[|tw|::SignatureEntry],
     storage: @mutable [u32],
     ty: u32,
     first: u64,
@@ -89,7 +89,7 @@ machine uniform_parameters(
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
-    signature: @[|tw|::Declaration],
+    signature: @[|tw|::SignatureEntry],
     arity: u32,
     expected: @[u32],
     actual: @[u32],
@@ -207,6 +207,7 @@ machine check_members(
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
     decls: @[|tw|::Declaration],
+    signature: @[|tw|::SignatureEntry],
     group: |groups|::Group,
     members: @mutable [|rules|::Member],
     storage: @mutable [u32],
@@ -233,6 +234,7 @@ machine check_members(
                         terms,
                         levels,
                         decls,
+                        signature,
                         group,
                         members,
                         storage,
@@ -259,6 +261,7 @@ machine check_members(
         terms: @mutable [|tw|::TermNode],
         levels: @mutable [|lv|::LevelNode],
         decls: @[|tw|::Declaration],
+        signature: @[|tw|::SignatureEntry],
         group: |groups|::Group,
         members: @mutable [|rules|::Member],
         storage: @mutable [u32],
@@ -280,7 +283,7 @@ machine check_members(
         let base: u64 = group.first;
         transition {
             i == group.constructors -> |tc|::TYPE_OK,
-            i >= decls.length || i < base || base > decls.length -> INVALID_BLOCK,
+            i >= decls.length || i < base || base > decls.length || base > signature.length -> INVALID_BLOCK,
             state.used > storage.length -> |tc|::TYPE_ERR_STACK_OVERFLOW,
             _ -> {
                 state.declaration = i;
@@ -291,7 +294,7 @@ machine check_members(
                     state.term_len,
                     levels,
                     @mutable state.level_len,
-                    @decls[..base],
+                    @signature[..base],
                     @empty[..],
                     row.level_arity,
                     row.ty,
@@ -312,7 +315,7 @@ machine check_members(
                     sort.status != |tc|::TYPE_OK -> sort.status,
                     _ -> {
                         let first: u64 = state.used;
-                        let spine: Telescope = telescope(state, terms, levels, @decls[..base], storage, row.ty, first, slots, work, steps, level_visits);
+                        let spine: Telescope = telescope(state, terms, levels, @signature[..base], storage, row.ty, first, slots, work, steps, level_visits);
                         let end: u64 = spine.domains.end;
                         let h: u64 = spine.result as u64;
                         let m: u64 = i - base;
@@ -333,7 +336,7 @@ machine check_members(
                                             state,
                                             terms,
                                             levels,
-                                            @decls[..base],
+                                            @signature[..base],
                                             row.level_arity,
                                             @storage[start..start + np],
                                             @storage[first..first + np],
@@ -358,6 +361,7 @@ machine check_members(
                                             terms,
                                             levels,
                                             decls,
+                                            signature,
                                             group,
                                             members,
                                             storage,
@@ -418,7 +422,7 @@ machine occurrence(
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
-    signature: @[|tw|::Declaration],
+    signature: @[|tw|::SignatureEntry],
     members: @[|rules|::Member],
     storage: @mutable [u32],
     family: Family,
@@ -509,7 +513,7 @@ machine recursive_field(
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
-    signature: @[|tw|::Declaration],
+    signature: @[|tw|::SignatureEntry],
     members: @[|rules|::Member],
     storage: @mutable [u32],
     recursive: @mutable [|rules|::RecursiveField],
@@ -595,7 +599,7 @@ machine fields(
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
-    signature: @[|tw|::Declaration],
+    signature: @[|tw|::SignatureEntry],
     members: @[|rules|::Member],
     storage: @mutable [u32],
     recursive: @mutable [|rules|::RecursiveField],
@@ -734,7 +738,7 @@ machine constructor(
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
-    signature: @[|tw|::Declaration],
+    signature: @[|tw|::SignatureEntry],
     members: @[|rules|::Member],
     storage: @mutable [u32],
     recursive: @mutable [|rules|::RecursiveField],
@@ -908,6 +912,7 @@ public machine check(
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
     decls: @[|tw|::Declaration],
+    signature: @[|tw|::SignatureEntry],
     position: u64,
     members: @mutable [|rules|::Member],
     constructors: @mutable [|rules|::Constructor],
@@ -932,6 +937,7 @@ public machine check(
         terms,
         levels,
         decls,
+        signature,
         position,
         members,
         constructors,
@@ -978,6 +984,7 @@ public machine analyze(
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
     decls: @[|tw|::Declaration],
+    signature: @[|tw|::SignatureEntry],
     position: u64,
     members: @mutable [|rules|::Member],
     constructors: @mutable [|rules|::Constructor],
@@ -1023,6 +1030,7 @@ public machine analyze(
                         terms,
                         levels,
                         decls,
+                        signature,
                         group,
                         members,
                         storage,
@@ -1044,6 +1052,7 @@ public machine analyze(
                                 terms,
                                 levels,
                                 decls,
+                                signature,
                                 group,
                                 group.constructors,
                                 family,
@@ -1076,6 +1085,7 @@ public machine analyze(
         terms: @mutable [|tw|::TermNode],
         levels: @mutable [|lv|::LevelNode],
         decls: @[|tw|::Declaration],
+        signature: @[|tw|::SignatureEntry],
         group: |groups|::Group,
         position: u64,
         family: Family,
@@ -1101,7 +1111,7 @@ public machine analyze(
         let first: u64 = group.constructors;
         transition {
             position == group.recursors -> |tc|::TYPE_OK,
-            position < first || position >= decls.length || first > decls.length -> INVALID_BLOCK,
+            position < first || position >= decls.length || first > decls.length || first > signature.length -> INVALID_BLOCK,
             _ -> {
                 let i: u64 = position - first;
                 state.declaration = position;
@@ -1113,7 +1123,7 @@ public machine analyze(
                             state,
                             terms,
                             levels,
-                            @decls[..first],
+                            @signature[..first],
                             members,
                             storage,
                             recursive,
@@ -1142,6 +1152,7 @@ public machine analyze(
                                     terms,
                                     levels,
                                     decls,
+                                    signature,
                                     group,
                                     position + 1,
                                     family,

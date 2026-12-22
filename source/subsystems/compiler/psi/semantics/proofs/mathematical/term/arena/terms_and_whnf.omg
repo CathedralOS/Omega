@@ -134,6 +134,63 @@ public data Declaration [copy] {
     kind: DeclarationKind;
 }
 
+// The kernel only evaluates entries from a verified signature. Untrusted
+// declarations have no place to supply their own computation rules.
+public data SignatureEntry [copy] {
+    level_arity: u32;
+    ty: u32;
+    rule: Rule;
+}
+
+public data Rule [copy] {
+    case Opaque;
+    case Definition(value: u32);
+}
+
+// Used after checking an ordinary declaration or introducing a family
+// into the constructor-checking prefix.
+public machine entry(
+    declaration: Declaration
+) -> SignatureEntry {
+    SignatureEntry {
+        level_arity: declaration.level_arity,
+        ty: declaration.ty,
+        rule: match declaration.has_body && declaration.kind in DeclarationKind::Ordinary {
+            true -> Rule::Definition { value: declaration.body },
+            false -> Rule::Opaque
+        }
+    }
+}
+
+// Populate only the fresh suffix. Its contents are provisional until the
+// whole block checks. Only the already admitted prefix is visible in typing.
+public machine introduce(
+    decls: @[Declaration],
+    signature: @mutable [SignatureEntry],
+    start: u64
+) -> bool8 {
+    transition {
+        decls.length > signature.length || start > decls.length -> false,
+        _ -> copy_entries(decls, signature, start)
+    }
+
+    machine copy_entries(
+        decls: @[Declaration],
+        signature: @mutable [SignatureEntry],
+        i: u64
+    ) -> bool8
+        requires i <= decls.length && decls.length <= signature.length
+        terminates by decls.length - i {
+        transition i < decls.length {
+            true -> {
+                signature[i] = entry(decls[i]);
+                copy_entries(decls, signature, i + 1)
+            },
+            false -> true
+        }
+    }
+}
+
 public data Budget [copy] {
     remaining_steps: u32;
 }
@@ -862,7 +919,7 @@ public machine weak_head_normalize(
     levels: @mutable [|lv|::LevelNode],
     level_len: @mutable u32,
     level_visits: @mutable [|lv|::LevelVisit],
-    decls: @[Declaration],
+    decls: @[SignatureEntry],
     root: u32,
     budget: Budget,
     slots: @mutable [|remap|::RemapSlot],
@@ -880,7 +937,7 @@ public machine weak_head_normalize(
         levels: @mutable [|lv|::LevelNode],
         level_len: @mutable u32,
         level_visits: @mutable [|lv|::LevelVisit],
-        decls: @[Declaration],
+        decls: @[SignatureEntry],
         cur: u32,
         budget: Budget,
         fsp: u64,
@@ -914,7 +971,7 @@ public machine weak_head_normalize(
                                 let di: u64 = n.payload as u64;
                                 match di < decls.length {
                                     true -> {
-                                        let d: Declaration = decls[di];
+                                        let d: SignatureEntry = decls[di];
                                         let args: |lv|::Arguments = constant_arguments(n);
                                         transition {
                                             d.level_arity != args.count -> TermOpResult {
@@ -930,64 +987,72 @@ public machine weak_head_normalize(
                                                     budget: budget,
                                                     ..
                                                 },
-                                            !d.has_body ->
-                                                unwind_loop(
-                                                    nodes,
-                                                    len,
-                                                    levels,
-                                                    level_len,
-                                                    level_visits,
-                                                    decls,
-                                                    cur,
-                                                    budget,
-                                                    fsp,
-                                                    slots,
-                                                    work,
-                                                    max_subst_steps,
-                                                    remaining_work - 1u64
-                                                ),
-                                            budget.remaining_steps == 0 -> TermOpResult {
-                                                    status: KERNEL_ERR_STEP_CEILING,
-                                                    next_len: len,
-                                                    budget: budget,
-                                                    ..
-                                                },
-                                            _ -> {
-                                                let next: Budget = Budget { remaining_steps: budget.remaining_steps - 1 };
-                                                // Protect the suspended applications and projections as in beta reduction.
-                                                let body: TermOpResult = instantiate_levels(
-                                                    @NO_SUMMARIES[..],
-                                                    nodes,
-                                                    len,
-                                                    d.body,
-                                                    levels,
-                                                    level_len,
-                                                    args,
-                                                    level_visits,
-                                                    slots,
-                                                    @mutable work[fsp..],
-                                                    max_subst_steps
-                                                );
-                                                transition body.status == KERNEL_OK {
-                                                    true ->
-                                                        focus_loop(
+                                            _ ->
+                                                match d.rule {
+                                                    Rule::Opaque ->
+                                                        unwind_loop(
                                                             nodes,
-                                                            body.next_len,
+                                                            len,
                                                             levels,
                                                             level_len,
                                                             level_visits,
                                                             decls,
-                                                            body.handle,
-                                                            next,
+                                                            cur,
+                                                            budget,
                                                             fsp,
                                                             slots,
                                                             work,
                                                             max_subst_steps,
-                                                            remaining_work - 1
+                                                            remaining_work - 1u64
                                                         ),
-                                                    false -> TermOpResult { status: body.status, next_len: len, budget: next, .. }
+                                                    Rule::Definition { value } -> {
+                                                        transition {
+                                                            budget.remaining_steps == 0 ->
+                                                                TermOpResult {
+                                                                    status: KERNEL_ERR_STEP_CEILING,
+                                                                    next_len: len,
+                                                                    budget: budget,
+                                                                    ..
+                                                                },
+                                                            _ -> {
+                                                                let next: Budget = Budget { remaining_steps: budget.remaining_steps - 1 };
+                                                                // Protect the suspended applications and projections as in beta reduction.
+                                                                let body: TermOpResult = instantiate_levels(
+                                                                    @NO_SUMMARIES[..],
+                                                                    nodes,
+                                                                    len,
+                                                                    value,
+                                                                    levels,
+                                                                    level_len,
+                                                                    args,
+                                                                    level_visits,
+                                                                    slots,
+                                                                    @mutable work[fsp..],
+                                                                    max_subst_steps
+                                                                );
+                                                                transition body.status == KERNEL_OK {
+                                                                    true ->
+                                                                        focus_loop(
+                                                                            nodes,
+                                                                            body.next_len,
+                                                                            levels,
+                                                                            level_len,
+                                                                            level_visits,
+                                                                            decls,
+                                                                            body.handle,
+                                                                            next,
+                                                                            fsp,
+                                                                            slots,
+                                                                            work,
+                                                                            max_subst_steps,
+                                                                            remaining_work - 1
+                                                                        ),
+                                                                    false -> TermOpResult { status: body.status, next_len: len, budget: next, .. }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
-                                            }
                                         }
                                     },
                                     _ -> TermOpResult {
@@ -1065,7 +1130,7 @@ public machine weak_head_normalize(
         levels: @mutable [|lv|::LevelNode],
         level_len: @mutable u32,
         level_visits: @mutable [|lv|::LevelVisit],
-        decls: @[Declaration],
+        decls: @[SignatureEntry],
         cur: u32,
         budget: Budget,
         fsp: u64,

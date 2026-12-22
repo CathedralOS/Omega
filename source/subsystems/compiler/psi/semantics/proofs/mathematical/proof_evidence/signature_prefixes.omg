@@ -6,6 +6,7 @@ public const NO_TRIE_NODE: u32 = 4294967295u32;
 
 public data PrefixTrieNode [copy] {
     declaration: |tw|::Declaration;
+    entry: |tw|::SignatureEntry;
     first_child: u32;
     next_sibling: u32;
     owner_signature: u32;
@@ -99,7 +100,8 @@ machine trie_find_child(
 public machine prefix_trie_find_longest(
     trie: @SignaturePrefixTrie,
     nodes: @[PrefixTrieNode],
-    decls: @[|tw|::Declaration]
+    decls: @[|tw|::Declaration],
+    signature: @mutable [|tw|::SignatureEntry]
 ) -> PrefixTrieLookup
     ensures result.prefix_len <= decls.length {
     let empty_hit: PrefixTrieLookup = PrefixTrieLookup {
@@ -110,13 +112,14 @@ public machine prefix_trie_find_longest(
     };
     match trie.node_len <= nodes.length {
         false -> empty_hit,
-        true -> walk(nodes, trie.node_len, decls, trie.root_first_child, 0u64, empty_hit)
+        true -> walk(nodes, trie.node_len, decls, signature, trie.root_first_child, 0u64, empty_hit)
     }
 
     machine walk(
         nodes: @[PrefixTrieNode],
         node_len: u64,
         decls: @[|tw|::Declaration],
+        signature: @mutable [|tw|::SignatureEntry],
         first_child: u32,
         depth: u64,
         best: PrefixTrieLookup
@@ -124,7 +127,7 @@ public machine prefix_trie_find_longest(
         requires node_len <= nodes.length && depth <= decls.length && best.prefix_len <= depth
         ensures result.prefix_len <= decls.length
         terminates by decls.length - depth {
-        transition depth >= decls.length {
+        transition depth >= decls.length || depth >= signature.length {
             true -> best,
             false -> {
                 let child: u32 = trie_find_child(nodes, node_len, first_child, decls[depth]);
@@ -136,6 +139,7 @@ public machine prefix_trie_find_longest(
                             true -> best,
                             false -> {
                                 let n: PrefixTrieNode = nodes[idx];
+                                signature[depth] = n.entry;
                                 let next_best: PrefixTrieLookup = match n.is_block_end && signature_is_block_boundary(decls, depth + 1) {
                                     true -> PrefixTrieLookup {
                                             found: true,
@@ -145,7 +149,7 @@ public machine prefix_trie_find_longest(
                                         },
                                     false -> best
                                 };
-                                walk(nodes, node_len, decls, n.first_child, depth + 1u64, next_best)
+                                walk(nodes, node_len, decls, signature, n.first_child, depth + 1u64, next_best)
                             }
                         }
                     }
@@ -162,10 +166,11 @@ public machine prefix_trie_insert_from(
     trie: @mutable SignaturePrefixTrie,
     nodes: @mutable [PrefixTrieNode],
     decls: @[|tw|::Declaration],
+    signature: @[|tw|::SignatureEntry],
     parent: u32,
     start_index: u64
 ) -> bool8 {
-    match trie.node_len > nodes.length || start_index > decls.length {
+    match decls.length > signature.length || trie.node_len > nodes.length || start_index > decls.length {
         true -> false,
         false ->
             match decls.length == 0u64 || start_index >= decls.length {
@@ -178,7 +183,7 @@ public machine prefix_trie_insert_from(
                         true -> {
                             let sig_index: u32 = trie.signature_count;
                             trie.signature_count = trie.signature_count + 1;
-                            insert_loop(trie, nodes, decls, parent, start_index, sig_index)
+                            insert_loop(trie, nodes, decls, signature, parent, start_index, sig_index)
                         }
                     }
                 }
@@ -189,11 +194,12 @@ public machine prefix_trie_insert_from(
         trie: @mutable SignaturePrefixTrie,
         nodes: @mutable [PrefixTrieNode],
         decls: @[|tw|::Declaration],
+        signature: @[|tw|::SignatureEntry],
         parent: u32,
         index: u64,
         sig_index: u32
     ) -> bool8
-        requires trie.node_len <= nodes.length && index <= decls.length
+        requires trie.node_len <= nodes.length && index <= decls.length && decls.length <= signature.length
         terminates by decls.length - index {
         transition index >= decls.length {
             true -> true,
@@ -218,7 +224,7 @@ public machine prefix_trie_insert_from(
                             },
                             false -> {}
                         };
-                        insert_loop(trie, nodes, decls, existing, index + 1u64, sig_index)
+                        insert_loop(trie, nodes, decls, signature, existing, index + 1u64, sig_index)
                     },
                     false -> {
                         let new_idx: u64 = trie.node_len;
@@ -229,6 +235,7 @@ public machine prefix_trie_insert_from(
                                 let block_end: bool8 = signature_is_block_boundary(decls, index + 1u64);
                                 nodes[new_idx] = PrefixTrieNode {
                                     declaration: decls[index],
+                                    entry: signature[index],
 
                                     first_child: NO_TRIE_NODE,
                                     next_sibling: first_child,
@@ -250,7 +257,7 @@ public machine prefix_trie_insert_from(
                                         };
                                     }
                                 };
-                                insert_loop(trie, nodes, decls, new_id, index + 1u64, sig_index)
+                                insert_loop(trie, nodes, decls, signature, new_id, index + 1u64, sig_index)
                             }
                         }
                     }

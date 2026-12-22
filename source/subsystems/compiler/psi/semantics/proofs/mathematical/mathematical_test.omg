@@ -391,17 +391,17 @@ public machine test_term_substitution_and_whnf_reductions()
     );
     len = case_t.next_len;
 
-    let empty_decls: [|tw|::Declaration; 0] = [];
     mutable whnf_levels: [|lv|::LevelNode; 0];
     mutable whnf_visits: [|lv|::LevelVisit; 0];
     mutable whnf_len: u32 = 0;
+    let sig_empty_decls: [|tw|::SignatureEntry; 0] = [];
     let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
         @mutable arena[..],
         len,
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
-        @empty_decls[..],
+        @sig_empty_decls[..],
         case_t.handle,
         |tw|::Budget { remaining_steps: 10u32 },
         @mutable remap_slots[..],
@@ -418,7 +418,7 @@ public machine test_term_substitution_and_whnf_reductions()
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
-        @empty_decls[..],
+        @sig_empty_decls[..],
         case_t.handle,
         |tw|::Budget { remaining_steps: 2u32 },
         @mutable remap_slots[..],
@@ -541,13 +541,18 @@ public machine test_assumption_closure_and_binding_position()
     mutable whnf_levels: [|lv|::LevelNode; 0];
     mutable whnf_visits: [|lv|::LevelVisit; 0];
     mutable whnf_len: u32 = 0;
+    let sig_decls: [|tw|::SignatureEntry; 3] = [
+        |tw|::entry(decls[0]),
+        |tw|::entry(decls[1]),
+        |tw|::entry(decls[2])
+    ];
     let whnf_c1: |tw|::TermOpResult = |tw|::weak_head_normalize(
         @mutable arena[..],
         len,
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
-        @decls[..],
+        @sig_decls[..],
         c1.handle,
         |tw|::budget_default(),
         @mutable remap_slots[..],
@@ -734,13 +739,13 @@ public machine test_inductive_head_match_and_iota_reduction()
     mutable head_slots: [|rm|::RemapSlot; 0];
     mutable head_work: [|tw|::RemapFrame; 0];
     mutable head_budget: |tw|::Budget = |tw|::budget_default();
-    let head_decls: [|tw|::Declaration; 0] = [];
+    let sig_head_decls: [|tw|::SignatureEntry; 0] = [];
     let ok_head: |ind|::HeadCheckResult = |ind|::check_inductive_head(
         @mutable arena[..],
         @mutable len,
         @mutable head_levels[..],
         @mutable head_level_len,
-        @head_decls[..],
+        @sig_head_decls[..],
         list_v2.handle,
         |ind|::Head {
             base: 10u32,
@@ -784,7 +789,7 @@ public machine test_inductive_head_match_and_iota_reduction()
         @mutable len,
         @mutable head_levels[..],
         @mutable head_level_len,
-        @head_decls[..],
+        @sig_head_decls[..],
         bad_indexed.handle,
         |ind|::Head {
             base: 10u32,
@@ -1739,12 +1744,18 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     mutable judgment_ctx: [u32; 24];
 
     // A completed inference does not need another dispatch to return.
+    let sig_decls: [|tw|::SignatureEntry; 4] = [
+        |tw|::entry(decls[0]),
+        |tw|::entry(decls[1]),
+        |tw|::entry(decls[2]),
+        |tw|::entry(decls[3])
+    ];
     let empty_budget: |tc|::JudgmentResult = |tc|::drive_judgment(
         @mutable terms[..],
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_z0.handle },
@@ -1765,7 +1776,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_z0.handle },
@@ -1788,7 +1799,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_dum.handle },
@@ -1810,7 +1821,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_v0.handle },
@@ -1832,7 +1843,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_pi_te.handle },
@@ -1869,7 +1880,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_sg_ee.handle },
@@ -1906,7 +1917,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_sg_te.handle },
@@ -1944,7 +1955,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_sq_t.handle },
@@ -1981,7 +1992,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_sq_e.handle },
@@ -2003,7 +2014,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_bx_e.handle },
@@ -2040,7 +2051,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_bx_t.handle },
@@ -2062,7 +2073,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_id_e.handle },
@@ -2085,7 +2096,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_id_lam.handle },
@@ -2122,7 +2133,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: r_bad_app.handle },
@@ -2145,7 +2156,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Convert {
@@ -2173,7 +2184,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Convert {
@@ -2202,7 +2213,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Convert {
@@ -2257,7 +2268,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         r_f_alias.handle,
         r_f_base.handle,
         |tw|::budget_default(),
@@ -2300,7 +2311,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Convert {
@@ -2368,7 +2379,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Convert {
@@ -2557,6 +2568,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     mutable applications: [|delta|::Application; 96];
     mutable visits: [|seq_eq|::PairVisit; 96];
     mutable signature_frames: [|tc|::JudgmentFrame; 32];
+    mutable checked_entries: [|tw|::SignatureEntry; 3];
     mutable block_members: [|rules|::Member; 0];
     mutable block_constructors: [|rules|::Constructor; 0];
     mutable block_storage: [u32; 0];
@@ -2570,6 +2582,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
+        @mutable checked_entries[..],
         0,
         |tw|::budget_default(),
         @mutable block_members[..],
@@ -2614,6 +2627,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @bad_decls[..],
+        @mutable checked_entries[..],
         0,
         |tw|::budget_default(),
         @mutable block_members[..],
@@ -2643,6 +2657,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @stray_decls[..],
+        @mutable checked_entries[..],
         0,
         |tw|::budget_default(),
         @mutable block_members[..],
@@ -2672,6 +2687,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
+        @mutable checked_entries[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -2706,6 +2722,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
+        @mutable checked_entries[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -2740,6 +2757,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
+        @mutable checked_entries[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -2775,6 +2793,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
+        @mutable checked_entries[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -3052,12 +3071,13 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         },
         |tw|::Declaration { ty: r_two.handle, kind: |tw|::DeclarationKind::Ordinary, .. }
     ];
+    let sig_aliases: [|tw|::SignatureEntry; 2] = [|tw|::entry(aliases[0]), |tw|::entry(aliases[1])];
     let mismatch: |delta|::Result = |delta|::compare(
         @terms[..],
         alias.next_len,
         @levels[..],
         llen,
-        @aliases[..],
+        @sig_aliases[..],
         r_c0_l0.handle,
         r_c0_l1.handle,
         |tw|::Budget { remaining_steps: 2 },
@@ -3075,13 +3095,14 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     mutable whnf_levels: [|lv|::LevelNode; 0];
     mutable whnf_visits: [|lv|::LevelVisit; 0];
     mutable whnf_len: u32 = 0;
+    let sig_decls: [|tw|::SignatureEntry; 1] = [|tw|::entry(decls[0])];
     let sc_bad: |tc|::SortCheckResult = |tc|::check_inferred_sort(
         @mutable terms[..],
         tlen,
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
-        @decls[..],
+        @sig_decls[..],
         r_bad_sort.handle,
         |tw|::budget_default(),
         @mutable remap_slots[..],
@@ -3094,7 +3115,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u64,
         0u32,
@@ -3115,7 +3136,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Convert {
@@ -3141,7 +3162,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Convert { left: 99u32, right: 99u32, shared_type: r_two.handle },
@@ -3163,7 +3184,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Convert {
@@ -3189,7 +3210,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Convert {
@@ -3215,7 +3236,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         tlen,
         @mutable levels[..],
         llen,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Convert {
@@ -4621,7 +4642,6 @@ public machine test_levels_unbounded_slices()
     terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: fwd_root, .. };
     terms[1] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: rev_root, .. };
     terms[2] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: succ_fwd.handle, .. };
-    let decls: [|tw|::Declaration; 0] = [];
     let ctx: [u32; 0] = [];
     mutable scratch_ctx: [u32; 1];
     mutable judgment_frames: [|tc|::JudgmentFrame; 4];
@@ -4630,12 +4650,13 @@ public machine test_levels_unbounded_slices()
     mutable slots: [|rm|::RemapSlot; 4];
     mutable remap: [|tw|::RemapFrame; 4];
     let conversion: |tc|::Judgment = |tc|::Judgment::Convert { left: 0, right: 1, shared_type: 2 };
+    let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let refused: |tc|::JudgmentResult = |tc|::drive_judgment(
         @mutable terms[..],
         3,
         @mutable nodes[..],
         len,
-        @decls[..],
+        @sig_decls[..],
         @ctx[..],
         72,
         conversion,
@@ -4656,7 +4677,7 @@ public machine test_levels_unbounded_slices()
         3,
         @mutable nodes[..],
         len,
-        @decls[..],
+        @sig_decls[..],
         @ctx[..],
         72,
         conversion,
@@ -4817,17 +4838,17 @@ public machine test_sort_check_through_deep_projections()
     mutable arena: [|tw|::TermNode; 161];
     arena[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, .. };
     build(@mutable arena[..], 1);
-    let decls: [|tw|::Declaration; 0] = [];
     mutable whnf_levels: [|lv|::LevelNode; 0];
     mutable whnf_visits: [|lv|::LevelVisit; 0];
     mutable whnf_len: u32 = 0;
+    let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let sort: |tc|::SortCheckResult = |tc|::check_inferred_sort(
         @mutable arena[..],
         161,
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
-        @decls[..],
+        @sig_decls[..],
         160,
         |tw|::budget_default(),
         @mutable remap_slots[..],
@@ -4841,7 +4862,7 @@ public machine test_sort_check_through_deep_projections()
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
-        @decls[..],
+        @sig_decls[..],
         160,
         |tw|::budget_default(),
         @mutable remap_slots[..],
@@ -5016,12 +5037,13 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable normal_params[..]
     ));
 
+    let sig_decls: [|tw|::SignatureEntry; 2] = [|tw|::entry(decls[0]), |tw|::entry(decls[1])];
     let dc: |delta|::Result = |delta|::compare(
         @arena[..],
         term_len,
         @levels[..],
         level_len,
-        @decls[..],
+        @sig_decls[..],
         rdelta.handle,
         ra.handle,
         |tw|::Budget { remaining_steps: 1 },
@@ -5036,7 +5058,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         term_len,
         @levels[..],
         level_len,
-        @decls[..],
+        @sig_decls[..],
         rdelta.handle,
         ra.handle,
         |tw|::Budget { remaining_steps: 1 },
@@ -5051,7 +5073,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         term_len,
         @levels[..],
         level_len,
-        @decls[..],
+        @sig_decls[..],
         rdelta.handle,
         ra.handle,
         |tw|::Budget { remaining_steps: 0 },
@@ -5073,7 +5095,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         3,
         @levels[..],
         level_len,
-        @decls[..],
+        @sig_decls[..],
         0,
         1,
         |tw|::budget_default(),
@@ -5111,7 +5133,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         term_len,
         @mutable levels[..],
         level_len,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0,
         conversion,
@@ -5132,7 +5154,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         term_len,
         @mutable levels[..],
         level_len,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0,
         conversion,
@@ -5153,7 +5175,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         rpi.next_len,
         @mutable pi_levels[..],
         pi_lv0.next_len,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: rpi.handle },
@@ -5178,7 +5200,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         rpi.next_len,
         @mutable pi_levels[..],
         pi_lv0.next_len,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: rpi.handle },
@@ -5199,7 +5221,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         rpi.next_len,
         @mutable pi_levels[..],
         pi_lv0.next_len,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: rpi.handle },
@@ -5221,7 +5243,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         rpi.next_len,
         @mutable pi_levels[..],
         1u32,
-        @decls[..],
+        @sig_decls[..],
         @two_init_ctx[..],
         0u32,
         |tc|::Judgment::Infer { term: 0u32 },
@@ -5448,13 +5470,13 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     mutable head_slots: [|rm|::RemapSlot; 0];
     mutable head_work: [|tw|::RemapFrame; 0];
     mutable head_budget: |tw|::Budget = |tw|::budget_default();
-    let head_decls: [|tw|::Declaration; 0] = [];
+    let sig_head_decls: [|tw|::SignatureEntry; 0] = [];
     let ok_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
         @mutable arena[..],
         @mutable len,
         @mutable head_levels[..],
         @mutable head_level_len,
-        @head_decls[..],
+        @sig_head_decls[..],
         ok_head_term,
         |ind|::Head {
             base: 10u32,
@@ -5503,7 +5525,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @mutable len,
         @mutable head_levels[..],
         @mutable head_level_len,
-        @head_decls[..],
+        @sig_head_decls[..],
         r_bad_head.handle,
         |ind|::Head {
             base: 10u32,
@@ -5534,7 +5556,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @mutable len,
         @mutable head_levels[..],
         @mutable head_level_len,
-        @head_decls[..],
+        @sig_head_decls[..],
         ok_head_term,
         |ind|::Head {
             base: 10u32,
@@ -5563,7 +5585,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @mutable len,
         @mutable head_levels[..],
         @mutable head_level_len,
-        @head_decls[..],
+        @sig_head_decls[..],
         ok_head_term,
         |ind|::Head {
             base: 10u32,
@@ -5801,17 +5823,17 @@ public machine test_shared_universe_arity_in_sort_inference()
         payload: |lv|::SORT_TYPE as u32,
         ..
     };
-    mutable decls: [|tw|::Declaration; 1];
     mutable level_visits: [|lv|::LevelVisit; 81];
     mutable remap_slots: [|rm|::RemapSlot; 1];
     mutable remap_frames: [|tw|::RemapFrame; 1];
     let ctx: [u32; 0] = [];
+    let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let short: |tc|::JudgmentResult = |tc|::infer_leaf_type(
         @mutable terms[..],
         1,
         @mutable levels[..],
         81,
-        @decls[..0],
+        @sig_decls[..],
         @ctx[..],
         0,
         5,
@@ -5828,7 +5850,7 @@ public machine test_shared_universe_arity_in_sort_inference()
         1,
         @mutable levels[..],
         81,
-        @decls[..0],
+        @sig_decls[..],
         @ctx[..],
         0,
         5,
@@ -5845,7 +5867,7 @@ public machine test_shared_universe_arity_in_sort_inference()
         1,
         @mutable levels[..],
         81,
-        @decls[..0],
+        @sig_decls[..],
         @ctx[..],
         0,
         4,
@@ -5873,7 +5895,7 @@ public machine test_shared_universe_arity_in_sort_inference()
         1,
         @mutable levels[..],
         81,
-        @decls[..0],
+        @sig_decls[..],
         @ctx[..],
         0,
         |lv|::U32_MAX,
@@ -5971,19 +5993,19 @@ public machine test_weak_head_focus_and_rebuild()
         root: u32,
         steps: u32
     ) -> |tw|::TermOpResult {
-        let decls: [|tw|::Declaration; 0] = [];
         mutable slots: [|rm|::RemapSlot; 3];
         mutable work: [|tw|::RemapFrame; 3];
         mutable whnf_levels: [|lv|::LevelNode; 0];
         mutable whnf_visits: [|lv|::LevelVisit; 0];
         mutable whnf_len: u32 = 0;
+        let sig_decls: [|tw|::SignatureEntry; 0] = [];
         |tw|::weak_head_normalize(
             nodes,
             11,
             @mutable whnf_levels[..],
             @mutable whnf_len,
             @mutable whnf_visits[..],
-            @decls[..],
+            @sig_decls[..],
             root,
             |tw|::Budget { remaining_steps: steps },
             @mutable slots[..],
@@ -6025,12 +6047,13 @@ public machine test_infer_instantiated_constant()
     mutable visits: [|lv|::LevelVisit; 8];
     mutable slots: [|rm|::RemapSlot; 8];
     mutable work: [|tw|::RemapFrame; 8];
+    let sig_decls: [|tw|::SignatureEntry; 2] = [|tw|::entry(decls[0]), |tw|::entry(decls[1])];
     let r2: |tc|::JudgmentResult = |tc|::infer_leaf_type(
         @mutable terms[..],
         6,
         @mutable levels[..],
         3,
-        @decls[..],
+        @sig_decls[..],
         @ctx[..],
         0,
         0,
@@ -6047,7 +6070,7 @@ public machine test_infer_instantiated_constant()
         6,
         @mutable levels[..],
         3,
-        @decls[..],
+        @sig_decls[..],
         @ctx[..],
         0,
         0,
@@ -6064,7 +6087,7 @@ public machine test_infer_instantiated_constant()
         6,
         @mutable levels[..],
         3,
-        @decls[..],
+        @sig_decls[..],
         @ctx[..],
         0,
         0,
@@ -6081,7 +6104,7 @@ public machine test_infer_instantiated_constant()
         6,
         @mutable levels[..],
         3,
-        @decls[..],
+        @sig_decls[..],
         @ctx[..],
         0,
         0,
@@ -6098,7 +6121,7 @@ public machine test_infer_instantiated_constant()
         6,
         @mutable levels[..],
         3,
-        @decls[..],
+        @sig_decls[..],
         @ctx[..],
         0,
         0,
@@ -6152,12 +6175,13 @@ public machine test_neutral_constant_universes()
     mutable work: [|tw|::RemapFrame; 16];
     mutable level_visits: [|lv|::LevelVisit; 16];
     mutable params: [|lv|::NormalParameter; 32];
+    let sig_decls: [|tw|::SignatureEntry; 2] = [|tw|::entry(decls[0]), |tw|::entry(decls[1])];
     let r3: |tc|::JudgmentResult = |tc|::drive_judgment(
         @mutable terms[..],
         5,
         @mutable levels[..],
         4,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         2,
         |tc|::Judgment::Convert { left: 2, right: 3, shared_type: 1 },
@@ -6178,7 +6202,7 @@ public machine test_neutral_constant_universes()
         5,
         @mutable levels[..],
         4,
-        @decls[..],
+        @sig_decls[..],
         @empty_ctx[..],
         2,
         |tc|::Judgment::Convert { left: 2, right: 4, shared_type: 1 },
@@ -6220,13 +6244,14 @@ public machine test_unfold_instantiates_before_projection()
     mutable slots: [|rm|::RemapSlot; 16];
     mutable work: [|tw|::RemapFrame; 3];
     mutable len: u32 = 3;
+    let sig_decls: [|tw|::SignatureEntry; 1] = [|tw|::entry(decls[0])];
     let bad: |tc|::SortCheckResult = |tc|::check_inferred_sort(
         @mutable terms[..],
         5,
         @mutable levels[..],
         @mutable len,
         @mutable visits[..],
-        @decls[..],
+        @sig_decls[..],
         4,
         |tw|::budget_default(),
         @mutable slots[..],
@@ -6240,7 +6265,7 @@ public machine test_unfold_instantiates_before_projection()
         @mutable levels[..],
         @mutable len,
         @mutable visits[..],
-        @decls[..],
+        @sig_decls[..],
         3,
         |tw|::budget_default(),
         @mutable slots[..],
@@ -6254,7 +6279,7 @@ public machine test_unfold_instantiates_before_projection()
         @mutable levels[..],
         @mutable len,
         @mutable visits[..],
-        @decls[..],
+        @sig_decls[..],
         3,
         |tw|::Budget { remaining_steps: 2 },
         @mutable slots[..],
@@ -6310,6 +6335,7 @@ public machine test_check_signature_through_universe_alias()
     mutable work: [|tw|::RemapFrame; 24];
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable params: [|lv|::NormalParameter; 64];
+    mutable checked_entries: [|tw|::SignatureEntry; 3];
     mutable block_members: [|rules|::Member; 0];
     mutable block_constructors: [|rules|::Constructor; 0];
     mutable block_storage: [u32; 0];
@@ -6323,6 +6349,7 @@ public machine test_check_signature_through_universe_alias()
         @mutable levels[..],
         4,
         @decls[..],
+        @mutable checked_entries[..],
         0,
         |tw|::budget_default(),
         @mutable block_members[..],
@@ -6350,6 +6377,7 @@ public machine test_check_signature_through_universe_alias()
         @mutable levels[..],
         4,
         @decls[..],
+        @mutable checked_entries[..],
         0,
         |tw|::budget_default(),
         @mutable block_members[..],
@@ -6413,7 +6441,6 @@ public machine test_head_instantiation_and_uniform_parameters()
     ) -> |ind|::HeadCheckResult {
         mutable len: u32 = 7;
         mutable level_len: u32 = 4;
-        let decls: [|tw|::Declaration; 0] = [];
         let counts: [|rules|::Member; 2] = [|rules|::Member { .. }, |rules|::Member { .. }];
         mutable indices: [u32; 0];
         mutable args: [u32; 1];
@@ -6423,12 +6450,13 @@ public machine test_head_instantiation_and_uniform_parameters()
         mutable params: [|lv|::NormalParameter; 6];
         mutable slots: [|rm|::RemapSlot; 12];
         mutable work: [|tw|::RemapFrame; 12];
+        let sig_decls: [|tw|::SignatureEntry; 0] = [];
         |ind|::check_inductive_head(
             arena,
             @mutable len,
             levels,
             @mutable level_len,
-            @decls[..],
+            @sig_decls[..],
             6,
             |ind|::Head {
                 base: 10,

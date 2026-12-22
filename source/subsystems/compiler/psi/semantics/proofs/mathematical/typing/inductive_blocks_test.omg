@@ -113,11 +113,14 @@ public machine test_mutual_family_parameters()
         mutable args: [u32; 8];
         mutable seen: [bool8; 64];
         mutable pending: [u32; 64];
+        mutable checked_entries: [|tw|::SignatureEntry; 5];
+        _ = |tw|::introduce(@rows[..], @mutable checked_entries[..], 0);
         |blocks|::analyze(
             @mutable state,
             terms,
             levels,
             rows,
+            @checked_entries[..],
             group.first,
             members,
             @mutable constructors[..],
@@ -212,11 +215,14 @@ public machine test_constructor_positivity_and_universe_bounds()
         mutable args: [u32; 8];
         mutable seen: [bool8; 96];
         mutable pending: [u32; 96];
+        mutable checked_entries: [|tw|::SignatureEntry; 5];
+        _ = |tw|::introduce(@rows[..], @mutable checked_entries[..], 0);
         |blocks|::analyze(
             @mutable state,
             terms,
             @mutable levels[..],
             @rows[..],
+            @checked_entries[..],
             0,
             @mutable members[..],
             @mutable constructors[..],
@@ -301,12 +307,15 @@ public machine test_integer_recursor_types()
         mutable args: [u32; 32];
         mutable seen: [bool8; 16384];
         mutable pending: [u32; 128];
+        mutable checked_entries: [|tw|::SignatureEntry; 8];
+        _ = |tw|::introduce(decls, @mutable checked_entries[..], 0);
         |spe|::check_signature(
             terms,
             len,
             @mutable levels[..],
             3,
             decls,
+            @mutable checked_entries[..],
             base,
             |tw|::budget_default(),
             @mutable members[..],

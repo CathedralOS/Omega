@@ -582,13 +582,14 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         mutable whnf_levels: [|lv|::LevelNode; 0];
         mutable whnf_visits: [|lv|::LevelVisit; 0];
         mutable whnf_len: u32 = 0;
+        let sig_decls: [|tw|::SignatureEntry; 1] = [|tw|::entry(decls[0])];
         let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
             @mutable nodes[..],
             162u32,
             @mutable whnf_levels[..],
             @mutable whnf_len,
             @mutable whnf_visits[..],
-            @decls[..],
+            @sig_decls[..],
             161u32,
             |tw|::budget_default(),
             @mutable memo_slots[..],
@@ -604,7 +605,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable whnf_levels[..],
             @mutable whnf_len,
             @mutable whnf_visits[..],
-            @decls[..],
+            @sig_decls[..],
             161u32,
             |tw|::budget_default(),
             @mutable memo_slots[..],
@@ -1225,19 +1226,19 @@ public machine beta_preserves_waiting_projection()
     nodes[3] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c1: 2, .. };
     nodes[4] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 3, c1: 1, .. };
     nodes[5] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: 4, .. };
-    mutable decls: [|tw|::Declaration; 1];
     mutable work: [|tw|::RemapFrame; 3];
     mutable slots: [|rm|::RemapSlot; 4];
     mutable whnf_levels: [|lv|::LevelNode; 0];
     mutable whnf_visits: [|lv|::LevelVisit; 0];
     mutable whnf_len: u32 = 0;
+    let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let short: |tw|::TermOpResult = |tw|::weak_head_normalize(
         @mutable nodes[..],
         6,
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
-        @decls[..0],
+        @sig_decls[..],
         5,
         |tw|::budget_default(),
         @mutable slots[..],
@@ -1251,7 +1252,7 @@ public machine beta_preserves_waiting_projection()
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
-        @decls[..0],
+        @sig_decls[..],
         5,
         |tw|::budget_default(),
         @mutable slots[..],
