@@ -61,6 +61,10 @@ pub(crate) struct Records<'a> {
     pub(crate) field_openings: crate::read::field_openings::FieldOpenings,
     pub(in crate::lower) types: &'a IdTable<StructuralTypeId, RecordType>,
     pub(super) zero_eligibility: IdTable<StructuralTypeId, Result<(), ZeroEligibilityError>>,
+    /// True when a declared record or any transitive child/element/referent
+    /// carries intrinsic qualifications, a qualified primitive referent, a
+    /// missing field/payload identity, or a cycle.
+    pub(super) has_intrinsic_qualifications: IdTable<StructuralTypeId, bool>,
     pub(crate) inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// Scalar storage types keep their exact type identity and qualification;
     /// array elements of the same width may have different storage types.
@@ -92,6 +96,184 @@ pub(super) fn foreign_identity(machine: MachineId, detail: impl Into<String>) ->
         detail: detail.into(),
         obligation: None,
     }
+}
+
+/// Precomputes whether each declared record type or any transitively nested
+/// field, sum payload, array/view element, or reference referent carries an
+/// intrinsic qualification (or cyclic/missing metadata requiring the full walk).
+fn intrinsic_qualifications(
+    types: &IdTable<StructuralTypeId, RecordType>,
+    primitives: &[(ValueType, String, StructuralTypeId)],
+    field_identities: &FieldIdentityTable,
+    payload_identities: &PayloadIdentityTable,
+) -> IdTable<StructuralTypeId, bool> {
+    let mut qualified_primitive_ids: Vec<StructuralTypeId> = primitives
+        .iter()
+        .filter(|(value_type, _, _)| !value_type.qualification().is_none())
+        .map(|(_, _, id)| *id)
+        .collect();
+    if qualified_primitive_ids.len() > 1 {
+        qualified_primitive_ids.sort_unstable();
+        qualified_primitive_ids.dedup();
+    }
+    let is_qualified_primitive =
+        |id: StructuralTypeId| -> bool { qualified_primitive_ids.binary_search(&id).is_ok() };
+
+    enum Step {
+        Visit(StructuralTypeId),
+        Finish(StructuralTypeId, Vec<StructuralTypeId>),
+    }
+    // DFS tricolor marks: 0 = unvisited, 1 = active on stack, 2 = finished.
+    let mut visit_state = types.map(|_, _| 0u8);
+    let mut has_qual = types.map(|_, _| false);
+
+    for root in types.keys() {
+        if visit_state.get(root) == Some(&2) {
+            continue;
+        }
+        let mut pending = vec![Step::Visit(root)];
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Visit(type_id) => {
+                    match visit_state.get(type_id).copied() {
+                        Some(2) => continue,
+                        Some(1) => {
+                            // Cycle: fall back to full walk so cyclic-type error triggers.
+                            if let Some(slot) = has_qual.get_mut(type_id) {
+                                *slot = true;
+                            }
+                            if let Some(slot) = visit_state.get_mut(type_id) {
+                                *slot = 2;
+                            }
+                            continue;
+                        }
+                        Some(_) => {}
+                        None => continue,
+                    }
+                    let Some(declaration) = types.get(type_id) else {
+                        continue;
+                    };
+                    let mut direct_true = false;
+                    let mut children = Vec::new();
+                    match declaration.shape {
+                        StorageShape::Reference { referent, .. } => {
+                            if is_qualified_primitive(referent) || types.get(referent).is_none() {
+                                direct_true = true;
+                            } else {
+                                children.push(referent);
+                            }
+                        }
+                        StorageShape::PrimitiveScalar { qualification, .. } => {
+                            if !qualification.is_none() {
+                                direct_true = true;
+                            }
+                        }
+                        StorageShape::FixedArray {
+                            element,
+                            qualification,
+                            ..
+                        }
+                        | StorageShape::ElementView {
+                            element,
+                            qualification,
+                            ..
+                        } => {
+                            if !qualification.is_none() || types.get(element).is_none() {
+                                direct_true = true;
+                            } else {
+                                children.push(element);
+                            }
+                        }
+                        _ => {}
+                    }
+                    if !direct_true && !matches!(declaration.shape, StorageShape::Reference { .. })
+                    {
+                        let fields = declaration.fields();
+                        if !fields.is_empty() {
+                            let valid_ids =
+                                field_identities
+                                    .spans
+                                    .get(type_id)
+                                    .is_some_and(|&(start, end)| {
+                                        (end - start) as usize >= fields.len()
+                                    });
+                            if !valid_ids {
+                                direct_true = true;
+                            } else {
+                                for field in fields {
+                                    if let ValueType::Record(inner, qual, _) = field.value_type {
+                                        if !qual.is_none() || types.get(inner).is_none() {
+                                            direct_true = true;
+                                            break;
+                                        }
+                                        children.push(inner);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !direct_true && !matches!(declaration.shape, StorageShape::Reference { .. })
+                    {
+                        let cases = declaration.cases();
+                        for (ordinal, case) in cases.iter().enumerate() {
+                            if case.fields.is_empty() {
+                                continue;
+                            }
+                            let valid_ids = payload_identities
+                                .type_cases
+                                .get(type_id)
+                                .and_then(|&(case_start, case_end)| {
+                                    payload_identities.case_fields
+                                        [case_start as usize..case_end as usize]
+                                        .get(ordinal)
+                                })
+                                .is_some_and(|&(start, end)| {
+                                    (end - start) as usize >= case.fields.len()
+                                });
+                            if !valid_ids {
+                                direct_true = true;
+                                break;
+                            }
+                            for field in &case.fields {
+                                if let ValueType::Record(inner, qual, _) = field.value_type {
+                                    if !qual.is_none() || types.get(inner).is_none() {
+                                        direct_true = true;
+                                        break;
+                                    }
+                                    children.push(inner);
+                                }
+                            }
+                            if direct_true {
+                                break;
+                            }
+                        }
+                    }
+                    if direct_true {
+                        *has_qual.get_mut(type_id).expect("active declaration") = true;
+                        *visit_state.get_mut(type_id).expect("active declaration") = 2;
+                    } else if children.is_empty() {
+                        *has_qual.get_mut(type_id).expect("active declaration") = false;
+                        *visit_state.get_mut(type_id).expect("active declaration") = 2;
+                    } else {
+                        *visit_state.get_mut(type_id).expect("active declaration") = 1;
+                        pending.push(Step::Finish(type_id, children.clone()));
+                        pending.extend(children.into_iter().rev().map(Step::Visit));
+                    }
+                }
+                Step::Finish(type_id, children) => {
+                    if visit_state.get(type_id) == Some(&2) {
+                        continue;
+                    }
+                    let any_child = children
+                        .into_iter()
+                        .any(|child| has_qual.get(child) != Some(&false));
+                    *has_qual.get_mut(type_id).expect("active declaration") = any_child;
+                    *visit_state.get_mut(type_id).expect("active declaration") = 2;
+                }
+            }
+        }
+    }
+    has_qual
 }
 
 /// Computes whether each declared type allows zero initialization. Records
@@ -826,11 +1008,14 @@ pub(crate) fn declare<'a, 'b>(
             }
         }
     }
+    let has_intrinsic_qualifications =
+        intrinsic_qualifications(types, &primitives, &field_identities, &payload_identities);
     Ok(Declared {
         records: Records {
             field_openings: Default::default(),
             types,
             zero_eligibility: zero_eligibility(types),
+            has_intrinsic_qualifications,
             inhabitation: terminal_semantics::inhabitation::Inhabitation::prepare(
                 &crate::body::inhabitation::SourceContracts(types),
             )
@@ -1222,6 +1407,10 @@ impl Records<'_> {
         qualifications: &crate::qualifications::Qualifications,
         machine: MachineId,
     ) -> Checked<Memberships> {
+        if qualification.is_none() && self.has_intrinsic_qualifications.get(record) == Some(&false)
+        {
+            return Ok(Memberships::default());
+        }
         let mut memberships = Memberships::default();
         self.collect_memberships(
             record,
@@ -1249,6 +1438,10 @@ impl Records<'_> {
         machine: MachineId,
         memberships: &mut Memberships,
     ) -> Checked<()> {
+        if qualification.is_none() && self.has_intrinsic_qualifications.get(record) == Some(&false)
+        {
+            return Ok(());
+        }
         // Guard against malformed cyclic type tables.
         if prefix.len() > 2 * self.types.len() + 2 {
             return Err(foreign_identity(
@@ -1337,6 +1530,9 @@ impl Records<'_> {
                     domain,
                 }
             }));
+        }
+        if self.has_intrinsic_qualifications.get(record) == Some(&false) {
+            return Ok(());
         }
         if let StorageShape::FixedArray {
             element,

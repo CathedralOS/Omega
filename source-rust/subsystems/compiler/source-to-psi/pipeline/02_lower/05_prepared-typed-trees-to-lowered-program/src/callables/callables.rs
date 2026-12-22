@@ -268,9 +268,13 @@ impl CallableNamespace {
                         .result
                         .structural()
                         .ok_or_else(|| refuse("expected a structural callable result"))?;
+                    let type_index =
+                        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                            &module.types.structural_types,
+                        );
                     let leaves = |root, multiplicity| {
                         terminal_semantics::borrowed_result_leaves(
-                            module.types.structural_types.iter(),
+                            &type_index,
                             root,
                             multiplicity,
                             usize::MAX,

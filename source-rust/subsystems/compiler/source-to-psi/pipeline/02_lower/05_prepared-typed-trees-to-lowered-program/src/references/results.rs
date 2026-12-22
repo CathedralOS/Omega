@@ -509,10 +509,14 @@ fn publish_retained_call_loans(
         let machine_sources = sources.get_mut(machine_id).ok_or_else(|| {
             identity(machine_id, "retained call loan lost its source coordinates")
         })?;
+        let retained_type_index =
+            terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                &module.types.structural_types,
+            );
         for insert in inserts {
             let captured = capture_argument(
                 machine,
-                &module.types.structural_types,
+                &retained_type_index,
                 machine_tables,
                 &insert.captured_arg,
             )?;
@@ -584,6 +588,9 @@ fn publish_successor_loans(
     }
     let tables_ref = &check_tables.machines;
     let sources_ref = &*all_sources;
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
     let scan_machine = |machine: &terminal_psi::TerminalMachine| -> Checked<(MachineId, Vec<PendingSuccessorLoan>)> {
         if tables_ref.get(machine.id).is_none() {
             return Err(identity(
@@ -642,7 +649,7 @@ fn publish_successor_loans(
                         })?;
                     if authority == parameter.access
                         && terminal_semantics::projection_stays_in_inline_storage(
-                            module.types.structural_types.iter(),
+                            &type_index,
                             root,
                             &argument.path,
                         )
@@ -700,12 +707,7 @@ fn publish_successor_loans(
             )
         })?;
         for item in pending {
-            let captured = capture_argument(
-                machine,
-                &module.types.structural_types,
-                tables,
-                &item.argument,
-            )?;
+            let captured = capture_argument(machine, &type_index, tables, &item.argument)?;
             let obligation = tables.obligations.push(ObligationRow {
                 kind: ObligationKind::Loan {
                     captured,
@@ -740,7 +742,7 @@ fn publish_successor_loans(
 /// Resolving a field uses the shared structural path walker, never its text.
 fn capture_argument(
     machine: &terminal_psi::TerminalMachine,
-    types: &[terminal_psi::StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     tables: &mut terminal_check_tables::MachineTables,
     argument: &terminal_psi::StructuralArgument,
 ) -> Checked<terminal_check_tables::ExactPlaceId> {
@@ -758,7 +760,7 @@ fn capture_argument(
         let segment = match step {
             StructuralPathSegment::Field(_) => Segment::Field(
                 terminal_semantics::runtime_structural_field(
-                    types.iter(),
+                    type_index,
                     root_type,
                     &argument.path[..=position],
                 )

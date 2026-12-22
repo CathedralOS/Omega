@@ -572,11 +572,16 @@ impl Lowering<'_> {
                                 self.internal("case test has no corresponding actual field")
                             })?;
                         }
-                        terminal_semantics::canonical_structural_path_tip(
-                            self.structural_types.iter(),
-                            actual,
-                            &path,
-                        )
+                        match self.structural_type_index {
+                            Some(type_index) => terminal_semantics::canonical_structural_path_tip(
+                                type_index, actual, &path,
+                            ),
+                            None => terminal_semantics::canonical_structural_path_tip(
+                                self.structural_types.iter(),
+                                actual,
+                                &path,
+                            ),
+                        }
                     } else {
                         let (root, segments) = self.lineage(leaf)?;
                         let Some(&(_, carrier)) = self.roots.get(root) else {
@@ -596,11 +601,16 @@ impl Lowering<'_> {
                             .collect::<Option<Vec<_>>>();
                         let Some(mut exact) = prefix else { continue };
                         exact.extend_from_slice(&path);
-                        terminal_semantics::canonical_structural_path_tip(
-                            self.structural_types.iter(),
-                            carrier,
-                            &exact,
-                        )
+                        match self.structural_type_index {
+                            Some(type_index) => terminal_semantics::canonical_structural_path_tip(
+                                type_index, carrier, &exact,
+                            ),
+                            None => terminal_semantics::canonical_structural_path_tip(
+                                self.structural_types.iter(),
+                                carrier,
+                                &exact,
+                            ),
+                        }
                     }
                     .ok_or_else(|| self.internal("a tested case has no declared sum type"))?
                     .id;
@@ -711,11 +721,18 @@ impl Lowering<'_> {
             let CanonicalStructuralPathSegment::FixedIndex(index) = *segment else {
                 continue;
             };
-            let Some(container) = terminal_semantics::canonical_structural_path_tip(
-                self.structural_types.iter(),
-                root_type,
-                &full[..prefix_len + offset],
-            ) else {
+            let Some(container) = (match self.structural_type_index {
+                Some(type_index) => terminal_semantics::canonical_structural_path_tip(
+                    type_index,
+                    root_type,
+                    &full[..prefix_len + offset],
+                ),
+                None => terminal_semantics::canonical_structural_path_tip(
+                    self.structural_types.iter(),
+                    root_type,
+                    &full[..prefix_len + offset],
+                ),
+            }) else {
                 return Ok(false);
             };
             let within = match container.shape {
@@ -810,20 +827,18 @@ impl Lowering<'_> {
         &mut self,
         machine: &TerminalMachine,
         types: &[StructuralTypeDeclaration],
-        prepared_type_defaults: Option<
-            &terminal_semantics::structural_qualifications::PreparedTypeDefaults,
-        >,
+        type_index: Option<&terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>>,
+        type_tree_has_requires: &[bool],
     ) -> Checked<()> {
         use terminal_semantics::structural_qualifications::DefaultRequirements;
 
         let subject = terminal_check_tables::program::self_place()
             .ok_or_else(|| self.internal("default clause subject identity"))?;
-        let requirements = match prepared_type_defaults {
-            Some(prepared) => DefaultRequirements::with_prepared_defaults(
-                types,
+        let requirements = match type_index {
+            Some(index) => DefaultRequirements::with_type_index(
+                index,
                 &self.qualifications.structural,
                 machine,
-                prepared,
             ),
             None => DefaultRequirements::new(types, &self.qualifications.structural, machine),
         }
@@ -857,11 +872,15 @@ impl Lowering<'_> {
             if indices.is_empty() {
                 continue;
             }
-            let (selected, resolved) =
-                terminal_semantics::canonical_static_projection(types.iter(), *root_type, &path)
-                    .ok_or_else(|| {
-                        self.internal("a default clause has no exact canonical storage path")
-                    })?;
+            let (selected, resolved) = (match type_index {
+                Some(index) => {
+                    terminal_semantics::canonical_static_projection(index, *root_type, &path)
+                }
+                None => {
+                    terminal_semantics::canonical_static_projection(types.iter(), *root_type, &path)
+                }
+            })
+            .ok_or_else(|| self.internal("a default clause has no exact canonical storage path"))?;
             if resolved.id != carrier {
                 return Err(self.internal("a default clause changed its actual carrier"));
             }
@@ -881,6 +900,10 @@ impl Lowering<'_> {
             self.roots.get(place).map(|(_, ty)| *ty)
         });
         let result_root = machine.result.structural().map(|result| result.place);
+        let root_may_have_defaults =
+            collect_roots_with_possible_defaults(machine, types, type_tree_has_requires);
+        let mut segments_buf: Vec<Segment> = Vec::new();
+        let mut structural_path_buf: Vec<StructuralPathSegment> = Vec::new();
         let mut next_place = 1usize;
         let mut propagated_demands: Vec<Option<ScalarType>> = Vec::new();
         loop {
@@ -889,11 +912,17 @@ impl Lowering<'_> {
                 let exact = ExactPlaceId::new(next_place as u64)
                     .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
                 next_place += 1;
-                let (root, segments) = self.lineage(exact)?;
+                let root = self.root_of(exact)?;
                 if Some(root) == result_root {
                     continue;
                 }
                 let root_edges = aliases.edges_for(root);
+                let may_default =
+                    root_may_have_defaults.get((root.get() - 1) as usize) != Some(&false);
+                if root_edges.is_empty() && !may_default {
+                    continue;
+                }
+                let _ = self.lineage_into(exact, &mut segments_buf)?;
                 if !root_edges.is_empty() {
                     let demanded = self
                         .demanded_contents
@@ -902,12 +931,12 @@ impl Lowering<'_> {
                         .flatten();
                     for edge in root_edges {
                         let tail = if edge.strip_referent {
-                            match segments.first() {
-                                Some(Segment::Referent) => &segments[1..],
+                            match segments_buf.first() {
+                                Some(Segment::Referent) => &segments_buf[1..],
                                 _ => continue,
                             }
                         } else {
-                            &segments[..]
+                            &segments_buf[..]
                         };
                         if self.roots.get(edge.target_root).is_none() {
                             continue;
@@ -921,16 +950,22 @@ impl Lowering<'_> {
                         }
                     }
                 }
-                let Some((_, root_type)) = self.roots.get(root) else {
+                if !may_default {
+                    continue;
+                }
+                let Some(&(_, root_type)) = self.roots.get(root) else {
                     continue;
                 };
-                let Some((structural_path, carrier)) =
-                    segment_path_to_structural_carrier(types, *root_type, &segments)
-                else {
+                let Some(carrier) = segment_path_to_structural_carrier_into(
+                    types,
+                    root_type,
+                    &segments_buf,
+                    &mut structural_path_buf,
+                ) else {
                     continue;
                 };
                 let required = requirements
-                    .snapshot_at(root, &structural_path, carrier)
+                    .snapshot_at(root, &structural_path_buf, carrier)
                     .map_err(|error| self.internal(error.detail))?;
                 if required.is_empty() {
                     continue;
@@ -1197,7 +1232,7 @@ impl Lowering<'_> {
                 }
                 // A block formal is bound anew on each arrival, and the checker
                 // names no case of it yet: only an invocation formal's entry.
-                let (root, _) = self.lineage(sum)?;
+                let root = self.root_of(sum)?;
                 let invocation_formal = matches!(
                     self.roots.get(root),
                     Some((StructuralPlaceKind::Parameter { .. }, _))
@@ -1245,6 +1280,266 @@ fn find_type(
 
 fn is_reference_type(types: &[StructuralTypeDeclaration], id: StructuralTypeId) -> bool {
     find_type(types, id).is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::Reference { .. }))
+}
+
+/// Precomputes once per module whether each structural type (indexed by
+/// `id.get() - 1` when dense) or any transitively nested field/case/element
+/// declaration carries a non-empty `requires` clause.
+pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]) -> Vec<bool> {
+    let dense = types
+        .iter()
+        .enumerate()
+        .all(|(index, declaration)| declaration.id.get() == index as u64 + 1);
+    if !dense {
+        return Vec::new();
+    }
+    let count = types.len();
+    let mut visit_state = vec![0u8; count];
+    let mut has_requires = vec![false; count];
+    enum Step {
+        Visit(usize),
+        Finish(usize, Vec<usize>),
+    }
+    for root in 0..count {
+        if visit_state[root] == 2 {
+            continue;
+        }
+        let mut pending = vec![Step::Visit(root)];
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Visit(slot) => {
+                    match visit_state[slot] {
+                        2 => continue,
+                        1 => {
+                            has_requires[slot] = true;
+                            visit_state[slot] = 2;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    let declaration = &types[slot];
+                    if !declaration.requires.is_empty() {
+                        has_requires[slot] = true;
+                        visit_state[slot] = 2;
+                        continue;
+                    }
+                    let mut children = Vec::new();
+                    match &declaration.shape {
+                        StructuralTypeShape::Record { fields, .. } => {
+                            for field in fields {
+                                if !field.relevance.is_erased()
+                                    && let StructuralFieldType::Structural(nested) =
+                                        field.field_type
+                                {
+                                    let child_slot = (nested.get() - 1) as usize;
+                                    if child_slot < count {
+                                        children.push(child_slot);
+                                    }
+                                }
+                            }
+                        }
+                        StructuralTypeShape::Sum { cases }
+                        | StructuralTypeShape::Mixed { cases, .. }
+                        | StructuralTypeShape::TargetSum { cases, .. } => {
+                            if let StructuralTypeShape::Mixed { fields, .. }
+                            | StructuralTypeShape::TargetSum { fields, .. } = &declaration.shape
+                            {
+                                for field in fields {
+                                    if !field.relevance.is_erased()
+                                        && let StructuralFieldType::Structural(nested) =
+                                            field.field_type
+                                    {
+                                        let child_slot = (nested.get() - 1) as usize;
+                                        if child_slot < count {
+                                            children.push(child_slot);
+                                        }
+                                    }
+                                }
+                            }
+                            for case in cases {
+                                for field in &case.fields {
+                                    if !field.relevance.is_erased()
+                                        && let StructuralFieldType::Structural(nested) =
+                                            field.field_type
+                                    {
+                                        let child_slot = (nested.get() - 1) as usize;
+                                        if child_slot < count {
+                                            children.push(child_slot);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        StructuralTypeShape::FixedArray { element, .. }
+                        | StructuralTypeShape::ElementView { element, .. } => {
+                            let child_slot = (element.get() - 1) as usize;
+                            if child_slot < count {
+                                children.push(child_slot);
+                            }
+                        }
+                        _ => {}
+                    }
+                    if children.is_empty() {
+                        visit_state[slot] = 2;
+                    } else {
+                        visit_state[slot] = 1;
+                        pending.push(Step::Finish(slot, children.clone()));
+                        pending.extend(children.into_iter().rev().map(Step::Visit));
+                    }
+                }
+                Step::Finish(slot, children) => {
+                    if visit_state[slot] == 2 {
+                        continue;
+                    }
+                    has_requires[slot] = children.into_iter().any(|child| has_requires[child]);
+                    visit_state[slot] = 2;
+                }
+            }
+        }
+    }
+    has_requires
+}
+
+fn collect_roots_with_possible_defaults(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    type_tree_has_requires: &[bool],
+) -> Vec<bool> {
+    let place_count = machine
+        .structural_places
+        .iter()
+        .map(|place| place.id.get() as usize)
+        .max()
+        .unwrap_or(0);
+    if type_tree_has_requires.len() != types.len() {
+        return vec![true; place_count];
+    }
+    let mut may_default = vec![false; place_count];
+    let mut mark_place = |place: PlaceId, structural_type: StructuralTypeId, has_quals: bool| {
+        let slot = (place.get() - 1) as usize;
+        if slot >= may_default.len() {
+            may_default.resize(slot + 1, false);
+        }
+        if has_quals {
+            may_default[slot] = true;
+            return;
+        }
+        let type_slot = (structural_type.get() - 1) as usize;
+        if type_tree_has_requires.get(type_slot) != Some(&false) {
+            may_default[slot] = true;
+        }
+    };
+    for parameter in &machine.structural_parameters {
+        mark_place(
+            parameter.place,
+            parameter.structural_type,
+            !parameter.qualifications.is_empty() || !parameter.projected_qualifications.is_empty(),
+        );
+    }
+    for block in &machine.blocks {
+        for parameter in &block.structural_parameters {
+            mark_place(
+                parameter.place,
+                parameter.structural_type,
+                !parameter.qualifications.is_empty()
+                    || !parameter.projected_qualifications.is_empty(),
+            );
+        }
+        for operation in &block.operations {
+            if let Some(result) = operation.result.structural() {
+                mark_place(
+                    result.place,
+                    result.structural_type,
+                    !result.qualifications.is_empty()
+                        || !result.projected_qualifications.is_empty(),
+                );
+            }
+        }
+    }
+    if let Some(result) = machine.result.structural() {
+        mark_place(
+            result.place,
+            result.structural_type,
+            !result.qualifications.is_empty() || !result.projected_qualifications.is_empty(),
+        );
+    }
+    may_default
+}
+
+fn segment_path_to_structural_carrier_into(
+    types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    segments: &[Segment],
+    path: &mut Vec<StructuralPathSegment>,
+) -> Option<StructuralTypeId> {
+    path.clear();
+    let mut current = root_type;
+    let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    for &segment in segments {
+        match segment {
+            Segment::Field(field_id) => {
+                let fields = match case_fields.take() {
+                    Some(fields) => fields,
+                    None => match &find_type(types, current)?.shape {
+                        StructuralTypeShape::Record { fields, .. } => fields.as_slice(),
+                        _ => return None,
+                    },
+                };
+                let field = fields.iter().find(|candidate| {
+                    candidate.id == field_id && !candidate.relevance.is_erased()
+                })?;
+                path.push(StructuralPathSegment::Field(field.identity));
+                match field.field_type {
+                    StructuralFieldType::Structural(nested) => current = nested,
+                    _ => return None,
+                }
+            }
+            Segment::Case(case_id) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let StructuralTypeShape::Sum { cases } = &find_type(types, current)?.shape else {
+                    return None;
+                };
+                let case = cases.iter().find(|candidate| candidate.id == case_id)?;
+                path.push(StructuralPathSegment::Case(case_id));
+                case_fields = Some(&case.fields);
+            }
+            Segment::FixedIndex(index) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                path.push(StructuralPathSegment::FixedIndex(index));
+                current = element;
+            }
+            Segment::RuntimeIndex { .. } | Segment::AnyElement => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                path.push(StructuralPathSegment::AllElements);
+                current = element;
+            }
+            Segment::Referent
+            | Segment::Extent
+            | Segment::RepresentationView { .. }
+            | Segment::FixedRange { .. }
+            | Segment::UnknownContents => return None,
+        }
+    }
+    if case_fields.is_some() {
+        return None;
+    }
+    Some(current)
 }
 
 fn segment_path_to_structural_carrier(
