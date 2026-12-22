@@ -1185,15 +1185,18 @@ public machine test_portable_psi_clean_baseline()
         move clean_step_nine.graph,
         move clean_step_nine.violations,
         "compiler/source-to-psi/clean_sync.omg",
-        "use {sync_model}/sync_model.omg as sm;\n"
+        "use {sync_model}/sync_model.omg as sm;\nuse {psi_descriptor_locations}/descriptor_locations.omg;\n"
     ));
-    let source_sync_dependencies: [@[u8]; 1] = ["../psi/semantics/storage/synchronization/model"];
+    let frontend_dependencies: [@[u8]; 2] = [
+        "../psi/semantics/storage/synchronization/model",
+        "../psi/types/descriptor-locations"
+    ];
     let clean_step_eleven: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
         move clean_step_ten.graph,
         move clean_step_ten.violations,
         "compiler/source-to-psi",
         "consumer",
-        @source_sync_dependencies[..]
+        @frontend_dependencies[..]
     ));
     let clean_step_twelve: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
         move clean_step_eleven.graph,

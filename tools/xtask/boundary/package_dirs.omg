@@ -3,7 +3,7 @@
 
 use byte_buffers.omg;
 
-public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 96u64;
+public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 97u64;
 
 public machine source_package_dir_at(
     index: u64
@@ -106,6 +106,7 @@ public machine source_package_dir_at(
         93u64 -> "source/foundation/record-storage",
         94u64 -> "source/foundation/diagnostics",
         95u64 -> "source/foundation/arena",
+        96u64 -> "source/subsystems/compiler/psi/types/descriptor-locations",
         _ -> ""
     }
 }
@@ -211,6 +212,7 @@ public machine source_package_name_at(
         93u64 -> "omega_record_storage",
         94u64 -> "omega_diagnostics",
         95u64 -> "omega_arena",
+        96u64 -> "psi_descriptor_locations",
         _ -> ""
     }
 }
