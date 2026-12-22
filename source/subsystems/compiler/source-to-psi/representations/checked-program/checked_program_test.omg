@@ -603,3 +603,92 @@ public machine test_deep_body_projection_and_invalid_spans(
         }
     }
 }
+
+public trait VerdictResetTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_verdict_prefix_reset_and_fail_closed_fallback()
+    satisfies VerdictResetTests::run
+    crashes? Trap {
+    mutable verdict: |cpv|::CheckedProgramVerdict;
+
+    // 1. Bounded prefix reuse: expose 8 rows, populate all 13 columns at slots 0 and 7,
+    // and plant an untouched sentinel at slot 8 to verify prefix-only clearing.
+    |cpv|::init_checked_verdict_for_values(@mutable verdict, 8u64);
+    populate_slot(@mutable verdict, 0u64);
+    populate_slot(@mutable verdict, 7u64);
+    verdict.literal_domain[8u64] = 99u32;
+
+    // Shrink from 8 to 3 rows: slots 0..8 (including shrunk tail 3..8) must clear,
+    // while slot 8 beyond the prior exposed prefix stays untouched.
+    |cpv|::init_checked_verdict_for_values(@mutable verdict, 3u64);
+    assert_slot_clear(@verdict, 0u64);
+    assert_slot_clear(@verdict, 7u64);
+    assert_true(verdict.literal_domain[8u64] == 99u32);
+
+    // 2. Widening via expose_value_count and set_value_range extends the cleared prefix.
+    |cpv|::expose_value_count(@mutable verdict, 9u64);
+    |cpv|::set_value_range(@mutable verdict, 10u32, |cpv|::unsigned_interval(4u64, 4u64));
+    verdict.exact_arithmetic_proved[9u64] = true;
+    |cpv|::init_checked_verdict_for_values(@mutable verdict, 0u64);
+    assert_true(verdict.literal_domain[8u64] == 0u32);
+    assert_slot_clear(@verdict, 9u64);
+
+    // 3. Fail-closed Unknown extent: init_checked_verdict leaves extent Unknown so the
+    // next init clears even the final slot.
+    let last_slot: u64 = |cpv|::MAX_CHECKED_VALUES - 1u64;
+    |cpv|::init_checked_verdict(@mutable verdict);
+    populate_slot(@mutable verdict, last_slot);
+    |cpv|::init_checked_verdict_for_values(@mutable verdict, 4u64);
+    assert_slot_clear(@verdict, last_slot);
+
+    // 4. Fail-closed uninitialized-but-populated verdict: caller sets admitted without
+    // going through init, so init_checked_verdict_for_values must clear in full.
+    verdict.initialized = false;
+    verdict.exposed_values = |cpv|::ValueExtent::Rows { count: 1u64 };
+    verdict.admitted = true;
+    verdict.ranges[100u64] = |cpv|::unsigned_interval(7u64, 9u64);
+    |cpv|::init_checked_verdict_for_values(@mutable verdict, 4u64);
+    assert_true(!verdict.admitted && !verdict.ranges[100u64].known);
+
+    machine populate_slot(
+        target: @mutable |cpv|::CheckedProgramVerdict,
+        slot: u64
+    )
+        requires slot < |cpv|::MAX_CHECKED_VALUES {
+        target.ranges[slot] = |cpv|::unsigned_interval(1u64, 5u64);
+        target.window_origin[slot] = |cpv|::WindowOrigin { collection: 2u32, start: 3u32 };
+        target.window_end[slot] = 4u32;
+        target.guarded_index[slot] = |cpv|::GuardedIndex { collection: 5u32, index: 6u32 };
+        target.index_minimum_length[slot] = 7u64;
+        target.exact_arithmetic_proved[slot] = true;
+        target.operand_order[slot] = |cpv|::ValueOrder { lower: 8u32, upper: 9u32 };
+        target.bounded_sum[slot] = |cpv|::BoundedSum { left: 10u32, right: 11u32 };
+        target.moved_into_argument[slot] = 12u32;
+        target.moved_into_local[slot] = 13u32;
+        target.payload_case[slot] = 14u32;
+        target.literal_domain[slot] = 15u32;
+        target.progress_calls[slot] = |cpv|::ProgressCall { caller: 16u32, callee: 17u32, component: 18u32 };
+    }
+
+    machine assert_slot_clear(
+        target: @|cpv|::CheckedProgramVerdict,
+        slot: u64
+    )
+        requires slot < |cpv|::MAX_CHECKED_VALUES
+        crashes? Trap {
+        assert_true(!target.ranges[slot].known && target.ranges[slot].minimum == 0i128 && target.ranges[slot].maximum == 0i128);
+        assert_true(target.window_origin[slot].collection == 0u32 && target.window_origin[slot].start == 0u32);
+        assert_true(target.window_end[slot] == 0u32);
+        assert_true(target.guarded_index[slot].collection == 0u32 && target.guarded_index[slot].index == 0u32);
+        assert_true(target.index_minimum_length[slot] == 0u64);
+        assert_true(!target.exact_arithmetic_proved[slot]);
+        assert_true(target.operand_order[slot].lower == 0u32 && target.operand_order[slot].upper == 0u32);
+        assert_true(target.bounded_sum[slot].left == 0u32 && target.bounded_sum[slot].right == 0u32);
+        assert_true(target.moved_into_argument[slot] == 0u32 && target.moved_into_local[slot] == 0u32);
+        assert_true(target.payload_case[slot] == 0u32 && target.literal_domain[slot] == 0u32);
+        assert_true(target.progress_calls[slot].caller == 0u32 && target.progress_calls[slot].callee == 0u32 && target.progress_calls[slot].component == 0u32);
+    }
+}

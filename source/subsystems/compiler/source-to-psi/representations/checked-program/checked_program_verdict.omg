@@ -133,6 +133,13 @@ public data CheckedCalls {
     edges: [CheckedCall; MAX_CALL_EDGES];
 }
 
+// Tracks the upper bound of dense value rows exposed to the previous check pass.
+// `Unknown` fails closed to a full-capacity clear on reuse.
+public data ValueExtent [copy] {
+    case Unknown;
+    case Rows(count: u64);
+}
+
 public data CheckedProgramVerdict {
     initialized: bool8;
     admitted: bool8;
@@ -141,6 +148,7 @@ public data CheckedProgramVerdict {
     checked_inst_count: u32;
     discharged_obligations: u32;
     unproved_obligations: u64;
+    exposed_values: ValueExtent;
     ranges: [Interval; MAX_CHECKED_VALUES];
     // Guaranteed source length at an indexed read, write or window.
     // Zero records no positive lower bound, including for an empty suffix.
@@ -285,14 +293,98 @@ machine clear_progress_calls(
     verdict.progress_calls = zero_value::<[ProgressCall; MAX_CHECKED_VALUES]>();
 }
 
-public machine init_checked_verdict(
+machine clear_all_value_columns(
     verdict: @mutable CheckedProgramVerdict
+) {
+    clear_ranges(verdict);
+    clear_window_origin(verdict);
+    clear_window_end(verdict);
+    clear_guarded_index(verdict);
+    clear_index_minimum_length(verdict);
+    clear_exact_arithmetic_proved(verdict);
+    clear_operand_order(verdict);
+    clear_bounded_sum(verdict);
+    clear_moved_into_argument(verdict);
+    clear_moved_into_local(verdict);
+    clear_payload_case(verdict);
+    clear_literal_domain(verdict);
+    clear_progress_calls(verdict);
+}
+
+machine clear_value_prefix(
+    verdict: @mutable CheckedProgramVerdict,
+    value_index: u64,
+    value_limit: u64
+)
+    requires value_limit <= MAX_CHECKED_VALUES && value_index <= value_limit
+    terminates by value_limit - value_index {
+    transition value_index < value_limit {
+        false -> {},
+        true -> {
+            verdict.ranges[value_index] = Interval { known: false, minimum: 0i128, maximum: 0i128 };
+            verdict.window_origin[value_index] = WindowOrigin { collection: 0u32, start: 0u32 };
+            verdict.window_end[value_index] = 0u32;
+            verdict.guarded_index[value_index] = GuardedIndex { collection: 0u32, index: 0u32 };
+            verdict.index_minimum_length[value_index] = 0u64;
+            verdict.exact_arithmetic_proved[value_index] = false;
+            verdict.operand_order[value_index] = ValueOrder { lower: 0u32, upper: 0u32 };
+            verdict.bounded_sum[value_index] = BoundedSum { left: 0u32, right: 0u32 };
+            verdict.moved_into_argument[value_index] = 0u32;
+            verdict.moved_into_local[value_index] = 0u32;
+            verdict.payload_case[value_index] = 0u32;
+            verdict.literal_domain[value_index] = 0u32;
+            verdict.progress_calls[value_index] = ProgressCall { caller: 0u32, callee: 0u32, component: 0u32 };
+            clear_value_prefix(verdict, value_index + 1u64, value_limit)
+        }
+    }
+}
+
+machine clamp_value_count(
+    value_count: u64
+) -> u64 {
+    match value_count <= MAX_CHECKED_VALUES {
+        true -> value_count,
+        false -> MAX_CHECKED_VALUES
+    }
+}
+
+machine extent_is_known(
+    extent: ValueExtent
+) -> bool8 {
+    match extent {
+        ValueExtent::Unknown -> false,
+        ValueExtent::Rows { .. } -> true
+    }
+}
+
+public machine expose_value_count(
+    verdict: @mutable CheckedProgramVerdict,
+    value_count: u64
+) {
+    let clamped_count: u64 = clamp_value_count(value_count);
+    match verdict.exposed_values {
+        ValueExtent::Unknown -> {},
+        ValueExtent::Rows { count } ->
+            match clamped_count > count {
+                true -> {
+                    verdict.exposed_values = ValueExtent::Rows { count: clamped_count };
+                },
+                false -> {}
+            }
+    };
+}
+
+machine init_checked_verdict_with_extent(
+    verdict: @mutable CheckedProgramVerdict,
+    next_extent: ValueExtent
 ) {
     // A caller can supply a populated verdict without going through this
     // initializer. Inspect its header before discarding the previous result.
-    let reused: bool8 = verdict.initialized || verdict.admitted || verdict.refusal.kind != CHECK_REFUSAL_NONE || verdict.checked_machine_count != 0
-        || verdict.checked_block_count != 0 || verdict.checked_inst_count != 0 || verdict.discharged_obligations != 0 || verdict.unproved_obligations != 0
-        || verdict.calls.count != 0;
+    let was_initialized: bool8 = verdict.initialized;
+    let previous_extent: ValueExtent = verdict.exposed_values;
+    let reused: bool8 = was_initialized || extent_is_known(previous_extent) || verdict.admitted || verdict.refusal.kind != CHECK_REFUSAL_NONE
+        || verdict.checked_machine_count != 0 || verdict.checked_block_count != 0 || verdict.checked_inst_count != 0 || verdict.discharged_obligations != 0
+        || verdict.unproved_obligations != 0 || verdict.calls.count != 0;
     verdict.initialized = true;
     verdict.admitted = false;
     verdict.checked_machine_count = 0u32;
@@ -301,6 +393,10 @@ public machine init_checked_verdict(
     verdict.discharged_obligations = 0u32;
     verdict.unproved_obligations = 0;
     verdict.calls.count = 0;
+    verdict.exposed_values = match next_extent {
+        ValueExtent::Unknown -> ValueExtent::Unknown,
+        ValueExtent::Rows { count } -> ValueExtent::Rows { count: clamp_value_count(count) }
+    };
     verdict.refusal = CheckRefusal {
         kind: CHECK_REFUSAL_NONE,
         machine_index: 0u32,
@@ -311,24 +407,33 @@ public machine init_checked_verdict(
     };
     match reused {
         false -> {},
-        true -> {
-            // Reused storage must lose every prior proof, including the tail
-            // beyond the next program. Clear the dense columns in bulk.
-            clear_ranges(verdict);
-            clear_window_origin(verdict);
-            clear_window_end(verdict);
-            clear_guarded_index(verdict);
-            clear_index_minimum_length(verdict);
-            clear_exact_arithmetic_proved(verdict);
-            clear_operand_order(verdict);
-            clear_bounded_sum(verdict);
-            clear_moved_into_argument(verdict);
-            clear_moved_into_local(verdict);
-            clear_payload_case(verdict);
-            clear_literal_domain(verdict);
-            clear_progress_calls(verdict);
-        }
+        true ->
+            match was_initialized {
+                false -> clear_all_value_columns(verdict),
+                true ->
+                    match previous_extent {
+                        ValueExtent::Unknown -> clear_all_value_columns(verdict),
+                        ValueExtent::Rows { count } ->
+                            match count < MAX_CHECKED_VALUES {
+                                true -> clear_value_prefix(verdict, 0u64, count),
+                                false -> clear_all_value_columns(verdict)
+                            }
+                    }
+            }
     };
+}
+
+public machine init_checked_verdict_for_values(
+    verdict: @mutable CheckedProgramVerdict,
+    value_count: u64
+) {
+    init_checked_verdict_with_extent(verdict, ValueExtent::Rows { count: value_count });
+}
+
+public machine init_checked_verdict(
+    verdict: @mutable CheckedProgramVerdict
+) {
+    init_checked_verdict_with_extent(verdict, ValueExtent::Unknown);
 }
 
 public machine set_value_range(
@@ -339,6 +444,7 @@ public machine set_value_range(
     let id: u64 = value_id as u64;
     transition id > 0 && id <= verdict.ranges.length {
         true -> {
+            expose_value_count(verdict, id);
             verdict.ranges[id - 1] = range;
         },
         false -> {}
