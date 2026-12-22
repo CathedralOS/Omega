@@ -3,7 +3,8 @@ use {source_admission}/custody.omg;
 
 use behavior_exclusions.omg as exclusions;
 use retained_application.omg as retained;
-use policy_exclusions_and_retained_applications_entrypoints.omg as ep;
+use {omega_source_text}/source_text.omg as text;
+use {retained_product_selections}/selections.omg;
 
 public trait CompilerDriverPolicyExclusionsAndRetainedApplicationsTests {
     machine run()
@@ -172,172 +173,98 @@ public machine test_service_exclusion_admission_and_validation()
     require_true(bad_status == |exclusions|::ADMISSION_OPERAND_INVALID);
 }
 
-public machine test_canonicalize_application_sources_and_reopen_anchors()
-    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap {
-    let ambient_a: [|retained|::SourceFileDescriptor; 1] = [|retained|::SourceFileDescriptor { source_id: 0u64, path_id: 100u64, package_root_id: 10u64, has_package_identity: true, package_identity_id: 777u64, dependency_scope: |retained|::SCOPE_BUILD, origin_kind: |retained|::ORIGIN_USER, resolution_stratum: |retained|::STRATUM_BASE, source_length: 16u64, source_digest_id: 4242u64, is_selected: true }];
-    let ambient_b: [|retained|::SourceFileDescriptor; 2] = [
-        |retained|::SourceFileDescriptor {
-            source_id: 0u64,
-            path_id: 999u64,
-            package_root_id: 10u64,
-            has_package_identity: true,
-            package_identity_id: 777u64,
-            dependency_scope: |retained|::SCOPE_BUILD,
-            origin_kind: |retained|::ORIGIN_USER,
-            resolution_stratum: |retained|::STRATUM_BASE,
-            source_length: 18u64,
-            source_digest_id: 8888u64,
-            is_selected: true
-        },
-        |retained|::SourceFileDescriptor {
-            source_id: 1u64,
-            path_id: 100u64,
-            package_root_id: 10u64,
-            has_package_identity: true,
-            package_identity_id: 777u64,
-            dependency_scope: |retained|::SCOPE_BUILD,
-            origin_kind: |retained|::ORIGIN_USER,
-            resolution_stratum: |retained|::STRATUM_BASE,
-            source_length: 16u64,
-            source_digest_id: 4242u64,
-            is_selected: true
-        }
-    ];
-    let spans_a: [|retained|::AnchorSpan; 2] = [
-        |retained|::AnchorSpan { source_id: 0u64, span_start: 8u64, span_end: 11u64 },
-        |retained|::AnchorSpan { source_id: 0u64, span_start: 12u64, span_end: 15u64 }
-    ];
-    let spans_b: [|retained|::AnchorSpan; 2] = [
-        |retained|::AnchorSpan { source_id: 1u64, span_start: 8u64, span_end: 11u64 },
-        |retained|::AnchorSpan { source_id: 1u64, span_start: 12u64, span_end: 15u64 }
-    ];
-
-    mutable out_a: |retained|::CanonicalizedApplicationSources;
-    mutable out_b: |retained|::CanonicalizedApplicationSources;
-    let status_a: u8 = |retained|::canonicalize_application_sources(ambient_a[0u64..1u64], spans_a[0u64..2u64], @mutable out_a);
-    let status_b: u8 = |retained|::canonicalize_application_sources(ambient_b[0u64..2u64], spans_b[0u64..2u64], @mutable out_b);
-    require_true(status_a == |retained|::RETAINED_OK && status_b == |retained|::RETAINED_OK);
-    require_true(out_a.retained_file_count == 1u64 && out_b.retained_file_count == 1u64);
-    require_true(out_a.remapped_spans[0u64].source_id == 0u64 && out_b.remapped_spans[0u64].source_id == 0u64);
-    require_true(out_a.remapped_spans[1u64].source_id == 0u64 && out_b.remapped_spans[1u64].source_id == 0u64);
-
-    // Reopen named package file across Build -> Product scope transition
-    let receiving_product: [|retained|::SourceFileDescriptor; 1] = [|retained|::SourceFileDescriptor { source_id: 5u64, path_id: 100u64, package_root_id: 10u64, has_package_identity: true, package_identity_id: 777u64, dependency_scope: |retained|::SCOPE_PRODUCT, origin_kind: |retained|::ORIGIN_USER, resolution_stratum: |retained|::STRATUM_BASE, source_length: 16u64, source_digest_id: 4242u64, is_selected: true }];
-    mutable reopened: |retained|::ReopenedApplicationAnchors;
-    let reopen_status: u8 = |retained|::reopen_retained_anchors(
-        out_b.retained_files[0u64..1u64],
-        out_b.remapped_spans[0u64..2u64],
-        receiving_product[0u64..1u64],
-        |retained|::SCOPE_PRODUCT,
-        12345u64,
-        12345u64,
-        @mutable reopened
-    );
-    require_true(reopen_status == |retained|::RETAINED_OK);
-    require_true(reopened.anchor_count == 2u64);
-    require_true(reopened.reopened_anchors[0u64].source_id == 5u64);
-    require_true(reopened.reopened_anchors[1u64].source_id == 5u64);
-
-    // Negative twin 1: identity mismatch refuses
-    mutable bad_identity: |retained|::ReopenedApplicationAnchors;
-    let mismatch_status: u8 = |retained|::reopen_retained_anchors(
-        out_b.retained_files[0u64..1u64],
-        out_b.remapped_spans[0u64..2u64],
-        receiving_product[0u64..1u64],
-        |retained|::SCOPE_PRODUCT,
-        12345u64,
-        99999u64,
-        @mutable bad_identity
-    );
-    require_true(mismatch_status == |retained|::RETAINED_IDENTITY_MISMATCH);
-
-    // Negative twin 2: unnamed user file cannot cross Build -> Product scope
-    let unnamed_build: |retained|::SourceFileDescriptor = |retained|::SourceFileDescriptor {
-        source_id: 0u64,
-        path_id: 100u64,
-        package_root_id: 10u64,
-        has_package_identity: false,
-        package_identity_id: 0u64,
-        dependency_scope: |retained|::SCOPE_BUILD,
-        origin_kind: |retained|::ORIGIN_USER,
-        resolution_stratum: |retained|::STRATUM_BASE,
-        source_length: 16u64,
-        source_digest_id: 4242u64,
-        is_selected: true
-    };
-    let lookup_unnamed: |retained|::ReceivingFileLookup = |retained|::find_receiving_file(
-        receiving_product[0u64..1u64],
-        unnamed_build,
-        |retained|::SCOPE_PRODUCT
-    );
-    require_true(lookup_unnamed.status == |retained|::RETAINED_MISSING_SOURCE);
-
-    // Negative twin 3: ambiguous duplicate receiving files refuse
-    let ambiguous_receiving: [|retained|::SourceFileDescriptor; 2] = [
-        receiving_product[0u64],
-        |retained|::SourceFileDescriptor {
-            source_id: 6u64,
-            path_id: 100u64,
-            package_root_id: 10u64,
-            has_package_identity: true,
-            package_identity_id: 777u64,
-            dependency_scope: |retained|::SCOPE_PRODUCT,
-            origin_kind: |retained|::ORIGIN_USER,
-            resolution_stratum: |retained|::STRATUM_BASE,
-            source_length: 16u64,
-            source_digest_id: 4242u64,
-            is_selected: true
-        }
-    ];
-    let lookup_ambiguous: |retained|::ReceivingFileLookup = |retained|::find_receiving_file(
-        ambiguous_receiving[0u64..2u64],
-        out_b.retained_files[0u64],
-        |retained|::SCOPE_PRODUCT
-    );
-    require_true(lookup_ambiguous.status == |retained|::RETAINED_AMBIGUOUS_SOURCE);
+machine source(
+    id: u64,
+    base: u64
+) -> |custody|::SourceFile {
+    mutable file: |custody|::SourceFile;
+    file.source_id.index = id;
+    file.path = |custody|::TextSpan { start: base, len: 1 };
+    file.package_root = |custody|::TextSpan { start: base +| 1, len: 1 };
+    file.source = |custody|::TextSpan { start: base +| 2, len: 2 };
+    file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    file
 }
 
-public machine test_reopen_toolchain_library_in_both_scopes()
-    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap {
-    let original: |retained|::SourceFileDescriptor = |retained|::SourceFileDescriptor {
-        source_id: 5,
-        path_id: 100,
-        package_root_id: 10,
-        has_package_identity: false,
-        package_identity_id: 0,
-        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
-        origin_kind: |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY,
-        resolution_stratum: |custody|::STRATUM_BASE,
-        source_length: 16,
-        source_digest_id: 4242,
-        is_selected: true
-    };
-    let build: [|retained|::SourceFileDescriptor; 1] = [original];
-    mutable product: [|retained|::SourceFileDescriptor; 1] = [original];
-    product[0].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
-    product[0].source_id = 9;
-    let forward: |retained|::ReceivingFileLookup = |retained|::find_receiving_file(@product[..], original, |provenance|::DEP_SCOPE_PRODUCT);
-    require_true(forward.status == |retained|::RETAINED_OK && forward.receiving_source_id == 9);
-    let reverse: |retained|::ReceivingFileLookup = |retained|::find_receiving_file(@build[..], product[0], |provenance|::DEP_SCOPE_BUILD);
-    require_true(reverse.status == |retained|::RETAINED_OK && reverse.receiving_source_id == 5);
-
-    // Toolchain origins can cross scopes, but cannot replace one another.
-    product[0].origin_kind = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-    require_true(|retained|::find_receiving_file(@product[..], original, |provenance|::DEP_SCOPE_PRODUCT).status == |retained|::RETAINED_MISSING_SOURCE);
-    product[0].origin_kind = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
-    product[0].source_digest_id = 4243;
-    require_true(|retained|::find_receiving_file(@product[..], original, |provenance|::DEP_SCOPE_PRODUCT).status == |retained|::RETAINED_MISSING_SOURCE);
+machine anchor(
+    id: u64
+) -> |text|::SourceSpan {
+    |text|::source_span_new(|text|::source_id_new(id), |text|::span_new(0, 2))
 }
 
-public machine test_wired_all_policy_exclusions_and_retained_applications_entrypoints()
+machine mapped(
+    result_value: |retained|::Remap,
+    id: u64
+) -> bool8 {
+    match result_value {
+        |retained|::Remap::Mapped { value } -> value.source_id.index == id && value.span.start == 0 && value.span.end == 2,
+        _ -> false
+    }
+}
+
+public machine test_first_use_compares_bytes_and_keeps_owners_distinct()
     satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
     crashes? Trap {
-    // behavior_exclusions.omg through facade
-    require_true(|ep|::vocabulary_case_count(|exclusions|::VOCABULARY_CRASH_CAUSE) == |exclusions|::CRASH_CAUSE_CASE_COUNT);
-    require_true(|ep|::vocabulary_case_count(|exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS) == |exclusions|::PHYSICAL_AUTHORITY_CLASS_CASE_COUNT);
-    require_true(|ep|::vocabulary_case_count(99u8) == 0u64);
+    let bytes: @[u8] = "p/ABp/ABp/AC";
+    mutable files: [|custody|::SourceFile; 4] = [source(0, 0), source(1, 4), source(2, 8), source(3, 0)];
+    files[3].has_package_identity = true;
+    files[3].package_identity.digest[0] = 1;
+    mutable local: [|custody|::SourceFile; 3];
+    mutable count: u64 = 0;
+    require_true(mapped(|retained|::capture(anchor(1), @files[..], bytes, @mutable local[..], @mutable count), 0));
+    require_true(mapped(|retained|::capture(anchor(0), @files[..], bytes, @mutable local[..], @mutable count), 0));
+    require_true(mapped(|retained|::capture(anchor(2), @files[..], bytes, @mutable local[..], @mutable count), 1));
+    require_true(|retained|::capture(anchor(3), @files[..], bytes, @mutable local[..2], @mutable count) in |retained|::Remap::Full);
+    require_true(mapped(|retained|::capture(anchor(3), @files[..], bytes, @mutable local[..], @mutable count), 2));
+    require_true(local[0].path.start == 4 && local[0].source_id.index == 0 && count == 3);
+    require_true(|retained|::capture(anchor(4), @files[..], bytes, @mutable local[..], @mutable count) in |retained|::Remap::Missing);
+    files[2].path.start = 14;
+    require_true(|retained|::capture(anchor(2), @files[..], bytes, @mutable local[..], @mutable count) in |retained|::Remap::Malformed);
+}
+
+public machine test_reopen_application_local_source_in_selected_files()
+    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
+    crashes? Trap {
+    let product: u8 = |provenance|::DEP_SCOPE_PRODUCT;
+    let bytes: @[u8] = "p/ABid";
+    let here: @[u8] = "___p/AB";
+    mutable files: [|custody|::SourceFile; 2] = [source(0, 80), source(0, 0)];
+    mutable selected: [|custody|::SourceFile; 2] = [source(72, 3), source(85, 3)];
+    selected[0].dependency_scope = product;
+    mutable app: |selections|::RetainedProductApplication;
+    app.source_start = 1;
+    app.source_len = 1;
+    app.identity = |custody|::TextSpan { start: 4, len: 2 };
+    require_true(mapped(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..], here, product), 85));
+    require_true(|retained|::reopen(anchor(0), @app, @files[..], bytes, "no", @selected[..], here, product) in |retained|::Remap::IdentityMismatch);
+    require_true(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..1], here, product) in |retained|::Remap::Missing);
+    files[1].has_package_identity = true;
+    files[1].package_identity.digest[0] = 7;
+    selected[0].has_package_identity = true;
+    selected[0].package_identity.digest[0] = 8;
+    require_true(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..], here, product) in |retained|::Remap::Missing);
+    selected[0].package_identity.digest[0] = 7;
+    require_true(mapped(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..], here, product), 72));
+    require_true(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..], "___p/AC", product) in |retained|::Remap::Missing);
+    selected[1] = selected[0];
+    selected[1].source_id.index = 85;
+    require_true(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..], here, product) in |retained|::Remap::Ambiguous);
+    files[1].has_package_identity = false;
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    selected[0].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    require_true(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..], here, product) in |retained|::Remap::Missing);
+    selected[1].origin = files[1].origin;
+    require_true(mapped(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..], here, product), 85));
+    app.source_len = 2;
+    require_true(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..], here, product) in |retained|::Remap::Malformed);
+}
+
+public machine test_exclusion_vocabulary_and_occurrence()
+    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
+    crashes? Trap {
+    require_true(|exclusions|::vocabulary_case_count(|exclusions|::VOCABULARY_CRASH_CAUSE) == |exclusions|::CRASH_CAUSE_CASE_COUNT);
+    require_true(|exclusions|::vocabulary_case_count(|exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS) == |exclusions|::PHYSICAL_AUTHORITY_CLASS_CASE_COUNT);
+    require_true(|exclusions|::vocabulary_case_count(99u8) == 0u64);
 
     let k1: |exclusions|::EnumExclusionOccurrenceKey = |exclusions|::EnumExclusionOccurrenceKey {
         author_symbol_id: 1u64,
@@ -354,13 +281,8 @@ public machine test_wired_all_policy_exclusions_and_retained_applications_entryp
         vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE
     };
     let occs: [|exclusions|::EnumExclusionOccurrenceKey; 1] = [k1];
-    require_true(|ep|::has_enum_exclusion_occurrence(@occs[..], k1));
-    require_true(!|ep|::has_enum_exclusion_occurrence(@occs[..], k2));
-
-    // retained_application.omg through facade
-    require_true(|ep|::origin_is_toolchain(|custody|::SOURCE_ORIGIN_TOOLCHAIN));
-    require_true(|ep|::origin_is_toolchain(|custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY));
-    require_true(!|ep|::origin_is_toolchain(|custody|::SOURCE_ORIGIN_USER));
+    require_true(|exclusions|::has_enum_exclusion_occurrence(@occs[..], k1));
+    require_true(!|exclusions|::has_enum_exclusion_occurrence(@occs[..], k2));
 }
 
 machine init_service_exclusions_40_loop(
@@ -402,68 +324,7 @@ machine init_service_exclusions_40_loop(
     }
 }
 
-machine init_retained_files_24_loop(
-    ambient: @mutable [|retained|::SourceFileDescriptor],
-    receiving: @mutable [|retained|::SourceFileDescriptor],
-    idx: u64
-)
-    requires idx <= 24u64 && ambient.length == 24u64 && receiving.length == 24u64
-    terminates by 24u64 - idx {
-    match idx == 24u64 {
-        true -> {},
-        false -> {
-            ambient[idx] = |retained|::SourceFileDescriptor {
-                source_id: 100u64 + idx,
-                path_id: 500u64 + idx,
-                package_root_id: 10u64,
-                has_package_identity: true,
-                package_identity_id: 77u64,
-                dependency_scope: |provenance|::DEP_SCOPE_BUILD,
-                origin_kind: |custody|::SOURCE_ORIGIN_USER,
-                resolution_stratum: |custody|::STRATUM_BASE,
-                source_length: 64u64,
-                source_digest_id: 9000u64 + idx,
-                is_selected: true
-            };
-            receiving[idx] = |retained|::SourceFileDescriptor {
-                source_id: 300u64 + idx,
-                path_id: 500u64 + idx,
-                package_root_id: 10u64,
-                has_package_identity: true,
-                package_identity_id: 77u64,
-                dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
-                origin_kind: |custody|::SOURCE_ORIGIN_USER,
-                resolution_stratum: |custody|::STRATUM_BASE,
-                source_length: 64u64,
-                source_digest_id: 9000u64 + idx,
-                is_selected: true
-            };
-            init_retained_files_24_loop(ambient, receiving, idx + 1u64)
-        }
-    }
-}
-
-machine init_spans_40_loop(
-    spans: @mutable [|retained|::AnchorSpan],
-    idx: u64
-)
-    requires idx <= 40u64 && spans.length == 40u64
-    terminates by 40u64 - idx {
-    match idx == 40u64 {
-        true -> {},
-        false -> {
-            let file_idx: u64 = idx % 24u64;
-            spans[idx] = |retained|::AnchorSpan {
-                source_id: 100u64 + file_idx,
-                span_start: idx,
-                span_end: idx + 2u64
-            };
-            init_spans_40_loop(spans, idx + 1u64)
-        }
-    }
-}
-
-public machine test_policy_exclusions_and_retained_applications_into_exceed_legacy_caps()
+public machine test_exclusion_storage_and_duplicates()
     satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
     crashes? Trap {
     // 1. 40 distinct service exclusions (> MAX_ADMITTED_EXCLUSIONS = 32).
@@ -472,10 +333,15 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
     init_service_exclusions_40_loop(@mutable cands40[..], @mutable events40[..], 0u64);
 
     mutable out_excl40: [|exclusions|::AdmittedBehaviorExclusion; 40];
-    let admitted40: |exclusions|::BehaviorExclusionOutcome = |ep|::admit_service_exclusions_into(@cands40[..], @events40[..], @mutable out_excl40[..], 0u64);
+    let admitted40: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_service_exclusions_into(
+        @cands40[..],
+        @events40[..],
+        @mutable out_excl40[..],
+        0u64
+    );
     require_true(admitted40.status == |exclusions|::ADMISSION_OK && admitted40.count == 40u64 && out_excl40[0u64].value_code == 2000u64 && out_excl40[39u64].value_code == 2039u64);
     // Re-admitting duplicates succeeds without growing count beyond 40.
-    let deduped40: |exclusions|::BehaviorExclusionOutcome = |ep|::admit_service_exclusions_into(
+    let deduped40: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_service_exclusions_into(
         @cands40[..],
         @events40[..],
         @mutable out_excl40[..],
@@ -485,69 +351,11 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
 
     // Undersized 39-entry slice and legacy 32-entry set fail closed with ADMISSION_CAPACITY_EXCEEDED.
     mutable short_excl39: [|exclusions|::AdmittedBehaviorExclusion; 39];
-    require_true(|ep|::admit_service_exclusions_into(@cands40[..], @events40[..], @mutable short_excl39[..], 0u64).status == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
+    require_true(|exclusions|::admit_service_exclusions_into(@cands40[..], @events40[..], @mutable short_excl39[..], 0u64).status == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
     mutable legacy_set: |exclusions|::BehaviorExclusionSet;
     legacy_set.count = 0u64;
     require_true(|exclusions|::admit_service_exclusions(@cands40[..], @events40[..], @mutable legacy_set) == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
 
-    // 2. 24 distinct canonical files (> MAX_CANONICAL_FILES = 16) and 40 anchor spans (> MAX_RETAINED_SPANS = 32).
-    mutable ambient24: [|retained|::SourceFileDescriptor; 24];
-    mutable receiving24: [|retained|::SourceFileDescriptor; 24];
-    init_retained_files_24_loop(@mutable ambient24[..], @mutable receiving24[..], 0u64);
-    mutable spans40: [|retained|::AnchorSpan; 40];
-    init_spans_40_loop(@mutable spans40[..], 0u64);
-
-    mutable out_files24: [|retained|::SourceFileDescriptor; 24];
-    mutable out_spans40: [|retained|::AnchorSpan; 40];
-    let canon: |retained|::CanonicalizedApplicationSummary = |ep|::canonicalize_application_sources_into(
-        @ambient24[..],
-        @spans40[..],
-        @mutable out_files24[..],
-        @mutable out_spans40[..]
-    );
-    require_true(canon.status == |retained|::RETAINED_OK && canon.retained_file_count == 24u64 && canon.remapped_span_count == 40u64);
-    require_true(out_spans40[23u64].source_id == 23u64 && out_spans40[24u64].source_id == 0u64);
-
-    mutable reopened40: [|retained|::AnchorSpan; 40];
-    let reop: |retained|::ReopenedAnchorsSummary = |ep|::reopen_retained_anchors_into(
-        @out_files24[..],
-        @out_spans40[..],
-        @receiving24[..],
-        |provenance|::DEP_SCOPE_PRODUCT,
-        99u64,
-        99u64,
-        @mutable reopened40[..]
-    );
-    require_true(reop.status == |retained|::RETAINED_OK && reop.anchor_count == 40u64);
-    require_true(reopened40[0u64].source_id == 300u64 && reopened40[23u64].source_id == 323u64 && reopened40[39u64].source_id == 315u64);
-
-    // Undersized slices and legacy 16/32 wrappers fail closed with RETAINED_CAPACITY_EXCEEDED.
-    mutable short_files23: [|retained|::SourceFileDescriptor; 23];
-    require_true(|ep|::canonicalize_application_sources_into(@ambient24[..], @spans40[..], @mutable short_files23[..], @mutable out_spans40[..]).status == |retained|::RETAINED_CAPACITY_EXCEEDED);
-    mutable short_spans39: [|retained|::AnchorSpan; 39];
-    require_true(|ep|::reopen_retained_anchors_into(
-        @out_files24[..],
-        @out_spans40[..],
-        @receiving24[..],
-        |provenance|::DEP_SCOPE_PRODUCT,
-        99u64,
-        99u64,
-        @mutable short_spans39[..]
-    ).status == |retained|::RETAINED_CAPACITY_EXCEEDED);
-    mutable legacy_canon: |retained|::CanonicalizedApplicationSources;
-    require_true(|retained|::canonicalize_application_sources(@ambient24[..], @spans40[..], @mutable legacy_canon) == |retained|::RETAINED_CAPACITY_EXCEEDED);
-    mutable legacy_reop: |retained|::ReopenedApplicationAnchors;
-    require_true(|retained|::reopen_retained_anchors(
-        @out_files24[..],
-        @out_spans40[..],
-        @receiving24[..],
-        |provenance|::DEP_SCOPE_PRODUCT,
-        99u64,
-        99u64,
-        @mutable legacy_reop
-    ) == |retained|::RETAINED_CAPACITY_EXCEEDED);
-
-    // 3. Direct facade coverage for append_unique_exclusion_into and admit_enum_exclusions_into.
     mutable direct_excls: [|exclusions|::AdmittedBehaviorExclusion; 2];
     let first_entry: |exclusions|::AdmittedBehaviorExclusion = |exclusions|::AdmittedBehaviorExclusion {
         kind: |exclusions|::EXCLUSION_KIND_CRASH_CAUSE,
@@ -558,9 +366,9 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
         span_start: 10u64,
         span_end: 20u64
     };
-    let app_one: |exclusions|::BehaviorExclusionOutcome = |ep|::append_unique_exclusion_into(@mutable direct_excls[..], 0u64, first_entry);
+    let app_one: |exclusions|::BehaviorExclusionOutcome = |exclusions|::append_unique_exclusion_into(@mutable direct_excls[..], 0u64, first_entry);
     require_true(app_one.status == |exclusions|::ADMISSION_OK && app_one.count == 1u64);
-    let app_dup: |exclusions|::BehaviorExclusionOutcome = |ep|::append_unique_exclusion_into(@mutable direct_excls[..], app_one.count, first_entry);
+    let app_dup: |exclusions|::BehaviorExclusionOutcome = |exclusions|::append_unique_exclusion_into(@mutable direct_excls[..], app_one.count, first_entry);
     require_true(app_dup.status == |exclusions|::ADMISSION_OK && app_dup.count == 1u64);
 
     let enum_occs: [|exclusions|::EnumExclusionOccurrenceKey; 2] = [
@@ -611,7 +419,7 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
             case_symbol_id: 215u64
         }
     ];
-    let enum_ok: |exclusions|::BehaviorExclusionOutcome = |ep|::admit_enum_exclusions_into(
+    let enum_ok: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_enum_exclusions_into(
         true,
         @enum_occs[..],
         @enum_events[..],
@@ -619,7 +427,7 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
         app_dup.count
     );
     require_true(enum_ok.status == |exclusions|::ADMISSION_OK && enum_ok.count == 2u64 && direct_excls[1u64].value_code == 15u64);
-    let enum_cap: |exclusions|::BehaviorExclusionOutcome = |ep|::admit_enum_exclusions_into(
+    let enum_cap: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_enum_exclusions_into(
         true,
         @enum_occs[..],
         @enum_events[..],
@@ -627,7 +435,7 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
         1u64
     );
     require_true(enum_cap.status == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
-    let enum_no_act: |exclusions|::BehaviorExclusionOutcome = |ep|::admit_enum_exclusions_into(
+    let enum_no_act: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_enum_exclusions_into(
         false,
         @enum_occs[..],
         @enum_events[..],
@@ -635,4 +443,43 @@ public machine test_policy_exclusions_and_retained_applications_into_exceed_lega
         0u64
     );
     require_true(enum_no_act.status == |exclusions|::ADMISSION_ACTIVATION_MISSING);
+}
+
+public machine test_capture_forty_spans_and_twenty_four_distinct_files()
+    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
+    crashes? Trap {
+    mutable ambient: [|custody|::SourceFile; 24];
+    mutable local: [|custody|::SourceFile; 24];
+    mutable count: u64 = 0;
+    visit(@mutable ambient[..], @mutable local[..], @mutable count, 0);
+    require_true(count == 24 && local[23].source_id.index == 23);
+
+    machine visit(
+        ambient: @mutable [|custody|::SourceFile],
+        local: @mutable [|custody|::SourceFile],
+        count: @mutable u64,
+        index: u64
+    )
+        crashes? Trap
+        requires index <= 40
+        requires ambient.length == 24
+        terminates by 40 - index {
+        transition {
+            index == 40 -> {},
+            _ -> {
+                let id: u64 = index % 24;
+                match index < 24 {
+                    true -> {
+                        ambient[index] = source(index, 0);
+                        ambient[index].has_package_identity = true;
+                        ambient[index].package_identity.digest[0] = (index + 1) as u8;
+                    },
+                    false -> {}
+                };
+                let value: |retained|::Remap = |retained|::capture(anchor(id), @ambient[..], "p/AB", local, count);
+                require_true(mapped(value, id));
+                visit(ambient, local, count, index + 1)
+            }
+        }
+    }
 }

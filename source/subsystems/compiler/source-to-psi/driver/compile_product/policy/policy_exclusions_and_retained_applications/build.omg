@@ -7,6 +7,8 @@ machine build(
     builder.product = BuildProduct::Package {
         name: "compiler_driver_policy_exclusions_and_retained_applications"
     };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/retained-product-selections" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/source-files/custody" }));
     _ = builder.tests.group::<|policy_tests|::CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run>();
