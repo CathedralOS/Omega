@@ -2092,6 +2092,95 @@ machine OmegaScalarCompiler::widened_sum_parameter(@mutable self, state: i32, ou
     }
 }
 
+// Discharge `call_expr + other <= (maximum, cap_high)` when `call_expr` is a
+// read-only unsigned call with an exit upper bound `result <=/< param` (or
+// `param.length`). A strict bound (`result < param`) relaxes the ceiling by 1
+// without overflowing u64::MAX before recursing into `preserved_sum_ceiling_at`.
+machine OmegaScalarCompiler::preserved_sum_call_bound(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    call_expr: i32, other: i32, other_off: i32, other_field: i32,
+    maximum: i32, cap_high: i32, guard: i32, truth: i32
+) -> i32 {
+    let callee: i32 = self.value_payloads[call_expr];
+    transition (self.derived_order_depth < 4) &&
+        (callee >= 0) && (callee < self.program_state_count()) &&
+        (omega_unsigned_width(self.cell_types[294912 + call_expr]) > 0) &&
+        (self.read_only_value(call_expr, 16) == 1) {
+        true -> check_param_upper(callee, self.parser.call_expressions[self.parser.expressions[call_expr].payload0])
+        _ -> 0
+    }
+    machine check_param_upper(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (self.result_param_upper[callee] >= 0) &&
+            (self.result_param_upper[callee] < crow.argument_count) {
+            true -> try_param_upper(callee, crow,
+                self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]],
+                self.result_param_strict[callee])
+            _ -> scan(callee, crow, 0)
+        }
+    }
+    machine try_param_upper(callee: i32, crow: OmegaCallExpressionSyntax, arg: i32, strict: i32) {
+        transition strict == 0 {
+            true -> run_param_upper(callee, crow, arg, maximum, cap_high)
+            _ -> bump_param_upper(callee, crow, arg)
+        }
+    }
+    machine bump_param_upper(callee: i32, crow: OmegaCallExpressionSyntax, arg: i32) {
+        transition (maximum != -1) || (cap_high != -1) {
+            true -> run_param_upper(callee, crow, arg, omega_next_limb(maximum), omega_next_high(maximum, cap_high))
+            _ -> scan(callee, crow, 0)
+        }
+    }
+    machine run_param_upper(callee: i32, crow: OmegaCallExpressionSyntax, arg: i32, next_max: i32, next_hi: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.preserved_sum_ceiling_at(source, state, before,
+            arg, 0, -1, other, other_off, other_field, next_max, next_hi, guard, truth);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
+            _ -> scan(callee, crow, 0)
+        }
+    }
+    machine scan(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> row_check(callee, crow, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> 0
+        }
+    }
+    machine row_check(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.field == -1) &&
+            ((b.is_slice_len == 0) || (b.is_slice_len == 1)) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> try_row(callee, crow, offset,
+                self.parser.call_arguments[crow.first_argument + b.param_offset],
+                b.is_slice_len * 8, b.strict)
+            _ -> scan(callee, crow, offset + 1)
+        }
+    }
+    machine try_row(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32, arg_off: i32, strict: i32) {
+        transition strict == 0 {
+            true -> run_row(callee, crow, offset, arg, arg_off, maximum, cap_high)
+            _ -> bump_row(callee, crow, offset, arg, arg_off)
+        }
+    }
+    machine bump_row(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32, arg_off: i32) {
+        transition (maximum != -1) || (cap_high != -1) {
+            true -> run_row(callee, crow, offset, arg, arg_off, omega_next_limb(maximum), omega_next_high(maximum, cap_high))
+            _ -> scan(callee, crow, offset + 1)
+        }
+    }
+    machine run_row(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32, arg_off: i32, next_max: i32, next_hi: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.preserved_sum_ceiling_at(source, state, before,
+            arg, arg_off, -1, other, other_off, other_field, next_max, next_hi, guard, truth);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
+            _ -> scan(callee, crow, offset + 1)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, left_off: i32, left_field: i32, right: i32, right_off: i32, right_field: i32,
     maximum: i32, cap_high: i32, guard: i32, truth: i32) -> i32 {
@@ -2132,6 +2221,14 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         transition self.value_kinds[left] {
             OmegaCheckedValueKind::Place -> left_place_kind(self.place_roots[left])
             OmegaCheckedValueKind::RepresentationCast -> left_widened(self.widened_sum_parameter(state, left, left_off))
+            OmegaCheckedValueKind::Call -> left_call()
+            _ -> 0
+        }
+    }
+    machine left_call() {
+        transition left_off <= 0 {
+            true -> self.preserved_sum_call_bound(source, state, before,
+                left, right, right_off, right_field, maximum, cap_high, guard, truth)
             _ -> 0
         }
     }
@@ -2208,6 +2305,14 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::Place -> right_place_kind(a, a_off, a_fld, a_before, self.place_roots[right])
             OmegaCheckedValueKind::RepresentationCast -> right_widened(a, a_off, a_fld, a_before, self.widened_sum_parameter(state, right, right_off))
+            OmegaCheckedValueKind::Call -> right_call()
+            _ -> 0
+        }
+    }
+    machine right_call() {
+        transition right_off <= 0 {
+            true -> self.preserved_sum_call_bound(source, state, before,
+                right, left, left_off, left_field, maximum, cap_high, guard, truth)
             _ -> 0
         }
     }
