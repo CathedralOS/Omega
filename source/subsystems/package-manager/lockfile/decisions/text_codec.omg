@@ -871,6 +871,46 @@ machine field_value_slice(
     slice_after_label(line_slice, label_len)
 }
 
+data LabeledHexRow [copy] {
+    ok: bool8;
+    is_none: bool8;
+    digest: [u8; 32];
+    next_offset: u64;
+}
+
+machine parse_labeled_hex_row(
+    text: @[u8],
+    offset: u64,
+    label: @[u8],
+    allow_none: bool8
+) -> LabeledHexRow
+    requires offset <= text.length
+    ensures result.next_offset <= text.length {
+    let split: LineSplit = parse_labeled_field(text, offset, label);
+    transition !split.found || label.length >= split.line_end - offset {
+        true -> LabeledHexRow {
+                ok: false,
+                is_none: false,
+                digest: zero_value::<[u8; 32]>(),
+                next_offset: offset
+            },
+        false -> {
+            let value_slice: @[u8] = field_value_slice(text, offset, split.line_end, label.length);
+            let value_is_none: bool8 = allow_none && bytes_equal(value_slice, "none");
+            let parsed: HexDigestParseResult = match value_is_none {
+                true -> HexDigestParseResult { ok: true, digest: zero_value::<[u8; 32]>() },
+                false -> parse_hex_digest(value_slice)
+            };
+            LabeledHexRow {
+                ok: parsed.ok,
+                is_none: value_is_none,
+                digest: parsed.digest,
+                next_offset: split.next_offset
+            }
+        }
+    }
+}
+
 // Parses and validates canonical `omega-policy-decisions 2` text bytes
 // matching `HistoricalPackagePolicyDecisions::recover_text_with_usage`.
 public machine recover_decisions_text(
@@ -884,159 +924,213 @@ public machine recover_decisions_text(
     let bounded: |hd|::PolicyLimits = |hd|::bounded_policy_limits(limits);
     transition text.length > bounded.maximum_bytes {
         true -> recovery_error(|hd|::ERR_BYTE_LIMIT_EXCEEDED),
-        false -> {
-            let header_len: u64 = |hd|::POLICY_HEADER_BYTES;
-            transition text.length < header_len || !bytes_equal(@text[0u64..header_len], "omega-policy-decisions 2\n") {
-                true -> recovery_error(|hd|::ERR_UNSUPPORTED_VERSION),
-                false -> {
-                    // Row 1: source <64hex>
-                    let source_line: LineSplit = parse_labeled_field(text, header_len, "source");
-                    transition !source_line.found || 6u64 >= source_line.line_end - header_len {
-                        true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
-                        false -> {
-                            let source_val: @[u8] = field_value_slice(text, header_len, source_line.line_end, 6u64);
-                            let parsed_source: HexDigestParseResult = parse_hex_digest(source_val);
-                            transition !parsed_source.ok {
-                                true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
-                                false -> {
-                                    transition !digests_equal(@parsed_source.digest, expected_source_subject) {
-                                        true -> recovery_error(|hd|::ERR_SOURCE_SUBJECT_MISMATCH),
-                                        false -> {
-                                            // Row 2: baseline (none | <64hex>)
-                                            let base_start: u64 = source_line.next_offset;
-                                            let base_line: LineSplit = parse_labeled_field(text, base_start, "baseline");
-                                            transition !base_line.found || 8u64 >= base_line.line_end - base_start {
-                                                true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
-                                                false -> {
-                                                    let base_val: @[u8] = field_value_slice(text, base_start, base_line.line_end, 8u64);
-                                                    let base_is_none: bool8 = bytes_equal(base_val, "none");
-                                                    let parsed_base: HexDigestParseResult = match base_is_none {
-                                                        true -> HexDigestParseResult { ok: true, digest: zero_value::<[u8; 32]>() },
-                                                        false -> parse_hex_digest(base_val)
-                                                    };
-                                                    transition !parsed_base.ok {
-                                                        true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
-                                                        false -> {
-                                                            // Row 3: comparison <64hex>
-                                                            let cmp_start: u64 = base_line.next_offset;
-                                                            let cmp_line: LineSplit = parse_labeled_field(text, cmp_start, "comparison");
-                                                            transition !cmp_line.found || 10u64 >= cmp_line.line_end - cmp_start {
-                                                                true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
-                                                                false -> {
-                                                                    let cmp_val: @[u8] = field_value_slice(text, cmp_start, cmp_line.line_end, 10u64);
-                                                                    let parsed_cmp: HexDigestParseResult = parse_hex_digest(cmp_val);
-                                                                    transition !parsed_cmp.ok {
-                                                                        true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
-                                                                        false -> {
-                                                                            // Row 4: decisions <count>
-                                                                            let count_start: u64 = cmp_line.next_offset;
-                                                                            let count_line: LineSplit = parse_labeled_field(text, count_start, "decisions");
-                                                                            transition !count_line.found || 9u64 >= count_line.line_end - count_start {
-                                                                                true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
-                                                                                false -> {
-                                                                                    let count_val: @[u8] = field_value_slice(
-                                                                                        text,
-                                                                                        count_start,
-                                                                                        count_line.line_end,
-                                                                                        9u64
-                                                                                    );
-                                                                                    let parsed_count: |hd|::DecimalParseOutcome = parse_canonical_u64_slice(count_val);
-                                                                                    transition parsed_count.status != |hd|::DEC_OK {
-                                                                                        true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
-                                                                                        false -> {
-                                                                                            let count: u64 = parsed_count.value;
-                                                                                            transition count > bounded.maximum_decisions {
-                                                                                                true -> recovery_error(|hd|::ERR_DECISION_LIMIT_EXCEEDED),
-                                                                                                false -> {
-                                                                                                    let body_offset: u64 = count_line.next_offset;
-                                                                                                    let remaining_bytes: u64 = text.length - body_offset;
-                                                                                                    transition count > remaining_bytes / |hd|::MIN_DECISION_LINE_BYTES {
-                                                                                                        true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
-                                                                                                        false -> {
-                                                                                                            let usage: |hd|::RecoveryOutcome = |hd|::recovery_usage_for_decisions(
-                                                                                                                count,
-                                                                                                                maximum_owned_bytes
-                                                                                                            );
-                                                                                                            transition usage.status != |hd|::DEC_OK {
-                                                                                                                true -> recovery_error(usage.status),
-                                                                                                                false -> {
-                                                                                                                    transition count > decisions_out.length {
-                                                                                                                        true ->
-                                                                                                                            recovery_error(|hd|::ERR_DECISION_LIMIT_EXCEEDED),
-                                                                                                                        false -> {
-                                                                                                                            let empty_prev: CanonicalDecisionRecord = CanonicalDecisionRecord {
-                                                                                                                                subject_kind: 0u64,
-                                                                                                                                digest: zero_value::<[u8; 32]>(),
-                                                                                                                                disposition: 0u64
-                                                                                                                            };
-                                                                                                                            let verify_res: DecisionLoopResult = verify_decisions_loop(
-                                                                                                                                text,
-                                                                                                                                body_offset,
-                                                                                                                                0u64,
-                                                                                                                                count,
-                                                                                                                                false,
-                                                                                                                                empty_prev
-                                                                                                                            );
-                                                                                                                            transition verify_res.status != |hd|::DEC_OK {
-                                                                                                                                true ->
-                                                                                                                                    recovery_error(verify_res.status),
-                                                                                                                                false -> {
-                                                                                                                                    let verify_trailer: @[u8] = @text[verify_res.next_offset..text.length];
-                                                                                                                                    transition !bytes_equal(
-                                                                                                                                            verify_trailer,
-                                                                                                                                            "end\n"
-                                                                                                                                        ) {
-                                                                                                                                        true ->
-                                                                                                                                            recovery_error(|hd|::ERR_INVALID_FRAMING),
-                                                                                                                                        false -> {
-                                                                                                                                            let loop_res: DecisionLoopResult = recover_decisions_loop(
-                                                                                                                                                text,
-                                                                                                                                                body_offset,
-                                                                                                                                                0u64,
-                                                                                                                                                count,
-                                                                                                                                                decisions_out
-                                                                                                                                            );
-                                                                                                                                            transition loop_res.status != |hd|::DEC_OK {
-                                                                                                                                                true ->
-                                                                                                                                                    recovery_error(loop_res.status),
-                                                                                                                                                false ->
-                                                                                                                                                    DecisionsTextRecoveryResult {
-                                                                                                                                                        status: |hd|::DEC_OK,
-                                                                                                                                                        has_baseline: !base_is_none,
-                                                                                                                                                        baseline: parsed_base.digest,
-                                                                                                                                                        comparison: parsed_cmp.digest,
-                                                                                                                                                        decision_count: count,
-                                                                                                                                                        owned_bytes: usage.owned_bytes
-                                                                                                                                                    }
-                                                                                                                                            }
-                                                                                                                                        }
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+        false -> parse_header(text, expected_source_subject, bounded, maximum_owned_bytes, decisions_out)
+    }
+
+    machine parse_header(
+        text: @[u8],
+        expected_source_subject: @[u8; 32],
+        bounded: |hd|::PolicyLimits,
+        maximum_owned_bytes: u64,
+        decisions_out: @mutable [CanonicalDecisionRecord]
+    ) -> DecisionsTextRecoveryResult
+        ensures result.decision_count <= decisions_out.length {
+        let header_len: u64 = |hd|::POLICY_HEADER_BYTES;
+        transition text.length < header_len || !bytes_equal(@text[0u64..header_len], "omega-policy-decisions 2\n") {
+            true -> recovery_error(|hd|::ERR_UNSUPPORTED_VERSION),
+            false -> parse_source_row(text, header_len, expected_source_subject, bounded, maximum_owned_bytes, decisions_out)
+        }
+    }
+
+    machine parse_source_row(
+        text: @[u8],
+        offset: u64,
+        expected_source_subject: @[u8; 32],
+        bounded: |hd|::PolicyLimits,
+        maximum_owned_bytes: u64,
+        decisions_out: @mutable [CanonicalDecisionRecord]
+    ) -> DecisionsTextRecoveryResult
+        requires offset <= text.length
+        ensures result.decision_count <= decisions_out.length {
+        // Row 1: source <64hex>
+        let source_row: LabeledHexRow = parse_labeled_hex_row(text, offset, "source", false);
+        transition !source_row.ok {
+            true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+            false ->
+                match !digests_equal(@source_row.digest, expected_source_subject) {
+                    true -> recovery_error(|hd|::ERR_SOURCE_SUBJECT_MISMATCH),
+                    false -> parse_baseline_row(text, source_row.next_offset, bounded, maximum_owned_bytes, decisions_out)
+                }
+        }
+    }
+
+    machine parse_baseline_row(
+        text: @[u8],
+        offset: u64,
+        bounded: |hd|::PolicyLimits,
+        maximum_owned_bytes: u64,
+        decisions_out: @mutable [CanonicalDecisionRecord]
+    ) -> DecisionsTextRecoveryResult
+        requires offset <= text.length
+        ensures result.decision_count <= decisions_out.length {
+        // Row 2: baseline (none | <64hex>)
+        let baseline_row: LabeledHexRow = parse_labeled_hex_row(text, offset, "baseline", true);
+        transition !baseline_row.ok {
+            true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+            false ->
+                parse_comparison_row(text, baseline_row.next_offset, !baseline_row.is_none, baseline_row.digest, bounded, maximum_owned_bytes, decisions_out)
+        }
+    }
+
+    machine parse_comparison_row(
+        text: @[u8],
+        offset: u64,
+        has_baseline: bool8,
+        baseline_digest: [u8; 32],
+        bounded: |hd|::PolicyLimits,
+        maximum_owned_bytes: u64,
+        decisions_out: @mutable [CanonicalDecisionRecord]
+    ) -> DecisionsTextRecoveryResult
+        requires offset <= text.length
+        ensures result.decision_count <= decisions_out.length {
+        // Row 3: comparison <64hex>
+        let comparison_row: LabeledHexRow = parse_labeled_hex_row(text, offset, "comparison", false);
+        transition !comparison_row.ok {
+            true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+            false ->
+                parse_count_row(
+                    text,
+                    comparison_row.next_offset,
+                    has_baseline,
+                    baseline_digest,
+                    comparison_row.digest,
+                    bounded,
+                    maximum_owned_bytes,
+                    decisions_out
+                )
+        }
+    }
+
+    machine parse_count_row(
+        text: @[u8],
+        offset: u64,
+        has_baseline: bool8,
+        baseline_digest: [u8; 32],
+        comparison_digest: [u8; 32],
+        bounded: |hd|::PolicyLimits,
+        maximum_owned_bytes: u64,
+        decisions_out: @mutable [CanonicalDecisionRecord]
+    ) -> DecisionsTextRecoveryResult
+        requires offset <= text.length
+        ensures result.decision_count <= decisions_out.length {
+        // Row 4: decisions <count>
+        let count_line: LineSplit = parse_labeled_field(text, offset, "decisions");
+        transition !count_line.found || 9u64 >= count_line.line_end - offset {
+            true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+            false -> {
+                let count_val: @[u8] = field_value_slice(text, offset, count_line.line_end, 9u64);
+                let parsed_count: |hd|::DecimalParseOutcome = parse_canonical_u64_slice(count_val);
+                match parsed_count.status != |hd|::DEC_OK {
+                    true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                    false ->
+                        check_count_and_budget(
+                            text,
+                            count_line.next_offset,
+                            parsed_count.value,
+                            has_baseline,
+                            baseline_digest,
+                            comparison_digest,
+                            bounded,
+                            maximum_owned_bytes,
+                            decisions_out
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_count_and_budget(
+        text: @[u8],
+        body_offset: u64,
+        decision_count: u64,
+        has_baseline: bool8,
+        baseline_digest: [u8; 32],
+        comparison_digest: [u8; 32],
+        bounded: |hd|::PolicyLimits,
+        maximum_owned_bytes: u64,
+        decisions_out: @mutable [CanonicalDecisionRecord]
+    ) -> DecisionsTextRecoveryResult
+        requires body_offset <= text.length
+        ensures result.decision_count <= decisions_out.length {
+        let remaining_bytes: u64 = text.length - body_offset;
+        transition decision_count > bounded.maximum_decisions {
+            true -> recovery_error(|hd|::ERR_DECISION_LIMIT_EXCEEDED),
+            false ->
+                match decision_count > remaining_bytes / |hd|::MIN_DECISION_LINE_BYTES {
+                    true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                    false -> {
+                        let usage: |hd|::RecoveryOutcome = |hd|::recovery_usage_for_decisions(decision_count, maximum_owned_bytes);
+                        match usage.status != |hd|::DEC_OK {
+                            true -> recovery_error(usage.status),
+                            false ->
+                                match decision_count > decisions_out.length {
+                                    true -> recovery_error(|hd|::ERR_DECISION_LIMIT_EXCEEDED),
+                                    false ->
+                                        verify_and_recover_body(
+                                            text,
+                                            body_offset,
+                                            decision_count,
+                                            has_baseline,
+                                            baseline_digest,
+                                            comparison_digest,
+                                            usage.owned_bytes,
+                                            decisions_out
+                                        )
                                 }
-                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine verify_and_recover_body(
+        text: @[u8],
+        body_offset: u64,
+        decision_count: u64,
+        has_baseline: bool8,
+        baseline_digest: [u8; 32],
+        comparison_digest: [u8; 32],
+        owned_bytes: u64,
+        decisions_out: @mutable [CanonicalDecisionRecord]
+    ) -> DecisionsTextRecoveryResult
+        requires body_offset <= text.length
+        requires decision_count <= decisions_out.length
+        ensures result.decision_count <= decisions_out.length {
+        let empty_prev: CanonicalDecisionRecord = CanonicalDecisionRecord {
+            subject_kind: 0u64,
+            digest: zero_value::<[u8; 32]>(),
+            disposition: 0u64
+        };
+        let verify_res: DecisionLoopResult = verify_decisions_loop(text, body_offset, 0u64, decision_count, false, empty_prev);
+        transition verify_res.status != |hd|::DEC_OK {
+            true -> recovery_error(verify_res.status),
+            false -> {
+                let verify_trailer: @[u8] = @text[verify_res.next_offset..text.length];
+                match !bytes_equal(verify_trailer, "end\n") {
+                    true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                    false -> {
+                        let loop_res: DecisionLoopResult = recover_decisions_loop(text, body_offset, 0u64, decision_count, decisions_out);
+                        match loop_res.status != |hd|::DEC_OK {
+                            true -> recovery_error(loop_res.status),
+                            false ->
+                                DecisionsTextRecoveryResult {
+                                    status: |hd|::DEC_OK,
+                                    has_baseline: has_baseline,
+                                    baseline: baseline_digest,
+                                    comparison: comparison_digest,
+                                    decision_count: decision_count,
+                                    owned_bytes: owned_bytes
+                                }
                         }
                     }
                 }
