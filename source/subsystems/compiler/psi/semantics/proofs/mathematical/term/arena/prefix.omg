@@ -1,0 +1,153 @@
+// Structural checks on the currently published term prefix.
+// Typing and conversion belong to the kernel judgments.
+use terms_and_whnf.omg as tw;
+use levels.omg;
+
+public data PiStripResult [copy] {
+    valid: bool8;
+    binder_count: u64;
+    conclusion_term: u32;
+}
+
+// The arena stores children before their parents. Following a codomain
+// must decrease the handle, even in a malformed input with a cycle.
+public machine peel_pi_binders(
+    nodes: @[|tw|::TermNode],
+    length: u64,
+    root: u32
+) -> PiStripResult {
+    walk(nodes, length, root, 0)
+
+    machine walk(
+        nodes: @[|tw|::TermNode],
+        length: u64,
+        current: u32,
+        count: u64
+    ) -> PiStripResult
+        terminates by current {
+        let index: u64 = current as u64;
+        transition {
+            length > nodes.length || index >= length || index >= nodes.length -> PiStripResult { .. },
+            _ -> {
+                let node: |tw|::TermNode = nodes[index];
+                let codomain: u32 = node.c1;
+                transition {
+                    node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT -> PiStripResult { .. },
+                    node.tag != |tw|::TERM_PI -> PiStripResult { valid: true, binder_count: count, conclusion_term: current },
+                    node.c0 >= current -> PiStripResult { .. },
+                    codomain < current -> walk(nodes, length, codomain, count +| 1),
+                    _ -> PiStripResult { .. }
+                }
+            }
+        }
+    }
+}
+
+// Closure and reachability use the kernel's child order and binder
+// depths. A pending occurrence has one handle and one binding depth.
+public data PendingTerm [copy] {
+    handle: u32;
+    depth: u32;
+}
+
+public data Expansion [copy] {
+    status: u8;
+    size: u64;
+}
+
+public machine expand(
+    node: |tw|::TermNode,
+    depth: u32,
+    work: @mutable [PendingTerm],
+    base: u64
+) -> Expansion {
+    let arity: u64 = |tw|::term_child_count(node.tag);
+    transition {
+        node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT -> Expansion { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
+        base > work.length || arity > work.length -| base -> Expansion { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
+        _ -> push(node, depth, work, base, 0, arity)
+    }
+
+    machine push(
+        node: |tw|::TermNode,
+        depth: u32,
+        work: @mutable [PendingTerm],
+        size: u64,
+        slot: u64,
+        arity: u64
+    ) -> Expansion
+        requires slot <= arity
+        terminates by arity - slot {
+        transition {
+            slot == arity -> Expansion { status: |tw|::KERNEL_OK, size: size },
+            size >= work.length -> Expansion { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
+            _ -> {
+                let binders: u32 = |tw|::term_child_binders(node.tag, slot);
+                transition depth > |levels|::U32_MAX - binders {
+                    true -> Expansion { status: |tw|::KERNEL_ERR_OVERFLOW, .. },
+                    false -> {
+                        work[size] = PendingTerm {
+                            handle: |tw|::term_child_at(node, slot),
+                            depth: depth +| binders
+                        };
+                        push(node, depth, work, size + 1, slot + 1, arity)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_term_closed_before(
+    nodes: @[|tw|::TermNode],
+    length: u64,
+    root_term: u32,
+    declaration_limit: u32,
+    work: @mutable [PendingTerm],
+    step_budget: u64
+) -> u8 {
+    transition work.length == 0 {
+        true -> |tw|::KERNEL_ERR_STACK_OVERFLOW,
+        false -> {
+            work[0] = PendingTerm { handle: root_term, depth: 0 };
+            walk(nodes, length, declaration_limit, work, 1, step_budget)
+        }
+    }
+
+    machine walk(
+        nodes: @[|tw|::TermNode],
+        length: u64,
+        limit: u32,
+        work: @mutable [PendingTerm],
+        size: u64,
+        steps: u64
+    ) -> u8
+        terminates by steps {
+        transition {
+            size == 0 -> |tw|::KERNEL_OK,
+            steps == 0 -> |tw|::KERNEL_ERR_STEP_CEILING,
+            size > work.length -> |tw|::KERNEL_ERR_STACK_OVERFLOW,
+            _ -> {
+                let pending: PendingTerm = work[size - 1];
+                let index: u64 = pending.handle as u64;
+                transition {
+                    length > nodes.length || index >= length || index >= nodes.length -> |tw|::KERNEL_ERR_INVALID_HANDLE,
+                    _ -> {
+                        let node: |tw|::TermNode = nodes[index];
+                        transition {
+                            node.tag == |tw|::TERM_VARIABLE && node.payload >= pending.depth -> |tw|::KERNEL_ERR_UNBOUND_REFERENCE,
+                            node.tag == |tw|::TERM_CONSTANT && node.payload >= limit -> |tw|::KERNEL_ERR_UNBOUND_REFERENCE,
+                            _ -> {
+                                let next: Expansion = expand(node, pending.depth, work, size - 1);
+                                transition next.status == |tw|::KERNEL_OK {
+                                    true -> walk(nodes, length, limit, work, next.size, steps - 1),
+                                    false -> next.status
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

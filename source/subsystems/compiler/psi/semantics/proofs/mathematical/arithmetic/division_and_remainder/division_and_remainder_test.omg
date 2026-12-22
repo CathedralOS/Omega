@@ -6,9 +6,10 @@
 use div_proof_arena.omg as dpa;
 use division_and_remainder.omg as dr;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/prefix.omg;
 
 public data DivRemTestBufs {
-    work: [|dpa|::PendingTerm; 256];
+    work: [|prefix|::PendingTerm; 256];
     seen: [bool8; 256];
     queue: [u32; 256];
     arena: |dpa|::DivProofArena;
@@ -78,24 +79,24 @@ public machine test_div_ops_and_laws_emit_zero_assumptions_and_exact_arities(
 
     // Full verification: zero assumptions, closed de Bruijn terms, exact binder counts and conclusions.
     let report: |dpa|::DivVerificationReport = |dr|::verify_div_signature_full(@buffers.arena, buffers.theory.base, @mutable buffers.work[..], 4096);
-    require_true(report.status == |dpa|::DIV_STATUS_OK);
+    require_true(report.status == |tw|::KERNEL_OK);
     require_true(report.checked_declarations == 73u64);
     require_true(report.assumption_count == 0u64);
 
     // Spot-check Pi arity & conclusion shape across core_rem, bounds, and strict_mul.
     let laws: |dpa|::IntegerDivLaws = buffers.theory.div_laws;
     let quot_rem_decl: |dpa|::ProofDeclaration = |dpa|::div_get_declaration(@buffers.arena, laws.int_quot_rem_eq);
-    let quot_rem_pi: |dpa|::PiStripResult = |dpa|::peel_pi_binders(@buffers.arena, quot_rem_decl.type_term);
+    let quot_rem_pi: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.arena.terms[..], buffers.arena.term_count, quot_rem_decl.type_term);
     require_true(quot_rem_pi.valid && quot_rem_pi.binder_count == 2u8);
     require_true(|dpa|::classify_div_conclusion(@buffers.arena, buffers.theory.base, quot_rem_pi.conclusion_term) == |dpa|::CONCLUSION_ID_INT);
 
     let strict_upper_decl: |dpa|::ProofDeclaration = |dpa|::div_get_declaration(@buffers.arena, laws.int_quot_bound_pos_upper_strict);
-    let strict_upper_pi: |dpa|::PiStripResult = |dpa|::peel_pi_binders(@buffers.arena, strict_upper_decl.type_term);
+    let strict_upper_pi: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.arena.terms[..], buffers.arena.term_count, strict_upper_decl.type_term);
     require_true(strict_upper_pi.valid && strict_upper_pi.binder_count == 6u8);
     require_true(|dpa|::classify_div_conclusion(@buffers.arena, buffers.theory.base, strict_upper_pi.conclusion_term) == |dpa|::CONCLUSION_INT_LE);
 
     let rem_lt_decl: |dpa|::ProofDeclaration = |dpa|::div_get_declaration(@buffers.arena, laws.int_rem_lt_pos);
-    let rem_lt_pi: |dpa|::PiStripResult = |dpa|::peel_pi_binders(@buffers.arena, rem_lt_decl.type_term);
+    let rem_lt_pi: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.arena.terms[..], buffers.arena.term_count, rem_lt_decl.type_term);
     require_true(rem_lt_pi.valid && rem_lt_pi.binder_count == 3u8);
     require_true(|dpa|::classify_div_conclusion(@buffers.arena, buffers.theory.base, rem_lt_pi.conclusion_term) == |dpa|::CONCLUSION_INT_LT);
 
@@ -262,8 +263,8 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
         4096
     );
     let full_report: |dpa|::DivVerificationReport = |dr|::verify_div_signature_full(@buffers.arena, base, @mutable buffers.work[..], 4096);
-    require_true(fast_report.status == |dpa|::DIV_STATUS_OK && fast_report.used_fast_prefix_path);
-    require_true(full_report.status == |dpa|::DIV_STATUS_OK && !full_report.used_fast_prefix_path);
+    require_true(fast_report.status == |tw|::KERNEL_OK && fast_report.used_fast_prefix_path);
+    require_true(full_report.status == |tw|::KERNEL_OK && !full_report.used_fast_prefix_path);
     require_true(fast_report.steps_spent == 1u64 && full_report.steps_spent == 74u64);
     require_true(fast_report.steps_spent < full_report.steps_spent);
     require_true(|dr|::count_prefix_assumption_closure(
@@ -354,7 +355,7 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
         @mutable buffers.work[..],
         4096
     );
-    require_true(bad_tail_report.status == |dpa|::DIV_STATUS_UNBOUND_REFERENCE && bad_tail_report.failing_declaration == bad_tail);
+    require_true(bad_tail_report.status == |tw|::KERNEL_ERR_UNBOUND_REFERENCE && bad_tail_report.failing_declaration == bad_tail);
 
     // Negative twin 2: tampering with a prefix declaration forces fallback and catches forged shape.
     buffers.arena.declaration_count = 73u64;
@@ -466,7 +467,7 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
         4096
     );
     require_true(!tampered_term_report.used_fast_prefix_path);
-    require_true(tampered_term_report.status == |dpa|::DIV_STATUS_INVALID_HANDLE);
+    require_true(tampered_term_report.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
 }
 
 public machine test_division_values_and_theory_reset(
@@ -497,12 +498,18 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
     // in its scrutinee must be seen by the division closure check.
     let reference: u32 = |dpa|::term_constant_zero(@mutable buffers.arena, 0);
     let squash: u32 = |dpa|::div_push_term(@mutable buffers.arena, |tw|::TermNode { tag: |tw|::TERM_SQUASH_ELIM, c0: two, c1: two, c2: reference,.. });
-    require_true(|dpa|::verify_term_closed_before(@buffers.arena, squash, 0, @mutable buffers.work[..3], 4) == |dpa|::DIV_STATUS_UNBOUND_REFERENCE);
-    require_true(|dpa|::verify_term_closed_before(@buffers.arena, squash, 1, @mutable buffers.work[..3], 4) == |dpa|::DIV_STATUS_OK);
+    require_true(|prefix|::verify_term_closed_before(@buffers.arena.terms[..], buffers.arena.term_count, squash, 0, @mutable buffers.work[..3], 4) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
+    require_true(|prefix|::verify_term_closed_before(@buffers.arena.terms[..], buffers.arena.term_count, squash, 1, @mutable buffers.work[..3], 4) == |tw|::KERNEL_OK);
 
-    let pi_140: u32 = push_pi_chain(@mutable buffers.arena, type0, two, 140u64);
-    let peeled: |dpa|::PiStripResult = |dpa|::peel_pi_binders(@buffers.arena, pi_140);
-    require_true(peeled.valid && peeled.binder_count == 140u8 && peeled.conclusion_term == two);
+    let pi_300: u32 = push_pi_chain(@mutable buffers.arena, type0, two, 300u64);
+    let peeled: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.arena.terms[..], buffers.arena.term_count, pi_300);
+    require_true(peeled.valid && peeled.binder_count == 300u64 && peeled.conclusion_term == two);
+
+    mutable cyclic: [|tw|::TermNode; 2];
+    cyclic[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    cyclic[1] = |tw|::TermNode { tag: |tw|::TERM_PI, c1: 1, .. };
+    let invalid: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@cyclic[..], 2, 1);
+    require_true(!invalid.valid);
 
     // A Pi and 150 right-nested applications occupy 152 pending
     // entries at the deepest leaf and visit 303 occurrences in total.
@@ -530,15 +537,36 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
         }
     );
 
-    require_true(|dpa|::verify_term_closed_before(@buffers.arena, closed_root, 0u32, @mutable buffers.work[..152], 303u64) == |dpa|::DIV_STATUS_OK);
+    require_true(|prefix|::verify_term_closed_before(
+        @buffers.arena.terms[..],
+        buffers.arena.term_count,
+        closed_root,
+        0u32,
+        @mutable buffers.work[..152],
+        303u64
+    ) == |tw|::KERNEL_OK);
 
     // Negative twin 1: unbound variable at depth 150 is rejected fail-closed.
-    require_true(|dpa|::verify_term_closed_before(@buffers.arena, deep_apply_v0, 0u32, @mutable buffers.work[..], 4096u64) == |dpa|::DIV_STATUS_UNBOUND_REFERENCE);
+    require_true(|prefix|::verify_term_closed_before(
+        @buffers.arena.terms[..],
+        buffers.arena.term_count,
+        deep_apply_v0,
+        0u32,
+        @mutable buffers.work[..],
+        4096u64
+    ) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
 
-    let too_shallow: u8 = |dpa|::verify_term_closed_before(@buffers.arena, closed_root, 0, @mutable buffers.work[..151], 303);
-    require_true(too_shallow == |dpa|::DIV_STATUS_STACK_OVERFLOW);
-    require_true(|dpa|::verify_term_closed_before(@buffers.arena, type0, 0, @mutable buffers.work[..1], 1) == |dpa|::DIV_STATUS_OK);
-    require_true(|dpa|::verify_term_closed_before(@buffers.arena, closed_root, 0, @mutable buffers.work[..152], 302) == |dpa|::DIV_STATUS_STACK_OVERFLOW);
+    let too_shallow: u8 = |prefix|::verify_term_closed_before(
+        @buffers.arena.terms[..],
+        buffers.arena.term_count,
+        closed_root,
+        0,
+        @mutable buffers.work[..151],
+        303
+    );
+    require_true(too_shallow == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    require_true(|prefix|::verify_term_closed_before(@buffers.arena.terms[..], buffers.arena.term_count, type0, 0, @mutable buffers.work[..1], 1) == |tw|::KERNEL_OK);
+    require_true(|prefix|::verify_term_closed_before(@buffers.arena.terms[..], buffers.arena.term_count, closed_root, 0, @mutable buffers.work[..152], 302) == |tw|::KERNEL_ERR_STEP_CEILING);
 
     // 3. Assumption closure over a 150-deep Apply body referencing an assumption declaration.
     let ax_decl: u32 = |dpa|::div_push_declaration(

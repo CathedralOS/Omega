@@ -11,6 +11,7 @@
 //   (`CheckedIntegerPrefix`, `IntegerTheoryTier`, `verify_proof_evidence_with_assumption_count`)
 
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/prefix.omg;
 use div_proof_arena.omg as dpa;
 
 const SAFE_I64_LIMIT: i64 = 4611686018427387903i64;
@@ -481,7 +482,7 @@ public machine ensure_div_base_handles(
     theory: @mutable |dpa|::DivisionTheoryState
 ) -> bool8 {
     match theory.has_base {
-        true -> arena.status == |dpa|::DIV_STATUS_OK,
+        true -> arena.status == |tw|::KERNEL_OK,
         false -> {
             let type_zero: u32 = |dpa|::term_sort_type(arena, 0u32);
             let two_type: u32 = |dpa|::term_two(arena);
@@ -605,7 +606,7 @@ public machine ensure_div_base_handles(
                 int_mul_comm: int_mul_comm_decl,
                 int_mul_distrib_add: int_mul_distrib_add_decl
             };
-            let ok: bool8 = arena.status == |dpa|::DIV_STATUS_OK;
+            let ok: bool8 = arena.status == |tw|::KERNEL_OK;
             theory.has_base = ok;
             ok
         }
@@ -622,7 +623,7 @@ public machine ensure_integer_div_ops(
         false -> false,
         true ->
             match theory.has_div_ops {
-                true -> arena.status == |dpa|::DIV_STATUS_OK,
+                true -> arena.status == |tw|::KERNEL_OK,
                 false -> {
                     let base: |dpa|::DivBaseHandles = theory.base;
                     let nat_term: u32 = |dpa|::term_constant_zero(arena, base.nat);
@@ -794,7 +795,7 @@ public machine ensure_integer_div_ops(
                         int_wrap_range: int_wrap_range_decl,
                         int_floor_div: int_floor_div_decl
                     };
-                    let ok: bool8 = arena.status == |dpa|::DIV_STATUS_OK;
+                    let ok: bool8 = arena.status == |tw|::KERNEL_OK;
                     theory.has_div_ops = ok;
                     ok
                 }
@@ -1256,7 +1257,7 @@ public machine ensure_integer_div_laws(
         false -> false,
         true ->
             match theory.has_div_laws {
-                true -> arena.status == |dpa|::DIV_STATUS_OK,
+                true -> arena.status == |tw|::KERNEL_OK,
                 false -> {
                     mutable laws_table: |dpa|::IntegerDivLaws;
                     push_div_laws_core_rem(arena, theory.base, theory.div_ops, @mutable laws_table);
@@ -1264,7 +1265,7 @@ public machine ensure_integer_div_laws(
                     push_div_laws_strict_mul(arena, theory.base, theory.div_ops, @mutable laws_table);
                     theory.div_laws = laws_table;
                     theory.tier = |dpa|::TIER_DIV;
-                    let ok: bool8 = arena.status == |dpa|::DIV_STATUS_OK;
+                    let ok: bool8 = arena.status == |tw|::KERNEL_OK;
                     theory.has_div_laws = ok;
                     ok
                 }
@@ -1282,7 +1283,7 @@ machine verify_decl_range_step(
     assumption_count: u64,
     steps_spent: u64,
     remaining_steps: u64,
-    work: @mutable [|dpa|::PendingTerm],
+    work: @mutable [|prefix|::PendingTerm],
     term_steps: u64
 ) -> |dpa|::DivVerificationReport
     requires assumption_count <= 1000000u64 && steps_spent <= 1000000u64
@@ -1290,7 +1291,7 @@ machine verify_decl_range_step(
     transition decl_cursor >= end_index {
         true ->
             |dpa|::DivVerificationReport {
-                status: |dpa|::DIV_STATUS_OK,
+                status: |tw|::KERNEL_OK,
                 checked_declarations: decl_cursor,
                 assumption_count: assumption_count,
                 failing_declaration: |dpa|::DIV_U32_SENTINEL,
@@ -1301,7 +1302,7 @@ machine verify_decl_range_step(
             match decl_cursor >= |dpa|::DIV_DECL_CAPACITY || remaining_steps == 0u64 {
                 true ->
                     |dpa|::DivVerificationReport {
-                        status: |dpa|::DIV_STATUS_STACK_OVERFLOW,
+                        status: |tw|::KERNEL_ERR_STACK_OVERFLOW,
                         checked_declarations: decl_cursor,
                         assumption_count: assumption_count,
                         failing_declaration: match decl_cursor < |dpa|::DIV_DECL_CAPACITY {
@@ -1322,8 +1323,8 @@ machine verify_decl_range_step(
                         true -> steps_spent + 1u64,
                         false -> steps_spent
                     };
-                    let type_status: u8 = |dpa|::verify_term_closed_before(arena, entry.type_term, decl_index, work, term_steps);
-                    match type_status != |dpa|::DIV_STATUS_OK {
+                    let type_status: u8 = |prefix|::verify_term_closed_before(@arena.terms[..], arena.term_count, entry.type_term, decl_index, work, term_steps);
+                    match type_status != |tw|::KERNEL_OK {
                         true ->
                             |dpa|::DivVerificationReport {
                                 status: type_status,
@@ -1335,10 +1336,10 @@ machine verify_decl_range_step(
                             },
                         false -> {
                             let body_status: u8 = match entry.has_body {
-                                true -> |dpa|::verify_term_closed_before(arena, entry.body_term, decl_index, work, term_steps),
-                                false -> |dpa|::DIV_STATUS_OK
+                                true -> |prefix|::verify_term_closed_before(@arena.terms[..], arena.term_count, entry.body_term, decl_index, work, term_steps),
+                                false -> |tw|::KERNEL_OK
                             };
-                            match body_status != |dpa|::DIV_STATUS_OK {
+                            match body_status != |tw|::KERNEL_OK {
                                 true ->
                                     |dpa|::DivVerificationReport {
                                         status: body_status,
@@ -1349,8 +1350,8 @@ machine verify_decl_range_step(
                                         steps_spent: next_steps
                                     },
                                 false -> {
-                                    let stripped: |dpa|::PiStripResult = |dpa|::peel_pi_binders(arena, entry.type_term);
-                                    let shape_ok: bool8 = stripped.valid && stripped.binder_count == entry.expected_binder_count && |dpa|::classify_div_conclusion(
+                                    let stripped: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@arena.terms[..], arena.term_count, entry.type_term);
+                                    let shape_ok: bool8 = stripped.valid && stripped.binder_count == (entry.expected_binder_count as u64) && |dpa|::classify_div_conclusion(
                                         arena,
                                         base,
                                         stripped.conclusion_term
@@ -1390,7 +1391,7 @@ machine verify_decl_range_step(
 public machine verify_div_signature_full(
     arena: @|dpa|::DivProofArena,
     base: |dpa|::DivBaseHandles,
-    work: @mutable [|dpa|::PendingTerm],
+    work: @mutable [|prefix|::PendingTerm],
     term_steps: u64
 ) -> |dpa|::DivVerificationReport {
     verify_decl_range_step(arena, base, 0u64, arena.declaration_count, 0u64, 0u64, |dpa|::DIV_DECL_CAPACITY, work, term_steps)
@@ -1453,7 +1454,7 @@ public machine verify_div_prefix_extension(
     sealed_reference: @|dpa|::DivProofArena,
     seal: |dpa|::CheckedPrefixSeal,
     base: |dpa|::DivBaseHandles,
-    work: @mutable [|dpa|::PendingTerm],
+    work: @mutable [|prefix|::PendingTerm],
     term_steps: u64
 ) -> |dpa|::DivVerificationReport {
     let can_use_fast_path: bool8 = seal.prefix_id != 0u64 && candidate.prefix_id == seal.prefix_id && candidate.declaration_count >= seal.frozen_declaration_count
@@ -1497,7 +1498,7 @@ public machine count_prefix_assumption_closure(
     root_declaration: u32,
     seen: @mutable [bool8],
     queue: @mutable [u32],
-    work: @mutable [|dpa|::PendingTerm],
+    work: @mutable [|prefix|::PendingTerm],
     term_steps: u64,
     queue_steps: u64
 ) -> u64 {

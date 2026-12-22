@@ -1,17 +1,13 @@
 // Division declarations and prefix checks use kernel terms directly.
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/prefix.omg;
 use {psi_mathematical_term_arena}/levels.omg;
 
-public const DIV_STATUS_OK: u8 = 0u8;
-public const DIV_STATUS_ARENA_FULL: u8 = 1u8;
-public const DIV_STATUS_DECL_FULL: u8 = 2u8;
-public const DIV_STATUS_MISSING_LAYER: u8 = 3u8;
-public const DIV_STATUS_INVALID_HANDLE: u8 = 4u8;
-public const DIV_STATUS_ASSUMPTION_FOUND: u8 = 5u8;
-public const DIV_STATUS_SHAPE_MISMATCH: u8 = 6u8;
-public const DIV_STATUS_UNBOUND_REFERENCE: u8 = 7u8;
-public const DIV_STATUS_PREFIX_MISMATCH: u8 = 8u8;
-public const DIV_STATUS_STACK_OVERFLOW: u8 = 9u8;
+public const DIV_STATUS_DECL_FULL: u8 = 18u8;
+public const DIV_STATUS_MISSING_LAYER: u8 = 19u8;
+public const DIV_STATUS_ASSUMPTION_FOUND: u8 = 21u8;
+public const DIV_STATUS_SHAPE_MISMATCH: u8 = 22u8;
+public const DIV_STATUS_PREFIX_MISMATCH: u8 = 24u8;
 
 public const DIV_TERM_CAPACITY: u64 = 4096u64;
 public const DIV_DECL_CAPACITY: u64 = 256u64;
@@ -190,12 +186,6 @@ public data CheckedPrefixSeal [copy] {
     has_ieee_div_sqrt: bool8;
 }
 
-public data PiStripResult [copy] {
-    valid: bool8;
-    binder_count: u8;
-    conclusion_term: u32;
-}
-
 public data DivVerificationReport [copy] {
     status: u8;
     checked_declarations: u64;
@@ -215,7 +205,7 @@ public machine div_arena_init(
     arena.prefix_id = 0u64;
     arena.frozen_term_count = 0u64;
     arena.frozen_declaration_count = 0u64;
-    arena.status = DIV_STATUS_OK;
+    arena.status = |tw|::KERNEL_OK;
 }
 
 public machine div_theory_reset(
@@ -231,19 +221,19 @@ public machine div_push_term(
     arena: @mutable DivProofArena,
     node: |tw|::TermNode
 ) -> u32 {
-    match arena.status == DIV_STATUS_OK {
+    match arena.status == |tw|::KERNEL_OK {
         false -> DIV_U32_SENTINEL,
         true ->
             match arena.term_count >= DIV_TERM_CAPACITY {
                 true -> {
-                    arena.status = DIV_STATUS_ARENA_FULL;
+                    arena.status = |tw|::KERNEL_ERR_ARENA_FULL;
                     DIV_U32_SENTINEL
                 },
                 false -> {
                     let result: |tw|::TermOpResult = |tw|::term_push(@mutable arena.terms[..], arena.term_count as u32, node);
                     match result.status == |tw|::KERNEL_OK {
                         false -> {
-                            arena.status = DIV_STATUS_ARENA_FULL;
+                            arena.status = |tw|::KERNEL_ERR_ARENA_FULL;
                             DIV_U32_SENTINEL
                         },
                         true -> {
@@ -260,7 +250,7 @@ public machine div_push_declaration(
     arena: @mutable DivProofArena,
     declaration: ProofDeclaration
 ) -> u32 {
-    match arena.status == DIV_STATUS_OK {
+    match arena.status == |tw|::KERNEL_OK {
         false -> DIV_U32_SENTINEL,
         true ->
             match arena.declaration_count >= DIV_DECL_CAPACITY {
@@ -487,60 +477,6 @@ public machine term_empty(
     div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_EMPTY, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
-// --- Pi-Binder Stripping, Conclusion Classification, Closedness, and Prefix Seal ---
-
-machine peel_pi_binders_step(
-    arena: @DivProofArena,
-    current_term: u32,
-    binder_count: u8,
-    remaining_steps: u64
-) -> PiStripResult
-    terminates by remaining_steps {
-    transition remaining_steps == 0u64 {
-        true -> PiStripResult {
-                valid: false,
-                binder_count: binder_count,
-                conclusion_term: current_term
-            },
-        false -> {
-            let term_index: u64 = current_term as u64;
-            match term_index >= arena.term_count || term_index >= DIV_TERM_CAPACITY {
-                true -> PiStripResult {
-                        valid: false,
-                        binder_count: binder_count,
-                        conclusion_term: current_term
-                    },
-                false -> {
-                    let node: |tw|::TermNode = arena.terms[term_index];
-                    match node.tag == |tw|::TERM_PI {
-                        false -> PiStripResult {
-                                valid: true,
-                                binder_count: binder_count,
-                                conclusion_term: current_term
-                            },
-                        true ->
-                            match binder_count == 255u8 {
-                                true -> PiStripResult {
-                                        valid: false,
-                                        binder_count: binder_count,
-                                        conclusion_term: current_term
-                                    },
-                                false -> peel_pi_binders_step(arena, node.c1, binder_count + 1u8, remaining_steps - 1u64)
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine peel_pi_binders(
-    arena: @DivProofArena,
-    root_term: u32
-) -> PiStripResult {
-    peel_pi_binders_step(arena, root_term, 0u8, 256u64)
-}
-
 public machine classify_div_conclusion(
     arena: @DivProofArena,
     base_handles: DivBaseHandles,
@@ -596,112 +532,6 @@ public machine classify_div_conclusion(
     }
 }
 
-// Closure and reachability use the kernel's child order and binder
-// depths. A pending occurrence has one handle and one binding depth.
-public data PendingTerm [copy] {
-    handle: u32;
-    depth: u32;
-}
-
-data Expansion [copy] {
-    status: u8;
-    size: u64;
-}
-
-machine expand(
-    node: |tw|::TermNode,
-    depth: u32,
-    work: @mutable [PendingTerm],
-    base: u64
-) -> Expansion {
-    let arity: u64 = |tw|::term_child_count(node.tag);
-    transition {
-        node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT -> Expansion { status: DIV_STATUS_INVALID_HANDLE, .. },
-        base > work.length || arity > work.length -| base -> Expansion { status: DIV_STATUS_STACK_OVERFLOW, .. },
-        _ -> push(node, depth, work, base, 0, arity)
-    }
-
-    machine push(
-        node: |tw|::TermNode,
-        depth: u32,
-        work: @mutable [PendingTerm],
-        size: u64,
-        slot: u64,
-        arity: u64
-    ) -> Expansion
-        requires slot <= arity
-        terminates by arity - slot {
-        transition {
-            slot == arity -> Expansion { status: DIV_STATUS_OK, size: size },
-            size >= work.length -> Expansion { status: DIV_STATUS_STACK_OVERFLOW, .. },
-            _ -> {
-                let binders: u32 = |tw|::term_child_binders(node.tag, slot);
-                transition depth > 4294967295u32 - binders {
-                    true -> Expansion { status: DIV_STATUS_STACK_OVERFLOW, .. },
-                    false -> {
-                        work[size] = PendingTerm {
-                            handle: |tw|::term_child_at(node, slot),
-                            depth: depth +| binders
-                        };
-                        push(node, depth, work, size + 1, slot + 1, arity)
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine verify_term_closed_before(
-    arena: @DivProofArena,
-    root_term: u32,
-    declaration_limit: u32,
-    work: @mutable [PendingTerm],
-    step_budget: u64
-) -> u8 {
-    transition work.length == 0 {
-        true -> DIV_STATUS_STACK_OVERFLOW,
-        false -> {
-            work[0] = PendingTerm { handle: root_term, depth: 0 };
-            walk(arena, declaration_limit, work, 1, step_budget)
-        }
-    }
-
-    machine walk(
-        arena: @DivProofArena,
-        limit: u32,
-        work: @mutable [PendingTerm],
-        size: u64,
-        steps: u64
-    ) -> u8
-        terminates by steps {
-        transition {
-            size == 0 -> DIV_STATUS_OK,
-            steps == 0 || size > work.length -> DIV_STATUS_STACK_OVERFLOW,
-            _ -> {
-                let pending: PendingTerm = work[size - 1];
-                let index: u64 = pending.handle as u64;
-                transition {
-                    index >= arena.term_count || index >= DIV_TERM_CAPACITY -> DIV_STATUS_INVALID_HANDLE,
-                    _ -> {
-                        let node: |tw|::TermNode = arena.terms[index];
-                        transition {
-                            node.tag == |tw|::TERM_VARIABLE && node.payload >= pending.depth -> DIV_STATUS_UNBOUND_REFERENCE,
-                            node.tag == |tw|::TERM_CONSTANT && node.payload >= limit -> DIV_STATUS_UNBOUND_REFERENCE,
-                            _ -> {
-                                let next: Expansion = expand(node, pending.depth, work, size - 1);
-                                transition next.status == DIV_STATUS_OK {
-                                    true -> walk(arena, limit, work, next.size, steps - 1),
-                                    false -> next.status
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine mark_reachable_from_term_loop(
     arena: @DivProofArena,
     prefix_term_cutoff: u64,
@@ -709,7 +539,7 @@ machine mark_reachable_from_term_loop(
     visited_decls: @mutable [bool8],
     decl_queue: @mutable [u32],
     decl_queue_len: @mutable u64,
-    term_stack: @mutable [PendingTerm],
+    term_stack: @mutable [|prefix|::PendingTerm],
     size: u64,
     steps: u64
 ) -> bool8
@@ -718,24 +548,24 @@ machine mark_reachable_from_term_loop(
         size == 0 -> true,
         size > term_stack.length || steps == 0 -> false,
         _ -> {
-            let pending: PendingTerm = term_stack[size - 1];
+            let pending: |prefix|::PendingTerm = term_stack[size - 1];
             let index: u64 = pending.handle as u64;
             transition {
                 index >= arena.term_count || index >= DIV_TERM_CAPACITY -> false,
                 _ -> {
-                    let next: Expansion = match index < prefix_term_cutoff {
-                        true -> Expansion { status: DIV_STATUS_OK, size: size - 1 },
+                    let next: |prefix|::Expansion = match index < prefix_term_cutoff {
+                        true -> |prefix|::Expansion { status: |tw|::KERNEL_OK, size: size - 1 },
                         false -> {
                             let node: |tw|::TermNode = arena.terms[index];
                             match node.tag == |tw|::TERM_CONSTANT {
                                 true -> {
                                     enqueue(arena, prefix_decl_cutoff, visited_decls, decl_queue, decl_queue_len, node.payload, size - 1)
                                 },
-                                false -> expand(node, pending.depth, term_stack, size - 1)
+                                false -> |prefix|::expand(node, pending.depth, term_stack, size - 1)
                             }
                         }
                     };
-                    transition next.status == DIV_STATUS_OK {
+                    transition next.status == |tw|::KERNEL_OK {
                         false -> false,
                         true ->
                             mark_reachable_from_term_loop(
@@ -763,18 +593,18 @@ machine mark_reachable_from_term_loop(
         count: @mutable u64,
         handle: u32,
         size: u64
-    ) -> Expansion {
+    ) -> |prefix|::Expansion {
         let decl: u64 = handle as u64;
         let tail: u64 = $count;
         transition {
-            decl >= arena.declaration_count || decl >= visited.length -> Expansion { status: DIV_STATUS_INVALID_HANDLE, .. },
-            decl < cutoff || visited[decl] -> Expansion { status: DIV_STATUS_OK, size: size },
-            tail >= queue.length -> Expansion { status: DIV_STATUS_STACK_OVERFLOW, .. },
+            decl >= arena.declaration_count || decl >= visited.length -> |prefix|::Expansion { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
+            decl < cutoff || visited[decl] -> |prefix|::Expansion { status: |tw|::KERNEL_OK, size: size },
+            tail >= queue.length -> |prefix|::Expansion { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
             _ -> {
                 visited[decl] = true;
                 queue[tail] = handle;
                 $count = tail + 1;
-                Expansion { status: DIV_STATUS_OK, size: size }
+                |prefix|::Expansion { status: |tw|::KERNEL_OK, size: size }
             }
         }
     }
@@ -803,7 +633,7 @@ machine walk_assumption_queue_step(
     visited_decls: @mutable [bool8],
     decl_queue: @mutable [u32],
     decl_queue_len: @mutable u64,
-    term_stack: @mutable [PendingTerm],
+    term_stack: @mutable [|prefix|::PendingTerm],
     term_step_budget: u64,
     read_cursor: u64,
     assumption_total: u64,
@@ -823,10 +653,10 @@ machine walk_assumption_queue_step(
                         true -> assumption_total + 1u64,
                         false -> assumption_total
                     };
-                    term_stack[0u64] = PendingTerm { handle: decl_entry.type_term, depth: 0 };
+                    term_stack[0u64] = |prefix|::PendingTerm { handle: decl_entry.type_term, depth: 0 };
                     let initial_len: u64 = match decl_entry.has_body {
                         true -> {
-                            term_stack[1u64] = PendingTerm { handle: decl_entry.body_term, depth: 0 };
+                            term_stack[1u64] = |prefix|::PendingTerm { handle: decl_entry.body_term, depth: 0 };
                             2u64
                         },
                         false -> 1u64
@@ -871,7 +701,7 @@ public machine count_reachable_assumptions_from_decl(
     prefix_decl_cutoff: u64,
     visited_decls: @mutable [bool8],
     decl_queue: @mutable [u32],
-    term_stack: @mutable [PendingTerm],
+    term_stack: @mutable [|prefix|::PendingTerm],
     term_step_budget: u64,
     queue_step_budget: u64
 ) -> u64 {
