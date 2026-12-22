@@ -1,0 +1,5 @@
+use {lib}/range.omg;
+
+machine change(x: @mutable |range|::Allocation) { x.base = 0u64 as address; }
+
+machine main() -> u8 { |range|::test() }

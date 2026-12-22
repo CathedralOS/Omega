@@ -1,0 +1,9 @@
+use {lib}/range.omg;
+
+data Allocation
+    requires self.base != 0, embed(self.base) + embed(self.length) <= address::Bound {
+    base: address;
+    length: u64;
+}
+
+machine main() -> u8 { |range|::test() }

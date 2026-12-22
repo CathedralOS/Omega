@@ -20,7 +20,7 @@ private	refuse	2	0	domain Region::Bounded
 public	exit	42
 duplicate	refuse	2	0	domain Region::Bounded
 strict	refuse	2	0	domain Region::Bounded
-protected	refuse	2	0	domain Region::Bounded
+protected	refuse	2	0	requires r in
 indexed	refuse	1	0	<u8>
 template	refuse	2	0	domain<T>
 extra	refuse	2	0	domain Region::Bounded
@@ -38,7 +38,7 @@ named-bad	refuse	2	0	check(Region { base: 2
 named-relay	exit	42
 named-plain	exit	42
 named-split	refuse	2	0	check(Region { base: s.base
-named-protected	refuse	2	0	domain Region::Bounded
+named-protected	refuse	2	0	requires r in
 named-duplicate	refuse	2	0	domain Region::Bounded
 named-wrong-carrier	refuse	2	0	requires r in
 imported	exit	42
@@ -54,3 +54,9 @@ duplicate-import	refuse	2	0	requires r in
 shadowed	refuse	2	0	domain Local::Bounded
 unproven	refuse	2	0	use_range(r.base, r.length)
 private-import	refuse	2	0	r: |ranges|::Region
+nonzero-read	exit	42
+nonzero-reverse	exit	42
+nonzero-carrier	refuse	2	1	public data Allocation
+nonzero-write	refuse	2	0	x.base = 0u64 as address
+nonzero-construct	refuse	2	0	machine make()
+nonzero-local	refuse	2	0	data Allocation
