@@ -96,7 +96,8 @@ public machine read_record_formals(
             let access: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
             transition {
                 !place.ok || place.value == 0 || !position.ok || position.value != (span.count as u32) || !storage.ok || storage.value == 0 -> false,
-                !multiplicity.ok || (multiplicity.value != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity.value != |tags|::MULTIPLICITY_AFFINE) -> false,
+                !multiplicity.ok || (multiplicity.value != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity.value != |tags|::MULTIPLICITY_AFFINE && multiplicity.value != |tags|::MULTIPLICITY_LINEAR) ->
+                    false,
                 !access.ok || (access.value != |tags|::ACCESS_OWNED && !|inputs|::borrowed(access.value)) -> false,
                 !|row_fields|::empty_lists(bytes, pos, 3) -> false,
                 _ -> {

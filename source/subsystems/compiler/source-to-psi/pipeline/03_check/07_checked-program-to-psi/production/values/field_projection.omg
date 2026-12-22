@@ -263,9 +263,11 @@ public machine transfer(
             let local: u64 = (base.arg_a as u64) -| 1;
             let key: u64 = (program.insts[slot].type_id as u64) -| 1;
             let first: u64 = input.path_seg_count;
+            let local_root: bool8 = (base.op == |ir|::OP_LOAD_LOCAL || base.op == |ir|::OP_PARAM) && base.arg_a != 0 && local < program.locals.length;
+            let rvalue_root: bool8 = base.op == |ir|::OP_CALL || base.op == |ir|::OP_BOUNDARY_CALL || base.op == |ir|::OP_INDIRECT_CALL || base.op == |ir|::OP_CASE_INIT
+                || base.op == |ir|::OP_STRUCT_INIT || base.op == |ir|::OP_BLOCK_PARAM || base.op == |ir|::OP_FIELD_READ;
             transition {
-                base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> invalid,
-                base.arg_a == 0 || local >= program.locals.length || !program.locals[local].is_param -> invalid,
+                !local_root && !rvalue_root -> invalid,
                 parent.access != |tags|::ACCESS_OWNED || whole(parent) == 0 || key >= map.ids.length -> invalid,
                 _ -> {
                     let id: u64 = map.ids[key];

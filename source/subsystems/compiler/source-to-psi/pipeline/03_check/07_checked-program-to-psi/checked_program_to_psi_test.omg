@@ -525,3 +525,27 @@ public machine test_stage07_linear_record_call_arguments()
     require_ok(|call_arguments|::owned_argument(copy_row, false));
     require_ok(!|call_arguments|::owned_argument(copy_row, true));
 }
+
+public machine test_stage07_promote_multiplicity_and_linear_composite_twins()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    // Unrestricted parent inherits linear or affine multiplicity from child fields.
+    require_ok(|storage_types|::promote_multiplicity(|decl_tags|::MULTIPLICITY_UNRESTRICTED, |decl_tags|::MULTIPLICITY_LINEAR) == |decl_tags|::MULTIPLICITY_LINEAR);
+    require_ok(|storage_types|::promote_multiplicity(|decl_tags|::MULTIPLICITY_UNRESTRICTED, |decl_tags|::MULTIPLICITY_AFFINE) == |decl_tags|::MULTIPLICITY_AFFINE);
+    require_ok(|storage_types|::promote_multiplicity(|decl_tags|::MULTIPLICITY_AFFINE, |decl_tags|::MULTIPLICITY_LINEAR) == |decl_tags|::MULTIPLICITY_LINEAR);
+    // Negative twin: child cannot weaken parent multiplicity.
+    require_ok(|storage_types|::promote_multiplicity(|decl_tags|::MULTIPLICITY_LINEAR, |decl_tags|::MULTIPLICITY_UNRESTRICTED) == |decl_tags|::MULTIPLICITY_LINEAR);
+    require_ok(|storage_types|::promote_multiplicity(|decl_tags|::MULTIPLICITY_AFFINE, |decl_tags|::MULTIPLICITY_UNRESTRICTED) == |decl_tags|::MULTIPLICITY_AFFINE);
+
+    // Composite linear sum/record (owns_linear_claim == false, descriptor_cleanup == false)
+    // still transfers by move and refuses non-moving pass.
+    let composite_linear: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
+        multiplicity: |decl_tags|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        ..
+    };
+    require_ok(|call_arguments|::owned_argument(composite_linear, true));
+    require_ok(!|call_arguments|::owned_argument(composite_linear, false));
+}

@@ -18,6 +18,17 @@ use constant_storage.omg as constants;
 
 // Typed reference access and published storage access have different tags.
 // Zero means the reference cannot be published.
+public machine promote_multiplicity(
+    parent: u8,
+    child: u8
+) -> u8 {
+    match {
+        child == |declaration|::MULTIPLICITY_LINEAR || parent == |declaration|::MULTIPLICITY_LINEAR -> |declaration|::MULTIPLICITY_LINEAR,
+        child == |declaration|::MULTIPLICITY_AFFINE || parent == |declaration|::MULTIPLICITY_AFFINE -> |declaration|::MULTIPLICITY_AFFINE,
+        _ -> parent
+    }
+}
+
 public machine borrow_access(
     access: u32
 ) -> u8 {
@@ -1492,7 +1503,9 @@ machine members(
                                         },
                                         false -> {}
                                     };
-                                    // A parent containing a linear claim does not issue another one.
+                                    // A parent containing a linear claim does not issue another one,
+                                    // and inherits linear or affine multiplicity from its children.
+                                    spec.multiplicity = promote_multiplicity(spec.multiplicity, row.multiplicity);
                                     spec.owns_linear_claim = spec.owns_linear_claim && row.multiplicity != |declaration|::MULTIPLICITY_LINEAR;
                                     spec.no_code_affine_cleanup = spec.no_code_affine_cleanup && row.no_code_affine_cleanup;
                                     spec.descriptor_cleanup = spec.descriptor_cleanup && row.descriptor_cleanup;

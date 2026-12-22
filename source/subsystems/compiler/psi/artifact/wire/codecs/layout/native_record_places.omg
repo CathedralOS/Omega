@@ -247,16 +247,16 @@ machine inventory_rows(
                 !anonymous && (h.identity != native.data_identity || h.identity != h.declaration_identity) -> false,
                 native.policy_identity != 0 || native.semantic_identity != 0 || native.realization_count != 0 || native.private_callback_demand_count != 0 ->
                     false,
-                row.field_count != native.field_count || row.payload_end > bytes.length || native.realizations_start > bytes.length -> false,
+                native.field_count > row.field_count || row.payload_end > bytes.length || native.realizations_start > bytes.length -> false,
                 _ -> {
                     mutable fields_reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
                     mutable names: |wire|::WireReader = |wire|::WireReader { offset: native.fields_start };
                     let fields_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable fields_reader, bytes);
                     let names_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable names, bytes);
                     transition {
-                        fields_count.status != |codec|::CODEC_OK || names_count.status != |codec|::CODEC_OK || fields_count.value != names_count.value || (fields_count.value as u64) != row.field_count ->
+                        fields_count.status != |codec|::CODEC_OK || names_count.status != |codec|::CODEC_OK || (names_count.value as u64) != native.field_count || (fields_count.value as u64) != row.field_count ->
                             false,
-                        !matching_fields(anonymous, @bytes[..row.payload_end], fields_reader.offset, @bytes[..native.realizations_start], @mutable names, row.field_count) ->
+                        !matching_fields(anonymous, @bytes[..row.payload_end], fields_reader.offset, @bytes[..native.realizations_start], @mutable names, row.field_count, native.field_count) ->
                             false,
                         _ -> inventory_rows(bytes, records, layouts, selected, layout_index + 1, index + 1)
                     }
@@ -271,13 +271,17 @@ machine inventory_rows(
         offset: u64,
         inventory: @[u8],
         reader: @mutable |wire|::WireReader,
-        remaining: u64
+        remaining: u64,
+        native_remaining: u64
     ) -> bool8
         terminates by remaining {
         mutable field: |fields|::FieldDeclaration;
         transition {
-            remaining == 0 -> offset == declarations.length && reader.offset == inventory.length,
+            remaining == 0 -> native_remaining == 0 && offset == declarations.length && reader.offset == inventory.length,
             |fields|::decode_field(declarations, offset, @mutable field) != |codec|::CODEC_OK -> false,
+            field.header.relevance == |fields|::TAG_RELEVANCE_ERASED ->
+                matching_fields(anonymous, declarations, field.end, inventory, reader, remaining - 1, native_remaining),
+            field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || native_remaining == 0 -> false,
             _ -> {
                 let id: |wire|::ReadU64Result = |wire|::read_id(reader, inventory);
                 let name: |wire|::ReadU32Result = |wire|::read_u32(reader, inventory);
@@ -285,7 +289,7 @@ machine inventory_rows(
                     id.status != |codec|::CODEC_OK || name.status != |codec|::CODEC_OK -> false,
                     field.header.field_id != id.value || (anonymous && name.value != 0) || (!anonymous && field.header.declaration_identity != name.value) ->
                         false,
-                    _ -> matching_fields(anonymous, declarations, field.end, inventory, reader, remaining - 1)
+                    _ -> matching_fields(anonymous, declarations, field.end, inventory, reader, remaining - 1, native_remaining - 1)
                 }
             }
         }
@@ -768,7 +772,17 @@ machine describe_record_view(
             },
             budget == 0 || current.offset >= current.end -> 0,
             |fields|::decode_field(@module_bytes[..current.end], current.offset, @mutable field) != |codec|::CODEC_OK -> 0,
-            field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || field.header.field_id <= current.previous_id || field.header.identity == 0 -> 0,
+            field.header.field_id <= current.previous_id || field.header.identity == 0 -> 0,
+            field.header.relevance == |fields|::TAG_RELEVANCE_ERASED -> {
+                let next_cursor: ViewFieldCursor = ViewFieldCursor {
+                    offset: field.end,
+                    end: current.end,
+                    remaining: current.remaining - 1u64,
+                    previous_id: field.header.field_id
+                };
+                walk_view_fields(module_bytes, records, locals, parents, prefix, depth, next_cursor, byte_end, max_alignment, budget - 1u64)
+            },
+            field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> 0,
             _ -> {
                 let next_cursor: ViewFieldCursor = ViewFieldCursor {
                     offset: field.end,
@@ -982,11 +996,17 @@ public machine find_view_field_path(
 
 // Embedded fixed-array fields inside plain records admit owned, shared,
 // and mutable borrows (all passed by backing address); write-only loans remain refused.
+machine owned_move_multiplicity(
+    multiplicity: u8
+) -> bool8 {
+    multiplicity == |tags|::MULTIPLICITY_AFFINE || multiplicity == |tags|::MULTIPLICITY_LINEAR
+}
+
 machine array_access(
     access: u8,
     multiplicity: u8
 ) -> bool8 {
-    (multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || multiplicity == |tags|::MULTIPLICITY_AFFINE) && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW
+    (multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || owned_move_multiplicity(multiplicity)) && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW
         || access == |tags|::ACCESS_MUTABLE_BORROW)
 }
 
@@ -1127,7 +1147,7 @@ machine read_parameters(
                                 false -> {}
                             };
                         },
-                        parameter.multiplicity == |tags|::MULTIPLICITY_AFFINE -> {
+                        owned_move_multiplicity(parameter.multiplicity) -> {
                             locals.roots = |sets|::set(locals.roots, index + 1, true);
                             locals.plain = locals.roots;
                         },
@@ -1669,8 +1689,11 @@ machine passive_cleanup(
     row: @|catalog|::StructuralRow
 ) -> bool8 {
     let h: |types|::DeclarationHeader = row.header;
-    (h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && !h.owns_linear_claim && h.no_code_affine_cleanup
-        && h.descriptor_cleanup && !h.has_erased_lifetimes && !h.has_nominal_cleanup && h.cleanup_declaration == 0 && h.cleanup_machine == 0 && h.quotient_carrier == 0
+    let non_linear: bool8 = (h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && !h.owns_linear_claim
+        && h.no_code_affine_cleanup && h.descriptor_cleanup;
+    let linear_claim: bool8 = h.multiplicity == |tags|::MULTIPLICITY_LINEAR && !h.no_code_affine_cleanup && !h.descriptor_cleanup;
+    (non_linear || linear_claim) && !h.has_erased_lifetimes && !h.has_nominal_cleanup && h.cleanup_declaration == 0 && h.cleanup_machine == 0
+        && h.quotient_carrier == 0
 }
 
 // A scalarized owned sum travels in the ordinary record argument span.
@@ -1740,7 +1763,7 @@ machine read_cases(
                     row.place_start = locals.total;
                     locals.cases[index] = row;
                     locals.case_count = index + 1;
-                    transition read_fields(module_bytes, records, input, reader, locals, row.count, false, false) {
+                    transition read_fields(module_bytes, records, input, reader, locals, row.count, true, false) {
                         false -> false,
                         true -> read_cases(module_bytes, records, input, reader, locals, remaining - 1)
                     }
@@ -1789,7 +1812,7 @@ public machine bind_sum(
                     locals.copies = |sets|::set(locals.copies, place, true);
                     true
                 },
-                home.multiplicity == |tags|::MULTIPLICITY_AFFINE && owns_root(locals, place) -> {
+                owned_move_multiplicity(home.multiplicity) && owns_root(locals, place) -> {
                     locals.plain = |sets|::set(locals.plain, place, true);
                     true
                 },
@@ -2066,7 +2089,7 @@ machine read_fields(
             current.remaining == 0 -> {
                 let parent: u64 = current.parent;
                 transition {
-                    current.offset != current.end || depth == 0 || parent >= locals.members.length || first <= locals.members[parent].first -> false,
+                    current.offset != current.end || depth == 0 || parent >= locals.members.length || first < locals.members[parent].first -> false,
                     _ -> {
                         let saved: FieldCursor = parents[depth - 1];
                         let start: u64 = locals.members[parent].first;
@@ -2081,17 +2104,31 @@ machine read_fields(
             },
             slot >= locals.members.length || first >= locals.scalars.length || first >= locals.first_member.length || first >= locals.keys.length -> false,
             |fields|::decode_field(@bytes[..current.end], current.offset, @mutable field) != |codec|::CODEC_OK -> false,
-            field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || field.header.field_id <= current.previous -> false,
+            field.header.field_id <= current.previous -> false,
+            field.header.relevance == |fields|::TAG_RELEVANCE_ERASED -> {
+                let skipped: FieldCursor = FieldCursor {
+                    clauses: current.clauses,
+                    cases: current.cases,
+                    payload: current.payload,
+                    offset: field.end,
+                    end: current.end,
+                    remaining: current.remaining - 1,
+                    previous: field.header.field_id,
+                    parent: current.parent
+                };
+                walk(bytes, records, locals, reader, allow_records, allow_arrays, parents, depth, skipped, budget - 1)
+            },
+            field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
             _ -> {
                 let storage: u64 = match field.field_type {
                     |fields|::FieldType::Structural { type_id } -> type_id,
                     _ -> 0
                 };
-                let target: u64 = match storage != 0 && !current.payload {
+                let target: u64 = match storage != 0 {
                     true -> storage_index(records, storage, 0),
                     false -> records.length
                 };
-                let sum: bool8 = target < records.length && plain_sum(@records[target]);
+                let sum: bool8 = target < records.length && !current.payload && plain_sum(@records[target]);
                 let nested: bool8 = target < records.length && (sum || (allow_records && packed_record(@records[target])));
                 let next: FieldCursor = FieldCursor {
                     clauses: current.clauses,
@@ -2121,7 +2158,7 @@ machine read_fields(
                 };
                 locals.member_count = slot + 1;
                 transition {
-                    storage != 0 && (current.payload || field.header.has_inline_carrier) -> false,
+                    storage != 0 && (field.header.has_inline_carrier || (current.payload && !nested)) -> false,
                     nested && target < records.length -> {
                         let row: |catalog|::StructuralRow = records[target];
                         mutable child: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
@@ -2329,7 +2366,7 @@ machine activate(
     row: Place
 )
     requires id > 0 && id <= locals.slots.length && locals.established < locals.slots.length {
-    match row.multiplicity == |tags|::MULTIPLICITY_AFFINE {
+    match owned_move_multiplicity(row.multiplicity) {
         true -> {
             locals.roots = |sets|::set(locals.roots, id, true);
             match row.count != 0 && row.extent == 0 && row.case_count == 0 {
@@ -3102,7 +3139,7 @@ public machine pass_record(
                     };
                     true
                 },
-                home.multiplicity != |tags|::MULTIPLICITY_AFFINE || !owns_root(locals, place) -> false,
+                !owned_move_multiplicity(home.multiplicity) || !owns_root(locals, place) -> false,
                 loan -> true,
                 _ -> {
                     consume(locals, place);
@@ -3379,7 +3416,7 @@ public machine cleanup(
                     _ -> {
                         let order: u64 = locals.slots[dest - 1].order;
                         transition {
-                            action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, dest) ->
+                            action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, dest) && locals.slots[dest - 1].multiplicity != |tags|::MULTIPLICITY_LINEAR ->
                                 walk(bytes, pos, locals, remaining - 1, allow_retire, order, |sets|::set(roots, dest, false)),
                             action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && allow_retire && |sets|::contains (locals.retire, dest) && copyable_argument(locals, dest) -> {
                                 consume(locals, dest);
@@ -3553,7 +3590,7 @@ public machine transfer(
             let value: Place = locals.slots[source - 1];
             let target: Place = locals.slots[destination - 1];
             transition {
-                !value.live || !target.live || value.storage != target.storage || target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
+                !value.live || !target.live || value.storage != target.storage || !owned_move_multiplicity(target.multiplicity) -> false,
                 value.case_count != 0 && !bind_case(locals, destination, value.selected_case) -> false,
                 value.referent != 0 && (locals.open_reference != source || (value.origin == 0 && !value.joined_loan) || (value.origin == source && !value.from_call)) ->
                     false,
