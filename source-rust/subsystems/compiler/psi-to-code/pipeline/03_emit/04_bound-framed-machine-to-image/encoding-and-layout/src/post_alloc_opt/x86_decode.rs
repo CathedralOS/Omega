@@ -4,6 +4,8 @@
 // everything else as `DecodedInsn::BARRIER`.
 
 use super::aarch64_decode::{DecodedInsn, MemAccess, MemLoc, REG_FLAGS, RegMask};
+use selected_instruction_analyses::simd_cost::MicroarchModel;
+use selected_instructions::InstructionSchedClass;
 
 #[inline]
 const fn x86_gpr(reg: u8) -> RegMask {
@@ -81,8 +83,13 @@ pub(super) fn bmi2_register_shift(bytes: &[u8]) -> Option<Bmi2Shift> {
 }
 
 /// Decode a single x86-64 instruction byte slice into its register/flag
-/// footprint, memory access classification, and Zen4-oriented issue latency.
+/// footprint, memory access classification, and issue latency from the default x86-64 `MicroarchModel`.
 pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
+    decode_x86_64_for_model(bytes, &MicroarchModel::X86_64_ZEN4)
+}
+
+/// Decode a single x86-64 instruction byte slice against a specific `MicroarchModel`.
+pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> DecodedInsn {
     if bytes.is_empty() {
         return DecodedInsn::BARRIER;
     }
@@ -121,7 +128,12 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         let imm_len = if (rex & 0x08) != 0 { 8 } else { 4 };
         if bytes.len() == idx + imm_len {
             let dst = (op - 0xb8) | rex_b;
-            return DecodedInsn::pure(0, x86_gpr(dst), 1);
+            return DecodedInsn::pure_classed(
+                0,
+                x86_gpr(dst),
+                InstructionSchedClass::ScalarMove,
+                model,
+            );
         }
         return DecodedInsn::BARRIER;
     }
@@ -144,7 +156,12 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             if end != bytes.len() {
                 return DecodedInsn::BARRIER;
             }
-            return DecodedInsn::pure(x86_gpr(reg) | x86_gpr(src) | REG_FLAGS, x86_gpr(reg), 1);
+            return DecodedInsn::pure_classed(
+                x86_gpr(reg) | x86_gpr(src) | REG_FLAGS,
+                x86_gpr(reg),
+                InstructionSchedClass::ScalarSelect,
+                model,
+            );
         }
         // `setcc r8` (`0x0f 0x90..=0x9f /0`, reg only, no 0x66; avoid high-byte ah..bh without REX).
         if (0x90..=0x9f).contains(&op2) && bytes[0] != 0x66 {
@@ -156,7 +173,12 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             if end != bytes.len() || subop != 0 || (rex == 0 && dst >= 4) {
                 return DecodedInsn::BARRIER;
             }
-            return DecodedInsn::pure(x86_gpr(dst) | REG_FLAGS, x86_gpr(dst), 1);
+            return DecodedInsn::pure_classed(
+                x86_gpr(dst) | REG_FLAGS,
+                x86_gpr(dst),
+                InstructionSchedClass::ScalarSelect,
+                model,
+            );
         }
         // `imul r, r/m` (`0x0f 0xaf /r`)
         if op2 == 0xaf {
@@ -168,16 +190,19 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
                 return DecodedInsn::BARRIER;
             }
             return match rm {
-                RmOperand::Reg(src) => {
-                    DecodedInsn::pure(x86_gpr(reg) | x86_gpr(src), x86_gpr(reg) | REG_FLAGS, 3)
-                }
-                RmOperand::Mem { reads, loc } => DecodedInsn {
-                    reads: x86_gpr(reg) | reads,
-                    writes: x86_gpr(reg) | REG_FLAGS,
-                    mem: MemAccess::Load(loc),
-                    latency: 4,
-                    is_barrier: false,
-                },
+                RmOperand::Reg(src) => DecodedInsn::pure_classed(
+                    x86_gpr(reg) | x86_gpr(src),
+                    x86_gpr(reg) | REG_FLAGS,
+                    InstructionSchedClass::ScalarMul,
+                    model,
+                ),
+                RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
+                    x86_gpr(reg) | reads,
+                    x86_gpr(reg) | REG_FLAGS,
+                    MemAccess::Load(loc),
+                    InstructionSchedClass::ScalarLoad,
+                    model,
+                ),
             };
         }
         // `movzx` (`0x0f 0xb6`, `0x0f 0xb7`) and `movsx` (`0x0f 0xbe`, `0x0f 0xbf`)
@@ -194,15 +219,20 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
                     if size == 1 && rex == 0 && src >= 4 {
                         return DecodedInsn::BARRIER;
                     }
-                    DecodedInsn::pure(x86_gpr(src), x86_gpr(reg), 1)
+                    DecodedInsn::pure_classed(
+                        x86_gpr(src),
+                        x86_gpr(reg),
+                        InstructionSchedClass::ScalarAlu,
+                        model,
+                    )
                 }
-                RmOperand::Mem { reads, loc } => DecodedInsn {
+                RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
                     reads,
-                    writes: x86_gpr(reg),
-                    mem: MemAccess::Load(loc),
-                    latency: 4,
-                    is_barrier: false,
-                },
+                    x86_gpr(reg),
+                    MemAccess::Load(loc),
+                    InstructionSchedClass::ScalarLoad,
+                    model,
+                ),
             };
         }
         return DecodedInsn::BARRIER;
@@ -217,14 +247,19 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             return DecodedInsn::BARRIER;
         }
         return match rm {
-            RmOperand::Reg(src) => DecodedInsn::pure(x86_gpr(src), x86_gpr(reg), 1),
-            RmOperand::Mem { reads, loc } => DecodedInsn {
+            RmOperand::Reg(src) => DecodedInsn::pure_classed(
+                x86_gpr(src),
+                x86_gpr(reg),
+                InstructionSchedClass::ScalarAlu,
+                model,
+            ),
+            RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
                 reads,
-                writes: x86_gpr(reg),
-                mem: MemAccess::Load(loc),
-                latency: 4,
-                is_barrier: false,
-            },
+                x86_gpr(reg),
+                MemAccess::Load(loc),
+                InstructionSchedClass::ScalarLoad,
+                model,
+            ),
         };
     }
 
@@ -238,23 +273,38 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             return DecodedInsn::BARRIER;
         }
         return match (op, rm) {
-            (0x8b, RmOperand::Reg(src)) => DecodedInsn::pure(x86_gpr(src), x86_gpr(reg), 1),
-            (0x8b, RmOperand::Mem { reads, loc }) => DecodedInsn {
+            (0x8b, RmOperand::Reg(src)) => DecodedInsn::pure_classed(
+                x86_gpr(src),
+                x86_gpr(reg),
+                InstructionSchedClass::ScalarMove,
+                model,
+            ),
+            (0x8b, RmOperand::Mem { reads, loc }) => DecodedInsn::memory_classed(
                 reads,
-                writes: x86_gpr(reg),
-                mem: MemAccess::Load(loc),
-                latency: 4,
-                is_barrier: false,
-            },
-            (0x89, RmOperand::Reg(dst)) => DecodedInsn::pure(x86_gpr(reg), x86_gpr(dst), 1),
-            (0x89, RmOperand::Mem { reads, loc }) => DecodedInsn {
-                reads: reads | x86_gpr(reg),
-                writes: 0,
-                mem: MemAccess::Store(loc),
-                latency: 1,
-                is_barrier: false,
-            },
-            (0x8d, RmOperand::Mem { reads, .. }) => DecodedInsn::pure(reads, x86_gpr(reg), 1),
+                x86_gpr(reg),
+                MemAccess::Load(loc),
+                InstructionSchedClass::ScalarLoad,
+                model,
+            ),
+            (0x89, RmOperand::Reg(dst)) => DecodedInsn::pure_classed(
+                x86_gpr(reg),
+                x86_gpr(dst),
+                InstructionSchedClass::ScalarMove,
+                model,
+            ),
+            (0x89, RmOperand::Mem { reads, loc }) => DecodedInsn::memory_classed(
+                reads | x86_gpr(reg),
+                0,
+                MemAccess::Store(loc),
+                InstructionSchedClass::ScalarStore,
+                model,
+            ),
+            (0x8d, RmOperand::Mem { reads, .. }) => DecodedInsn::pure_classed(
+                reads,
+                x86_gpr(reg),
+                InstructionSchedClass::ScalarLea,
+                model,
+            ),
             _ => DecodedInsn::BARRIER,
         };
     }
@@ -270,26 +320,32 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         }
         return match (op, rm) {
             // 8-bit register writes preserve bits [63:8] of the destination register.
-            (0x8a, RmOperand::Reg(src)) => {
-                DecodedInsn::pure(x86_gpr(src) | x86_gpr(reg), x86_gpr(reg), 1)
-            }
-            (0x8a, RmOperand::Mem { reads, loc }) => DecodedInsn {
-                reads: reads | x86_gpr(reg),
-                writes: x86_gpr(reg),
-                mem: MemAccess::Load(loc),
-                latency: 4,
-                is_barrier: false,
-            },
-            (0x88, RmOperand::Reg(dst)) => {
-                DecodedInsn::pure(x86_gpr(reg) | x86_gpr(dst), x86_gpr(dst), 1)
-            }
-            (0x88, RmOperand::Mem { reads, loc }) => DecodedInsn {
-                reads: reads | x86_gpr(reg),
-                writes: 0,
-                mem: MemAccess::Store(loc),
-                latency: 1,
-                is_barrier: false,
-            },
+            (0x8a, RmOperand::Reg(src)) => DecodedInsn::pure_classed(
+                x86_gpr(src) | x86_gpr(reg),
+                x86_gpr(reg),
+                InstructionSchedClass::ScalarMove,
+                model,
+            ),
+            (0x8a, RmOperand::Mem { reads, loc }) => DecodedInsn::memory_classed(
+                reads | x86_gpr(reg),
+                x86_gpr(reg),
+                MemAccess::Load(loc),
+                InstructionSchedClass::ScalarLoad,
+                model,
+            ),
+            (0x88, RmOperand::Reg(dst)) => DecodedInsn::pure_classed(
+                x86_gpr(reg) | x86_gpr(dst),
+                x86_gpr(dst),
+                InstructionSchedClass::ScalarMove,
+                model,
+            ),
+            (0x88, RmOperand::Mem { reads, loc }) => DecodedInsn::memory_classed(
+                reads | x86_gpr(reg),
+                0,
+                MemAccess::Store(loc),
+                InstructionSchedClass::ScalarStore,
+                model,
+            ),
             _ => DecodedInsn::BARRIER,
         };
     }
@@ -300,10 +356,11 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             decode_modrm(bytes, idx, rex_r, rex_x, rex_b, 8)
             && end == bytes.len()
         {
-            return DecodedInsn::pure(
+            return DecodedInsn::pure_classed(
                 x86_gpr(src) | x86_gpr(dst) | REG_FLAGS,
                 x86_gpr(dst) | REG_FLAGS,
-                1,
+                InstructionSchedClass::ScalarAlu,
+                model,
             );
         }
         return DecodedInsn::BARRIER;
@@ -311,7 +368,12 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
 
     // The selector uses the accumulator encoding for AND EAX, imm32.
     if op == 0x25 && idx + 4 == bytes.len() {
-        return DecodedInsn::pure(x86_gpr(0), x86_gpr(0) | REG_FLAGS, 1);
+        return DecodedInsn::pure_classed(
+            x86_gpr(0),
+            x86_gpr(0) | REG_FLAGS,
+            InstructionSchedClass::ScalarAlu,
+            model,
+        );
     }
 
     // Standard ALU reg-reg / reg-mem (`add`/`or`/`and`/`sub`/`xor`/`cmp`: `0x01,0x03,0x09,0x0b,0x21,0x23,0x29,0x2b,0x31,0x33,0x39,0x3b`, `test`: `0x85`)
@@ -344,19 +406,26 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
                 } else {
                     x86_gpr(rm_reg) | REG_FLAGS
                 };
-                DecodedInsn::pure(reads, writes, 1)
-            }
-            RmOperand::Mem { reads, loc } if dst_is_reg || is_cmp_or_test => DecodedInsn {
-                reads: reads | x86_gpr(reg),
-                writes: if is_cmp_or_test {
-                    REG_FLAGS
+                let class = if is_zero_idiom {
+                    InstructionSchedClass::ZeroIdiom
                 } else {
-                    x86_gpr(reg) | REG_FLAGS
-                },
-                mem: MemAccess::Load(loc),
-                latency: 4,
-                is_barrier: false,
-            },
+                    InstructionSchedClass::ScalarAlu
+                };
+                DecodedInsn::pure_classed(reads, writes, class, model)
+            }
+            RmOperand::Mem { reads, loc } if dst_is_reg || is_cmp_or_test => {
+                DecodedInsn::memory_classed(
+                    reads | x86_gpr(reg),
+                    if is_cmp_or_test {
+                        REG_FLAGS
+                    } else {
+                        x86_gpr(reg) | REG_FLAGS
+                    },
+                    MemAccess::Load(loc),
+                    InstructionSchedClass::ScalarLoad,
+                    model,
+                )
+            }
             RmOperand::Mem { .. } => DecodedInsn::BARRIER,
         };
     }
@@ -369,7 +438,12 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             return DecodedInsn::BARRIER;
         };
         if subop == 0 && end + 1 == bytes.len() && (rex != 0 || rm_reg < 4) {
-            return DecodedInsn::pure(x86_gpr(rm_reg), REG_FLAGS, 1);
+            return DecodedInsn::pure_classed(
+                x86_gpr(rm_reg),
+                REG_FLAGS,
+                InstructionSchedClass::ScalarAlu,
+                model,
+            );
         }
         return DecodedInsn::BARRIER;
     }
@@ -387,7 +461,12 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         } else {
             0
         };
-        return DecodedInsn::pure(destination | count_reads, destination | REG_FLAGS, 1);
+        return DecodedInsn::pure_classed(
+            destination | count_reads,
+            destination | REG_FLAGS,
+            InstructionSchedClass::ScalarShift,
+            model,
+        );
     }
 
     // Only CMP and TEST can read memory here without writing it.
@@ -402,14 +481,19 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         }
         if op == 0xf7 || (op != 0xc1 && subop == 7) {
             return match rm {
-                RmOperand::Reg(register) => DecodedInsn::pure(x86_gpr(register), REG_FLAGS, 1),
-                RmOperand::Mem { reads, loc } => DecodedInsn {
+                RmOperand::Reg(register) => DecodedInsn::pure_classed(
+                    x86_gpr(register),
+                    REG_FLAGS,
+                    InstructionSchedClass::ScalarAlu,
+                    model,
+                ),
+                RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
                     reads,
-                    writes: REG_FLAGS,
-                    mem: MemAccess::Load(loc),
-                    latency: 4,
-                    is_barrier: false,
-                },
+                    REG_FLAGS,
+                    MemAccess::Load(loc),
+                    InstructionSchedClass::ScalarLoad,
+                    model,
+                ),
             };
         }
         let RmOperand::Reg(rm_reg) = rm else {
@@ -431,7 +515,12 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         } else {
             0
         };
-        return DecodedInsn::pure(x86_gpr(rm_reg) | carry, writes, 1);
+        let class = if op == 0xc1 {
+            InstructionSchedClass::ScalarShift
+        } else {
+            InstructionSchedClass::ScalarAlu
+        };
+        return DecodedInsn::pure_classed(x86_gpr(rm_reg) | carry, writes, class, model);
     }
 
     // `imul r, r/m, imm8/imm32` (`0x6b` / `0x69`)
@@ -445,14 +534,19 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             return DecodedInsn::BARRIER;
         }
         return match rm {
-            RmOperand::Reg(src) => DecodedInsn::pure(x86_gpr(src), x86_gpr(reg) | REG_FLAGS, 3),
-            RmOperand::Mem { reads, loc } => DecodedInsn {
+            RmOperand::Reg(src) => DecodedInsn::pure_classed(
+                x86_gpr(src),
+                x86_gpr(reg) | REG_FLAGS,
+                InstructionSchedClass::ScalarMul,
+                model,
+            ),
+            RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
                 reads,
-                writes: x86_gpr(reg) | REG_FLAGS,
-                mem: MemAccess::Load(loc),
-                latency: 4,
-                is_barrier: false,
-            },
+                x86_gpr(reg) | REG_FLAGS,
+                MemAccess::Load(loc),
+                InstructionSchedClass::ScalarLoad,
+                model,
+            ),
         };
     }
 

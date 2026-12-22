@@ -1,15 +1,18 @@
 // Score native SIMD schedules and measure placed scalar pressure with
 // the same backward dependency and liveness walk.
 
-use super::{AeGraph, DpExtraction, EClassId, ENode, OpCost, TargetCostModel};
+use super::{
+    AeGraph, DpExtraction, EClassId, ENode, InstructionSchedClass, OpCost, PortPressure,
+    ScheduleEntry, TargetCostModel,
+};
 use selected_instructions::{SelectedInstruction, SelectedInstructionKind, VirtualRegisterId};
 
 #[derive(Default)]
 struct Schedule {
     critical_path: u32, // Longest dependency chain in cycles from any input to a live output.
-    port_pressure_q4: u32, // Sum of reciprocal throughputs in quarter-cycles (each producer counted once).
-    live: usize,           // Currently live values during the backward walk.
-    peak: usize,           // High-water mark of `live`, fed into the vector spill estimate.
+    port_pressure: PortPressure, // Per-port Q12 execution pressure and total uops (each producer counted once).
+    live: usize,                 // Currently live values during the backward walk.
+    peak: usize,                 // High-water mark of `live`, fed into the vector spill estimate.
 }
 
 impl Schedule {
@@ -23,23 +26,21 @@ impl Schedule {
         *tail = (*tail).max(latency.saturating_add(1));
     }
 
-    fn producer(&mut self, tail: &mut u32, operation: OpCost) -> u32 {
+    fn producer(&mut self, tail: &mut u32, operation: ScheduleEntry) -> u32 {
         let remaining = std::mem::take(tail);
         self.live -= usize::from(remaining != 0);
         let latency = remaining
             .saturating_sub(1)
-            .saturating_add(operation.latency);
+            .saturating_add(u32::from(operation.latency_cycles));
         self.critical_path = self.critical_path.max(latency);
-        self.port_pressure_q4 = self
-            .port_pressure_q4
-            .saturating_add(u32::from(operation.recip_throughput_q4));
+        self.port_pressure.add_entry(operation);
         latency
     }
 
     fn score(&self, model: &TargetCostModel) -> u32 {
         model.register_budget().bottleneck_q4(
             self.critical_path.saturating_mul(4),
-            self.port_pressure_q4,
+            model.table.simd.port_issue_q4(&self.port_pressure),
             0,
             u16::try_from(self.peak).unwrap_or(u16::MAX),
         )
@@ -91,7 +92,10 @@ pub(super) fn graph_score(
         if matches!(node, ENode::ExternalVec(_)) {
             continue;
         }
-        let latency = work.producer(&mut tails[class.0 as usize], model.node_cost(node));
+        let latency = work.producer(
+            &mut tails[class.0 as usize],
+            model.node_schedule_entry(node),
+        );
         let (children, count) = node.children();
         for &child in &children[..count] {
             work.require(&mut tails[graph.find_const(child).0 as usize], latency);
@@ -116,9 +120,23 @@ pub(in super::super) fn placed_score(
     let mut costs = arithmetic.iter().rev();
     let work = placed_schedule(instructions, outputs, tails, |instruction| {
         if instruction.kind == SelectedInstructionKind::PackedCopy128Reg {
-            Some(model.table.simd.copy)
+            let base = model.table.simd.entry(InstructionSchedClass::VecCopy);
+            let copy = model.table.simd.copy;
+            Some(ScheduleEntry::new(
+                copy.latency as u16,
+                copy.recip_throughput_q4,
+                base.uops,
+                base.port_mask,
+            ))
         } else {
-            costs.next().copied()
+            let cost = costs.next().copied()?;
+            let base = model.table.simd.instruction_entry(instruction.kind);
+            Some(ScheduleEntry::new(
+                cost.latency as u16,
+                cost.recip_throughput_q4,
+                base.uops,
+                base.port_mask,
+            ))
         }
     })?;
     costs.next().is_none().then(|| work.score(model))
@@ -131,7 +149,7 @@ pub(in super::super) fn placed_gpr_pressure(
     tails: &mut [u32],
 ) -> Option<u16> {
     // Only liveness matters here. A zero latency still marks a required input.
-    let work = placed_schedule(instructions, outputs, tails, |_| Some(OpCost::new(0, 0)))?;
+    let work = placed_schedule(instructions, outputs, tails, |_| Some(ScheduleEntry::ZERO))?;
     Some(model.scalar_pressure(u16::try_from(work.peak).unwrap_or(u16::MAX)))
 }
 
@@ -139,7 +157,7 @@ fn placed_schedule(
     instructions: &[SelectedInstruction],
     outputs: &[(VirtualRegisterId, usize)],
     tails: &mut [u32],
-    mut operation_cost: impl FnMut(&SelectedInstruction) -> Option<OpCost>,
+    mut operation_cost: impl FnMut(&SelectedInstruction) -> Option<ScheduleEntry>,
 ) -> Option<Schedule> {
     let mut work = Schedule::default();
     for &(output, _) in outputs {
@@ -632,5 +650,63 @@ mod tests {
             graph_score(&large, &large_plan, &model, &large_schedule, &[large_root]),
             graph_score(&small, &small_plan, &model, &small_schedule, &[sum]),
         );
+    }
+
+    #[test]
+    fn port_vectors_differentiate_contention_and_remain_monotone_and_deterministic() {
+        use selected_instruction_analyses::simd_cost::SimdProfile;
+        use target::NativeTarget;
+
+        // Build 4 independent narrowing ops + 2 independent i16 multiplies so port
+        // contention dominates latency on Skylake (Port 5) while Zen 4 executes
+        // multiplies (FP0|FP3) and narrows (FP1|FP2) on disjoint vector pipes.
+        let mut graph = AeGraph::with_capacity(32);
+        let inputs: Vec<_> = (0..8)
+            .map(|index| graph.add(ENode::ExternalVec(VirtualRegisterId(index))))
+            .collect();
+        let narrows: Vec<_> = (0..4)
+            .map(|index| graph.add(ENode::VecNarrowI16x8ToU8x8Sat(inputs[index])))
+            .collect();
+        let mul_a = graph.add(ENode::VecMulI16x8(inputs[4], inputs[5]));
+        let mul_b = graph.add(ENode::VecMulI16x8(inputs[6], inputs[7]));
+        let subset_roots = [narrows[0], narrows[1], narrows[2], narrows[3]];
+        let full_roots = [narrows[0], narrows[1], narrows[2], narrows[3], mul_a, mul_b];
+
+        let score_for = |profile: SimdProfile, roots: &[EClassId]| {
+            let mut model = TargetCostModel::for_target(NativeTarget::linux_x64());
+            model.table.simd = profile;
+            let plan =
+                DpExtraction::solve_legal_roots(&graph, &model, roots, |_| true, fixed_width_bytes)
+                    .unwrap();
+            let schedule = plan.schedule_roots(&graph, roots);
+            let score = graph_score(&graph, &plan, &model, &schedule, roots);
+            // Determinism check: identical inputs produce identical schedule and score.
+            let repeat_plan =
+                DpExtraction::solve_legal_roots(&graph, &model, roots, |_| true, fixed_width_bytes)
+                    .unwrap();
+            let repeat_schedule = repeat_plan.schedule_roots(&graph, roots);
+            assert_eq!(schedule, repeat_schedule);
+            assert_eq!(
+                score,
+                graph_score(&graph, &repeat_plan, &model, &repeat_schedule, roots)
+            );
+            score
+        };
+
+        let skylake_narrows = score_for(SimdProfile::X86_64_SKYLAKE, &subset_roots);
+        let zen4_narrows = score_for(SimdProfile::X86_64_ZEN4, &subset_roots);
+        // 4 narrows saturate Skylake Port 5 (16 q4) vs Zen 4 2-pipe FP1|FP2 (8 q4).
+        assert_eq!(skylake_narrows, 16);
+        assert_eq!(zen4_narrows, 8);
+        assert!(skylake_narrows > zen4_narrows);
+
+        // Monotonicity: adding 2 independent multiplies never reduces score.
+        let skylake_full = score_for(SimdProfile::X86_64_SKYLAKE, &full_roots);
+        let zen4_full = score_for(SimdProfile::X86_64_ZEN4, &full_roots);
+        assert!(skylake_full >= skylake_narrows);
+        assert!(zen4_full >= zen4_narrows);
+        // On Zen 4, adding 2 multiplies (FP0|FP3, latency 3 -> 12 q4) exceeds 4 narrows (8 q4)
+        // only by critical path (12 q4), not by summing port pressure on the same pipe.
+        assert_eq!(zen4_full, 12);
     }
 }

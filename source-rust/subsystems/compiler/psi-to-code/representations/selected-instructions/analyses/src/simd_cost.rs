@@ -15,8 +15,10 @@
 // profiles and source spreadsheets live in `simd_cost/profiles.rs` and
 // `wiki/benchmarks/simd_target_costs.md`.
 
+mod port_model;
 mod profiles;
-pub use profiles::SimdProfile;
+pub use port_model::{PORT_COUNT, PortMask, PortPressure, ScheduleEntry};
+pub use profiles::{MicroarchModel, SimdProfile};
 
 /// Front-end decode, op-cache, and loop-body byte budgets for one CPU microarchitecture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -2060,10 +2060,19 @@ fn x86_peephole_mov_zero_to_xor_sees_through_vex_and_vzeroupper_and_respects_liv
         &[0x48, 0x0f, 0x42, 0xdd],       // cmovb %rbp, %rbx
     ]);
     optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
-    assert_eq!(
-        f3.blocks[0].instructions[1].bytes,
-        vec![0xb8, 0x00, 0x00, 0x00, 0x00],
+    assert!(
+        f3.blocks[0]
+            .instructions
+            .iter()
+            .any(|row| row.bytes == vec![0xb8, 0x00, 0x00, 0x00, 0x00]),
         "expected mov $0 to stay when RFLAGS is live for cmovb"
+    );
+    assert!(
+        f3.blocks[0]
+            .instructions
+            .iter()
+            .all(|row| row.bytes != vec![0x31, 0xc0]),
+        "mov $0 must not be rewritten to xor when RFLAGS is live for cmovb"
     );
 }
 

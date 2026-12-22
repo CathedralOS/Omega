@@ -3,6 +3,9 @@
 // scheduling; unrecognized opcodes decode as `DecodedInsn::BARRIER` so atomics,
 // syscalls, and control flow are never reordered or paired.
 
+use selected_instruction_analyses::simd_cost::MicroarchModel;
+use selected_instructions::InstructionSchedClass;
+
 /// Compact physical register bitmask shared by AArch64 and x86-64 decoders.
 ///
 /// Bit layout:
@@ -47,10 +50,11 @@ pub(crate) enum MemAccess {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DecodedInsn {
-    pub reads: RegMask,   // Physical registers and flags read by this instruction.
-    pub writes: RegMask,  // Physical registers and flags written by this instruction.
+    pub reads: RegMask,  // Physical registers and flags read by this instruction.
+    pub writes: RegMask, // Physical registers and flags written by this instruction.
     pub mem: MemAccess, // Memory access classification; `Unknown` conservatively aliases all memory.
     pub latency: u16,   // Estimated issue-to-use latency in cycles for list scheduling.
+    pub sched_class: InstructionSchedClass, // Hardware execution/scheduling class for port-pressure modeling.
     pub is_barrier: bool, // When true, neither side may reorder or pair across this instruction.
 }
 
@@ -60,6 +64,7 @@ impl DecodedInsn {
         writes: 0,
         mem: MemAccess::None,
         latency: 1,
+        sched_class: InstructionSchedClass::CallOrBarrier,
         is_barrier: true,
     };
 
@@ -70,6 +75,42 @@ impl DecodedInsn {
             writes,
             mem: MemAccess::None,
             latency,
+            sched_class: InstructionSchedClass::ScalarAlu,
+            is_barrier: false,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn pure_classed(
+        reads: RegMask,
+        writes: RegMask,
+        sched_class: InstructionSchedClass,
+        model: &MicroarchModel,
+    ) -> Self {
+        Self {
+            reads,
+            writes,
+            mem: MemAccess::None,
+            latency: model.entry(sched_class).latency_cycles,
+            sched_class,
+            is_barrier: false,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn memory_classed(
+        reads: RegMask,
+        writes: RegMask,
+        mem: MemAccess,
+        sched_class: InstructionSchedClass,
+        model: &MicroarchModel,
+    ) -> Self {
+        Self {
+            reads,
+            writes,
+            mem,
+            latency: model.entry(sched_class).latency_cycles,
+            sched_class,
             is_barrier: false,
         }
     }
@@ -578,8 +619,13 @@ pub(crate) fn encode_post_index_pair(
 }
 
 /// Decode a 32-bit AArch64 instruction into its physical register footprint,
-/// memory access classification, and M4-oriented issue latency.
+/// memory access classification, and issue latency from the default AArch64 `MicroarchModel`.
 pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
+    decode_aarch64_for_model(word, &MicroarchModel::APPLE_M4)
+}
+
+/// Decode a 32-bit AArch64 instruction against a specific `MicroarchModel`.
+pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> DecodedInsn {
     if let Some(op) = match_single_mem_op(word) {
         let rt_mask = if op.class.is_gpr() {
             gpr_or_zr(op.rt)
@@ -592,22 +638,16 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
             offset: op.offset,
             size: op.class.size_bytes(),
         };
+        let class = match (op.is_load, op.class.is_gpr()) {
+            (true, true) => InstructionSchedClass::ScalarLoad,
+            (true, false) => InstructionSchedClass::VecLoad,
+            (false, true) => InstructionSchedClass::ScalarStore,
+            (false, false) => InstructionSchedClass::VecStore,
+        };
         return if op.is_load {
-            DecodedInsn {
-                reads: rn_mask,
-                writes: rt_mask,
-                mem: MemAccess::Load(loc),
-                latency: 4,
-                is_barrier: false,
-            }
+            DecodedInsn::memory_classed(rn_mask, rt_mask, MemAccess::Load(loc), class, model)
         } else {
-            DecodedInsn {
-                reads: rn_mask | rt_mask,
-                writes: 0,
-                mem: MemAccess::Store(loc),
-                latency: 1,
-                is_barrier: false,
-            }
+            DecodedInsn::memory_classed(rn_mask | rt_mask, 0, MemAccess::Store(loc), class, model)
         };
     }
 
@@ -624,17 +664,17 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
             1 => 2_u8,
             _ => 4_u8,
         };
-        return DecodedInsn {
-            reads: gpr_or_sp(rn),
-            writes: gpr_or_zr(rt),
-            mem: MemAccess::Load(MemLoc::BaseOffset {
+        return DecodedInsn::memory_classed(
+            gpr_or_sp(rn),
+            gpr_or_zr(rt),
+            MemAccess::Load(MemLoc::BaseOffset {
                 base: rn as u8,
                 offset: imm12 * i64::from(size),
                 size,
             }),
-            latency: 4,
-            is_barrier: false,
-        };
+            InstructionSchedClass::ScalarLoad,
+            model,
+        );
     }
 
     // Post-index / pre-index single load/store (writes back Rn).
@@ -652,22 +692,28 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
             let rn = (word >> 5) & 0x1f;
             let rt_mask = if is_gpr { gpr_or_zr(rt) } else { simd_reg(rt) };
             let rn_mask = gpr_or_sp(rn);
+            let class = match (is_load, is_gpr) {
+                (true, true) => InstructionSchedClass::ScalarLoad,
+                (true, false) => InstructionSchedClass::VecLoad,
+                (false, true) => InstructionSchedClass::ScalarStore,
+                (false, false) => InstructionSchedClass::VecStore,
+            };
             return if is_load {
-                DecodedInsn {
-                    reads: rn_mask,
-                    writes: rt_mask | rn_mask,
-                    mem: MemAccess::Load(MemLoc::Unknown),
-                    latency: 4,
-                    is_barrier: false,
-                }
+                DecodedInsn::memory_classed(
+                    rn_mask,
+                    rt_mask | rn_mask,
+                    MemAccess::Load(MemLoc::Unknown),
+                    class,
+                    model,
+                )
             } else {
-                DecodedInsn {
-                    reads: rn_mask | rt_mask,
-                    writes: rn_mask,
-                    mem: MemAccess::Store(MemLoc::Unknown),
-                    latency: 1,
-                    is_barrier: false,
-                }
+                DecodedInsn::memory_classed(
+                    rn_mask | rt_mask,
+                    rn_mask,
+                    MemAccess::Store(MemLoc::Unknown),
+                    class,
+                    model,
+                )
             };
         }
     }
@@ -685,22 +731,16 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
             offset: op.offset,
             size: (op.class.stride_bytes() * 2) as u8,
         };
+        let class = match (op.is_load, op.class.is_gpr()) {
+            (true, true) => InstructionSchedClass::ScalarLoad,
+            (true, false) => InstructionSchedClass::VecLoad,
+            (false, true) => InstructionSchedClass::ScalarStore,
+            (false, false) => InstructionSchedClass::VecStore,
+        };
         return if op.is_load {
-            DecodedInsn {
-                reads: rn_mask,
-                writes: rt_mask,
-                mem: MemAccess::Load(loc),
-                latency: 4,
-                is_barrier: false,
-            }
+            DecodedInsn::memory_classed(rn_mask, rt_mask, MemAccess::Load(loc), class, model)
         } else {
-            DecodedInsn {
-                reads: rn_mask | rt_mask,
-                writes: 0,
-                mem: MemAccess::Store(loc),
-                latency: 1,
-                is_barrier: false,
-            }
+            DecodedInsn::memory_classed(rn_mask | rt_mask, 0, MemAccess::Store(loc), class, model)
         };
     }
 
@@ -729,22 +769,28 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
             simd_reg(rt1) | simd_reg(rt2)
         };
         let rn_mask = gpr_or_sp(rn);
+        let class = match (is_load, is_gpr) {
+            (true, true) => InstructionSchedClass::ScalarLoad,
+            (true, false) => InstructionSchedClass::VecLoad,
+            (false, true) => InstructionSchedClass::ScalarStore,
+            (false, false) => InstructionSchedClass::VecStore,
+        };
         return if is_load {
-            DecodedInsn {
-                reads: rn_mask,
-                writes: rt_mask | rn_mask,
-                mem: MemAccess::Load(MemLoc::Unknown),
-                latency: 4,
-                is_barrier: false,
-            }
+            DecodedInsn::memory_classed(
+                rn_mask,
+                rt_mask | rn_mask,
+                MemAccess::Load(MemLoc::Unknown),
+                class,
+                model,
+            )
         } else {
-            DecodedInsn {
-                reads: rn_mask | rt_mask,
-                writes: rn_mask,
-                mem: MemAccess::Store(MemLoc::Unknown),
-                latency: 1,
-                is_barrier: false,
-            }
+            DecodedInsn::memory_classed(
+                rn_mask | rt_mask,
+                rn_mask,
+                MemAccess::Store(MemLoc::Unknown),
+                class,
+                model,
+            )
         };
     }
 
@@ -768,22 +814,28 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         };
         let rt_mask = if is_simd { simd_reg(rt) } else { gpr_or_zr(rt) };
         let addr_reads = gpr_or_sp(rn) | gpr_or_zr(rm);
+        let class = match (is_load, is_simd) {
+            (true, false) => InstructionSchedClass::ScalarLoad,
+            (true, true) => InstructionSchedClass::VecLoad,
+            (false, false) => InstructionSchedClass::ScalarStore,
+            (false, true) => InstructionSchedClass::VecStore,
+        };
         return if is_load {
-            DecodedInsn {
-                reads: addr_reads,
-                writes: rt_mask,
-                mem: MemAccess::Load(MemLoc::Unknown),
-                latency: 4,
-                is_barrier: false,
-            }
+            DecodedInsn::memory_classed(
+                addr_reads,
+                rt_mask,
+                MemAccess::Load(MemLoc::Unknown),
+                class,
+                model,
+            )
         } else {
-            DecodedInsn {
-                reads: addr_reads | rt_mask,
-                writes: 0,
-                mem: MemAccess::Store(MemLoc::Unknown),
-                latency: 1,
-                is_barrier: false,
-            }
+            DecodedInsn::memory_classed(
+                addr_reads | rt_mask,
+                0,
+                MemAccess::Store(MemLoc::Unknown),
+                class,
+                model,
+            )
         };
     }
 
@@ -797,7 +849,12 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         } else {
             gpr_or_sp(rd)
         };
-        return DecodedInsn::pure(gpr_or_sp(rn), writes, 1);
+        return DecodedInsn::pure_classed(
+            gpr_or_sp(rn),
+            writes,
+            InstructionSchedClass::ScalarAlu,
+            model,
+        );
     }
 
     // Add/Sub shifted register (`add`/`adds`/`sub`/`subs`).
@@ -807,7 +864,13 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         let rm = (word >> 16) & 0x1f;
         let sets_flags = (word & 0x2000_0000) != 0;
         let writes = gpr_or_zr(rd) | if sets_flags { REG_FLAGS } else { 0 };
-        return DecodedInsn::pure(gpr_or_zr(rn) | gpr_or_zr(rm), writes, 1);
+        let is_shifted = ((word >> 10) & 0x3f) != 0;
+        let class = if is_shifted {
+            InstructionSchedClass::ScalarShiftedAlu
+        } else {
+            InstructionSchedClass::ScalarAlu
+        };
+        return DecodedInsn::pure_classed(gpr_or_zr(rn) | gpr_or_zr(rm), writes, class, model);
     }
 
     // Logical shifted register (`and`/`orr`/`eor`/`ands`/`mov`).
@@ -817,7 +880,12 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         let rm = (word >> 16) & 0x1f;
         let sets_flags = ((word >> 29) & 3) == 3;
         let writes = gpr_or_zr(rd) | if sets_flags { REG_FLAGS } else { 0 };
-        return DecodedInsn::pure(gpr_or_zr(rn) | gpr_or_zr(rm), writes, 1);
+        return DecodedInsn::pure_classed(
+            gpr_or_zr(rn) | gpr_or_zr(rm),
+            writes,
+            InstructionSchedClass::ScalarAlu,
+            model,
+        );
     }
 
     // Logical immediate (`and`/`orr`/`eor`/`ands`; `sf == 0 && N == 1` is unallocated).
@@ -830,7 +898,12 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         } else {
             gpr_or_sp(rd)
         };
-        return DecodedInsn::pure(gpr_or_zr(rn), writes, 1);
+        return DecodedInsn::pure_classed(
+            gpr_or_zr(rn),
+            writes,
+            InstructionSchedClass::ScalarAlu,
+            model,
+        );
     }
 
     // Move wide immediate (`movz`/`movn`/`movk`; `sf == 0 && hw >= 2` is unallocated).
@@ -841,7 +914,12 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
             return DecodedInsn::BARRIER;
         }
         let reads = if opc == 3 { gpr_or_zr(rd) } else { 0 };
-        return DecodedInsn::pure(reads, gpr_or_zr(rd), 1);
+        return DecodedInsn::pure_classed(
+            reads,
+            gpr_or_zr(rd),
+            InstructionSchedClass::ScalarMove,
+            model,
+        );
     }
 
     // Bitfield (`sbfm`/`bfm`/`ubfm`, includes `lsl`/`lsr`/`asr`/`uxtb`/`sxtw`; `sf != N` is unallocated).
@@ -853,7 +931,12 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
             return DecodedInsn::BARRIER;
         }
         let reads = gpr_or_zr(rn) | if opc == 1 { gpr_or_zr(rd) } else { 0 };
-        return DecodedInsn::pure(reads, gpr_or_zr(rd), 1);
+        return DecodedInsn::pure_classed(
+            reads,
+            gpr_or_zr(rd),
+            InstructionSchedClass::ScalarShift,
+            model,
+        );
     }
 
     // Data-processing 2-source (`udiv`/`sdiv`/`lslv`/`lsrv`/`asrv`/`rorv`).
@@ -867,8 +950,17 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
-        let latency = if opcode == 2 || opcode == 3 { 10 } else { 1 };
-        return DecodedInsn::pure(gpr_or_zr(rn) | gpr_or_zr(rm), gpr_or_zr(rd), latency);
+        let class = if opcode == 2 || opcode == 3 {
+            InstructionSchedClass::ScalarDiv
+        } else {
+            InstructionSchedClass::ScalarShift
+        };
+        return DecodedInsn::pure_classed(
+            gpr_or_zr(rn) | gpr_or_zr(rm),
+            gpr_or_zr(rd),
+            class,
+            model,
+        );
     }
 
     // Data-processing 3-source (`madd`/`msub`/`mul`/`smaddl`/`umaddl`/`smulh`/`umulh`).
@@ -877,10 +969,11 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         let rn = (word >> 5) & 0x1f;
         let ra = (word >> 10) & 0x1f;
         let rm = (word >> 16) & 0x1f;
-        return DecodedInsn::pure(
+        return DecodedInsn::pure_classed(
             gpr_or_zr(rn) | gpr_or_zr(rm) | gpr_or_zr(ra),
             gpr_or_zr(rd),
-            3,
+            InstructionSchedClass::ScalarMadd,
+            model,
         );
     }
 
@@ -889,7 +982,12 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
-        return DecodedInsn::pure(gpr_or_zr(rn) | gpr_or_zr(rm) | REG_FLAGS, gpr_or_zr(rd), 1);
+        return DecodedInsn::pure_classed(
+            gpr_or_zr(rn) | gpr_or_zr(rm) | REG_FLAGS,
+            gpr_or_zr(rd),
+            InstructionSchedClass::ScalarSelect,
+            model,
+        );
     }
 
     // Scalar FP 2-source (`fmul`/`fdiv`/`fadd`/`fsub`/`fmax`/`fmin`).
@@ -898,12 +996,12 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
         let opcode = (word >> 12) & 0xf;
-        let latency = match opcode {
-            0 | 8 => 3, // fmul / fnmul
-            1 => 10,    // fdiv
-            _ => 2,
+        let class = match opcode {
+            0 | 8 => InstructionSchedClass::ScalarFpMul, // fmul / fnmul
+            1 => InstructionSchedClass::ScalarFpDiv,     // fdiv
+            _ => InstructionSchedClass::ScalarFpAlu,
         };
-        return DecodedInsn::pure(simd_reg(rn) | simd_reg(rm), simd_reg(rd), latency);
+        return DecodedInsn::pure_classed(simd_reg(rn) | simd_reg(rm), simd_reg(rd), class, model);
     }
 
     // Scalar FP 3-source (`fmadd`/`fmsub`/`fnmadd`/`fnmsub`).
@@ -912,7 +1010,12 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         let rn = (word >> 5) & 0x1f;
         let ra = (word >> 10) & 0x1f;
         let rm = (word >> 16) & 0x1f;
-        return DecodedInsn::pure(simd_reg(rn) | simd_reg(rm) | simd_reg(ra), simd_reg(rd), 3);
+        return DecodedInsn::pure_classed(
+            simd_reg(rn) | simd_reg(rm) | simd_reg(ra),
+            simd_reg(rd),
+            InstructionSchedClass::ScalarFpFma,
+            model,
+        );
     }
 
     // Scalar FP compare (`fcmp`).
@@ -921,7 +1024,12 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         let rm = (word >> 16) & 0x1f;
         let is_zero = (word & 0x0000_0008) != 0;
         let reads = simd_reg(rn) | if is_zero { 0 } else { simd_reg(rm) };
-        return DecodedInsn::pure(reads, REG_FLAGS, 2);
+        return DecodedInsn::pure_classed(
+            reads,
+            REG_FLAGS,
+            InstructionSchedClass::ScalarFpAlu,
+            model,
+        );
     }
 
     // DUP (general) broadcasts a W or X register into a vector.
@@ -929,7 +1037,12 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         && matches!((word >> 16) & 31, 1 | 2 | 4 | 8)
         && (word & (1 << 19) == 0 || word & (1 << 30) != 0)
     {
-        return DecodedInsn::pure(gpr_or_zr((word >> 5) & 31), simd_reg(word & 31), 2);
+        return DecodedInsn::pure_classed(
+            gpr_or_zr((word >> 5) & 31),
+            simd_reg(word & 31),
+            InstructionSchedClass::VecGprTransfer,
+            model,
+        );
     }
 
     // ASIMD / NEON 3-same (`add`/`sub`/`mul`/`mla`/`bsl`/`bit`/`bif`/`saba`/`uaba`/`fadd`/`fmul`/`fmla`).
@@ -943,10 +1056,14 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         // `saba`/`uaba` (0x0f), `mla`/`mls` (0x12), `fmla`/`fmls` (0x19), and `bsl`/`bit`/`bif` (U=1, size!=0, 0x03) read Rd.
         let is_accum =
             matches!(opcode, 0x0f | 0x12 | 0x19) || (opcode == 0x03 && u_bit && size != 0);
-        let is_mul = matches!(opcode, 0x12 | 0x13 | 0x19 | 0x1b);
+        let class = match opcode {
+            0x12 => InstructionSchedClass::VecMlaI32,
+            0x13 | 0x1b => InstructionSchedClass::VecMulI32,
+            0x19 => InstructionSchedClass::VecFpFma,
+            _ => InstructionSchedClass::VecIntAlu,
+        };
         let reads = simd_reg(rn) | simd_reg(rm) | if is_accum { simd_reg(rd) } else { 0 };
-        let latency = if is_mul { 3 } else { 2 };
-        return DecodedInsn::pure(reads, simd_reg(rd), latency);
+        return DecodedInsn::pure_classed(reads, simd_reg(rd), class, model);
     }
 
     DecodedInsn::BARRIER

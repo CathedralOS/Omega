@@ -36,6 +36,7 @@ post-allocation-machine = { path = "../../../../representations/post-allocation-
 register-environment = { path = "../../../../targets/register-environment" }
 register-homes = { path = "../../../../representations/register-homes" }
 register-model = { path = "../../../../targets/register-model" }
+selected-instruction-analyses = { path = "../../../../representations/selected-instructions/analyses" }
 selected-instructions = { path = "../../../../representations/selected-instructions" }
 target = { path = "../../../../targets/target" }
 target-vocabulary = { path = "../../../../representations/target-operations/target-vocabulary" }
