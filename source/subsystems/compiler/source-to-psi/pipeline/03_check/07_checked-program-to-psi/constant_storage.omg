@@ -64,7 +64,7 @@ public machine closed(
     }
 }
 
-machine bound_argument(
+public machine bound_argument(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     receiver: u32,
@@ -146,6 +146,21 @@ public machine substitution(
                 }
             }
         }
+    }
+}
+
+public machine append_integer_argument(
+    pool: @|types|::TypePool,
+    arg_type: u32,
+    input: @mutable |publish|::CanonicalPublishInput
+) -> bool8 {
+    match |types|::argument_extent(pool, arg_type) {
+        |types|::FixedArrayLength::Literal { value } -> {
+            mutable bytes: [u8; 32];
+            let length: u64 = format_integer_argument(@mutable bytes[..], value);
+            length > 0 && length <= bytes.length && |publish|::push_name_bytes(input, @bytes[0..length]) < |publish|::CANONICAL_MAX_NAMES
+        },
+        _ -> false
     }
 }
 

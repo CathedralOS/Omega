@@ -97,7 +97,7 @@ machine has_projected_scalar_field_use(
                         ),
                     false -> {
                         transition {
-                            (row.op == |lowered_ir|::OP_FIELD_READ || row.op == |lowered_ir|::OP_FIELD_WRITE) && row.arg_a == target_id && row.arg_b != target_id && |storage|::fixed_storage_scalar(row.type_id) != |typed_table|::TYPE_NONE ->
+                            (row.op == |lowered_ir|::OP_FIELD_READ || row.op == |lowered_ir|::OP_FIELD_WRITE) && row.arg_a == target_id && row.arg_b != target_id && |storage|::scalar_field(typed, row.type_id) ->
                                 walk(
                                     typed,
                                     program,

@@ -1,5 +1,6 @@
 use {lowered_program_names}/lowered_types.omg as facts;
 use {lowered_program_names}/publication_facts.omg as declarations;
+use applied_storage.omg as applications;
 use production/build_requests.omg as requests;
 use {stage07_accepted_production}/accepted_production.omg as s7_ap;
 use {stage07_production_and_build}/build_custody.omg as s7_bc;
@@ -287,4 +288,117 @@ public machine test_extend_reach_requires_installed_declaration_roles()
         types.pool.kind[slot + 17] = |facts|::TY_KIND_DATA;
         types.pool.data_a[slot + 17] = (slot + 1) as u32;
     }
+}
+
+public machine test_multi_arg_generic_and_address_storage_twins()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    // Positive & negative twins for fixed_storage_scalar with `address`.
+    require_ok(|applications|::fixed_storage_scalar(|facts|::TYPE_ADDRESS) == |facts|::TYPE_ADDRESS);
+    require_ok(|applications|::fixed_storage_scalar(|facts|::TYPE_ISIZE) == |facts|::TYPE_NONE);
+
+    // Build a 2-arg generic record `Pair<A, B>` (sym 1) with nominal tags `TagA` (sym 2), `TagB` (sym 3),
+    // and inner 1-arg generic `Wrap<T>` (sym 4).
+    mutable types: |facts|::LoweredTypes;
+    types.symbol_count = 7;
+    types.publication.symbol_count = 7;
+
+    // Sym 1: Pair<A, B> with generic params A (sym 5, decl 0) and B (sym 6, decl 1).
+    types.publication.symbol_kind[0] = |declarations|::KIND_DATA;
+    types.publication.symbol_parent[0] = |declarations|::ROOT_SYMBOL;
+    types.publication.parameter_start[0] = 1u32;
+    types.publication.parameter_count[0] = 2u32;
+    types.data_parameters[0] = |facts|::DataParameters { arguments: 2u32, lifetimes: 0u32 };
+
+    // Sym 2: TagA, Sym 3: TagB.
+    types.publication.symbol_kind[1] = |declarations|::KIND_DATA;
+    types.publication.symbol_parent[1] = |declarations|::ROOT_SYMBOL;
+    types.publication.symbol_kind[2] = |declarations|::KIND_DATA;
+    types.publication.symbol_parent[2] = |declarations|::ROOT_SYMBOL;
+
+    // Sym 4: Wrap<T> with generic param T (sym 7, decl 2).
+    types.publication.symbol_kind[3] = |declarations|::KIND_DATA;
+    types.publication.symbol_parent[3] = |declarations|::ROOT_SYMBOL;
+    types.publication.parameter_start[3] = 3u32;
+    types.publication.parameter_count[3] = 1u32;
+    types.data_parameters[3] = |facts|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+
+    // Sym 5: generic param A of Pair (decl_index = 0).
+    types.publication.symbol_kind[4] = |declarations|::KIND_GENERIC_PARAM;
+    types.publication.symbol_parent[4] = 1u32;
+    types.publication.symbol_decl_index[4] = 0u32;
+
+    // Sym 6: generic param B of Pair (decl_index = 1).
+    types.publication.symbol_kind[5] = |declarations|::KIND_GENERIC_PARAM;
+    types.publication.symbol_parent[5] = 1u32;
+    types.publication.symbol_decl_index[5] = 1u32;
+
+    // Sym 7: generic param T of Wrap (decl_index = 2).
+    types.publication.symbol_kind[6] = |declarations|::KIND_GENERIC_PARAM;
+    types.publication.symbol_parent[6] = 4u32;
+    types.publication.symbol_decl_index[6] = 2u32;
+    types.publication.first_member[0] = 5u32;
+    types.publication.next_member[4] = 6u32;
+    types.publication.first_member[3] = 7u32;
+
+    // Pool types:
+    // 20 = TagA, 21 = TagB, 22 = Pair<TagA, TagB>, 23 = Pair<TagA> (bad arity),
+    // 24 = GenericParam(B), 25 = Wrap<B> (declared field), 26 = Wrap<TagB> (applied field), 27 = Wrap<TagA> (mismatch).
+    types.pool.count = 27;
+    types.pool.kind[19] = |facts|::TY_KIND_DATA;
+    types.pool.data_a[19] = 2u32;
+    types.pool.kind[20] = |facts|::TY_KIND_DATA;
+    types.pool.data_a[20] = 3u32;
+
+    types.pool.args[0] = 20u32;
+    types.pool.args[1] = 21u32;
+    types.pool.args[2] = 20u32;
+    types.pool.args[3] = 24u32;
+    types.pool.args[4] = 21u32;
+    types.pool.args[5] = 20u32;
+    types.pool.args_count = 6;
+
+    types.pool.kind[21] = |facts|::TY_KIND_GENERIC_INSTANCE;
+    types.pool.data_a[21] = 1u32;
+    types.pool.data_b[21] = 0u32;
+    types.pool.data_c[21] = 2u32;
+
+    types.pool.kind[22] = |facts|::TY_KIND_GENERIC_INSTANCE;
+    types.pool.data_a[22] = 1u32;
+    types.pool.data_b[22] = 2u32;
+    types.pool.data_c[22] = 1u32;
+
+    types.pool.kind[23] = |facts|::TY_KIND_GENERIC_PARAM;
+    types.pool.data_a[23] = 6u32;
+
+    types.pool.kind[24] = |facts|::TY_KIND_GENERIC_INSTANCE;
+    types.pool.data_a[24] = 4u32;
+    types.pool.data_b[24] = 3u32;
+    types.pool.data_c[24] = 1u32;
+
+    types.pool.kind[25] = |facts|::TY_KIND_GENERIC_INSTANCE;
+    types.pool.data_a[25] = 4u32;
+    types.pool.data_b[25] = 4u32;
+    types.pool.data_c[25] = 1u32;
+
+    types.pool.kind[26] = |facts|::TY_KIND_GENERIC_INSTANCE;
+    types.pool.data_a[26] = 4u32;
+    types.pool.data_b[26] = 5u32;
+    types.pool.data_c[26] = 1u32;
+
+    // Positive twin: 2-arg `Pair<TagA, TagB>` is a valid record with 2 arguments.
+    require_ok(|applications|::is_record(@types.publication, @types, 22u32));
+    require_ok(|applications|::argument_count(@types.publication, @types, 22u32) == 2u64);
+    require_ok(|applications|::argument_at(@types, 22u32, 0u64) == 20u32);
+    require_ok(|applications|::argument_at(@types, 22u32, 1u64) == 21u32);
+
+    // Negative twin: wrong arity `Pair<TagA>` fails closed.
+    require_ok(!|applications|::is_record(@types.publication, @types, 23u32));
+    require_ok(|applications|::argument_count(@types.publication, @types, 23u32) == 0u64);
+
+    // Positive & negative twins: direct substitution of 2nd param `B` and nested `Wrap<B>` -> `Wrap<TagB>`.
+    require_ok(|applications|::direct_argument(@types.publication, @types, 22u32, 24u32, 21u32));
+    require_ok(!|applications|::direct_argument(@types.publication, @types, 22u32, 24u32, 20u32));
+    require_ok(|applications|::direct_argument(@types.publication, @types, 22u32, 25u32, 26u32));
+    require_ok(!|applications|::direct_argument(@types.publication, @types, 22u32, 25u32, 27u32));
 }

@@ -14,7 +14,7 @@ public machine is_record(
     let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
     transition {
         owner == 0 || owner >(resolved.symbol_count as u64) || owner > |symbols|::MAX_SYMBOLS || owner > typed.data_parameters.length -> false,
-        resolved.parameter_count[owner - 1] != 0 -> type_argument(resolved, typed, ty) != 0 || |constants|::closed(resolved, typed, ty),
+        resolved.parameter_count[owner - 1] != 0 -> valid_application(resolved, typed, ty),
         resolved.data_lifetime_count[owner - 1] == 0 -> kind == |types|::TY_KIND_DATA,
         _ ->
             resolved.data_lifetime_count[owner - 1] == 1 && typed.data_parameters[owner - 1].lifetimes == 1 && |types|::valid_data_application(typed, ty)
@@ -28,7 +28,7 @@ public machine fixed_storage_scalar(
     element: u32
 ) -> u32 {
     transition {
-        element == |types|::TYPE_BOOL || element == |types|::TYPE_U8 || element == |types|::TYPE_U16 || element == |types|::TYPE_U32 || element == |types|::TYPE_U64 || element == |types|::TYPE_I8 || element == |types|::TYPE_I16 || element == |types|::TYPE_I32 || element == |types|::TYPE_I64 ->
+        element == |types|::TYPE_BOOL || element == |types|::TYPE_U8 || element == |types|::TYPE_U16 || element == |types|::TYPE_U32 || element == |types|::TYPE_U64 || element == |types|::TYPE_I8 || element == |types|::TYPE_I16 || element == |types|::TYPE_I32 || element == |types|::TYPE_I64 || element == |types|::TYPE_ADDRESS ->
             element,
         _ -> |types|::TYPE_NONE
     }
@@ -45,29 +45,126 @@ public machine stored_argument(
     kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_GENERIC_INSTANCE
 }
 
-public machine type_argument(
+public machine is_integer_parameter(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    ty: u32
-) -> u32 {
-    let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
-    let first: u64 = |types|::type_data_b(@typed.pool, ty) as u64;
-    transition {
-        owner == 0 || owner > |symbols|::MAX_SYMBOLS || owner > typed.data_parameters.length || first >= typed.pool.args.length -> 0,
-        !|types|::valid_data_application(typed, ty) || |types|::type_data_c(@typed.pool, ty) != 1 -> 0,
-        resolved.parameter_count[owner - 1] != 1 || resolved.data_lifetime_count[owner - 1] != 0 || typed.data_parameters[owner - 1].lifetimes != 0 -> 0,
-        _ -> {
-            let argument: u32 = typed.pool.args[first];
-            let symbol: u64 = |types|::type_data_a(@typed.pool, argument) as u64;
-            transition {
-                fixed_storage_scalar(argument) != |types|::TYPE_NONE || stored_argument(@typed.pool, argument) -> argument,
-                |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || symbol == 0 || symbol >(resolved.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS ->
-                    0,
-                resolved.symbol_kind[symbol - 1] != |symbols|::KIND_DATA || resolved.parameter_count[symbol - 1] != 0 || resolved.data_lifetime_count[symbol - 1] != 0 ->
-                    0,
-                _ -> argument
+    owner: u32,
+    offset: u64
+) -> bool8 {
+    let owner_slot: u64 = (owner as u64) -| 1u64;
+    transition owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS {
+        true -> false,
+        false -> {
+            let param_start: u32 = resolved.parameter_start[owner_slot];
+            let decl_index: u64 = ((param_start as u64) -| 1u64) +| offset;
+            transition param_start == 0u32 || decl_index > 4294967295u64 {
+                true -> false,
+                false -> {
+                    let param_sym: u64 = |symbols|::find_child_by_decl_and_kind(resolved, owner, decl_index as u32, |symbols|::KIND_GENERIC_PARAM) as u64;
+                    param_sym > 0u64 && param_sym <= typed.sym_types.length && typed.sym_types[param_sym - 1u64] == |types|::TYPE_U64
+                }
             }
         }
+    }
+}
+
+machine valid_nominal_data_argument(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    argument: u32
+) -> bool8 {
+    let symbol: u64 = |types|::type_data_a(@typed.pool, argument) as u64;
+    transition |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || symbol == 0u64 || symbol >(resolved.symbol_count as u64)
+            || symbol > |symbols|::MAX_SYMBOLS {
+        true -> false,
+        false ->
+            resolved.symbol_kind[symbol - 1u64] == |symbols|::KIND_DATA && resolved.parameter_count[symbol - 1u64] == 0u32 && resolved.data_lifetime_count[symbol - 1u64] == 0u32
+    }
+}
+
+machine valid_application_arg(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    owner: u32,
+    receiver: u32,
+    offset: u64
+) -> bool8 {
+    let first: u64 = |types|::type_data_b(@typed.pool, receiver) as u64;
+    let index: u64 = first +| offset;
+    transition index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) {
+        true -> false,
+        false -> {
+            let argument: u32 = typed.pool.args[index];
+            match is_integer_parameter(resolved, typed, owner, offset) {
+                true -> |types|::argument_extent(@typed.pool, argument) in |types|::FixedArrayLength::Literal,
+                false ->
+                    fixed_storage_scalar(argument) != |types|::TYPE_NONE || stored_argument(@typed.pool, argument) || valid_nominal_data_argument(
+                        resolved,
+                        typed,
+                        argument
+                    )
+            }
+        }
+    }
+}
+
+machine check_application_args(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    owner: u32,
+    receiver: u32,
+    offset: u64,
+    count: u64
+) -> bool8
+    requires offset <= count
+    terminates by count - offset {
+    transition offset == count {
+        true -> true,
+        false ->
+            match valid_application_arg(resolved, typed, owner, receiver, offset) {
+                false -> false,
+                true -> check_application_args(resolved, typed, owner, receiver, offset + 1u64, count)
+            }
+    }
+}
+
+public machine valid_application(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    receiver: u32
+) -> bool8 {
+    let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
+    let owner_slot: u64 = (owner as u64) -| 1u64;
+    let count: u32 = |types|::type_data_c(@typed.pool, receiver);
+    transition {
+        !|types|::valid_data_application(typed, receiver) || count == 0u32 -> false,
+        owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS || owner_slot >= typed.data_parameters.length -> false,
+        resolved.symbol_kind[owner_slot] != |symbols|::KIND_DATA || resolved.parameter_count[owner_slot] != count -> false,
+        resolved.data_lifetime_count[owner_slot] != 0u32 || typed.data_parameters[owner_slot].lifetimes != 0u32 -> false,
+        _ -> check_application_args(resolved, typed, owner, receiver, 0u64, count as u64)
+    }
+}
+
+public machine argument_count(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    receiver: u32
+) -> u64 {
+    match valid_application(resolved, typed, receiver) {
+        true -> |types|::type_data_c(@typed.pool, receiver) as u64,
+        false -> 0u64
+    }
+}
+
+public machine argument_at(
+    typed: @|types|::LoweredTypes,
+    receiver: u32,
+    offset: u64
+) -> u32 {
+    let index: u64 = (|types|::type_data_b(@typed.pool, receiver) as u64) +| offset;
+    transition offset < (|types|::type_data_c(@typed.pool, receiver) as u64) && index < typed.pool.args.length && index < (typed.pool.args_count as u64) {
+        true -> typed.pool.args[index],
+        false -> 0u32
     }
 }
 
@@ -127,7 +224,7 @@ machine package_module(
     }
 }
 
-// A substituted payload must belong to this receiver's own binder.
+// Verify that `applied` is the substitution of `declared` under `receiver`'s own generic arguments.
 public machine direct_argument(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
@@ -135,14 +232,155 @@ public machine direct_argument(
     declared: u32,
     applied: u32
 ) -> bool8 {
-    let parameter: u64 = |types|::type_data_a(@typed.pool, declared) as u64;
     transition {
-        |types|::type_kind(@typed.pool, declared) != |types|::TY_KIND_GENERIC_PARAM -> |constants|::substitution(resolved, typed, receiver, declared, applied),
-        parameter == 0 || parameter >(resolved.symbol_count as u64) || parameter > |symbols|::MAX_SYMBOLS -> false,
-        _ ->
-            resolved.symbol_kind[parameter - 1] == |symbols|::KIND_GENERIC_PARAM && resolved.symbol_parent[parameter - 1] == |types|::type_data_a(
-                @typed.pool,
-                receiver
-            ) && applied == type_argument(resolved, typed, receiver)
+        declared == applied -> true,
+        !valid_application(resolved, typed, receiver) -> false,
+        _ -> {
+            mutable pending: [SubstitutionPair; 32];
+            pending[0] = SubstitutionPair { declared: declared, applied: applied };
+            substitutes_stack(resolved, typed, receiver, @mutable pending[..], 1u64, 64u64)
+        }
+    }
+}
+
+data SubstitutionPair [copy] {
+    declared: u32;
+    applied: u32;
+}
+
+machine substitutes_stack(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    receiver: u32,
+    pending: @mutable [SubstitutionPair],
+    depth: u64,
+    budget: u64
+) -> bool8
+    requires depth <= pending.length && pending.length <= 32u64
+    terminates by budget {
+    transition {
+        depth == 0u64 -> true,
+        budget == 0u64 -> false,
+        _ -> {
+            let pair: SubstitutionPair = pending[depth - 1u64];
+            let declared: u32 = pair.declared;
+            let applied: u32 = pair.applied;
+            let kind: u8 = |types|::type_kind(@typed.pool, declared);
+            transition {
+                declared == applied -> substitutes_stack(resolved, typed, receiver, pending, depth - 1u64, budget - 1u64),
+                kind == |types|::TY_KIND_GENERIC_PARAM -> {
+                    let expected: u32 = |constants|::bound_argument(resolved, typed, receiver, |types|::type_data_a(@typed.pool, declared));
+                    match expected != 0u32 && expected == applied {
+                        true -> substitutes_stack(resolved, typed, receiver, pending, depth - 1u64, budget - 1u64),
+                        false -> false
+                    }
+                },
+                kind != |types|::type_kind(@typed.pool, applied) -> false,
+                kind == |types|::TY_KIND_ARRAY ->
+                    match |constants|::substitution(resolved, typed, receiver, declared, applied) {
+                        true -> substitutes_stack(resolved, typed, receiver, pending, depth - 1u64, budget - 1u64),
+                        false ->
+                            match same_array_extent(resolved, typed, receiver, declared, applied) {
+                                false -> false,
+                                true -> {
+                                    pending[depth - 1u64] = SubstitutionPair {
+                                        declared: |types|::type_data_a(@typed.pool, declared),
+                                        applied: |types|::type_data_a(@typed.pool, applied)
+                                    };
+                                    substitutes_stack(resolved, typed, receiver, pending, depth, budget - 1u64)
+                                }
+                            }
+                    },
+                kind == |types|::TY_KIND_REFERENCE ->
+                    match |types|::type_data_b(@typed.pool, declared) == |types|::type_data_b(@typed.pool, applied) {
+                        false -> false,
+                        true -> {
+                            pending[depth - 1u64] = SubstitutionPair {
+                                declared: |types|::type_data_a(@typed.pool, declared),
+                                applied: |types|::type_data_a(@typed.pool, applied)
+                            };
+                            substitutes_stack(resolved, typed, receiver, pending, depth, budget - 1u64)
+                        }
+                    },
+                kind == |types|::TY_KIND_SLICE -> {
+                    pending[depth - 1u64] = SubstitutionPair {
+                        declared: |types|::type_data_a(@typed.pool, declared),
+                        applied: |types|::type_data_a(@typed.pool, applied)
+                    };
+                    substitutes_stack(resolved, typed, receiver, pending, depth, budget - 1u64)
+                },
+                kind == |types|::TY_KIND_GENERIC_INSTANCE -> {
+                    let arg_count: u64 = |types|::type_data_c(@typed.pool, declared) as u64;
+                    let base: u64 = depth - 1u64;
+                    transition |types|::type_data_a(@typed.pool, declared) == |types|::type_data_a(@typed.pool, applied) && (arg_count as u32) == |types|::type_data_c(
+                            @typed.pool,
+                            applied
+                        ) && arg_count <= pending.length - base {
+                        false -> false,
+                        true ->
+                            match push_arg_pairs(typed, declared, applied, pending, base, 0u64, arg_count) {
+                                false -> false,
+                                true -> substitutes_stack(resolved, typed, receiver, pending, base + arg_count, budget - 1u64)
+                            }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine same_array_extent(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    receiver: u32,
+    declared: u32,
+    applied: u32
+) -> bool8 {
+    match |types|::array_length(@typed.pool, declared) {
+        |types|::FixedArrayLength::Literal { value as expected } ->
+            match |types|::array_length(@typed.pool, applied) {
+                |types|::FixedArrayLength::Literal { value as actual } -> expected == actual,
+                _ -> false
+            },
+        |types|::FixedArrayLength::ConstParameter { symbol } -> {
+            let expected: u32 = |constants|::bound_argument(resolved, typed, receiver, symbol);
+            match |types|::argument_extent(@typed.pool, expected) {
+                |types|::FixedArrayLength::Literal { value as expected_len } ->
+                    match |types|::array_length(@typed.pool, applied) {
+                        |types|::FixedArrayLength::Literal { value as actual } -> expected_len == actual,
+                        _ -> false
+                    },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine push_arg_pairs(
+    typed: @|types|::LoweredTypes,
+    declared: u32,
+    applied: u32,
+    pending: @mutable [SubstitutionPair],
+    base: u64,
+    offset: u64,
+    count: u64
+) -> bool8
+    requires offset <= count && base <= pending.length && count <= pending.length - base
+    terminates by count - offset {
+    transition offset == count {
+        true -> true,
+        false -> {
+            let decl_arg: u32 = argument_at(typed, declared, offset);
+            let app_arg: u32 = argument_at(typed, applied, offset);
+            match decl_arg != 0u32 && app_arg != 0u32 {
+                false -> false,
+                true -> {
+                    pending[base + offset] = SubstitutionPair { declared: decl_arg, applied: app_arg };
+                    push_arg_pairs(typed, declared, applied, pending, base, offset + 1u64, count)
+                }
+            }
+        }
     }
 }

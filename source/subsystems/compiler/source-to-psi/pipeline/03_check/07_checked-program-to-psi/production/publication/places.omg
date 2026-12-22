@@ -74,9 +74,9 @@ machine emit_projection(
                 false -> path.count -| 1
             };
             transition {
-                !write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::fixed_storage_scalar(inst.type_id) != |typed_table|::TYPE_NONE ->
+                !write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::scalar_field(typed, inst.type_id) ->
                     |view_reads|::emit_element_view(typed, verdict, program, root, state, workspace, slot, @path),
-                write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::fixed_storage_scalar(inst.type_id) != |typed_table|::TYPE_NONE ->
+                write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::scalar_field(typed, inst.type_id) ->
                     |view_writes|::emit_projected_element_view_write(typed, verdict, program, root, slot, @path, state, workspace),
                 !write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && !workspace.needs_value[slot] && aggregate ->
                     state,
