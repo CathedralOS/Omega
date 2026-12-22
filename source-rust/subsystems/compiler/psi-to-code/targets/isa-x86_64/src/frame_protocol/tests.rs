@@ -251,6 +251,56 @@ fn steps_name_each_instruction_and_what_it_does_to_the_frame() {
 }
 
 #[test]
+fn large_probe_walks_full_intervals_then_touches_the_exact_frame_bottom() {
+    let model = crate::validated_x86_64_physical_register_model();
+    for frame in [12_289_u64, 16_384, 16_385, 1 << 30, i32::MAX as u64] {
+        let encoded = encode_system_v_amd64_frame_protocol(
+            model,
+            frame,
+            X86_64StackProbe {
+                interval_bytes: 4096,
+                touches: frame.div_ceil(4096) as u32,
+            },
+            &[],
+        )
+        .unwrap();
+        let code = &encoded.prologue;
+        assert_eq!(code.len(), 39);
+        assert_eq!(&code[..3], &[0x51, 0x31, 0xc9]);
+        assert_eq!(&code[3..10], &[0x48, 0x81, 0xe9, 0, 16, 0, 0]);
+        assert_eq!(&code[10..18], &[0x80, 0x7c, 0x0c, 8, 0, 0x48, 0x81, 0xf9]);
+        let limit = i32::from_le_bytes(code[18..22].try_into().unwrap());
+        assert_eq!(limit, -(((frame - 1) / 4096 * 4096) as i32));
+        assert_eq!(code[22], 0x75);
+        assert_eq!(24 + i32::from(code[23] as i8), 3);
+        assert_eq!(&code[24..31], &[0x48, 0x8b, 0x0c, 0x24, 0x48, 0x81, 0xec]);
+        assert_eq!(&code[31..35], &((frame - 8) as u32).to_le_bytes());
+        assert_eq!(&code[35..], &[0x80, 0x3c, 0x24, 0]);
+        let steps = encoded.prologue_steps.iter().collect::<Vec<_>>();
+        assert_eq!(
+            steps.iter().map(|step| step.end_offset).collect::<Vec<_>>(),
+            [1, 3, 10, 15, 22, 24, 28, 35, 39]
+        );
+        for step in steps {
+            let expected = match step.end_offset {
+                1 => FrameProtocolEffect::AdjustStack { bytes: 8 },
+                35 => FrameProtocolEffect::AdjustStack {
+                    bytes: (frame - 8) as u32,
+                },
+                _ => FrameProtocolEffect::Unchanged,
+            };
+            assert_eq!(step.effect, expected);
+        }
+        assert_eq!(
+            encoded.epilogue_steps.last().unwrap().effect,
+            FrameProtocolEffect::AdjustStack {
+                bytes: frame as u32
+            }
+        );
+    }
+}
+
+#[test]
 fn probed_frame_touches_the_partial_tail_chunk() {
     let model = crate::validated_x86_64_physical_register_model();
     let probe = X86_64StackProbe {

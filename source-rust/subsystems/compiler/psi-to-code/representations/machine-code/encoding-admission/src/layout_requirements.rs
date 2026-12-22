@@ -207,10 +207,8 @@ pub fn prepare_alternative(
 ) -> EncodedAlternativeRequirement {
     EncodedAlternativeRequirement {
         instruction: row.instruction,
-        alternative: EncodedAlternativeDeclaration {
-            key: row.alternative.key,
-            size: row.alternative.size,
-            encoded: row.alternative.encoded.clone(),
-        },
+        alternative: EncodedAlternativeDeclaration::from_shared(std::sync::Arc::clone(
+            &row.alternative,
+        )),
     }
 }

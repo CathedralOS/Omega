@@ -76,16 +76,36 @@ impl StagedOptimizedLiveness {
         let Self {
             selected, liveness, ..
         } = self;
-        liveness.parallel_drop();
-        if worker_budget::current_workers() > 1
-            && let Ok(mut plan) = std::sync::Arc::try_unwrap(selected.program.plan)
-        {
-            use worker_budget::prelude::*;
-            plan.functions
-                .take_owned_entries()
-                .into_par_iter()
-                .for_each(drop);
+        if worker_budget::current_workers() <= 1 {
+            drop(liveness);
+            drop(selected);
+            return;
         }
+        use worker_budget::prelude::*;
+        let liveness_functions = liveness.into_drop_functions();
+        let selected_entries = std::sync::Arc::try_unwrap(selected.program.plan)
+            .ok()
+            .map(|mut plan| plan.functions.take_owned_entries());
+        worker_budget::join(
+            || {
+                if let Some(functions) = liveness_functions {
+                    functions.into_par_iter().for_each(drop);
+                }
+            },
+            || {
+                worker_budget::join(
+                    || {
+                        if let Some(entries) = selected_entries {
+                            entries.into_par_iter().for_each(drop);
+                        }
+                    },
+                    || {
+                        drop(selected.register_environment);
+                        drop(selected.record);
+                    },
+                );
+            },
+        );
     }
 
     pub(crate) fn into_parts(self) -> (SelectedOptimizationInput, ValidatedLiveness) {

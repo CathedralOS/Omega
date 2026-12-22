@@ -836,6 +836,92 @@ machine append_fixed_to_slice(
     }
 }
 
+// The loop is shorter than four inline probes. Keep RSP fixed at the
+// back edge for unwinding. Save RCX inside the frame until the last touch.
+machine append_probe_loop(
+    out: @mutable [u8],
+    steps: @mutable [|fu|::FrameProtocolStep],
+    frame: u64
+) -> AppendResult {
+    transition out.length >= 39 && steps.length >= 9 && frame > 4096 && frame <= 2147483647 {
+        false -> AppendResult { .. },
+        true -> {
+            let interval: u64 = |tfp|::X86_64_STACK_PROBE_INTERVAL_BYTES;
+            let last: u64 = (frame - 1) / interval * interval;
+            let limit: u32 = (4294967296u64 - last) as u32;
+            let balance: u32 = (frame - 8) as u32;
+            // push rcx, xor ecx,ecx. Walk down by pages, reading [rsp+rcx+8].
+            // Restore rcx, commit the balance and touch the exact frame bottom.
+            let code: [u8; 39] = [
+                0x51,
+                0x31,
+                0xc9,
+                0x48,
+                0x81,
+                0xe9,
+                0,
+                16,
+                0,
+                0,
+                0x80,
+                0x7c,
+                0x0c,
+                8,
+                0,
+                0x48,
+                0x81,
+                0xf9,
+                (limit & 255) as u8,
+                ((limit >> 8) & 255) as u8,
+                ((limit >> 16) & 255) as u8,
+                (limit >> 24) as u8,
+                0x75,
+                0xeb,
+                0x48,
+                0x8b,
+                0x0c,
+                0x24,
+                0x48,
+                0x81,
+                0xec,
+                (balance & 255) as u8,
+                ((balance >> 8) & 255) as u8,
+                ((balance >> 16) & 255) as u8,
+                (balance >> 24) as u8,
+                0x80,
+                0x3c,
+                0x24,
+                0
+            ];
+            let end: u64 = append_fixed_to_slice(out, 0, @code[..], 39);
+            record_steps(steps, 0, balance);
+            AppendResult { ok: true, next_len: end, next_steps: 9 }
+        }
+    }
+
+    machine record_steps(
+        steps: @mutable [|fu|::FrameProtocolStep],
+        index: u64,
+        balance: u32
+    )
+        requires steps.length >= 9 && index <= 9
+        terminates by 9 - index {
+        transition index < 9 {
+            true -> {
+                let ends: [u32; 9] = [1, 3, 10, 15, 22, 24, 28, 35, 39];
+                let effect: |fu|::FrameProtocolEffect = match index {
+                    0 -> |fu|::effect_adjust_stack(8),
+                    7 -> |fu|::effect_adjust_stack(balance),
+                    _ -> |fu|::effect_unchanged()
+                };
+                steps[index] = |fu|::FrameProtocolStep { end_offset: ends[index], effect: effect };
+                record_steps(steps, index + 1, balance)
+            },
+            false -> {}
+        }
+    }
+}
+
 machine append_stack_adjust(
     out: @mutable [u8],
     pos: u64,
@@ -988,8 +1074,9 @@ public machine encode_system_v_amd64_frame_protocol(
     transition plan_err != |tfp|::FRAME_OK {
         true -> frame_err(plan_err),
         _ -> {
-            let p_adj: AppendResult = match probe.touches == 0u32 {
-                true -> append_stack_adjust(prologue_out, 0u64, prologue_steps_out, 0u64, frame_size_bytes, true),
+            let p_adj: AppendResult = match {
+                probe.touches >= 4u32 -> append_probe_loop(prologue_out, prologue_steps_out, frame_size_bytes),
+                probe.touches == 0u32 -> append_stack_adjust(prologue_out, 0u64, prologue_steps_out, 0u64, frame_size_bytes, true),
                 _ -> emit_probes(prologue_out, 0u64, prologue_steps_out, 0u64, frame_size_bytes)
             };
             transition !p_adj.ok || p_adj.next_len > prologue_out.length || p_adj.next_steps > prologue_steps_out.length {

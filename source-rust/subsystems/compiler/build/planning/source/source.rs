@@ -474,6 +474,80 @@ impl PlannedProduct {
 
     /// Release the invocation's retained parsed-unit table and source catalogue
     /// on this Product and its dependency suppliers once project opening completes.
+    /// Tear down source syntax, preparation tables, package inputs, and suppliers concurrently.
+    pub fn parallel_drop(self) {
+        let Self {
+            handoff_writes,
+            query_authors,
+            file_imports,
+            declaration_usage,
+            evaluated,
+            build_profile: _,
+            runtime_consents,
+            mut source,
+            package_inputs,
+            suppliers,
+            preparation,
+            timings,
+            dependency_timings,
+            handoff_timings,
+        } = self;
+        if worker_budget::current_workers() <= 1 {
+            drop(preparation);
+            drop(source);
+            drop(package_inputs);
+            drop(evaluated);
+            drop(suppliers);
+            drop(handoff_writes);
+            drop(query_authors);
+            drop(file_imports);
+            drop(declaration_usage);
+            drop(runtime_consents);
+            drop(timings);
+            drop(dependency_timings);
+            drop(handoff_timings);
+            return;
+        }
+        use worker_budget::prelude::*;
+        let syntax = std::mem::take(&mut source.parsed.syntax);
+        worker_budget::join(
+            || {
+                worker_budget::join(
+                    || preparation.parallel_drop(),
+                    || {
+                        worker_budget::join(|| syntax.parallel_drop(), || drop(source));
+                    },
+                );
+            },
+            || {
+                worker_budget::join(
+                    || {
+                        worker_budget::join(|| drop(package_inputs), || drop(evaluated));
+                    },
+                    || {
+                        worker_budget::join(
+                            || {
+                                suppliers
+                                    .into_par_iter()
+                                    .for_each(|(_, supplier)| supplier.parallel_drop());
+                            },
+                            || {
+                                drop(handoff_writes);
+                                drop(query_authors);
+                                drop(file_imports);
+                                drop(declaration_usage);
+                                drop(runtime_consents);
+                                drop(timings);
+                                drop(dependency_timings);
+                                drop(handoff_timings);
+                            },
+                        );
+                    },
+                );
+            },
+        );
+    }
+
     pub fn release_catalogue(&self) {
         self.preparation.release_catalogue();
         for (_, supplier) in &self.suppliers {

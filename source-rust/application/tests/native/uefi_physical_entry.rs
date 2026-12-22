@@ -92,8 +92,9 @@ fn shared_handoff_configure(app_name: &str, with_console_provider: bool) -> Stri
     format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/memory/extent.omg as extent;
+use {{omega}}/language/core/memory/backing.omg as backing;
 use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/memory/region.omg as region;
 use {{system}}/firmware/platforms/uefi/x86_64/handoff_session.omg as handoff;
 use {{system}}/firmware/platforms/uefi/x86_64/table_views.omg as table_views;
 use {{system}}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
@@ -107,19 +108,20 @@ machine build(builder: @mutable BuildPlan) {{
         Build::service::<|boot|::UefiRuntimeServices>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestExtentRoots>(builder, uefi_x86_64);
-    Build::select_provider::<|table_views|::EfiSystemTableExtents, |app|::TestSystemTableExtents>(builder, uefi_x86_64);
+    Build::select_provider::<|backing|::VirtualMapping<|app|::TestFirmwareMapRole, |region|::ActiveVirtual, |region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |app|::FirmwareRangeRequest, |app|::TestFirmwareTicket, u64>, |app|::TestFirmwareMapping>(builder, uefi_x86_64);
+    Build::select_provider::<|table_views|::EfiSystemTableBackings, |app|::TestSystemTableBackings>(builder, uefi_x86_64);
     Build::select_provider::<|layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>, |table_views|::EfiFirmwareTableProfileSupply>(builder, uefi_x86_64);
     Build::select_provider::<|handoff|::EfiPostExitRamProvider, |app|::TestPostExitRamProvider>(builder, uefi_x86_64);
-    Build::select_provider::<|handoff|::EfiPostExitRuntimeExtents, |app|::TestPostExitRuntimeExtents>(builder, uefi_x86_64);
+    Build::select_provider::<|handoff|::EfiPostExitRuntimeBackings, |app|::TestPostExitRuntimeBackings>(builder, uefi_x86_64);
 {console_provider}    Build::bind(builder, uefi_x86_64::PhysicalEntry, |app|::efi_main);
 }}
 "#
     )
 }
 
-const SHARED_PROVIDERS: &str = r#"use {omega}/language/core/memory/extent.omg as extent;
+const SHARED_PROVIDERS: &str = r#"use {omega}/language/core/memory/backing.omg as backing;
 use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/region.omg as region;
 use {system}/firmware/platforms/uefi/x86_64/handoff_session.omg as handoff;
 use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
 use {system}/firmware/platforms/uefi/x86_64/tables.omg as tables;
@@ -128,32 +130,89 @@ use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 use {system}/firmware/platforms/uefi/x86_64/integrity.omg as integrity;
 
-public TestExtentRoots satisfies |extent|::ExtentRootProvider {
-    machine grant(root: |extent|::Extent) -> |extent|::Extent
-    reaches none
-    ensures |extent|::no_wrap(result.base, result.length)
-    crashes? Trap
+public data TestFirmwareMapRole {}
+public data TestFirmwareTicket {}
+public data FirmwareRangeRequest [copy] {
+    base: address;
+    length: u64;
+}
+
+public TestFirmwareMapping satisfies |backing|::VirtualMapping<TestFirmwareMapRole, |region|::ActiveVirtual, |region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareRangeRequest, TestFirmwareTicket, u64> {
+    machine activate(
+        request: FirmwareRangeRequest
+    ) -> |backing|::MappingOutcome<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, TestFirmwareTicket, u64>
+        reaches none
+        crashes? Trap
+        crashes? Abort
     {
-        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
-            true -> ok(root),
-            false -> reject_wrap(root)
+        let base: address = request.base;
+        let length: u64 = request.length;
+        match length <= 1048576u64 && base <= 18446744073708503039 {
+            true -> {
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> =
+                    |region|::Region {};
+                let backed: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed =
+                    raw as + |region|::Region::Backed;
+                |backing|::MappingOutcome::Mapped {
+                    mapping: |backing|::MappedRegion {
+                        base: base,
+                        length: length,
+                        region: backed,
+                        ticket: TestFirmwareTicket {},
+                    },
+                }
+            },
+            false -> |backing|::MappingOutcome::Failed { reason: 1u64 },
         }
-        machine ok(root: |extent|::Extent) -> |extent|::Extent
-        requires root.length <= 1048576, root.base <= 18446744073708503039
-        ensures |extent|::no_wrap(result.base, result.length)
-        { root }
-        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
     }
 }
 
-public TestSystemTableExtents satisfies |table_views|::EfiSystemTableExtents {
-    machine boot_services_extent<'s, 'st>(
+machine map_firmware_range(
+    expected_base: address,
+    min_length: u64
+) -> |backing|::BackedRange
+    ensures result.base == expected_base, result.length >= min_length
+    reaches none
+    crashes? Trap
+    crashes? Abort
+{
+    match |backing|::VirtualMapping::<TestFirmwareMapRole, |region|::ActiveVirtual, |region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareRangeRequest, TestFirmwareTicket, u64>::activate(
+        FirmwareRangeRequest { base: expected_base, length: min_length }
+    ) {
+        |backing|::MappingOutcome::Mapped { mapping } -> {
+            let { base, length, region as r, ticket as _ } = move mapping;
+            match base == expected_base && length >= min_length {
+                true -> |backing|::BackedRange { base: base, length: length, region: r },
+                false -> {
+                    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> =
+                        r as - |region|::Region::Backed;
+                    let {} = raw;
+                    crash Trap;
+                },
+            }
+        },
+        |backing|::MappingOutcome::Failed { reason as _ } -> {
+            crash Trap;
+        },
+    }
+}
+
+machine retire_backed_range(storage: |backing|::BackedRange) reaches none {
+    let { base, length, region as r } = move storage;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> =
+        r as - |region|::Region::Backed;
+    let {} = raw;
+    let _b: address = base;
+    let _l: u64 = length;
+}
+
+public TestSystemTableBackings satisfies |table_views|::EfiSystemTableBackings {
+    machine boot_services_backing<'s, 'st>(
         session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |extent|::Extent
+    ) -> |backing|::BackedRange
         requires system_table.boot_services != 0u64
         ensures
-            result in |extent|::Extent::Granted,
             embed(result.base) == embed(system_table.boot_services),
             result.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES
         reaches none
@@ -161,32 +220,15 @@ public TestSystemTableExtents satisfies |table_views|::EfiSystemTableExtents {
     {
         let _h: u64 = session.image_handle;
         let ptr: u64 = system_table.boot_services;
-        let expected_base: address = ptr as address;
-        let granted: |extent|::Extent =
-            |extent|::ExtentRootProvider::grant(|extent|::Extent {
-                base: expected_base,
-                length: |tables|::EFI_BOOT_SERVICES_TABLE_BYTES,
-            });
-        match granted.base == expected_base && granted.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES {
-            true -> granted,
-            false -> bad(granted),
-        }
-        machine bad(granted: |extent|::Extent) -> |extent|::Extent
-        crashes Trap {
-            let { base, length } = granted;
-            let _b: address = base;
-            let _l: u64 = length;
-            crash Trap;
-        }
+        map_firmware_range(ptr as address, |tables|::EFI_BOOT_SERVICES_TABLE_BYTES)
     }
 
-    machine console_out_extent<'s, 'st>(
+    machine console_out_backing<'s, 'st>(
         session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |extent|::Extent
+    ) -> |backing|::BackedRange
         requires system_table.console_out != 0u64
         ensures
-            result in |extent|::Extent::Granted,
             embed(result.base) == embed(system_table.console_out),
             result.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES
         reaches none
@@ -194,32 +236,15 @@ public TestSystemTableExtents satisfies |table_views|::EfiSystemTableExtents {
     {
         let _h: u64 = session.image_handle;
         let ptr: u64 = system_table.console_out;
-        let expected_base: address = ptr as address;
-        let granted: |extent|::Extent =
-            |extent|::ExtentRootProvider::grant(|extent|::Extent {
-                base: expected_base,
-                length: |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES,
-            });
-        match granted.base == expected_base && granted.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES {
-            true -> granted,
-            false -> bad(granted),
-        }
-        machine bad(granted: |extent|::Extent) -> |extent|::Extent
-        crashes Trap {
-            let { base, length } = granted;
-            let _b: address = base;
-            let _l: u64 = length;
-            crash Trap;
-        }
+        map_firmware_range(ptr as address, |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES)
     }
 
-    machine runtime_services_extent<'s, 'st>(
+    machine runtime_services_backing<'s, 'st>(
         session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |extent|::Extent
+    ) -> |backing|::BackedRange
         requires system_table.runtime_services != 0u64
         ensures
-            result in |extent|::Extent::Granted,
             embed(result.base) == embed(system_table.runtime_services),
             result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
         reaches none
@@ -227,94 +252,57 @@ public TestSystemTableExtents satisfies |table_views|::EfiSystemTableExtents {
     {
         let _h: u64 = session.image_handle;
         let ptr: u64 = system_table.runtime_services;
-        let expected_base: address = ptr as address;
-        let granted: |extent|::Extent =
-            |extent|::ExtentRootProvider::grant(|extent|::Extent {
-                base: expected_base,
-                length: |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES,
-            });
-        match granted.base == expected_base && granted.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES {
-            true -> granted,
-            false -> bad(granted),
-        }
-        machine bad(granted: |extent|::Extent) -> |extent|::Extent
-        crashes Trap {
-            let { base, length } = granted;
-            let _b: address = base;
-            let _l: u64 = length;
-            crash Trap;
-        }
+        map_firmware_range(ptr as address, |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES)
     }
 
-    machine release_boot_services_extent(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent
+    machine release_boot_services_backing(
+        storage: |backing|::BackedRange in |table_views|::EfiBootServicesTableBacking
     ) reaches none {
-        let raw: |extent|::Extent =
-            storage as - |extent|::Extent::Granted - |table_views|::EfiBootServicesTableExtent;
-        let { base, length } = raw;
-        let _b: address = base;
-        let _l: u64 = length;
+        retire_backed_range(storage as - |table_views|::EfiBootServicesTableBacking);
     }
 
-    machine release_console_out_extent(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiConsoleOutTableExtent
+    machine release_console_out_backing(
+        storage: |backing|::BackedRange in |table_views|::EfiConsoleOutTableBacking
     ) reaches none {
-        let raw: |extent|::Extent =
-            storage as - |extent|::Extent::Granted - |table_views|::EfiConsoleOutTableExtent;
-        let { base, length } = raw;
-        let _b: address = base;
-        let _l: u64 = length;
+        retire_backed_range(storage as - |table_views|::EfiConsoleOutTableBacking);
     }
 
-    machine release_runtime_services_extent(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiRuntimeServicesTableExtent
+    machine release_runtime_services_backing(
+        storage: |backing|::BackedRange in |table_views|::EfiRuntimeServicesTableBacking
     ) reaches none {
-        let raw: |extent|::Extent =
-            storage as - |extent|::Extent::Granted - |table_views|::EfiRuntimeServicesTableExtent;
-        let { base, length } = raw;
-        let _b: address = base;
-        let _l: u64 = length;
+        retire_backed_range(storage as - |table_views|::EfiRuntimeServicesTableBacking);
     }
 }
 
 public TestPostExitRamProvider satisfies |handoff|::EfiPostExitRamProvider {
-    machine claim_ram_extent<'e, 'm>(
+    machine claim_ram_backing<'e, 'm>(
         exited: @'e |session|::BootServicesExited in |handoff|::Exited,
         snapshot: @'m |handoff|::EfiMemoryMapSnapshot in |handoff|::EfiMemoryMapSnapshot::Finalized,
         descriptor_index: u64
-    ) -> |extent|::Extent
+    ) -> |backing|::BackedRange
         requires descriptor_index < snapshot.map_size / snapshot.descriptor_size
-        ensures result in |extent|::Extent::Granted
         reaches none
         crashes? Trap crashes? Abort
     {
         let _h: u64 = exited.image_handle;
         let _offset: u64 = |handoff|::memory_map_descriptor_offset(snapshot, descriptor_index);
-        |extent|::ExtentRootProvider::grant(|extent|::Extent {
-            base: 0x200000 as address,
-            length: 4096u64,
-        })
+        map_firmware_range(0x200000 as address, 4096u64)
     }
 
-    machine release_ram_extent(
-        ram: |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRam
+    machine release_ram_backing(
+        ram: |backing|::BackedRange in |handoff|::EfiPostExitRam
     ) reaches none {
-        let raw: |extent|::Extent =
-            ram as - |extent|::Extent::Granted - |handoff|::EfiPostExitRam;
-        let { base, length } = raw;
-        let _b: address = base;
-        let _l: u64 = length;
+        retire_backed_range(ram as - |handoff|::EfiPostExitRam);
     }
 }
 
-public TestPostExitRuntimeExtents satisfies |handoff|::EfiPostExitRuntimeExtents {
-    machine runtime_services_extent<'r, 'st>(
+public TestPostExitRuntimeBackings satisfies |handoff|::EfiPostExitRuntimeBackings {
+    machine runtime_services_backing<'r, 'st>(
         runtime: @'r |session|::EfiRuntimeServicesSession in |handoff|::PhysicalMode,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |extent|::Extent
+    ) -> |backing|::BackedRange
         requires system_table.runtime_services != 0u64
         ensures
-            result in |extent|::Extent::Granted,
             embed(result.base) == embed(system_table.runtime_services),
             result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
         reaches none
@@ -322,33 +310,13 @@ public TestPostExitRuntimeExtents satisfies |handoff|::EfiPostExitRuntimeExtents
     {
         let _h: u64 = runtime.image_handle;
         let ptr: u64 = system_table.runtime_services;
-        let expected_base: address = ptr as address;
-        let granted: |extent|::Extent =
-            |extent|::ExtentRootProvider::grant(|extent|::Extent {
-                base: expected_base,
-                length: |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES,
-            });
-        match granted.base == expected_base && granted.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES {
-            true -> granted,
-            false -> bad(granted),
-        }
-        machine bad(granted: |extent|::Extent) -> |extent|::Extent
-        crashes Trap {
-            let { base, length } = granted;
-            let _b: address = base;
-            let _l: u64 = length;
-            crash Trap;
-        }
+        map_firmware_range(ptr as address, |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES)
     }
 
-    machine release_runtime_services_extent(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRuntimeServicesTableExtent
+    machine release_runtime_services_backing(
+        storage: |backing|::BackedRange in |handoff|::EfiPostExitRuntimeServicesTableBacking
     ) reaches none {
-        let raw: |extent|::Extent =
-            storage as - |extent|::Extent::Granted - |handoff|::EfiPostExitRuntimeServicesTableExtent;
-        let { base, length } = raw;
-        let _b: address = base;
-        let _l: u64 = length;
+        retire_backed_range(storage as - |handoff|::EfiPostExitRuntimeServicesTableBacking);
     }
 }
 "#;
@@ -512,27 +480,27 @@ public NoopBootConsole satisfies BootConsoleProtocol {{
 }}
 
 machine inspect_console_out(
-    con_extent: @|extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiConsoleOutTableExtent
+    con_backing: @|backing|::BackedRange in |table_views|::EfiConsoleOutTableBacking
 ) -> bool8 {{
-    transition |table_views|::view_console_out_table(con_extent) {{
+    transition |table_views|::view_console_out_table(con_backing) {{
         |layout|::AccessOutcome::Ready {{ view }} -> (view.output_string != 0),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
     }}
 }}
 
 machine inspect_runtime_services(
-    rt_extent: @|extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiRuntimeServicesTableExtent
+    rt_backing: @|backing|::BackedRange in |table_views|::EfiRuntimeServicesTableBacking
 ) -> bool8 {{
-    transition |table_views|::view_runtime_services_table(rt_extent) {{
+    transition |table_views|::view_runtime_services_table(rt_backing) {{
         |layout|::AccessOutcome::Ready {{ view }} -> (view.set_virtual_address_map != 0),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
     }}
 }}
 
 machine inspect_post_exit_runtime_services(
-    rt_extent: @|extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRuntimeServicesTableExtent
+    rt_backing: @|backing|::BackedRange in |handoff|::EfiPostExitRuntimeServicesTableBacking
 ) -> bool8 {{
-    transition |handoff|::view_post_exit_runtime_services_table(rt_extent) {{
+    transition |handoff|::view_post_exit_runtime_services_table(rt_backing) {{
         |layout|::AccessOutcome::Ready {{ view }} -> (view.set_virtual_address_map != 0),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
     }}
@@ -562,7 +530,7 @@ machine kernel_main(
 requires system_table.runtime_services != 0u64
 reaches |boot|::UefiRuntimeServices
 invokes |handoff|::EfiPostExitRamProvider
-invokes |handoff|::EfiPostExitRuntimeExtents
+invokes |handoff|::EfiPostExitRuntimeBackings
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 crashes? Trap crashes? Abort
 terminates?
@@ -572,30 +540,30 @@ terminates?
     match count > 0u64 {{
         true -> {{
             let _off: u64 = |handoff|::memory_map_descriptor_offset(@snapshot, 0u64);
-            let ram: |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRam =
-                |handoff|::claim_post_exit_ram_extent(@exited, @snapshot, 0u64);
-            |handoff|::EfiPostExitRamProvider::release_ram_extent(ram);
+            let ram: |backing|::BackedRange in |handoff|::EfiPostExitRam =
+                |handoff|::claim_post_exit_ram_backing(@exited, @snapshot, 0u64);
+            |handoff|::EfiPostExitRamProvider::release_ram_backing(ram);
         }},
         false -> {{}},
     }};
 
     // Post-exit physical-mode survival of EfiSystemTable and EfiRuntimeServicesTable
     // up to one-shot linear SetVirtualAddressMap.
-    let post_rt_extent: |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRuntimeServicesTableExtent =
+    let post_rt_backing: |backing|::BackedRange in |handoff|::EfiPostExitRuntimeServicesTableBacking =
         extract_post_exit_rt(@runtime, system_table);
-    let _post_rt_ok: bool8 = inspect_post_exit_runtime_services(@post_rt_extent);
+    let _post_rt_ok: bool8 = inspect_post_exit_runtime_services(@post_rt_backing);
     let map_size: u64 = snapshot.map_size;
     let desc_size: u64 = snapshot.descriptor_size;
     let desc_ver: u32 = snapshot.descriptor_version;
     let map_base: u64 = snapshot.buffer_base as u64;
     |handoff|::retire_finalized_memory_map_snapshot(snapshot);
 
-    // One-shot linear SetVirtualAddressMap consumes `runtime` and `post_rt_extent`
+    // One-shot linear SetVirtualAddressMap consumes `runtime` and `post_rt_backing`
     // and invokes the package-private `UefiRuntimeServicesLeaf` FunctionFieldBinding.
     let relocate: |handoff|::SetVirtualAddressMapOutcome =
         |handoff|::set_virtual_address_map(
             runtime,
-            post_rt_extent,
+            post_rt_backing,
             map_size,
             desc_size,
             desc_ver,
@@ -614,14 +582,14 @@ terminates?
     machine extract_post_exit_rt<'r>(
         runtime: @'r |session|::EfiRuntimeServicesSession in |handoff|::PhysicalMode,
         system_table: @'r |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRuntimeServicesTableExtent
+    ) -> |backing|::BackedRange in |handoff|::EfiPostExitRuntimeServicesTableBacking
     requires system_table.runtime_services != 0u64
     crashes? Trap crashes? Abort
     {{
         let anchored: |handoff|::EfiPostExitSystemTable<'r> =
             |handoff|::post_exit_system_table(runtime, system_table);
         let _rt_addr: u64 = |handoff|::post_exit_system_table_runtime_services(@anchored);
-        |handoff|::post_exit_runtime_services_extent(runtime, anchored.system_table)
+        |handoff|::post_exit_runtime_services_backing(runtime, anchored.system_table)
     }}
 
     machine halt(exited: |session|::BootServicesExited in |handoff|::Exited)
@@ -645,10 +613,10 @@ public machine efi_main(
 ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
 reaches |boot|::UefiBootServices + |boot|::UefiRuntimeServices
 invokes BootConsoleProtocol
-invokes |table_views|::EfiSystemTableExtents
+invokes |table_views|::EfiSystemTableBackings
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 invokes |handoff|::EfiPostExitRamProvider
-invokes |handoff|::EfiPostExitRuntimeExtents
+invokes |handoff|::EfiPostExitRuntimeBackings
 crashes? Trap crashes? Abort
 terminates?
 {{
@@ -673,19 +641,19 @@ terminates?
     {{
         // Active phase: boot-phase protocol + checked freestanding table views.
         BootConsoleProtocol::write_marker(@session, 1u64);
-        let con_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiConsoleOutTableExtent =
-            |table_views|::console_out_extent(@session, system_table);
-        let rt_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiRuntimeServicesTableExtent =
-            |table_views|::runtime_services_extent(@session, system_table);
-        let _con_ok: bool8 = inspect_console_out(@con_extent);
-        let _rt_ok: bool8 = inspect_runtime_services(@rt_extent);
-        |table_views|::EfiSystemTableExtents::release_console_out_extent(con_extent);
-        |table_views|::EfiSystemTableExtents::release_runtime_services_extent(rt_extent);
+        let con_backing: |backing|::BackedRange in |table_views|::EfiConsoleOutTableBacking =
+            |table_views|::console_out_backing(@session, system_table);
+        let rt_backing: |backing|::BackedRange in |table_views|::EfiRuntimeServicesTableBacking =
+            |table_views|::runtime_services_backing(@session, system_table);
+        let _con_ok: bool8 = inspect_console_out(@con_backing);
+        let _rt_ok: bool8 = inspect_runtime_services(@rt_backing);
+        |table_views|::EfiSystemTableBackings::release_console_out_backing(con_backing);
+        |table_views|::EfiSystemTableBackings::release_runtime_services_backing(rt_backing);
 
-        let bs_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent =
-            |table_views|::boot_services_extent(@session, system_table);
-        let phase: BootPhaseResult = execute_boot_services(session, @bs_extent);
-        |table_views|::EfiSystemTableExtents::release_boot_services_extent(bs_extent);
+        let bs_backing: |backing|::BackedRange in |table_views|::EfiBootServicesTableBacking =
+            |table_views|::boot_services_backing(@session, system_table);
+        let phase: BootPhaseResult = execute_boot_services(session, @bs_backing);
+        |table_views|::EfiSystemTableBackings::release_boot_services_backing(bs_backing);
 
         match phase {{
             BootPhaseResult::Exited {{ exited, snapshot, runtime }} ->
@@ -699,10 +667,10 @@ terminates?
 
     machine execute_boot_services(
         session: |session|::EfiBootSession in |session|::EfiBootSession::Active,
-        bs_extent: @|extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent
+        bs_backing: @|backing|::BackedRange in |table_views|::EfiBootServicesTableBacking
     ) -> BootPhaseResult
     {{
-        transition |table_views|::view_boot_services_table(bs_extent) {{
+        transition |table_views|::view_boot_services_table(bs_backing) {{
             |layout|::AccessOutcome::Ready {{ view }} -> drive_exit(session, view),
             |layout|::AccessOutcome::Rejected {{ returned, reason }} -> BootPhaseResult::EarlyReturn {{
                 session: session,
@@ -1195,7 +1163,7 @@ public machine efi_main(
     system_table: @|firmware|::EfiSystemTable in |session|::FirmwareArrival
 ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
 reaches |boot|::UefiBootServices
-invokes |table_views|::EfiSystemTableExtents
+invokes |table_views|::EfiSystemTableBackings
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 crashes? Trap crashes? Abort
 {{
@@ -1210,17 +1178,17 @@ crashes? Trap crashes? Abort
     requires system_table.boot_services != 0u64
     crashes? Trap crashes? Abort
     {{
-        let bs_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent =
-            |table_views|::boot_services_extent(@session, system_table);
-        let _status: u64 = call_private(@bs_extent, session.image_handle);
-        |table_views|::EfiSystemTableExtents::release_boot_services_extent(bs_extent);
+        let bs_backing: |backing|::BackedRange in |table_views|::EfiBootServicesTableBacking =
+            |table_views|::boot_services_backing(@session, system_table);
+        let _status: u64 = call_private(@bs_backing, session.image_handle);
+        |table_views|::EfiSystemTableBackings::release_boot_services_backing(bs_backing);
         |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
     }}
     machine call_private(
-        bs_extent: @|extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent,
+        bs_backing: @|backing|::BackedRange in |table_views|::EfiBootServicesTableBacking,
         handle: u64
     ) -> u64 {{
-        transition |table_views|::view_boot_services_table(bs_extent) {{
+        transition |table_views|::view_boot_services_table(bs_backing) {{
             |layout|::AccessOutcome::Ready {{ view }} ->
                 |handoff|::UefiExitBootServicesLeaf::exit_boot_services(view, handle, 0u64),
             |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (|boot|::EFI_INVALID_PARAMETER),
@@ -1237,12 +1205,12 @@ crashes? Trap crashes? Abort
             format!(
                 r#"{SHARED_PROVIDERS}
 machine call_private_rt(
-    rt_extent: @|extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRuntimeServicesTableExtent
+    rt_backing: @|backing|::BackedRange in |handoff|::EfiPostExitRuntimeServicesTableBacking
 ) -> u64
 reaches |boot|::UefiRuntimeServices
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 {{
-    transition |handoff|::view_post_exit_runtime_services_table(rt_extent) {{
+    transition |handoff|::view_post_exit_runtime_services_table(rt_backing) {{
         |layout|::AccessOutcome::Ready {{ view }} ->
             |handoff|::UefiRuntimeServicesLeaf::set_virtual_address_map(view, 40u64, 40u64, 1u32, 0x100000u64),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (|boot|::EFI_INVALID_PARAMETER),
@@ -1261,7 +1229,7 @@ public machine efi_main(
             ),
         ),
         (
-            "unprovenanced_view_extent_rejected_by_boot_services",
+            "unprovenanced_view_backing_rejected_by_boot_services",
             true,
             "EfiBootServicesTableProvenance",
             format!(
@@ -1272,29 +1240,23 @@ public machine efi_main(
     system_table: @|firmware|::EfiSystemTable in |session|::FirmwareArrival
 ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
 reaches |boot|::UefiBootServices
-invokes |extent|::ExtentRootProvider
+invokes |backing|::VirtualMapping<TestFirmwareMapRole, |region|::ActiveVirtual, |region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareRangeRequest, TestFirmwareTicket, u64>
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 crashes? Trap crashes? Abort
 {{
-    let raw_extent: |extent|::Extent in |extent|::Extent::Granted =
-        |extent|::ExtentRootProvider::grant(|extent|::Extent {{
-            base: system_table.boot_services as address,
-            length: |tables|::EFI_BOOT_SERVICES_TABLE_BYTES,
-        }}) as + |extent|::Extent::Granted;
-    let _s: u64 = call_unprovenanced(@raw_extent);
-    let raw: |extent|::Extent = raw_extent as - |extent|::Extent::Granted;
-    let {{ base, length }} = raw;
-    let _b: address = base;
-    let _l: u64 = length;
+    let raw_backing: |backing|::BackedRange =
+        map_firmware_range(system_table.boot_services as address, |tables|::EFI_BOOT_SERVICES_TABLE_BYTES);
+    let _s: u64 = call_unprovenanced(@raw_backing);
+    retire_backed_range(raw_backing);
     |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
 
     machine call_unprovenanced(
-        raw_extent: @|extent|::Extent in |extent|::Extent::Granted
+        raw_backing: @|backing|::BackedRange
     ) -> u64 {{
-        transition |access|::view_extent::<
+        transition |access|::view_backing::<
             |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable,
             |table_views|::EfiFirmwareTableRole
-        >(raw_extent) {{
+        >(raw_backing) {{
             |layout|::AccessOutcome::Ready {{ view }} -> {{
                 mutable map_size: u64 = 0u64;
                 mutable key: u64 = 0u64;
@@ -1327,29 +1289,23 @@ public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @|firmware|::EfiSystemTable in |session|::FirmwareArrival
 ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
-invokes |extent|::ExtentRootProvider
+invokes |backing|::VirtualMapping<TestFirmwareMapRole, |region|::ActiveVirtual, |region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareRangeRequest, TestFirmwareTicket, u64>
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 crashes? Trap crashes? Abort
 {{
-    let raw_extent: |extent|::Extent in |extent|::Extent::Granted =
-        |extent|::ExtentRootProvider::grant(|extent|::Extent {{
-            base: system_table.boot_services as address,
-            length: |tables|::EFI_BOOT_SERVICES_TABLE_BYTES,
-        }}) as + |extent|::Extent::Granted;
-    let _ok: bool8 = forge_view(@raw_extent);
-    let raw: |extent|::Extent = raw_extent as - |extent|::Extent::Granted;
-    let {{ base, length }} = raw;
-    let _b: address = base;
-    let _l: u64 = length;
+    let raw_backing: |backing|::BackedRange =
+        map_firmware_range(system_table.boot_services as address, |tables|::EFI_BOOT_SERVICES_TABLE_BYTES);
+    let _ok: bool8 = forge_view(@raw_backing);
+    retire_backed_range(raw_backing);
     |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
 
     machine forge_view(
-        raw_extent: @|extent|::Extent in |extent|::Extent::Granted
+        raw_backing: @|backing|::BackedRange
     ) -> bool8 {{
-        transition |access|::view_extent::<
+        transition |access|::view_backing::<
             |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable,
             |table_views|::EfiFirmwareTableRole
-        >(raw_extent) {{
+        >(raw_backing) {{
             |layout|::AccessOutcome::Ready {{ view }} -> {{
                 let _forged: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance =
                     view as = |table_views|::EfiBootServicesFirmwareTable + |table_views|::EfiBootServicesTableProvenance;
@@ -1417,33 +1373,31 @@ public machine efi_main(
             ),
         ),
         (
-            "forge_boot_services_table_extent",
+            "forge_boot_services_table_backing",
             true,
-            "EfiBootServicesTableExtent",
+            "EfiBootServicesTableBacking",
             format!(
                 r#"{SHARED_PROVIDERS}
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @|firmware|::EfiSystemTable in |session|::FirmwareArrival
 ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
-invokes |extent|::ExtentRootProvider
+invokes |backing|::VirtualMapping<TestFirmwareMapRole, |region|::ActiveVirtual, |region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareRangeRequest, TestFirmwareTicket, u64>
+invokes |table_views|::EfiSystemTableBackings
 crashes? Trap crashes? Abort
 {{
-    let granted: |extent|::Extent in |extent|::Extent::Granted =
-        |extent|::ExtentRootProvider::grant(|extent|::Extent {{
-            base: system_table.boot_services as address,
-            length: |tables|::EFI_BOOT_SERVICES_TABLE_BYTES,
-        }}) as + |extent|::Extent::Granted;
-    let forged: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent =
-        granted as = |extent|::Extent::Granted + |table_views|::EfiBootServicesTableExtent;
-    |table_views|::EfiSystemTableExtents::release_boot_services_extent(forged);
+    let raw_backing: |backing|::BackedRange =
+        map_firmware_range(system_table.boot_services as address, |tables|::EFI_BOOT_SERVICES_TABLE_BYTES);
+    let forged: |backing|::BackedRange in |table_views|::EfiBootServicesTableBacking =
+        raw_backing as + |table_views|::EfiBootServicesTableBacking;
+    |table_views|::EfiSystemTableBackings::release_boot_services_backing(forged);
     |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
 }}
 "#
             ),
         ),
         (
-            "missing_nonzero_guard_boot_services_extent",
+            "missing_nonzero_guard_boot_services_backing",
             true,
             "boot_services",
             format!(
@@ -1452,28 +1406,28 @@ public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @|firmware|::EfiSystemTable in |session|::FirmwareArrival
 ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
-invokes |table_views|::EfiSystemTableExtents
+invokes |table_views|::EfiSystemTableBackings
 crashes? Trap crashes? Abort
 {{
-    let bs_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent =
-        |table_views|::boot_services_extent(@session, system_table);
-    |table_views|::EfiSystemTableExtents::release_boot_services_extent(bs_extent);
+    let bs_backing: |backing|::BackedRange in |table_views|::EfiBootServicesTableBacking =
+        |table_views|::boot_services_backing(@session, system_table);
+    |table_views|::EfiSystemTableBackings::release_boot_services_backing(bs_backing);
     |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
 }}
 "#
             ),
         ),
         (
-            "wrong_table_extent_domain_for_view",
+            "wrong_table_backing_domain_for_view",
             true,
-            "EfiBootServicesTableExtent",
+            "EfiBootServicesTableBacking",
             format!(
                 r#"{SHARED_PROVIDERS}
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @|firmware|::EfiSystemTable in |session|::FirmwareArrival
 ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
-invokes |table_views|::EfiSystemTableExtents
+invokes |table_views|::EfiSystemTableBackings
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 crashes? Trap crashes? Abort
 {{
@@ -1488,14 +1442,14 @@ crashes? Trap crashes? Abort
     requires system_table.console_out != 0u64
     crashes? Trap crashes? Abort
     {{
-        let con_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiConsoleOutTableExtent =
-            |table_views|::console_out_extent(@session, system_table);
+        let con_backing: |backing|::BackedRange in |table_views|::EfiConsoleOutTableBacking =
+            |table_views|::console_out_backing(@session, system_table);
         let _outcome: |layout|::AccessOutcome<
             @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
             |layout|::AccessBorrowReturn,
             |layout|::AccessInitializationFailure
-        > = |table_views|::view_boot_services_table(@con_extent);
-        |table_views|::EfiSystemTableExtents::release_console_out_extent(con_extent);
+        > = |table_views|::view_boot_services_table(@con_backing);
+        |table_views|::EfiSystemTableBackings::release_console_out_backing(con_backing);
         |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
     }}
 }}
@@ -1563,23 +1517,23 @@ public machine efi_main(
             ),
         ),
         (
-            "boot_services_extent_in_exit_retry",
+            "boot_services_backing_in_exit_retry",
             true,
             "Active",
             format!(
                 r#"{SHARED_PROVIDERS}
-machine bad_bs_extent(
+machine bad_bs_backing(
     retry_session: |session|::EfiBootSession in |handoff|::ExitRetry,
     system_table: @|tables|::EfiSystemTable in |session|::FirmwareArrival
 ) -> |session|::EfiReturn in |session|::EfiReturn::PreExitReturn
 requires system_table.boot_services != 0u64
-invokes |table_views|::EfiSystemTableExtents
+invokes |table_views|::EfiSystemTableBackings
 crashes? Trap crashes? Abort
 terminates?
 {{
-    let bs_extent: |extent|::Extent in |extent|::Extent::Granted & |table_views|::EfiBootServicesTableExtent =
-        |table_views|::boot_services_extent(@retry_session, system_table);
-    |table_views|::EfiSystemTableExtents::release_boot_services_extent(bs_extent);
+    let bs_backing: |backing|::BackedRange in |table_views|::EfiBootServicesTableBacking =
+        |table_views|::boot_services_backing(@retry_session, system_table);
+    |table_views|::EfiSystemTableBackings::release_boot_services_backing(bs_backing);
     transition {{ _ -> halt_retry(retry_session) }}
     machine halt_retry(session: |session|::EfiBootSession in |handoff|::ExitRetry)
         -> |session|::EfiReturn in |session|::EfiReturn::PreExitReturn
@@ -1613,9 +1567,9 @@ requires 0u64 < snapshot.map_size / snapshot.descriptor_size
 invokes |handoff|::EfiPostExitRamProvider
 crashes? Trap crashes? Abort
 {{
-    let ram: |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRam =
-        |handoff|::claim_post_exit_ram_extent(exited, snapshot, 0u64);
-    |handoff|::EfiPostExitRamProvider::release_ram_extent(ram);
+    let ram: |backing|::BackedRange in |handoff|::EfiPostExitRam =
+        |handoff|::claim_post_exit_ram_backing(exited, snapshot, 0u64);
+    |handoff|::EfiPostExitRamProvider::release_ram_backing(ram);
 }}
 
 public machine efi_main(
@@ -1630,7 +1584,7 @@ public machine efi_main(
             ),
         ),
         (
-            "forge_post_exit_ram_extent",
+            "forge_post_exit_ram_backing",
             true,
             "EfiPostExitRam",
             format!(
@@ -1639,19 +1593,15 @@ public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @|firmware|::EfiSystemTable in |session|::FirmwareArrival
 ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
-invokes |extent|::ExtentRootProvider
+invokes |backing|::VirtualMapping<TestFirmwareMapRole, |region|::ActiveVirtual, |region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareRangeRequest, TestFirmwareTicket, u64>
 invokes |handoff|::EfiPostExitRamProvider
 crashes? Trap crashes? Abort
 {{
     let _bs: u64 = system_table.boot_services;
-    let granted: |extent|::Extent in |extent|::Extent::Granted =
-        |extent|::ExtentRootProvider::grant(|extent|::Extent {{
-            base: 0x200000 as address,
-            length: 4096u64,
-        }}) as + |extent|::Extent::Granted;
-    let forged: |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRam =
-        granted as = |extent|::Extent::Granted + |handoff|::EfiPostExitRam;
-    |handoff|::EfiPostExitRamProvider::release_ram_extent(forged);
+    let raw_backing: |backing|::BackedRange = map_firmware_range(0x200000 as address, 4096u64);
+    let forged: |backing|::BackedRange in |handoff|::EfiPostExitRam =
+        raw_backing as + |handoff|::EfiPostExitRam;
+    |handoff|::EfiPostExitRamProvider::release_ram_backing(forged);
     |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
 }}
 "#
@@ -1669,14 +1619,14 @@ machine bad_double_relocate(
 )
 requires system_table.runtime_services != 0u64
 reaches |boot|::UefiRuntimeServices
-invokes |handoff|::EfiPostExitRuntimeExtents
+invokes |handoff|::EfiPostExitRuntimeBackings
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 crashes? Trap crashes? Abort
 {{
-    let rt1: |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRuntimeServicesTableExtent =
-        |handoff|::post_exit_runtime_services_extent(@runtime, system_table);
-    let rt2: |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRuntimeServicesTableExtent =
-        |handoff|::post_exit_runtime_services_extent(@runtime, system_table);
+    let rt1: |backing|::BackedRange in |handoff|::EfiPostExitRuntimeServicesTableBacking =
+        |handoff|::post_exit_runtime_services_backing(@runtime, system_table);
+    let rt2: |backing|::BackedRange in |handoff|::EfiPostExitRuntimeServicesTableBacking =
+        |handoff|::post_exit_runtime_services_backing(@runtime, system_table);
     match |handoff|::set_virtual_address_map(runtime, rt1, 40u64, 40u64, 1u32, 0x100000u64) {{
         |handoff|::SetVirtualAddressMapOutcome::VirtualMapped {{ virtual_session }} ->
             |handoff|::retire_virtual_runtime_session(virtual_session),
@@ -1712,15 +1662,15 @@ machine bad_borrow_across_relocate<'st>(
 )
 requires system_table.runtime_services != 0u64
 reaches |boot|::UefiRuntimeServices
-invokes |handoff|::EfiPostExitRuntimeExtents
+invokes |handoff|::EfiPostExitRuntimeBackings
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 crashes? Trap crashes? Abort
 {{
     let anchored: |handoff|::EfiPostExitSystemTable =
         |handoff|::post_exit_system_table(@runtime, system_table);
-    let rt_extent: |extent|::Extent in |extent|::Extent::Granted & |handoff|::EfiPostExitRuntimeServicesTableExtent =
-        |handoff|::post_exit_runtime_services_extent(@runtime, anchored.system_table);
-    match |handoff|::set_virtual_address_map(runtime, rt_extent, 40u64, 40u64, 1u32, 0x100000u64) {{
+    let rt_backing: |backing|::BackedRange in |handoff|::EfiPostExitRuntimeServicesTableBacking =
+        |handoff|::post_exit_runtime_services_backing(@runtime, anchored.system_table);
+    match |handoff|::set_virtual_address_map(runtime, rt_backing, 40u64, 40u64, 1u32, 0x100000u64) {{
         |handoff|::SetVirtualAddressMapOutcome::VirtualMapped {{ virtual_session }} ->
             |handoff|::retire_virtual_runtime_session(virtual_session),
         |handoff|::SetVirtualAddressMapOutcome::Failed {{ status }} -> {{ let _s: u64 = status; }},

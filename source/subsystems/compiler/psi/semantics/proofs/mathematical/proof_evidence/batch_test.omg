@@ -1,0 +1,69 @@
+use proof_evidence/batch.omg;
+use proof_evidence/postorder.omg;
+use {psi_mathematical_term_arena}/syntax.omg;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+
+public trait BatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_validate_import_before_appending()
+    satisfies BatchTests::run
+    crashes? Trap {
+    mutable source: [|tw|::TermNode; 3];
+    mutable target: [|tw|::TermNode; 3];
+    mutable mapping: [u32; 3];
+    mutable marks: [|postorder|::Mark; 3];
+    mutable pending: [|postorder|::Visit; 3];
+    mutable order: [|postorder|::Ordered; 3];
+    mutable index: [|syntax|::Slot; 3];
+    source[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    source[1] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 2, .. };
+    source[2] = |tw|::TermNode { tag: 255, .. };
+    target [0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
+    let dangling: |batch|::Result = |batch|::import_term(
+        @source[..],
+        2,
+        1,
+        @mutable target [..],
+        0,
+        @mutable mapping[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable order[..],
+        @mutable index[..],
+        16
+    );
+    let unknown: |batch|::Result = |batch|::import_term(
+        @source[..],
+        3,
+        1,
+        @mutable target [..],
+        0,
+        @mutable mapping[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable order[..],
+        @mutable index[..],
+        16
+    );
+    let shared: |batch|::Result = |batch|::share_term_in_place(
+        @mutable source[..],
+        3,
+        1,
+        @mutable mapping[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable order[..],
+        @mutable index[..],
+        16
+    );
+    match dangling.status == |tw|::KERNEL_ERR_INVALID_HANDLE && unknown.status == |tw|::KERNEL_ERR_INVALID_HANDLE && shared.status == |tw|::KERNEL_ERR_INVALID_HANDLE
+            && dangling.next_len == 0 && unknown.next_len == 0 && shared.next_len == 3 && target [0].tag == |tw|::TERM_TWO_ONE {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}

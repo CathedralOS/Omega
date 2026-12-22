@@ -296,15 +296,19 @@ pub fn publish_function_body(
         fixed_activations,
         selections,
     );
-    let frame_application = unframed.map(|unframed| {
-        RetainedFrameApplication::from_placement(
+    let frame_application = if let Some(unframed) = unframed {
+        Some(RetainedFrameApplication::from_placement(
             published_object::placed_body::issuer::PLACER,
             layout,
             exits,
             unframed,
             body,
-        )
-    });
+        ))
+    } else {
+        drop(body);
+        parallel_drop_layout_and_exits(layout, exits);
+        None
+    };
     let published =
         fragment_container::publish_function_object(text, frame_application).map_err(Object)?;
     Ok(PublishedBodyResolution {
@@ -318,6 +322,142 @@ pub fn publish_function_body(
         published,
         baseline_for_audit,
     })
+}
+
+fn parallel_drop_layout_and_exits(
+    layout: machine_code::OptimizedMachineLayout,
+    exits: crate::exit_contract::WholeFunctionExitContract,
+) {
+    if worker_budget::current_workers() <= 1 || layout.program.encoding.rows.len() < 2 {
+        drop(exits);
+        drop(layout);
+        return;
+    }
+    use worker_budget::prelude::*;
+    let machine_code::OptimizedMachineLayout {
+        baseline: _,
+        program,
+        selections: _,
+        budget: _,
+        threading: _,
+        relaxation,
+        elision: _,
+        threaded_for_replay,
+    } = layout;
+    let machine_code::ResolvedMachineProgram {
+        control_alternatives,
+        bindings,
+        exit_requirements,
+        fragment_origins,
+        layout_requirements,
+        frame_demands,
+        context,
+        storage,
+        frame,
+        protocol,
+        encoding,
+        layout: resolved_layout,
+    } = program;
+    let crate::exit_contract::WholeFunctionExitContract {
+        post_allocation_machine: _,
+        register_environment: _,
+        physical_register_model: _,
+        pre_layout: _,
+        resolved_layout: exit_resolved_layout,
+        layout_custody: _,
+        target: _,
+        policy: _,
+        frame: _,
+        hardening: _,
+        entry_assumption: _,
+        stack_pointer: _,
+        stack_alignment: _,
+        red_zone_bytes: _,
+        result_view: _,
+        callee_saved_units,
+        functions: exit_functions,
+    } = exits;
+    drop(exit_resolved_layout);
+    worker_budget::join(
+        || {
+            worker_budget::join(
+                || {
+                    if let Some(requirements) = Arc::into_inner(layout_requirements) {
+                        let machine_code::layout_requirements::EncodedLayoutRequirements {
+                            machine: _,
+                            selected: _,
+                            target: _,
+                            functions,
+                            alternatives,
+                        } = requirements;
+                        worker_budget::join(
+                            || functions.into_par_iter().for_each(drop),
+                            || alternatives.into_par_iter().for_each(drop),
+                        );
+                    }
+                },
+                || {
+                    if let Some(selected_encoding) = Arc::into_inner(encoding) {
+                        let machine_code::SelectedFormEncoding {
+                            machine: _,
+                            rows,
+                            encoded,
+                            frame: _,
+                            counts: _,
+                        } = selected_encoding;
+                        worker_budget::join(
+                            || rows.into_par_iter().for_each(drop),
+                            || drop(encoded),
+                        );
+                    }
+                },
+            );
+        },
+        || {
+            worker_budget::join(
+                || {
+                    worker_budget::join(
+                        || (*exit_functions).into_par_iter().for_each(drop),
+                        || {
+                            if let Some(requirements) = Arc::into_inner(exit_requirements) {
+                                let machine_code::exit_requirements::EncodedExitRequirements {
+                                    encoding: exit_encoding,
+                                    abi: _,
+                                    functions,
+                                } = requirements;
+                                worker_budget::join(
+                                    || functions.into_par_iter().for_each(drop),
+                                    || drop(exit_encoding),
+                                );
+                            }
+                        },
+                    );
+                },
+                || {
+                    worker_budget::join(
+                        || {
+                            if let Some(resolved) = Arc::into_inner(resolved_layout) {
+                                resolved.functions.into_par_iter().for_each(drop);
+                            }
+                        },
+                        || {
+                            drop(control_alternatives);
+                            drop(bindings);
+                            drop(fragment_origins);
+                            drop(frame_demands);
+                            drop(context);
+                            drop(storage);
+                            drop(frame);
+                            drop(protocol);
+                            drop(relaxation);
+                            drop(threaded_for_replay);
+                            drop(callee_saved_units);
+                        },
+                    );
+                },
+            );
+        },
+    );
 }
 
 #[derive(Debug)]

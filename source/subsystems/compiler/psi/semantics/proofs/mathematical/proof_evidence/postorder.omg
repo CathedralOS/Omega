@@ -1,0 +1,107 @@
+// Validate every original edge before publishing terms. A newly appended
+// node must never make an out-of-range child in the input appear valid.
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+
+public data Mark [copy] {
+    active: bool8;
+    done: bool8;
+}
+
+public data Visit [copy] {
+    term: u32;
+    child: u64;
+}
+
+public data Ordered [copy] {
+    term: u32;
+    node: |tw|::TermNode;
+}
+
+public data Schedule [copy] {
+    status: u8;
+    count: u64;
+}
+
+public machine visit(
+    nodes: @[|tw|::TermNode],
+    len: u32,
+    root: u32,
+    marks: @mutable [Mark],
+    pending: @mutable [Visit],
+    order: @mutable [Ordered],
+    steps: u64
+) -> Schedule {
+    let count: u64 = len as u64;
+    transition {
+        root >= len || count > nodes.length -> Schedule { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
+        count > marks.length || pending.length == 0 -> Schedule { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
+        _ -> {
+            pending[0] = Visit { term: root, .. };
+            walk(@nodes[..count], marks, pending, order, 1, 0, steps)
+        }
+    }
+
+    machine walk(
+        nodes: @[|tw|::TermNode],
+        marks: @mutable [Mark],
+        pending: @mutable [Visit],
+        order: @mutable [Ordered],
+        top: u64,
+        count: u64,
+        steps: u64
+    ) -> Schedule
+        requires nodes.length <= marks.length && top <= pending.length
+        terminates by steps {
+        transition {
+            top == 0 -> Schedule { status: |tw|::KERNEL_OK, count: count },
+            steps == 0 -> Schedule { status: |tw|::KERNEL_ERR_STEP_CEILING, .. },
+            _ -> {
+                let visit: Visit = pending[top - 1];
+                let slot: u64 = visit.term as u64;
+                transition {
+                    slot >= nodes.length -> Schedule { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
+                    marks[slot].done -> walk(nodes, marks, pending, order, top - 1, count, steps - 1),
+                    visit.child == 0 && marks[slot].active -> Schedule { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
+                    _ -> {
+                        let node: |tw|::TermNode = nodes[slot];
+                        transition {
+                            node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT -> Schedule { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
+                            visit.child < |tw|::term_child_count(node.tag) -> {
+                                transition top < pending.length && visit.child < 4 {
+                                    false -> Schedule { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
+                                    true -> {
+                                        marks[slot].active = true;
+                                        pending[top - 1].child = visit.child + 1;
+                                        pending[top] = Visit { term: |tw|::term_child_at(node, visit.child), .. };
+                                        walk(nodes, marks, pending, order, top + 1, count, steps - 1)
+                                    }
+                                }
+                            },
+                            count >= order.length -> Schedule { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
+                            _ -> {
+                                marks[slot] = Mark { done: true, .. };
+                                order[count] = Ordered { term: visit.term, node: node };
+                                walk(nodes, marks, pending, order, top - 1, count + 1, steps - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine clear(
+    marks: @mutable [Mark],
+    count: u64
+)
+    requires count <= marks.length
+    terminates by count {
+    match count > 0 {
+        true -> {
+            marks[count - 1] = Mark { .. };
+            clear(marks, count - 1)
+        },
+        false -> {}
+    }
+}

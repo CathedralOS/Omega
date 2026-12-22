@@ -1,0 +1,891 @@
+// Plan assumption dependencies, rewrite scoped references and form telescopes.
+use {psi_mathematical_term_arena}/syntax.omg;
+use proof_evidence/postorder.omg;
+use {psi_mathematical_term_arena}/levels.omg as lv;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+
+public const ABS_OK: u8 = 0u8;
+public const ABS_ERR_DUMMY_TERM: u8 = 1u8;
+public const ABS_ERR_UNKNOWN_ASSUMPTION: u8 = 2u8;
+public const ABS_ERR_DUPLICATE_ASSUMPTION: u8 = 3u8;
+public const ABS_ERR_NOT_AN_ASSUMPTION: u8 = 4u8;
+public const ABS_ERR_POLYMORPHIC_ASSUMPTION: u8 = 5u8;
+public const ABS_ERR_DEPENDENT_ASSUMPTION: u8 = 6u8;
+public const ABS_ERR_LATER_BINDER: u8 = 7u8;
+public const ABS_ERR_DEPTH_OVERFLOW: u8 = 8u8;
+public const ABS_ERR_STACK_OVERFLOW: u8 = 9u8;
+public const ABS_ERR_ARENA_FULL: u8 = 10u8;
+public const ABS_ERR_UNKNOWN_DECL: u8 = 11u8;
+public const ABS_ERR_BUDGET_EXHAUSTED: u8 = 12u8;
+
+public const BINDING_GLOBAL: u8 = 0u8;
+public const BINDING_BOUND: u8 = 1u8;
+public const BINDING_DEFINITION: u8 = 2u8;
+
+public data AbsBinding [copy] {
+    kind: u8;
+    value: u32;
+    level_arity: u32;
+}
+
+public data AbsScope [copy] {
+    available: u32;
+    context: u32;
+    depth: u32;
+}
+
+public data BindingPlanResult [copy] {
+    status: u8;
+    offending_decl: u32;
+    global_count: u32;
+}
+
+public data RewriteResult [copy] {
+    status: u8;
+    handle: u32;
+    next_len: u32;
+    offending_decl: u32;
+    budget: |tw|::Budget;
+}
+
+data PushRevResult [copy] {
+    ok: bool8;
+    top: u64;
+}
+
+machine init_global_bindings(
+    bindings: @mutable [AbsBinding],
+    count: u64,
+    binding_index: u64
+)
+    requires count <= 4294967295u64 && count <= bindings.length && binding_index <= count
+    terminates by count - binding_index {
+    transition binding_index < count {
+        true -> {
+            bindings[binding_index] = AbsBinding {
+                kind: BINDING_GLOBAL,
+                value: binding_index as u32,
+                level_arity: 0u32
+            };
+            init_global_bindings(bindings, count, binding_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine mark_param_bindings(
+    decls: @[|tw|::Declaration],
+    selected: @[u32],
+    bindings: @mutable [AbsBinding],
+    selected_index: u64
+) -> BindingPlanResult
+    requires decls.length <= bindings.length && selected.length <= 4294967295u64 && selected_index <= selected.length
+    terminates by selected.length - selected_index {
+    transition selected_index < selected.length {
+        true -> {
+            let d: u32 = selected[selected_index];
+            let di: u64 = d as u64;
+            match di >= decls.length {
+                true -> BindingPlanResult {
+                        status: ABS_ERR_UNKNOWN_ASSUMPTION,
+                        offending_decl: d,
+                        global_count: 0u32
+                    },
+                _ -> {
+                    let decl: |tw|::Declaration = decls[di];
+                    match decl.has_body {
+                        true -> BindingPlanResult {
+                                status: ABS_ERR_NOT_AN_ASSUMPTION,
+                                offending_decl: d,
+                                global_count: 0u32
+                            },
+                        _ ->
+                            match decl.level_arity != 0u32 {
+                                true -> BindingPlanResult {
+                                        status: ABS_ERR_POLYMORPHIC_ASSUMPTION,
+                                        offending_decl: d,
+                                        global_count: 0u32
+                                    },
+                                _ ->
+                                    match bindings[di].kind == BINDING_BOUND {
+                                        true -> BindingPlanResult {
+                                                status: ABS_ERR_DUPLICATE_ASSUMPTION,
+                                                offending_decl: d,
+                                                global_count: 0u32
+                                            },
+                                        _ -> {
+                                            bindings[di] = AbsBinding {
+                                                kind: BINDING_BOUND,
+                                                value: selected_index as u32,
+                                                level_arity: 0u32
+                                            };
+                                            mark_param_bindings(decls, selected, bindings, selected_index + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> BindingPlanResult { status: ABS_OK, offending_decl: 0u32, global_count: 0u32 }
+    }
+}
+
+// Classify dependencies against the already planned declaration prefix.
+public machine plan_abstraction_bindings(
+    nodes: @[|tw|::TermNode],
+    node_len: u32,
+    decls: @[|tw|::Declaration],
+    selected: @[u32],
+    out_bindings: @mutable [AbsBinding],
+    dependencies: @mutable [bool8],
+    marks: @mutable [|postorder|::Mark],
+    pending: @mutable [|postorder|::Visit],
+    order: @mutable [|postorder|::Ordered],
+    max_steps: u64
+) -> BindingPlanResult {
+    let count: u64 = node_len as u64;
+    transition {
+        decls.length > 4294967295 || selected.length > 4294967295 || decls.length > out_bindings.length ->
+            BindingPlanResult { status: ABS_ERR_DEPTH_OVERFLOW, .. },
+        count > nodes.length -> BindingPlanResult { status: ABS_ERR_DUMMY_TERM, .. },
+        count > dependencies.length || count > marks.length -> BindingPlanResult { status: ABS_ERR_STACK_OVERFLOW, .. },
+        _ -> {
+            init_global_bindings(out_bindings, decls.length, 0);
+            let parameters: BindingPlanResult = mark_param_bindings(decls, selected, out_bindings, 0);
+            transition parameters.status == ABS_OK {
+                false -> parameters,
+                true -> {
+                    |postorder|::clear(marks, count);
+                    classify(nodes, node_len, decls, out_bindings, dependencies, marks, pending, order, max_steps, 0, 0)
+                }
+            }
+        }
+    }
+
+    machine classify(
+        nodes: @[|tw|::TermNode],
+        len: u32,
+        declarations: @[|tw|::Declaration],
+        bindings: @mutable [AbsBinding],
+        dependencies: @mutable [bool8],
+        marks: @mutable [|postorder|::Mark],
+        pending: @mutable [|postorder|::Visit],
+        order: @mutable [|postorder|::Ordered],
+        steps: u64,
+        position: u64,
+        globals: u32
+    ) -> BindingPlanResult
+        requires declarations.length <= 4294967295 && declarations.length <= bindings.length && position <= declarations.length
+        terminates by declarations.length - position {
+        transition position < declarations.length {
+            false -> BindingPlanResult { status: ABS_OK, global_count: globals, .. },
+            true -> {
+                let declaration: |tw|::Declaration = declarations[position];
+                let domain: u8 = analyze(nodes, len, declaration.ty, @bindings[..position], dependencies, marks, pending, order, steps);
+                let status: u8 = match domain == ABS_OK && declaration.has_body {
+                    true -> analyze(nodes, len, declaration.body, @bindings[..position], dependencies, marks, pending, order, steps),
+                    false -> domain
+                };
+                let bound: bool8 = bindings[position].kind == BINDING_BOUND;
+                let dependent: bool8 = status == ABS_OK && (((declaration.ty as u64) < dependencies.length && dependencies[declaration.ty as u64])
+                    || (declaration.has_body && (declaration.body as u64) < dependencies.length && dependencies[declaration.body as u64]));
+                transition {
+                    status != ABS_OK -> BindingPlanResult {
+                            status: status,
+                            offending_decl: position as u32,
+                            global_count: globals
+                        },
+                    !bound && dependent && !declaration.has_body ->
+                        BindingPlanResult {
+                            status: ABS_ERR_DEPENDENT_ASSUMPTION,
+                            offending_decl: position as u32,
+                            global_count: globals
+                        },
+                    !bound && dependent && declaration.level_arity != 0 ->
+                        BindingPlanResult {
+                            status: ABS_ERR_POLYMORPHIC_ASSUMPTION,
+                            offending_decl: position as u32,
+                            global_count: globals
+                        },
+                    globals == |lv|::U32_MAX -> BindingPlanResult {
+                            status: ABS_ERR_DEPTH_OVERFLOW,
+                            offending_decl: position as u32,
+                            global_count: globals
+                        },
+                    _ -> {
+                        let next: u32 = match bound {
+                            true -> globals,
+                            false ->
+                                match dependent {
+                                    true -> {
+                                        bindings[position] = AbsBinding { kind: BINDING_DEFINITION, value: declaration.body, .. };
+                                        globals
+                                    },
+                                    _ -> {
+                                        bindings[position] = AbsBinding { kind: BINDING_GLOBAL, value: globals, .. };
+                                        globals + 1
+                                    }
+                                }
+                        };
+                        classify(nodes, len, declarations, bindings, dependencies, marks, pending, order, steps, position + 1, next)
+                    }
+                }
+            }
+        }
+    }
+
+    // A shared subterm is classified once. Constants can only refer to
+    // declarations in the already completed prefix, whose bindings are final.
+    machine analyze(
+        nodes: @[|tw|::TermNode],
+        len: u32,
+        root: u32,
+        bindings: @[AbsBinding],
+        dependencies: @mutable [bool8],
+        marks: @mutable [|postorder|::Mark],
+        pending: @mutable [|postorder|::Visit],
+        order: @mutable [|postorder|::Ordered],
+        steps: u64
+    ) -> u8 {
+        let plan: |postorder|::Schedule = |postorder|::visit(nodes, len, root, marks, pending, order, steps);
+        transition {
+            plan.status == |tw|::KERNEL_ERR_STEP_CEILING -> ABS_ERR_BUDGET_EXHAUSTED,
+            plan.status == |tw|::KERNEL_ERR_STACK_OVERFLOW -> ABS_ERR_STACK_OVERFLOW,
+            plan.status != |tw|::KERNEL_OK || plan.count > order.length -> ABS_ERR_DUMMY_TERM,
+            _ -> evaluate(@order[..plan.count], bindings, dependencies, 0)
+        }
+    }
+
+    machine evaluate(
+        order: @[|postorder|::Ordered],
+        bindings: @[AbsBinding],
+        dependencies: @mutable [bool8],
+        position: u64
+    ) -> u8
+        requires position <= order.length
+        terminates by order.length - position {
+        transition position < order.length {
+            false -> ABS_OK,
+            true -> {
+                let entry: |postorder|::Ordered = order[position];
+                let slot: u64 = entry.term as u64;
+                let declaration: u64 = entry.node.payload as u64;
+                transition {
+                    slot >= dependencies.length -> ABS_ERR_DUMMY_TERM,
+                    entry.node.tag == |tw|::TERM_CONSTANT && declaration >= bindings.length -> ABS_ERR_UNKNOWN_DECL,
+                    _ -> {
+                        let depends: bool8 = match entry.node.tag == |tw|::TERM_CONSTANT && declaration < bindings.length {
+                            true -> bindings[declaration].kind != BINDING_GLOBAL,
+                            false -> child_depends(entry.node, @dependencies[..], |tw|::term_child_count(entry.node.tag))
+                        };
+                        dependencies[slot] = depends;
+                        evaluate(order, bindings, dependencies, position + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine child_depends(
+        node: |tw|::TermNode,
+        dependencies: @[bool8],
+        count: u64
+    ) -> bool8
+        terminates by count {
+        transition count > 0 {
+            false -> false,
+            true -> {
+                let child: u64 = |tw|::term_child_at(node, count - 1) as u64;
+                transition child < dependencies.length && dependencies[child] {
+                    true -> true,
+                    false -> child_depends(node, dependencies, count - 1)
+                }
+            }
+        }
+    }
+}
+
+public data RewriteAction [copy] {
+    case Visit;
+    case Finish(first: u64);
+}
+
+public data RewriteWork [copy] {
+    term: u32;
+    scope: AbsScope;
+    action: RewriteAction;
+}
+
+// Visit a term under its binder scope. Finish each parent after all children.
+public machine rewrite_abstracted_term(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    bindings: @[AbsBinding],
+    root: u32,
+    scope: AbsScope,
+    budget: |tw|::Budget,
+    work: @mutable [RewriteWork],
+    values: @mutable [u32]
+) -> RewriteResult {
+    let eff: u64 = match (len as u64) <= nodes.length {
+        true -> len as u64,
+        _ -> nodes.length
+    };
+    match (root as u64) >= eff {
+        true -> RewriteResult {
+                status: ABS_ERR_DUMMY_TERM,
+                handle: 0u32,
+                next_len: len,
+                offending_decl: 0u32,
+                budget: budget
+            },
+        _ ->
+            match work.length == 0 || values.length == 0 {
+                true -> RewriteResult {
+                        status: ABS_ERR_STACK_OVERFLOW,
+                        handle: 0u32,
+                        next_len: len,
+                        offending_decl: 0u32,
+                        budget: budget
+                    },
+                _ -> {
+                    work[0] = RewriteWork { term: root, scope: scope, action: RewriteAction::Visit };
+                    run(nodes, len, bindings, work, values, 1u64, 0u64, budget.remaining_steps)
+                }
+            }
+    }
+
+    machine push_children_rev(
+        node: |tw|::TermNode,
+        cc: u64,
+        sc: AbsScope,
+        work: @mutable [RewriteWork],
+        top: u64,
+        rem: u64
+    ) -> PushRevResult
+        requires cc <= 4u64 && rem <= cc
+        requires top <= work.length
+        ensures result.top <= work.length
+        terminates by rem {
+        transition rem > 0u64 && top < work.length {
+            true -> {
+                let k: u64 = rem - 1u64;
+                let bind_add: u32 = |tw|::term_child_binders(node.tag, k);
+                match (sc.depth as u64) + (bind_add as u64) >(|lv|::U32_MAX as u64) {
+                    true -> PushRevResult { ok: false, top: top },
+                    _ -> {
+                        work[top] = RewriteWork {
+                            term: |tw|::term_child_at(node, k),
+                            scope: AbsScope {
+                                available: sc.available,
+                                context: sc.context,
+                                depth: sc.depth + bind_add
+                            },
+                            action: RewriteAction::Visit
+                        };
+                        push_children_rev(node, cc, sc, work, top + 1u64, k)
+                    }
+                }
+            },
+            _ -> PushRevResult { ok: true, top: top }
+        }
+    }
+
+    machine run(
+        nodes: @mutable [|tw|::TermNode],
+        cur_len: u32,
+        bindings: @[AbsBinding],
+        work: @mutable [RewriteWork],
+        values: @mutable [u32],
+        top: u64,
+        vlen: u64,
+        remaining_steps: u32
+    ) -> RewriteResult
+        requires work.length >= 1
+        requires values.length >= 1u64
+        requires top <= work.length && vlen <= values.length
+        terminates by remaining_steps {
+        transition top > 0u64 {
+            true ->
+                match remaining_steps == 0u32 {
+                    true ->
+                        RewriteResult {
+                            status: ABS_ERR_BUDGET_EXHAUSTED,
+                            handle: 0u32,
+                            next_len: cur_len,
+                            offending_decl: 0u32,
+                            budget: |tw|::Budget { remaining_steps: remaining_steps }
+                        },
+                    _ -> {
+                        let next_steps: u32 = remaining_steps - 1u32;
+                        let next_budget: |tw|::Budget = |tw|::Budget { remaining_steps: next_steps };
+                        let idx: u64 = top - 1u64;
+                        let frame: RewriteWork = work[idx];
+                        let h: u32 = frame.term;
+                        let sc: AbsScope = frame.scope;
+                        let slot: u64 = h as u64;
+                        match slot >= (cur_len as u64) || slot >= nodes.length {
+                            true -> RewriteResult {
+                                    status: ABS_ERR_DUMMY_TERM,
+                                    handle: 0u32,
+                                    next_len: cur_len,
+                                    offending_decl: 0u32,
+                                    budget: next_budget
+                                },
+                            _ -> {
+                                let node: |tw|::TermNode = nodes[slot];
+                                match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
+                                    true ->
+                                        RewriteResult {
+                                            status: ABS_ERR_DUMMY_TERM,
+                                            handle: 0u32,
+                                            next_len: cur_len,
+                                            offending_decl: 0u32,
+                                            budget: next_budget
+                                        },
+                                    _ ->
+                                        match frame.action {
+                                            RewriteAction::Visit ->
+                                                match node.tag == |tw|::TERM_CONSTANT {
+                                                    true -> {
+                                                        let di: u64 = node.payload as u64;
+                                                        match di >= bindings.length {
+                                                            true ->
+                                                                RewriteResult {
+                                                                    status: ABS_ERR_UNKNOWN_DECL,
+                                                                    handle: 0u32,
+                                                                    next_len: cur_len,
+                                                                    offending_decl: node.payload,
+                                                                    budget: next_budget
+                                                                },
+                                                            _ -> {
+                                                                let b: AbsBinding = bindings[di];
+                                                                match b.kind {
+                                                                    0u8 ->
+                                                                        match vlen >= values.length {
+                                                                            true ->
+                                                                                RewriteResult {
+                                                                                    status: ABS_ERR_STACK_OVERFLOW,
+                                                                                    handle: 0u32,
+                                                                                    next_len: cur_len,
+                                                                                    offending_decl: 0u32,
+                                                                                    budget: next_budget
+                                                                                },
+                                                                            _ ->
+                                                                                match b.value == node.payload {
+                                                                                    true -> {
+                                                                                        values[vlen] = h;
+                                                                                        run(
+                                                                                            nodes,
+                                                                                            cur_len,
+                                                                                            bindings,
+                                                                                            work,
+                                                                                            values,
+                                                                                            idx,
+                                                                                            vlen + 1u64,
+                                                                                            next_steps
+                                                                                        )
+                                                                                    },
+                                                                                    _ -> {
+                                                                                        let rep: |tw|::TermNode = |tw|::TermNode {
+                                                                                            tag: |tw|::TERM_CONSTANT,
+                                                                                            payload: b.value,
+                                                                                            c0: node.c0,
+                                                                                            c1: node.c1,
+                                                                                            c2: node.c2,
+                                                                                            c3: node.c3
+                                                                                        };
+                                                                                        let pushed: |tw|::TermOpResult = |tw|::term_push(nodes, cur_len, rep);
+                                                                                        match pushed.status != |tw|::KERNEL_OK {
+                                                                                            true ->
+                                                                                                RewriteResult {
+                                                                                                    status: ABS_ERR_ARENA_FULL,
+                                                                                                    handle: 0u32,
+                                                                                                    next_len: cur_len,
+                                                                                                    offending_decl: 0u32,
+                                                                                                    budget: next_budget
+                                                                                                },
+                                                                                            _ -> {
+                                                                                                values[vlen] = pushed.handle;
+                                                                                                run(
+                                                                                                    nodes,
+                                                                                                    pushed.next_len,
+                                                                                                    bindings,
+                                                                                                    work,
+                                                                                                    values,
+                                                                                                    idx,
+                                                                                                    vlen + 1u64,
+                                                                                                    next_steps
+                                                                                                )
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                        },
+                                                                    1u8 -> {
+                                                                        let ord_plus1: u64 = (b.value as u64) + 1u64;
+                                                                        match ord_plus1 >(sc.available as u64) {
+                                                                            true ->
+                                                                                RewriteResult {
+                                                                                    status: ABS_ERR_LATER_BINDER,
+                                                                                    handle: 0u32,
+                                                                                    next_len: cur_len,
+                                                                                    offending_decl: node.payload,
+                                                                                    budget: next_budget
+                                                                                },
+                                                                            _ -> {
+                                                                                let rel: u64 = (sc.available as u64) - ord_plus1;
+                                                                                let db_idx: u64 = (sc.depth as u64) + (sc.context as u64) + rel;
+                                                                                match db_idx >(|lv|::U32_MAX as u64) {
+                                                                                    true ->
+                                                                                        RewriteResult {
+                                                                                            status: ABS_ERR_DEPTH_OVERFLOW,
+                                                                                            handle: 0u32,
+                                                                                            next_len: cur_len,
+                                                                                            offending_decl: 0u32,
+                                                                                            budget: next_budget
+                                                                                        },
+                                                                                    _ ->
+                                                                                        match vlen >= values.length {
+                                                                                            true ->
+                                                                                                RewriteResult {
+                                                                                                    status: ABS_ERR_STACK_OVERFLOW,
+                                                                                                    handle: 0u32,
+                                                                                                    next_len: cur_len,
+                                                                                                    offending_decl: 0u32,
+                                                                                                    budget: next_budget
+                                                                                                },
+                                                                                            _ -> {
+                                                                                                let rep: |tw|::TermNode = |tw|::TermNode {
+                                                                                                    tag: |tw|::TERM_VARIABLE,
+                                                                                                    payload: db_idx as u32,
+                                                                                                    c0: 0u32,
+                                                                                                    c1: 0u32,
+                                                                                                    c2: 0u32,
+                                                                                                    c3: 0u32
+                                                                                                };
+                                                                                                let pushed: |tw|::TermOpResult = |tw|::term_push(
+                                                                                                    nodes,
+                                                                                                    cur_len,
+                                                                                                    rep
+                                                                                                );
+                                                                                                match pushed.status != |tw|::KERNEL_OK {
+                                                                                                    true ->
+                                                                                                        RewriteResult {
+                                                                                                            status: ABS_ERR_ARENA_FULL,
+                                                                                                            handle: 0u32,
+                                                                                                            next_len: cur_len,
+                                                                                                            offending_decl: 0u32,
+                                                                                                            budget: next_budget
+                                                                                                        },
+                                                                                                    _ -> {
+                                                                                                        values[vlen] = pushed.handle;
+                                                                                                        run(
+                                                                                                            nodes,
+                                                                                                            pushed.next_len,
+                                                                                                            bindings,
+                                                                                                            work,
+                                                                                                            values,
+                                                                                                            idx,
+                                                                                                            vlen + 1u64,
+                                                                                                            next_steps
+                                                                                                        )
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                    2u8 -> {
+                                                                        // Binding::Definition: inline body under the exact same scope.
+                                                                        work[idx].term = b.value;
+                                                                        run(nodes, cur_len, bindings, work, values, idx + 1u64, vlen, next_steps)
+                                                                    },
+                                                                    _ ->
+                                                                        RewriteResult {
+                                                                            status: ABS_ERR_DUMMY_TERM,
+                                                                            handle: 0u32,
+                                                                            next_len: cur_len,
+                                                                            offending_decl: node.payload,
+                                                                            budget: next_budget
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        let cc: u64 = |tw|::term_child_count(node.tag);
+                                                        match cc == 0u64 {
+                                                            true ->
+                                                                match vlen >= values.length {
+                                                                    true ->
+                                                                        RewriteResult {
+                                                                            status: ABS_ERR_STACK_OVERFLOW,
+                                                                            handle: 0u32,
+                                                                            next_len: cur_len,
+                                                                            offending_decl: 0u32,
+                                                                            budget: next_budget
+                                                                        },
+                                                                    _ -> {
+                                                                        values[vlen] = h;
+                                                                        run(nodes, cur_len, bindings, work, values, idx, vlen + 1u64, next_steps)
+                                                                    }
+                                                                },
+                                                            _ ->
+                                                                match work.length < 1u64 + cc || idx > work.length - 1u64 - cc {
+                                                                    true ->
+                                                                        RewriteResult {
+                                                                            status: ABS_ERR_STACK_OVERFLOW,
+                                                                            handle: 0u32,
+                                                                            next_len: cur_len,
+                                                                            offending_decl: 0u32,
+                                                                            budget: next_budget
+                                                                        },
+                                                                    _ -> {
+                                                                        work[idx].action = RewriteAction::Finish { first: vlen };
+                                                                        let pushed: PushRevResult = push_children_rev(node, cc, sc, work, idx + 1u64, cc);
+                                                                        match !pushed.ok {
+                                                                            true ->
+                                                                                RewriteResult {
+                                                                                    status: ABS_ERR_DEPTH_OVERFLOW,
+                                                                                    handle: 0u32,
+                                                                                    next_len: cur_len,
+                                                                                    offending_decl: 0u32,
+                                                                                    budget: next_budget
+                                                                                },
+                                                                            _ -> run(nodes, cur_len, bindings, work, values, pushed.top, vlen, next_steps)
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                },
+                                            RewriteAction::Finish { first } -> {
+                                                let cc: u64 = |tw|::term_child_count(node.tag);
+                                                match first >= values.length || cc > values.length - first || first + cc != vlen {
+                                                    true ->
+                                                        RewriteResult {
+                                                            status: ABS_ERR_STACK_OVERFLOW,
+                                                            handle: 0u32,
+                                                            next_len: cur_len,
+                                                            offending_decl: 0u32,
+                                                            budget: next_budget
+                                                        },
+                                                    _ -> {
+                                                        let c0: u32 = match cc > 0u64 {
+                                                            true -> values[first],
+                                                            _ -> node.c0
+                                                        };
+                                                        let c1: u32 = match cc > 1u64 && first + 1u64 < values.length {
+                                                            true -> values[first + 1u64],
+                                                            _ -> node.c1
+                                                        };
+                                                        let c2: u32 = match cc > 2u64 && first + 2u64 < values.length {
+                                                            true -> values[first + 2u64],
+                                                            _ -> node.c2
+                                                        };
+                                                        let c3: u32 = match cc > 3u64 && first + 3u64 < values.length {
+                                                            true -> values[first + 3u64],
+                                                            _ -> node.c3
+                                                        };
+                                                        let rebuilt: |tw|::TermNode = |tw|::TermNode {
+                                                            tag: node.tag,
+                                                            payload: node.payload,
+                                                            c0: c0,
+                                                            c1: c1,
+                                                            c2: c2,
+                                                            c3: c3
+                                                        };
+                                                        match |syntax|::equal(node, rebuilt) {
+                                                            true -> {
+                                                                values[first] = h;
+                                                                run(nodes, cur_len, bindings, work, values, idx, first + 1u64, next_steps)
+                                                            },
+                                                            _ -> {
+                                                                let pushed: |tw|::TermOpResult = |tw|::term_push(nodes, cur_len, rebuilt);
+                                                                match pushed.status != |tw|::KERNEL_OK {
+                                                                    true ->
+                                                                        RewriteResult {
+                                                                            status: ABS_ERR_ARENA_FULL,
+                                                                            handle: 0u32,
+                                                                            next_len: cur_len,
+                                                                            offending_decl: 0u32,
+                                                                            budget: next_budget
+                                                                        },
+                                                                    _ -> {
+                                                                        values[first] = pushed.handle;
+                                                                        run(nodes, pushed.next_len, bindings, work, values, idx, first + 1u64, next_steps)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                },
+            _ ->
+                match vlen == 0u64 {
+                    true ->
+                        RewriteResult {
+                            status: ABS_ERR_DUMMY_TERM,
+                            handle: 0u32,
+                            next_len: cur_len,
+                            offending_decl: 0u32,
+                            budget: |tw|::Budget { remaining_steps: remaining_steps }
+                        },
+                    _ ->
+                        RewriteResult {
+                            status: ABS_OK,
+                            handle: values[0u64],
+                            next_len: cur_len,
+                            offending_decl: 0u32,
+                            budget: |tw|::Budget { remaining_steps: remaining_steps }
+                        }
+                }
+        }
+    }
+}
+
+// Quantify the conclusion in selection order in the original signature.
+public machine quantify_declaration_parameters(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    decls: @[|tw|::Declaration],
+    selected: @[u32],
+    conclusion: u32,
+    budget: |tw|::Budget,
+    bindings: @mutable [AbsBinding],
+    work: @mutable [RewriteWork],
+    values: @mutable [u32]
+) -> RewriteResult {
+    match decls.length > 4294967295u64 || selected.length > 4294967295u64 || bindings.length < decls.length {
+        true -> RewriteResult {
+                status: ABS_ERR_DEPTH_OVERFLOW,
+                handle: 0u32,
+                next_len: len,
+                offending_decl: 0u32,
+                budget: budget
+            },
+        _ -> {
+            init_global_bindings(bindings, decls.length, 0u64);
+            let sel_res: BindingPlanResult = mark_param_bindings(decls, selected, bindings, 0u64);
+            match sel_res.status != ABS_OK {
+                true -> RewriteResult {
+                        status: sel_res.status,
+                        handle: 0u32,
+                        next_len: len,
+                        offending_decl: sel_res.offending_decl,
+                        budget: budget
+                    },
+                _ -> {
+                    let top_scope: AbsScope = AbsScope {
+                        available: selected.length as u32,
+                        context: 0u32,
+                        depth: 0u32
+                    };
+                    let body_res: RewriteResult = rewrite_abstracted_term(
+                        nodes,
+                        len,
+                        @bindings[0u64..decls.length],
+                        conclusion,
+                        top_scope,
+                        budget,
+                        work,
+                        values
+                    );
+                    match body_res.status != ABS_OK {
+                        true -> body_res,
+                        _ ->
+                            wrap_pi_telescope(
+                                nodes,
+                                body_res.next_len,
+                                decls,
+                                selected,
+                                @bindings[0u64..decls.length],
+                                selected.length,
+                                body_res.handle,
+                                body_res.budget,
+                                work,
+                                values
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine wrap_pi_telescope(
+        nodes: @mutable [|tw|::TermNode],
+        cur_len: u32,
+        decls: @[|tw|::Declaration],
+        selected: @[u32],
+        bindings: @[AbsBinding],
+        rem: u64,
+        cur_ty: u32,
+        budget: |tw|::Budget,
+        work: @mutable [RewriteWork],
+        values: @mutable [u32]
+    ) -> RewriteResult
+        requires rem <= selected.length && selected.length <= 4294967295u64
+        terminates by rem {
+        transition rem > 0u64 {
+            true -> {
+                let ord: u64 = rem - 1u64;
+                let di: u64 = selected[ord] as u64;
+                match di >= decls.length {
+                    true -> RewriteResult {
+                            status: ABS_ERR_UNKNOWN_ASSUMPTION,
+                            handle: 0u32,
+                            next_len: cur_len,
+                            offending_decl: selected[ord],
+                            budget: budget
+                        },
+                    _ -> {
+                        let dom_scope: AbsScope = AbsScope { available: ord as u32, context: 0u32, depth: 0u32 };
+                        let dom_res: RewriteResult = rewrite_abstracted_term(nodes, cur_len, bindings, decls[di].ty, dom_scope, budget, work, values);
+                        match dom_res.status != ABS_OK {
+                            true -> dom_res,
+                            _ -> {
+                                let pi_node: |tw|::TermNode = |tw|::TermNode {
+                                    tag: |tw|::TERM_PI,
+                                    payload: 0u32,
+                                    c0: dom_res.handle,
+                                    c1: cur_ty,
+                                    c2: 0u32,
+                                    c3: 0u32
+                                };
+                                let pushed: |tw|::TermOpResult = |tw|::term_push(nodes, dom_res.next_len, pi_node);
+                                match pushed.status != |tw|::KERNEL_OK {
+                                    true ->
+                                        RewriteResult {
+                                            status: ABS_ERR_ARENA_FULL,
+                                            handle: 0u32,
+                                            next_len: dom_res.next_len,
+                                            offending_decl: 0u32,
+                                            budget: dom_res.budget
+                                        },
+                                    _ -> wrap_pi_telescope(nodes, pushed.next_len, decls, selected, bindings, ord, pushed.handle, dom_res.budget, work, values)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> RewriteResult {
+                    status: ABS_OK,
+                    handle: cur_ty,
+                    next_len: cur_len,
+                    offending_decl: 0u32,
+                    budget: budget
+                }
+        }
+    }
+}

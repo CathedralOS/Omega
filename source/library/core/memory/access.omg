@@ -2,7 +2,7 @@
 // over memory and extents (machines.md, "Static declarations and explicit
 // state"). All inputs are passed as explicit parameters.
 
-use memory/extent.omg;
+use memory/backing.omg;
 use memory/layout.omg;
 use types/reflect.omg;
 
@@ -241,78 +241,34 @@ public boundary machine view_mut<Source, View>(
 ) -> @mutable View
     reaches none;
 
-// Opens a mutable access view over a `Resident<P, Source>` extent while
-// keeping its `Resident` state intact after the borrow ends.
-public boundary machine view_resident_mut<P, Source, View>(
-    storage: @mutable |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, Source>
-) -> @mutable View
-    reaches none;
-
 // Queries `ResourceProfileSupply<Role>::profile` and opens a shared `View`
 // over external content in `storage` without claiming `Resident` or `Vacant`.
 // The returned borrow is tied to `storage`'s lifetime `'storage`.
-public machine view_extent<'storage, View, Role>(
-    storage: @'storage |extent|::Extent in |extent|::Extent::Granted
+public machine view_backing<'storage, View, Role>(
+    storage: @'storage |backing|::BackedRange
 ) -> |layout|::AccessOutcome<@'storage View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
     let profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<Role>::profile(storage);
-    view_from_profile::<View, Role>(storage, @profile)
+    view_backing_from_profile::<View, Role>(storage, @profile)
 }
 
-boundary machine view_from_profile<'storage, View, Role>(
-    storage: @'storage |extent|::Extent in |extent|::Extent::Granted,
+boundary machine view_backing_from_profile<'storage, View, Role>(
+    storage: @'storage |backing|::BackedRange,
     profile: @|layout|::ResourceProfile
 ) -> |layout|::AccessOutcome<@'storage View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure>
     reaches none;
 
-// Mutable counterpart to `view_extent`: queries the same resource profile and
+// Mutable counterpart to `view_backing`: queries the same resource profile and
 // returns an exclusive `@'storage mutable View` permitting profile-allowed
 // writes.
-public machine view_extent_mut<'storage, View, Role>(
-    storage: @'storage mutable |extent|::Extent in |extent|::Extent::Granted
+public machine view_backing_mut<'storage, View, Role>(
+    storage: @'storage mutable |backing|::BackedRange
 ) -> |layout|::AccessOutcome<@'storage mutable View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
     let profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<Role>::profile(storage);
-    view_mut_from_profile::<View, Role>(storage, @profile)
+    view_backing_mut_from_profile::<View, Role>(storage, @profile)
 }
 
-boundary machine view_mut_from_profile<'storage, View, Role>(
-    storage: @'storage mutable |extent|::Extent in |extent|::Extent::Granted,
+boundary machine view_backing_mut_from_profile<'storage, View, Role>(
+    storage: @'storage mutable |backing|::BackedRange,
     profile: @|layout|::ResourceProfile
 ) -> |layout|::AccessOutcome<@'storage mutable View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure>
     reaches none;
-
-// Internal compiler primitives that bind a completed `ResourceProfile` query
-// to `storage` before writing a new `Resident<P, T>` value or extracting an
-// existing one.
-boundary machine initialize_from_profile<P, T, Storage, Role>(
-    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
-    value: T,
-    profile: @|layout|::ResourceProfile
-) -> |layout|::AccessOutcome<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>, |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>, |layout|::AccessInitializationFailure>
-    reaches none;
-
-boundary machine extract_resident<P, T, Storage, Role>(
-    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>,
-    profile: @|layout|::ResourceProfile
-) -> |layout|::AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
-    reaches none;
-
-// Initializes `value` into a `Granted & Vacant` extent via `AccessLifecycle`.
-// Returns the range as `Resident<P, T>` after writing all fields, or returns
-// both `storage` and `value` unchanged on `Rejected`.
-public machine initialize_owned<P, T>(
-    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
-    value: T
-) -> |layout|::AccessOutcome<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>, |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>, |layout|::AccessInitializationFailure> {
-    |layout|::AccessLifecycle::<P, T>::initialize(storage, value)
-}
-
-// Moves the owned `T` out of a `Resident<P, T>` extent and returns both the
-// extracted value and the original extent marked `Vacant`. Disallowed while
-// borrows or partial moves are active.
-public machine move_out_owned<P, T>(
-    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>
-) -> |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T> {
-    transition |layout|::AccessLifecycle::<P, T>::move_out(storage) {
-        |layout|::AccessExtraction::Moved { storage as vacant, value } -> |layout|::AccessReturn { source: vacant, custody: value }
-    }
-}

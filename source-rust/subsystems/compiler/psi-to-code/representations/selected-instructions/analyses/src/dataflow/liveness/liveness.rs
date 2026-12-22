@@ -44,12 +44,22 @@ shared_plan_carrier!(ValidatedLiveness: LivenessPlan, LivenessValidationReceipt 
 impl ValidatedLiveness {
     /// Drop the underlying per-function liveness rows in parallel when this
     /// handle is the sole owner and multiple workers are available.
+    /// Extract uniquely-owned per-function liveness rows and release the plan's
+    /// selected-program reference immediately for concurrent teardown.
+    pub fn into_drop_functions(
+        self,
+    ) -> Option<Vec<std::sync::Arc<selected_instructions::FunctionLiveness>>> {
+        std::sync::Arc::try_unwrap(self.plan)
+            .ok()
+            .map(|plan| plan.functions)
+    }
+
     pub fn parallel_drop(self) {
         if worker_budget::current_workers() > 1
-            && let Ok(plan) = std::sync::Arc::try_unwrap(self.plan)
+            && let Some(functions) = self.into_drop_functions()
         {
             use worker_budget::prelude::*;
-            plan.functions.into_par_iter().for_each(drop);
+            functions.into_par_iter().for_each(drop);
         }
     }
 }

@@ -88,7 +88,13 @@ impl TerminalExecution<'_> {
             || self.boundary_supplies.get(&requirement.boundary).copied()
                 != Some(AdmittedBoundarySupply::CheckedProvider(completion.provider))
             || storage.structural_type != plan.storage.carrier
-            || !storage.qualifications.contains(&plan.storage.granted)
+            || !terminal_semantics::backing_has_granted_domain(
+                &self.program.catalogs,
+                plan.storage.carrier,
+                plan.storage.granted,
+                &storage.qualifications,
+                &storage.projected_qualifications,
+            )
             || content.is_some_and(|content| !storage.qualifications.contains(&content))
         {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
@@ -174,7 +180,13 @@ impl TerminalExecution<'_> {
         let value =
             self.resolve_live_projection(argument.place, &argument.path, argument.access)?;
         if value.structural_type != plan.storage.carrier
-            || !value.qualifications.contains(&plan.storage.granted)
+            || !terminal_semantics::backing_has_granted_domain(
+                &self.program.catalogs,
+                plan.storage.carrier,
+                plan.storage.granted,
+                &value.qualifications,
+                &value.projected_qualifications,
+            )
         {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
                 "profile supply did not borrow its exact granted extent",

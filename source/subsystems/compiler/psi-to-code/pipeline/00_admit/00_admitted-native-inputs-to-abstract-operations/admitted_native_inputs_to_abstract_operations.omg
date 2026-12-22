@@ -164,20 +164,6 @@ public machine stage00_flat_map_is_strictly_sorted(
     |lf|::flat_map_is_strictly_sorted(rows)
 }
 
-public machine stage00_plan_body2_ssa_forwarding_into(
-    b1_ops: @[|lf|::BodyOpForwardingRow],
-    b1_count: u64,
-    b2_ops: @[|lf|::BodyOpForwardingRow],
-    b2_count: u64,
-    l2_iv_next: u64,
-    live_entries_scratch: @mutable [|lf|::LiveForwardEntry],
-    out_forwarded: @mutable [|lf|::ForwardedPair],
-    out_skipped_indices: @mutable [u64]
-) -> |lf|::SsaForwardingSummary
-    ensures result.forwarded_count <= out_forwarded.length && result.skipped_count <= out_skipped_indices.length {
-    |lf|::plan_body2_ssa_forwarding_into(b1_ops, b1_count, b2_ops, b2_count, l2_iv_next, live_entries_scratch, out_forwarded, out_skipped_indices)
-}
-
 public machine stage00_scope_target_admitted(
     req: u8,
     arch: u8

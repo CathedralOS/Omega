@@ -1,0 +1,174 @@
+// Share validated proof terms by syntax. Each original handle maps to the
+// destination representative assigned after processing all of its children.
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/syntax.omg;
+use proof_evidence/postorder.omg;
+
+public data Result [copy] {
+    status: u8;
+    handle: u32;
+    next_len: u32;
+    reused_nodes: u32;
+}
+
+machine rebuild(
+    node: |tw|::TermNode,
+    mapping: @[u32],
+    count: u64
+) -> |tw|::TermNode
+    terminates by count {
+    transition count > 0 {
+        false -> node,
+        true -> {
+            let index: u64 = count - 1;
+            let child: u64 = |tw|::term_child_at(node, index) as u64;
+            transition child < mapping.length {
+                false -> |tw|::TermNode { .. },
+                true -> rebuild(|tw|::term_with_child(node, index, mapping[child]), mapping, index)
+            }
+        }
+    }
+}
+
+machine publish(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    root: u32,
+    mapping: @mutable [u32],
+    order: @[|postorder|::Ordered],
+    index: @mutable [|syntax|::Slot],
+    used: @mutable u64,
+    in_place: bool8,
+    position: u64,
+    reused: u32
+) -> Result
+    requires position <= order.length
+    terminates by order.length - position {
+    transition {
+        position == order.length && (root as u64) < mapping.length ->
+            Result {
+                status: |tw|::KERNEL_OK,
+                handle: mapping[root as u64],
+                next_len: len,
+                reused_nodes: reused
+            },
+        position >= order.length -> Result { status: |tw|::KERNEL_ERR_INVALID_HANDLE, next_len: len, .. },
+        _ -> {
+            let entry: |postorder|::Ordered = order[position];
+            let slot: u64 = entry.term as u64;
+            let node: |tw|::TermNode = rebuild(entry.node, @mapping[..], |tw|::term_child_count(entry.node.tag));
+            let original: u32 = match in_place {
+                true -> entry.term,
+                false -> len
+            };
+            let before: u64 = $used;
+            let result: |tw|::TermOpResult = |syntax|::canonicalize(index, used, nodes, len, node, original);
+            transition {
+                result.status != |tw|::KERNEL_OK -> Result { status: result.status, next_len: len, .. },
+                slot >= mapping.length -> Result { status: |tw|::KERNEL_ERR_INVALID_HANDLE, next_len: len, .. },
+                _ -> {
+                    mapping[slot] = result.handle;
+                    let hits: u32 = match before == $used && reused < 4294967295 {
+                        true -> reused + 1,
+                        false -> reused
+                    };
+                    publish(nodes, result.next_len, root, mapping, order, index, used, in_place, position + 1, hits)
+                }
+            }
+        }
+    }
+}
+
+public machine share_term_in_place(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    root: u32,
+    mapping: @mutable [u32],
+    marks: @mutable [|postorder|::Mark],
+    pending: @mutable [|postorder|::Visit],
+    order: @mutable [|postorder|::Ordered],
+    index: @mutable [|syntax|::Slot],
+    steps: u64
+) -> Result {
+    let plan: |postorder|::Schedule = prepare(@nodes[..], len, root, mapping.length, marks, pending, order, steps);
+    transition {
+        plan.status != |tw|::KERNEL_OK -> Result { status: plan.status, next_len: len, .. },
+        plan.count > order.length || plan.count > index.length -> Result { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, next_len: len, .. },
+        _ -> {
+            mutable used: u64 = 0;
+            publish(nodes, len, root, mapping, @order[..plan.count], index, @mutable used, true, 0, 0)
+        }
+    }
+}
+
+public machine import_term(
+    source: @[|tw|::TermNode],
+    source_len: u32,
+    root: u32,
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    mapping: @mutable [u32],
+    marks: @mutable [|postorder|::Mark],
+    pending: @mutable [|postorder|::Visit],
+    order: @mutable [|postorder|::Ordered],
+    index: @mutable [|syntax|::Slot],
+    steps: u64
+) -> Result {
+    let plan: |postorder|::Schedule = prepare(source, source_len, root, mapping.length, marks, pending, order, steps);
+    transition {
+        plan.status != |tw|::KERNEL_OK -> Result { status: plan.status, next_len: len, .. },
+        (len as u64) > nodes.length -> Result { status: |tw|::KERNEL_ERR_INVALID_HANDLE, next_len: len, .. },
+        plan.count > order.length || (len as u64) > index.length || plan.count > index.length - (len as u64) ->
+            Result { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, next_len: len, .. },
+        _ -> {
+            mutable used: u64 = 0;
+            let status: u8 = seed(nodes, len, index, @mutable used, 0);
+            transition status == |tw|::KERNEL_OK {
+                false -> Result { status: status, next_len: len, .. },
+                true -> publish(nodes, len, root, mapping, @order[..plan.count], index, @mutable used, false, 0, 0)
+            }
+        }
+    }
+
+    machine seed(
+        nodes: @mutable [|tw|::TermNode],
+        len: u32,
+        index: @mutable [|syntax|::Slot],
+        used: @mutable u64,
+        handle: u32
+    ) -> u8
+        requires handle <= len && (len as u64) <= nodes.length
+        terminates by len - handle {
+        transition handle < len && (handle as u64) < nodes.length {
+            false -> |tw|::KERNEL_OK,
+            true -> {
+                let node: |tw|::TermNode = nodes[handle as u64];
+                let result: |tw|::TermOpResult = |syntax|::canonicalize(index, used, nodes, len, node, handle);
+                transition result.status == |tw|::KERNEL_OK {
+                    true -> seed(nodes, len, index, used, handle + 1),
+                    false -> result.status
+                }
+            }
+        }
+    }
+}
+
+machine prepare(
+    nodes: @[|tw|::TermNode],
+    len: u32,
+    root: u32,
+    capacity: u64,
+    marks: @mutable [|postorder|::Mark],
+    pending: @mutable [|postorder|::Visit],
+    order: @mutable [|postorder|::Ordered],
+    steps: u64
+) -> |postorder|::Schedule {
+    let count: u64 = len as u64;
+    transition {
+        count > capacity || count > marks.length -> |postorder|::Schedule { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
+        _ -> {
+            |postorder|::clear(marks, count);
+            |postorder|::visit(nodes, len, root, marks, pending, order, steps)
+        }
+    }
+}

@@ -61,11 +61,44 @@ impl CompilationSources {
     /// Release all retained parsed units and admitted source catalogue entries
     /// once project opening has finished assembling syntax for every target.
     pub fn clear(&mut self) {
-        self.admission = Default::default();
-        self.parsed
-            .write()
-            .unwrap_or_else(|error| error.into_inner())
-            .clear();
+        let admission = std::mem::take(&mut self.admission);
+        let parsed = std::sync::Arc::clone(&self.parsed);
+        if worker_budget::current_workers() > 1 {
+            worker_budget::join(
+                || drop(admission),
+                || {
+                    parsed
+                        .write()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .clear();
+                },
+            );
+        } else {
+            drop(admission);
+            parsed
+                .write()
+                .unwrap_or_else(|error| error.into_inner())
+                .clear();
+        }
+    }
+
+    /// Drop admitted source coordinates and uniquely-owned parsed units in parallel.
+    pub fn parallel_drop(self) {
+        let Self { admission, parsed } = self;
+        if worker_budget::current_workers() <= 1 {
+            drop(admission);
+            drop(parsed);
+            return;
+        }
+        worker_budget::join(
+            || drop(admission),
+            || {
+                if let Ok(lock) = std::sync::Arc::try_unwrap(parsed) {
+                    let mut table = lock.into_inner().unwrap_or_else(|error| error.into_inner());
+                    table.clear();
+                }
+            },
+        );
     }
 
     pub fn lookup_cached_parse(

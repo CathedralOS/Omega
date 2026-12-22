@@ -857,6 +857,30 @@ impl ProjectProducts {
         Ok((product, self.2))
     }
 
+    /// Release retained parsed-unit catalogues on every opened target once
+    /// target preparation has finished assembling Product stages.
+    pub fn release_catalogues(&self) {
+        for (_, deployment) in &self.0 {
+            if let Ok(planned) = deployment {
+                planned.release_catalogue();
+            }
+        }
+    }
+
+    /// Tear down opened target plans and their syntax/preparation tables in parallel.
+    pub fn parallel_drop(self) {
+        let Self(deployments, rechecks, timings) = self;
+        drop(rechecks);
+        drop(timings);
+        for (_, deployment) in deployments {
+            if let Ok(rc) = deployment
+                && let Ok(planned) = Rc::try_unwrap(rc)
+            {
+                planned.parallel_drop();
+            }
+        }
+    }
+
     pub fn select(
         &self,
         target: TargetProfile,

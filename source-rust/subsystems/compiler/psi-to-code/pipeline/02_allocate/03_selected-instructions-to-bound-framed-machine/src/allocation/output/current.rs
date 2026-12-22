@@ -42,21 +42,63 @@ impl CurrentAllocation {
             ranges,
             legality,
             homes,
+            manifest,
+            environment,
             effects,
-            ..
+            evidence,
+            selections: _,
+            budget: _,
+            history,
+            publication,
         } = self;
+        if worker_budget::current_workers() <= 1 {
+            drop(program);
+            drop(selected);
+            drop(effects);
+            drop(homes);
+            drop(legality);
+            drop(ranges);
+            drop(liveness);
+            drop(manifest);
+            drop(environment);
+            drop(evidence);
+
+            drop(history);
+            drop(publication);
+            return;
+        }
+        use worker_budget::prelude::*;
         drop(program);
         drop(selected);
-        if worker_budget::current_workers() > 1
-            && let Ok(plan) = Arc::try_unwrap(effects)
-        {
-            use worker_budget::prelude::*;
-            plan.functions.into_par_iter().for_each(drop);
-        }
-        homes.parallel_drop();
-        legality.parallel_drop();
-        ranges.parallel_drop();
-        liveness.parallel_drop();
+        worker_budget::join(
+            || {
+                worker_budget::join(
+                    || {
+                        if let Ok(plan) = Arc::try_unwrap(effects) {
+                            plan.functions.into_par_iter().for_each(drop);
+                        }
+                    },
+                    || {
+                        worker_budget::join(|| homes.parallel_drop(), || legality.parallel_drop());
+                    },
+                );
+            },
+            || {
+                worker_budget::join(
+                    || {
+                        worker_budget::join(|| ranges.parallel_drop(), || liveness.parallel_drop());
+                    },
+                    || {
+                        drop(manifest);
+                        drop(environment);
+                        drop(evidence);
+
+                        drop(history);
+                        drop(publication);
+                    },
+                );
+            },
+        );
     }
 
     // Freeze the borrowed `AllocationOutput` into owned state and compute

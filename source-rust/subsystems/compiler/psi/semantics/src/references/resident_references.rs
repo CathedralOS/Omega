@@ -44,6 +44,70 @@ pub fn resident_reference_plan(
     .ok_or("resident interpretation requires one exact retained placement")
 }
 
+/// Returns `Some((region_field_identity, region_structural_type))` when `carrier`
+/// is a linear backing-range record (`BackedRange`) whose linear custody is held
+/// by a single zero-byte structural linear field (such as
+/// `region [erased]: Region in Backed`), or `None` when `carrier` owns its
+/// linear claim directly (legacy `Extent`).
+pub fn backing_range_region_field(
+    module: &TerminalModule,
+    carrier: StructuralTypeId,
+) -> Option<(terminal_psi::TerminalIdentityIndex, StructuralTypeId)> {
+    let declaration = module.structural_type(carrier)?;
+    if declaration.owns_linear_claim
+        || declaration.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+    {
+        return None;
+    }
+    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+        return None;
+    };
+    let mut region_field = None;
+    for field in fields {
+        if field.field_type.scalar_type().is_some() {
+            continue;
+        }
+        let child_type = field.field_type.as_structural()?;
+        let child_decl = module.structural_type(child_type)?;
+        let is_zero_byte_record = matches!(
+            &child_decl.shape,
+            StructuralTypeShape::Record {
+                fields: child_fields,
+                ..
+            } if child_fields
+                .iter()
+                .all(|child_field| child_field.relevance.is_erased())
+        );
+        if !child_decl.owns_linear_claim || !is_zero_byte_record || region_field.is_some() {
+            return None;
+        }
+        region_field = Some((field.identity, child_type));
+    }
+    region_field
+}
+
+/// Checks whether a backing storage value of type `carrier` carries `granted`
+/// either at root (direct linear `Extent`) or on its zero-byte linear `region`
+/// field (`BackedRange`).
+pub fn backing_has_granted_domain(
+    module: &TerminalModule,
+    carrier: StructuralTypeId,
+    granted: semantic_vocabulary::StructuralDomainId,
+    qualifications: &[semantic_vocabulary::StructuralDomainId],
+    projected_qualifications: &[terminal_psi::StructuralPathQualification],
+) -> bool {
+    if let Some((region_identity, _)) = backing_range_region_field(module, carrier) {
+        let (region_domains, _) = terminal_psi::StructuralPathQualification::select(
+            qualifications,
+            projected_qualifications,
+            &[terminal_psi::StructuralPathSegment::Field(region_identity)],
+        );
+        region_domains.contains(&granted)
+    } else {
+        qualifications.contains(&granted)
+    }
+}
+
 pub(crate) fn validate_resident_owner_geometry(
     module: &TerminalModule,
     carrier: StructuralTypeId,
@@ -53,7 +117,9 @@ pub(crate) fn validate_resident_owner_geometry(
     let declaration = module
         .structural_type(carrier)
         .ok_or("placement extent carrier is absent")?;
-    validate_resident_owner_fields(declaration, base, length)
+    let has_linear_custody =
+        declaration.owns_linear_claim || backing_range_region_field(module, carrier).is_some();
+    validate_resident_owner_fields_with_custody(declaration, has_linear_custody, base, length)
 }
 
 pub fn validate_resident_owner_fields(
@@ -61,10 +127,24 @@ pub fn validate_resident_owner_fields(
     base: semantic_vocabulary::StructuralFieldId,
     length: semantic_vocabulary::StructuralFieldId,
 ) -> Result<(), &'static str> {
+    validate_resident_owner_fields_with_custody(
+        declaration,
+        declaration.owns_linear_claim,
+        base,
+        length,
+    )
+}
+
+fn validate_resident_owner_fields_with_custody(
+    declaration: &terminal_psi::StructuralTypeDeclaration,
+    has_linear_custody: bool,
+    base: semantic_vocabulary::StructuralFieldId,
+    length: semantic_vocabulary::StructuralFieldId,
+) -> Result<(), &'static str> {
     let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err("placement extent carrier is not a record");
     };
-    if !declaration.owns_linear_claim || base == length {
+    if !has_linear_custody || base == length {
         return Err("placement extent lost linear custody or distinct geometry fields");
     }
     const INVALID_ROLES: &str = "placement extent geometry roles have incorrect scalar types";

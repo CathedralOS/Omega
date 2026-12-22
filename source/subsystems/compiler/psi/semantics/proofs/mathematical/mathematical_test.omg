@@ -7,7 +7,9 @@ use {psi_mathematical_term_arena}/levels.omg as lv;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use typing/inductive.omg as ind;
 use typing/strict_and_conversion.omg as sc;
-use term/batch_and_abstraction.omg as ba;
+use proof_evidence/abstraction.omg;
+use proof_evidence/batch.omg;
+use proof_evidence/postorder.omg;
 use typing/typing_and_conversion.omg as tc;
 use proof_evidence/signature_and_proof_evidence.omg as evidence;
 use typing/plain_and_indexed_data.omg as plain_idx;
@@ -973,8 +975,24 @@ public machine test_batch_sharing_import_and_abstraction()
     );
     len = pair_dup.next_len;
 
-    let shared: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable arena[..], len, pair_dup.handle);
-    require_true(shared.status == |ba|::ABS_OK);
+    mutable dependencies: [bool8; 64];
+    mutable mapping: [u32; 64];
+    mutable marks: [|postorder|::Mark; 64];
+    mutable batch_visits: [|postorder|::Visit; 64];
+    mutable ordered: [|postorder|::Ordered; 64];
+    mutable syntax_index: [|syntax|::Slot; 64];
+    let shared: |batch|::Result = |batch|::share_term_in_place(
+        @mutable arena[..],
+        len,
+        pair_dup.handle,
+        @mutable mapping[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        @mutable syntax_index[..],
+        1024
+    );
+    require_true(shared.status == |tw|::KERNEL_OK);
     require_true(shared.reused_nodes == 1u32);
     len = shared.next_len;
     let sh: u64 = shared.handle as u64;
@@ -995,19 +1013,53 @@ public machine test_batch_sharing_import_and_abstraction()
         }
     );
     len = cyc.next_len;
-    let cyc_res: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable arena[..], len, cyc.handle);
-    require_true(cyc_res.status == |ba|::ABS_ERR_DUMMY_TERM);
+    let cyc_res: |batch|::Result = |batch|::share_term_in_place(
+        @mutable arena[..],
+        len,
+        cyc.handle,
+        @mutable mapping[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        @mutable syntax_index[..],
+        1024
+    );
+    require_true(cyc_res.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
 
     // 2. Cross-arena term import interns structurally across repeated imports.
     mutable dst: [|tw|::TermNode; 64];
     zero_terms(@mutable dst[..], 0u64);
-    let imp1: |ba|::BatchImportResult = |ba|::import_term_into_arena(@arena[..], len, shared.handle, @mutable dst[..], 0u32);
-    require_true(imp1.status == |ba|::ABS_OK);
-    require_true(imp1.dst_len == 2u32);
-    let imp2: |ba|::BatchImportResult = |ba|::import_term_into_arena(@arena[..], len, pair_dup.handle, @mutable dst[..], imp1.dst_len);
-    require_true(imp2.status == |ba|::ABS_OK);
+    let imp1: |batch|::Result = |batch|::import_term(
+        @arena[..],
+        len,
+        shared.handle,
+        @mutable dst[..],
+        0u32,
+        @mutable mapping[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        @mutable syntax_index[..],
+        1024
+    );
+    require_true(imp1.status == |tw|::KERNEL_OK);
+    require_true(imp1.next_len == 2u32);
+    let imp2: |batch|::Result = |batch|::import_term(
+        @arena[..],
+        len,
+        pair_dup.handle,
+        @mutable dst[..],
+        imp1.next_len,
+        @mutable mapping[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        @mutable syntax_index[..],
+        1024
+    );
+    require_true(imp2.status == |tw|::KERNEL_OK);
     require_true(imp2.handle == imp1.handle);
-    require_true(imp2.dst_len == imp1.dst_len);
+    require_true(imp2.next_len == imp1.next_len);
 
     // 3. Dependency closure & abstraction binding plan.
     mutable abs_arena: [|tw|::TermNode; 64];
@@ -1098,40 +1150,78 @@ public machine test_batch_sharing_import_and_abstraction()
         }
     ];
     let sel_both: [u32; 2] = [0u32, 1u32];
-    mutable bindings: [|ba|::AbsBinding; 4] = [
-        |ba|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 },
-        |ba|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 },
-        |ba|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 },
-        |ba|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 }
+    mutable bindings: [|abstraction|::AbsBinding; 4] = [
+        |abstraction|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 },
+        |abstraction|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 },
+        |abstraction|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 },
+        |abstraction|::AbsBinding { kind: 0u8, value: 0u32, level_arity: 0u32 }
     ];
-    let plan_ok: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings(@abs_arena[..], alen, @decls[..], @sel_both[..], @mutable bindings[..]);
-    require_true(plan_ok.status == |ba|::ABS_OK);
+    let plan_ok: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
+        @abs_arena[..],
+        alen,
+        @decls[..],
+        @sel_both[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        1024
+    );
+    require_true(plan_ok.status == |abstraction|::ABS_OK);
     require_true(plan_ok.global_count == 1u32);
-    require_true(bindings[0].kind == |ba|::BINDING_BOUND && bindings[0].value == 0u32);
-    require_true(bindings[1].kind == |ba|::BINDING_BOUND && bindings[1].value == 1u32);
-    require_true(bindings[2].kind == |ba|::BINDING_DEFINITION && bindings[2].value == c1.handle);
-    require_true(bindings[3].kind == |ba|::BINDING_GLOBAL && bindings[3].value == 0u32);
+    require_true(bindings[0].kind == |abstraction|::BINDING_BOUND && bindings[0].value == 0u32);
+    require_true(bindings[1].kind == |abstraction|::BINDING_BOUND && bindings[1].value == 1u32);
+    require_true(bindings[2].kind == |abstraction|::BINDING_DEFINITION && bindings[2].value == c1.handle);
+    require_true(bindings[3].kind == |abstraction|::BINDING_GLOBAL && bindings[3].value == 0u32);
 
     // Selecting only decl 0 fails because assumption decl 1 depends on decl 0.
     let sel_only0: [u32; 1] = [0u32];
-    let plan_dep: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings(@abs_arena[..], alen, @decls[..], @sel_only0[..], @mutable bindings[..]);
-    require_true(plan_dep.status == |ba|::ABS_ERR_DEPENDENT_ASSUMPTION && plan_dep.offending_decl == 1u32);
+    let plan_dep: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
+        @abs_arena[..],
+        alen,
+        @decls[..],
+        @sel_only0[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        1024
+    );
+    require_true(plan_dep.status == |abstraction|::ABS_ERR_DEPENDENT_ASSUMPTION && plan_dep.offending_decl == 1u32);
 
     // Selecting a definition (decl 2) fails with NOT_AN_ASSUMPTION.
     let sel_def: [u32; 1] = [2u32];
-    let plan_def: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings(@abs_arena[..], alen, @decls[..], @sel_def[..], @mutable bindings[..]);
-    require_true(plan_def.status == |ba|::ABS_ERR_NOT_AN_ASSUMPTION && plan_def.offending_decl == 2u32);
+    let plan_def: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
+        @abs_arena[..],
+        alen,
+        @decls[..],
+        @sel_def[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        1024
+    );
+    require_true(plan_def.status == |abstraction|::ABS_ERR_NOT_AN_ASSUMPTION && plan_def.offending_decl == 2u32);
 
     // 4. Quantify `Apply(Const(0), Const(1))` over `[0, 1]` -> `Pi(Type, Pi(Var(0), Apply(Var(1), Var(0))))`.
-    let qres: |ba|::RewriteResult = |ba|::quantify_declaration_parameters(
+    mutable rewrite_work: [|abstraction|::RewriteWork; 16];
+    mutable rewritten: [u32; 16];
+    let qres: |abstraction|::RewriteResult = |abstraction|::quantify_declaration_parameters(
         @mutable abs_arena[..],
         alen,
         @decls[..],
         @sel_both[..],
         app01.handle,
-        |tw|::budget_default()
+        |tw|::budget_default(),
+        @mutable bindings[..],
+        @mutable rewrite_work[..],
+        @mutable rewritten[..]
     );
-    require_true(qres.status == |ba|::ABS_OK);
+    require_true(qres.status == |abstraction|::ABS_OK);
     let qh: u64 = qres.handle as u64;
     require_true(qh < 64u64 && abs_arena[qh].tag == |tw|::TERM_PI && abs_arena[qh].c0 == ty0.handle);
     let inner_pi: u64 = abs_arena[qh].c1 as u64;
@@ -3386,65 +3476,59 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     ) == |tw|::ASSUMPTION_CLOSURE_ERR);
 
     // 4. `rewrite_abstracted_term` preserves `c0`/`c1` on `BINDING_GLOBAL` and rejects unknown tags and unknown binding kinds.
-    let global_bind: [|ba|::AbsBinding; 1] = [|ba|::AbsBinding { kind: |ba|::BINDING_GLOBAL, value: 5u32, level_arity: 0u32 }];
-    let sc0: |ba|::AbsScope = |ba|::AbsScope { available: 0u32, context: 0u32, depth: 0u32 };
-    let rw_ok: |ba|::RewriteResult = |ba|::rewrite_abstracted_term(@mutable arena[..], len, @global_bind[..], r_c0_lv.handle, sc0, |tw|::budget_default());
-    require_true(rw_ok.status == |ba|::ABS_OK);
+    let global_bind: [|abstraction|::AbsBinding; 1] = [|abstraction|::AbsBinding { kind: |abstraction|::BINDING_GLOBAL, value: 5u32, level_arity: 0u32 }];
+    let sc0: |abstraction|::AbsScope = |abstraction|::AbsScope { available: 0u32, context: 0u32, depth: 0u32 };
+    mutable rewrite_work: [|abstraction|::RewriteWork; 8];
+    mutable rw_vals: [u32; 8];
+    let rw_ok: |abstraction|::RewriteResult = |abstraction|::rewrite_abstracted_term(
+        @mutable arena[..],
+        len,
+        @global_bind[..],
+        r_c0_lv.handle,
+        sc0,
+        |tw|::budget_default(),
+        @mutable rewrite_work[..],
+        @mutable rw_vals[..]
+    );
+    require_true(rw_ok.status == |abstraction|::ABS_OK);
     len = rw_ok.next_len;
     let rw_idx: u64 = rw_ok.handle as u64;
     require_true(rw_idx < 32u64 && arena[rw_idx].tag == |tw|::TERM_CONSTANT && arena[rw_idx].payload == 5u32 && arena[rw_idx].c0 == 7u32 && arena[rw_idx].c1 == 11u32);
 
-    let rw_bad_tag: |ba|::RewriteResult = |ba|::rewrite_abstracted_term(
+    let rw_bad_tag: |abstraction|::RewriteResult = |abstraction|::rewrite_abstracted_term(
         @mutable arena[..],
         len,
         @global_bind[..],
         r_bad_tag.handle,
         sc0,
-        |tw|::budget_default()
+        |tw|::budget_default(),
+        @mutable rewrite_work[..],
+        @mutable rw_vals[..]
     );
-    require_true(rw_bad_tag.status == |ba|::ABS_ERR_DUMMY_TERM);
-    let bad_bind: [|ba|::AbsBinding; 1] = [|ba|::AbsBinding { kind: 99u8, value: 0u32, level_arity: 0u32 }];
-    let rw_bad_kind: |ba|::RewriteResult = |ba|::rewrite_abstracted_term(@mutable arena[..], len, @bad_bind[..], r_c0_lv.handle, sc0, |tw|::budget_default());
-    require_true(rw_bad_kind.status == |ba|::ABS_ERR_DUMMY_TERM);
-    mutable rw_wk: [u8; 8];
-    mutable rw_wh: [u32; 8];
-    mutable rw_wa: [u32; 8];
-    mutable rw_wc: [u32; 8];
-    mutable rw_wd: [u32; 8];
-    mutable rw_wf: [u64; 8];
-    mutable rw_vals: [u32; 8];
-    let rw_into_ok: |ba|::RewriteResult = |ba|::rewrite_abstracted_term_into(
+    require_true(rw_bad_tag.status == |abstraction|::ABS_ERR_DUMMY_TERM);
+    let bad_bind: [|abstraction|::AbsBinding; 1] = [|abstraction|::AbsBinding { kind: 99u8, value: 0u32, level_arity: 0u32 }];
+    let rw_bad_kind: |abstraction|::RewriteResult = |abstraction|::rewrite_abstracted_term(
+        @mutable arena[..],
+        len,
+        @bad_bind[..],
+        r_c0_lv.handle,
+        sc0,
+        |tw|::budget_default(),
+        @mutable rewrite_work[..],
+        @mutable rw_vals[..]
+    );
+    require_true(rw_bad_kind.status == |abstraction|::ABS_ERR_DUMMY_TERM);
+    let short_rewrite: |abstraction|::RewriteResult = |abstraction|::rewrite_abstracted_term(
         @mutable arena[..],
         len,
         @global_bind[..],
         r_c0_lv.handle,
         sc0,
         |tw|::budget_default(),
-        @mutable rw_wk[..],
-        @mutable rw_wh[..],
-        @mutable rw_wa[..],
-        @mutable rw_wc[..],
-        @mutable rw_wd[..],
-        @mutable rw_wf[..],
+        @mutable rewrite_work[..0],
         @mutable rw_vals[..]
     );
-    require_true(rw_into_ok.status == |ba|::ABS_OK);
-    let rw_into_oom: |ba|::RewriteResult = |ba|::rewrite_abstracted_term_into(
-        @mutable arena[..],
-        len,
-        @global_bind[..],
-        r_c0_lv.handle,
-        sc0,
-        |tw|::budget_default(),
-        @mutable rw_wk[0u64..0u64],
-        @mutable rw_wh[..],
-        @mutable rw_wa[..],
-        @mutable rw_wc[..],
-        @mutable rw_wd[..],
-        @mutable rw_wf[..],
-        @mutable rw_vals[..]
-    );
-    require_true(rw_into_oom.status == |ba|::ABS_ERR_STACK_OVERFLOW);
+    require_true(short_rewrite.status == |abstraction|::ABS_ERR_STACK_OVERFLOW);
 
     // 5. `context_independent` rejects dummy and unknown tags.
     let ci_dummy: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_dummy.handle, |tw|::budget_default(), @mutable strict_visits[..]);
@@ -3533,7 +3617,7 @@ public machine test_arithmetic_and_term_operations()
     require_true(|tw|::term_child_binders(|tw|::TERM_PI, 1u64) == 1u32);
     require_true(|tw|::term_child_binders(|tw|::TERM_PI, 0u64) == 0u32);
 
-    // structural_equality & batch_and_abstraction & universe_levels_and_arity
+    // structural_equality & proof_evidence & universe_levels_and_arity
     let empty_lv: [|lv|::LevelNode; 1] = [|lv|::level_node_empty()];
     mutable share_buf: [|tw|::TermNode; 4] = [n_two, n_zero, n_two, n_two];
     mutable visits: [|seq_eq|::PairVisit; 1];
@@ -3563,8 +3647,23 @@ public machine test_arithmetic_and_term_operations()
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    let sh_res: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable share_buf[..], 2u32, 0u32);
-    require_true(sh_res.status == |ba|::ABS_OK && sh_res.handle == 0u32);
+    mutable mapping: [u32; 4];
+    mutable marks: [|postorder|::Mark; 4];
+    mutable batch_visits: [|postorder|::Visit; 4];
+    mutable ordered: [|postorder|::Ordered; 4];
+    mutable syntax_index: [|syntax|::Slot; 4];
+    let sh_res: |batch|::Result = |batch|::share_term_in_place(
+        @mutable share_buf[..],
+        2u32,
+        0u32,
+        @mutable mapping[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        @mutable syntax_index[..],
+        1024
+    );
+    require_true(sh_res.status == |tw|::KERNEL_OK && sh_res.handle == 0u32);
 }
 
 machine zero_term_nodes_local(
@@ -4145,10 +4244,10 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     }
 }
 
-public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decls()
+public machine test_batch_and_abstraction_use_caller_storage()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
-    // Build a 136-node arena (> 128!):
+    // Build a shared 136-node arena.
     //   0 = Two
     //   1 = Two (duplicate leaf!)
     //   2..133 = 132-step Pi chain over (0, prev) with base 1
@@ -4208,84 +4307,73 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
             c3: 0u32
         }
     );
-    let src_len: u32 = r_pi68.next_len; // 136 nodes (> 128!)
+    let src_len: u32 = r_pi68.next_len;
     require_true(src_len == 136u32);
 
-    // 1. share_term_in_place_into beyond 128 nodes.
-    mutable sh_vis: [u8; 140];
-    mutable sh_canon: [u32; 140];
-    mutable sh_post: [u32; 140];
-    mutable sh_stk_h: [u32; 320];
-    mutable sh_stk_l: [bool8; 320];
-    mutable sh_seen: [u32; 140];
-
-    let legacy_sh: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable src_arena[..], src_len, chain_root);
-    require_true(legacy_sh.status == |ba|::ABS_ERR_DUMMY_TERM);
-
-    let short_sh: |ba|::ShareInPlaceResult = |ba|::share_term_in_place_into(
+    mutable mapping: [u32; 140];
+    mutable marks: [|postorder|::Mark; 140];
+    mutable batch_visits: [|postorder|::Visit; 140];
+    mutable ordered: [|postorder|::Ordered; 140];
+    mutable syntax_index: [|syntax|::Slot; 140];
+    let short_sh: |batch|::Result = |batch|::share_term_in_place(
         @mutable src_arena[..],
         src_len,
         chain_root,
-        @mutable sh_vis[0u64..135u64],
-        @mutable sh_canon[..],
-        @mutable sh_post[..],
-        @mutable sh_stk_h[..],
-        @mutable sh_stk_l[..],
-        @mutable sh_seen[..],
+        @mutable mapping[..135],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        @mutable syntax_index[..],
         4096u64
     );
-    require_true(short_sh.status == |ba|::ABS_ERR_STACK_OVERFLOW);
+    require_true(short_sh.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
 
-    let ok_sh: |ba|::ShareInPlaceResult = |ba|::share_term_in_place_into(
+    let ok_sh: |batch|::Result = |batch|::share_term_in_place(
         @mutable src_arena[..],
         src_len,
         chain_root,
-        @mutable sh_vis[..],
-        @mutable sh_canon[..],
-        @mutable sh_post[..],
-        @mutable sh_stk_h[..],
-        @mutable sh_stk_l[..],
-        @mutable sh_seen[..],
+        @mutable mapping[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        @mutable syntax_index[..],
         4096u64
     );
-    require_true(ok_sh.status == |ba|::ABS_OK && ok_sh.reused_nodes >= 1u32);
+    require_true(ok_sh.status == |tw|::KERNEL_OK && ok_sh.reused_nodes >= 1u32);
 
-    // 2. import_term_into_arena_into beyond 128 source nodes.
     mutable dst_arena: [|tw|::TermNode; 200];
     zero_term_nodes_local(@mutable dst_arena[..], 0u64);
-    let legacy_imp: |ba|::BatchImportResult = |ba|::import_term_into_arena(@src_arena[..], src_len, chain_root, @mutable dst_arena[..], 0u32);
-    require_true(legacy_imp.status == |ba|::ABS_ERR_DUMMY_TERM);
-
-    let short_imp: |ba|::BatchImportResult = |ba|::import_term_into_arena_into(
+    let short_imp: |batch|::Result = |batch|::import_term(
         @src_arena[..],
         src_len,
         chain_root,
         @mutable dst_arena[..],
         0u32,
-        @mutable sh_vis[..],
-        @mutable sh_canon[0u64..135u64],
-        @mutable sh_stk_h[..],
-        @mutable sh_stk_l[..],
+        @mutable mapping[..135],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        @mutable syntax_index[..],
         4096u64
     );
-    require_true(short_imp.status == |ba|::ABS_ERR_STACK_OVERFLOW);
+    require_true(short_imp.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
 
-    let ok_imp: |ba|::BatchImportResult = |ba|::import_term_into_arena_into(
+    let ok_imp: |batch|::Result = |batch|::import_term(
         @src_arena[..],
         src_len,
         chain_root,
         @mutable dst_arena[..],
         0u32,
-        @mutable sh_vis[..],
-        @mutable sh_canon[..],
-        @mutable sh_stk_h[..],
-        @mutable sh_stk_l[..],
+        @mutable mapping[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        @mutable syntax_index[..],
         4096u64
     );
     // Two duplicate leaves collapse to 1 => 133 unique nodes in dst_arena.
-    require_true(ok_imp.status == |ba|::ABS_OK && ok_imp.dst_len == 133u32);
+    require_true(ok_imp.status == |tw|::KERNEL_OK && ok_imp.next_len == 133u32);
 
-    // 3. plan_abstraction_bindings_into beyond 64 declarations and 128 nodes (70 decls, 136 nodes).
     mutable decls: [|tw|::Declaration; 70];
     init_assumptions_ba(@mutable decls[..], r0.handle, 0u64);
     // Decl 69 is a definition whose body references decl 68 (r_c68).
@@ -4297,73 +4385,47 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
         kind: |tw|::DeclarationKind::Ordinary
     };
     let sel_one: [u32; 1] = [68u32];
-    mutable out_bindings: [|ba|::AbsBinding; 70];
-    mutable sel_kind: [u8; 70];
-    mutable sel_ord: [u32; 70];
-    mutable dep_decls: [bool8; 70];
-    mutable term_deps: [u8; 140];
+    mutable out_bindings: [|abstraction|::AbsBinding; 70];
+    mutable dependencies: [bool8; 140];
 
-    let legacy_plan: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings(@src_arena[..], src_len, @decls[..], @sel_one[..], @mutable out_bindings[..]);
-    require_true(legacy_plan.status == |ba|::ABS_ERR_DEPTH_OVERFLOW);
+    let short_plan: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
+        @src_arena[..],
+        src_len,
+        @decls[..],
+        @sel_one[..],
+        @mutable out_bindings[..69],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
+        4096u64
+    );
+    require_true(short_plan.status == |abstraction|::ABS_ERR_DEPTH_OVERFLOW);
 
-    let short_plan: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings_into(
+    let ok_plan: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
         @src_arena[..],
         src_len,
         @decls[..],
         @sel_one[..],
         @mutable out_bindings[..],
-        @mutable sel_kind[0u64..69u64],
-        @mutable sel_ord[..],
-        @mutable dep_decls[..],
-        @mutable term_deps[..],
-        @mutable sh_stk_h[..],
-        @mutable sh_stk_l[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable batch_visits[..],
+        @mutable ordered[..],
         4096u64
     );
-    require_true(short_plan.status == |ba|::ABS_ERR_DEPTH_OVERFLOW);
+    require_true(ok_plan.status == |abstraction|::ABS_OK && ok_plan.global_count == 68u32);
+    require_true(out_bindings[68u64].kind == |abstraction|::BINDING_BOUND && out_bindings[68u64].value == 0u32);
+    require_true(out_bindings[69u64].kind == |abstraction|::BINDING_DEFINITION && out_bindings[69u64].value == r_c68.handle);
 
-    let ok_plan: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings_into(
-        @src_arena[..],
-        src_len,
-        @decls[..],
-        @sel_one[..],
-        @mutable out_bindings[..],
-        @mutable sel_kind[..],
-        @mutable sel_ord[..],
-        @mutable dep_decls[..],
-        @mutable term_deps[..],
-        @mutable sh_stk_h[..],
-        @mutable sh_stk_l[..],
-        4096u64
-    );
-    require_true(ok_plan.status == |ba|::ABS_OK && ok_plan.global_count == 68u32);
-    require_true(out_bindings[68u64].kind == |ba|::BINDING_BOUND && out_bindings[68u64].value == 0u32);
-    require_true(out_bindings[69u64].kind == |ba|::BINDING_DEFINITION && out_bindings[69u64].value == r_c68.handle);
-
-    // 4. quantify_declaration_parameters_into beyond 64 selected assumptions (69 selected out of 70!).
     mutable sel_many: [u32; 69];
     init_iota_u32_ba(@mutable sel_many[..], 0u64);
-    mutable q_bindings: [|ba|::AbsBinding; 70];
-    mutable w_kind: [u8; 256];
-    mutable w_handle: [u32; 256];
-    mutable w_avail: [u32; 256];
-    mutable w_ctx: [u32; 256];
-    mutable w_depth: [u32; 256];
-    mutable w_first: [u64; 256];
+    mutable q_bindings: [|abstraction|::AbsBinding; 70];
+    mutable rewrite_work: [|abstraction|::RewriteWork; 256];
     mutable rw_vals: [u32; 256];
     let q_budget: |tw|::Budget = |tw|::Budget { remaining_steps: 20000u32 };
 
-    let legacy_q: |ba|::RewriteResult = |ba|::quantify_declaration_parameters(
-        @mutable src_arena[..],
-        src_len,
-        @decls[..],
-        @sel_many[..],
-        r_pi68.handle,
-        q_budget
-    );
-    require_true(legacy_q.status == |ba|::ABS_ERR_DEPTH_OVERFLOW);
-
-    let short_q: |ba|::RewriteResult = |ba|::quantify_declaration_parameters_into(
+    let short_q: |abstraction|::RewriteResult = |abstraction|::quantify_declaration_parameters(
         @mutable src_arena[..],
         src_len,
         @decls[..],
@@ -4371,17 +4433,12 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
         r_pi68.handle,
         q_budget,
         @mutable q_bindings[0u64..69u64],
-        @mutable w_kind[..],
-        @mutable w_handle[..],
-        @mutable w_avail[..],
-        @mutable w_ctx[..],
-        @mutable w_depth[..],
-        @mutable w_first[..],
+        @mutable rewrite_work[..],
         @mutable rw_vals[..]
     );
-    require_true(short_q.status == |ba|::ABS_ERR_DEPTH_OVERFLOW);
+    require_true(short_q.status == |abstraction|::ABS_ERR_DEPTH_OVERFLOW);
 
-    let ok_q: |ba|::RewriteResult = |ba|::quantify_declaration_parameters_into(
+    let ok_q: |abstraction|::RewriteResult = |abstraction|::quantify_declaration_parameters(
         @mutable src_arena[..],
         src_len,
         @decls[..],
@@ -4389,15 +4446,10 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
         r_pi68.handle,
         q_budget,
         @mutable q_bindings[..],
-        @mutable w_kind[..],
-        @mutable w_handle[..],
-        @mutable w_avail[..],
-        @mutable w_ctx[..],
-        @mutable w_depth[..],
-        @mutable w_first[..],
+        @mutable rewrite_work[..],
         @mutable rw_vals[..]
     );
-    require_true(ok_q.status == |ba|::ABS_OK);
+    require_true(ok_q.status == |abstraction|::ABS_OK);
     // Outermost result is a Pi quantifier over the 69-binder telescope.
     require_true(node_at_local(@src_arena[..], ok_q.handle).tag == |tw|::TERM_PI);
 
