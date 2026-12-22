@@ -380,10 +380,6 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
         signature.crashes = CrashCeiling::DeclaredNone;
     }
     let lifecycle_op = match machine_decl.name.as_str(context.syntax) {
-        "initialize_from_profile" => {
-            Some(terminal_psi::TerminalAccessLifecycleOperation::Initialize)
-        }
-        "extract_resident" => Some(terminal_psi::TerminalAccessLifecycleOperation::MoveOut),
         "view_backing_from_profile" | "view_backing_mut_from_profile" => {
             Some(terminal_psi::TerminalAccessLifecycleOperation::View)
         }
@@ -409,8 +405,7 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
             _ => profile_carrier,
         };
         let view_ref = spec_type_arg_refs.first().copied().unwrap_or_default();
-        if operation == terminal_psi::TerminalAccessLifecycleOperation::View
-            && spec_type_args.len() == 2
+        if spec_type_args.len() == 2
             && let Some(view_ty_id) = typed_trees::side_table::TypeId::new(spec_type_args[0])
             && let Some(crate::body::ValueType::Record(view_carrier, ..)) =
                 context.lower_type_for_reference(machine_id, view_ref, view_ty_id, &[])?
@@ -421,18 +416,6 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
                 profile_carrier,
                 view_carrier,
                 spec_type_args[1],
-            ))
-        } else if spec_type_args.len() == 4
-            && let Some(schema_ty_id) = typed_trees::side_table::TypeId::new(spec_type_args[1])
-            && let Some(crate::body::ValueType::Record(schema, ..)) =
-                context.lower_type(machine_id, schema_ty_id, &[])?
-        {
-            Some((
-                operation,
-                extent_carrier,
-                profile_carrier,
-                schema,
-                spec_type_args[3],
             ))
         } else {
             None
@@ -481,16 +464,12 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     }
     if let Some(intrinsic) = SymbolId::new(symbol_id)
         .and_then(|symbol| context.resolved.sealed_boundary_intrinsic(symbol))
-        && let Some(execution) = super::boundary_methods::checked_boundary_execution_from_intrinsic(
-            intrinsic, None, None,
-        )
+        && let Some(execution) =
+            super::boundary_methods::checked_boundary_execution_from_intrinsic(intrinsic, None)
         && (has_lifecycle_plan
             || !matches!(
                 execution,
-                terminal_psi::CheckedBoundaryExecution::AccessInitialize
-                    | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
-                    | terminal_psi::CheckedBoundaryExecution::AccessRelocate
-                    | terminal_psi::CheckedBoundaryExecution::AccessView
+                terminal_psi::CheckedBoundaryExecution::AccessView
             ))
         && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
     {

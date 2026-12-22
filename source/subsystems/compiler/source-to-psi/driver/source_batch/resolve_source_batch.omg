@@ -283,14 +283,7 @@ machine index_roots(
                         true -> {
                             index_vocabulary(source, origin, members[first - 1], machine_sym, resolved);
                         },
-                        false ->
-                            match declaration.bodyless && declaration.path.count == 2 && first > 0 && first < members.length && declaration.path.start.generation != 0
-                                    && declaration.path.start.generation == roots.tables.text.sources[0].generation {
-                                true -> {
-                                    index_run_primitive(source, origin, members[first - 1], members[first], machine_sym, resolved);
-                                },
-                                false -> {}
-                            }
+                        false -> {}
                     };
                     match declaration.bodyless && !(origin in PageOrigin::User) && machine_sym > 0 && (machine_sym as u64) <= resolved.installed_machine_header.length {
                         true -> {
@@ -841,80 +834,6 @@ data PageOrigin [copy] {
     case BuildPrelude;
     case PreludeModule;
     case BuildNamespace;
-}
-
-machine index_run_primitive(
-    source: @[u8],
-    origin: PageOrigin,
-    owner: |syntax_ids|::Identifier,
-    leaf: |syntax_ids|::Identifier,
-    symbol: u32,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable
-) {
-    match origin {
-        PageOrigin::Bundled { source_id, file } -> {
-            let owner_start: u64 = owner.source_span.span.start;
-            let owner_end: u64 = owner.source_span.span.end;
-            let leaf_start: u64 = leaf.source_span.span.start;
-            let leaf_end: u64 = leaf.source_span.span.end;
-            match file == |core_files|::BF_CORE_RUN && owner.source_span.source_id == source_id && leaf.source_span.source_id == source_id && owner_start < owner_end
-                    && owner_end <= source.length && leaf_start < leaf_end && leaf_end <= source.length {
-                true -> {
-                    let owner_len: u64 = owner_end - owner_start;
-                    let leaf_len: u64 = leaf_end - leaf_start;
-                    match owner_len < 62u64 && leaf_len <= 62u64 - owner_len {
-                        true -> {
-                            mutable buf: [u8; 64] = zero_value::<[u8; 64]>();
-                            copy_span(@source[owner_start..owner_end], @mutable buf[..], 0u64, owner_len);
-                            buf[owner_len] = 58u8;
-                            buf[owner_len + 1u64] = 58u8;
-                            copy_span(@source[leaf_start..leaf_end], @mutable buf[..], owner_len + 2u64, leaf_len);
-                            let total: u64 = (owner_len +| 2u64) +| leaf_len;
-                            match total <= buf.length {
-                                true -> |primitives|::index_run(@mutable resolved.primitives, file, @buf[..total], symbol),
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-        },
-        PageOrigin::User -> {},
-        PageOrigin::Toolchain -> {},
-        PageOrigin::BuildPrelude -> {},
-        PageOrigin::PreludeModule -> {},
-        PageOrigin::BuildNamespace -> {}
-    };
-
-    machine copy_span(
-        from: @[u8],
-        into: @mutable [u8],
-        dest_offset: u64,
-        count: u64
-    )
-        requires count <= from.length && dest_offset <= into.length && count <= into.length - dest_offset {
-        copy_loop(from, into, dest_offset, 0u64, count);
-
-        machine copy_loop(
-            from: @[u8],
-            into: @mutable [u8],
-            dest_offset: u64,
-            offset: u64,
-            count: u64
-        )
-            requires offset <= count && count <= from.length && dest_offset <= into.length && count <= into.length - dest_offset
-            terminates by count - offset {
-            transition offset < count {
-                false -> {},
-                true -> {
-                    into[dest_offset + offset] = from[offset];
-                    copy_loop(from, into, dest_offset, offset + 1u64, count)
-                }
-            }
-        }
-    }
 }
 
 machine index_vocabulary(

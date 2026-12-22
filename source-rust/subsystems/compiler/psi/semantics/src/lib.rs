@@ -76,7 +76,7 @@ pub use scalars::{
     float_meaning_sources, numeric_primitives, scalar_conditions, scalar_qualifications,
 };
 pub(crate) use storage::owned_sequence_bounds;
-pub use storage::{plain_affine, program_storage_entry, synchronization};
+pub use storage::{plain_affine, synchronization};
 pub use structural::{content_transformations, structural_qualifications, substitution};
 pub(crate) use supply::domain_issuance;
 pub use supply::{

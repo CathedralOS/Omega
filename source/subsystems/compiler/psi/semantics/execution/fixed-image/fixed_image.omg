@@ -10,7 +10,6 @@ public const TARGET_CLASS_FIXED_IMAGE: u8 = 1u8;
 public const TARGET_CLASS_LINEAR_MEMORY: u8 = 2u8;
 
 public const OP_RETAINED_SUFFIX_START: u8 = 0u8;
-public const OP_PROGRAM_STORAGE_ENTRY: u8 = 1u8;
 
 public const LINEAR_MEMORY_GROW: u8 = 0u8;
 public const LINEAR_MEMORY_ATOMIC_WAIT32: u8 = 1u8;
@@ -92,19 +91,6 @@ public data FixedImageOpShape [copy] {
     crash_route_count: u64;
     result_is_addr64_scalar: bool8;
     result_type_is_address: bool8;
-    // Storage-transport fields for ProgramStorageEntry:
-    image_place: u64;
-    storage_place: u64;
-    grant_accepts_image: bool8;
-    grant_accepts_storage: bool8;
-    declared_params_match_grant: bool8;
-    param_order_both_structural: bool8;
-    scalar_requires_no_wrap: bool8;
-    requires_declared_roots: bool8;
-    has_trap_truth_route: bool8;
-    has_abort_truth_route: bool8;
-    result_is_unit: bool8;
-    result_type_is_unit: bool8;
 }
 
 public data ProviderSignatureShape [copy] {
@@ -172,7 +158,7 @@ public machine fixed_image_cheap_header_ok(
         && hdr.leaf_result_eq_declared && !hdr.leaf_has_specialization && !hdr.leaf_may_suspend && !hdr.leaf_may_block
 }
 
-// 1:1 with `verify_fixed_image_member` operation-specific shape + `storage_transport`.
+// 1:1 with `verify_fixed_image_member` operation-specific shape check.
 public machine fixed_image_operation_matches(
     op: u8,
     shape: FixedImageOpShape
@@ -181,11 +167,6 @@ public machine fixed_image_operation_matches(
         0u8 -> {
             shape.declared_param_count == 0u64 && shape.param_order_count == 0u64 && shape.structural_param_count == 0u64 && shape.requires_empty
                 && shape.scalar_requires_empty && shape.crash_route_count == 0u64 && shape.result_is_addr64_scalar && shape.result_type_is_address
-        },
-        1u8 -> {
-            shape.structural_param_count == 2u64 && shape.image_place != shape.storage_place && shape.grant_accepts_image && shape.grant_accepts_storage
-                && shape.declared_params_match_grant && shape.param_order_both_structural && shape.scalar_requires_no_wrap && shape.requires_declared_roots
-                && shape.crash_route_count == 2u64 && shape.has_trap_truth_route && shape.has_abort_truth_route && shape.result_is_unit && shape.result_type_is_unit
         },
         _ -> false
     }

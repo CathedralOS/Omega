@@ -24,13 +24,13 @@ mod signatures;
 mod statements;
 
 pub use content_contracts::{ContentEquation, ProjectedContent};
+pub(crate) use expressions::CompletedValueCapture;
 pub use expressions::{
     AppliedHead, AtomicAccess, AtomicOperation, BorrowWindow, CallTarget, CaseSelector,
     CollectionContract, DescriptorControlOperation, DesignatedOperands, Expression, ExpressionKind,
     MatchOperand, PackedIntegerOperation, ProofSupply, ResidentEstablishment, Selector,
     ValueIndexExpectation,
 };
-pub(crate) use expressions::{CompletedValueCapture, ReadResidentReference};
 pub use signatures::{
     Axis, Borrowed, BorrowedReferent, OperationalCeilings, RankRange, Ranking, RuntimeMembership,
     RuntimeMembershipSubject, Signature, Termination,

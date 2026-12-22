@@ -114,7 +114,7 @@ public const ENTRY_SLOT_KIND_NONE: u8 = 0u8;
 public const ENTRY_SLOT_KIND_PRIMARY: u8 = 1u8;
 public const ENTRY_SLOT_KIND_ALTERNATE: u8 = 2u8;
 
-// ProgramStorageEntryRootRole tags (aligned with entry_signature::ROLE_*).
+// Entry root role tags (aligned with entry_signature::ROLE_*).
 public const ROOT_ROLE_NONE: u8 = 0u8;
 public const ROOT_ROLE_IMAGE: u8 = 1u8;
 public const ROOT_ROLE_INITIAL_STORAGE: u8 = 2u8;

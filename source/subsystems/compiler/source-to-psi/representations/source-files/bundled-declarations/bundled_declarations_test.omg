@@ -179,12 +179,6 @@ public machine test_core_vocabulary_rows_and_sources(
     let lay: |cv|::CoreSourceResult = |cv|::core_source_from_file(|cv|::core_source_file(|cv|::CS_LAYOUT));
     assert_true(lay.found && lay.source == |cv|::CS_LAYOUT);
 
-    // Extent::Resident matches; bare Resident does not.
-    let res_ok: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("memory/extent.omg", "Extent::Resident", @src[..], @src[..]);
-    assert_true(res_ok.found && |cv|::core_vocabulary_is_extent_domain_named(res_ok.vocab, "Resident"));
-    let res_bare: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("memory/extent.omg", "Resident", @src[..], @src[..]);
-    assert_true(!res_bare.found);
-
     // Reflect folder-independent names.
     let ref_ok: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("types/reflect.omg", "inspect_record_fields", @src[..], @src[..]);
     assert_true(ref_ok.found && ref_ok.vocab.tag == |cv|::CV_REFLECTION && ref_ok.vocab.sub == |cv|::REFL_INSPECT_RECORD_FIELDS);
@@ -278,11 +272,11 @@ public machine test_sealed_intrinsics_recognition_and_rejection(
     assert_true(!|bd|::classify_sealed_intrinsic("console.omg", "Console::read_byte", @src[..], @src[..]).found);
     assert_true(!|bd|::classify_sealed_intrinsic("console.omg", "ConsoleHost::write_byte", @src[..], @src[..]).found);
 
-    // Run, layout, task, float member-of, and retired target paths.
-    let re_ok: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("memory/run.omg", "retire_empty", @src[..], @src[..]);
-    assert_true(re_ok.found && re_ok.intrinsic.tag == |si|::SI_EMPTY_RUN_RELEASE);
+    // Resident, layout, task, float member-of, and retired target paths.
+    let re_ok: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("memory/resident.omg", "adopt_zeroed", @src[..], @src[..]);
+    assert_true(re_ok.found && re_ok.intrinsic.tag == |si|::SI_COMPILER_PRIMITIVE && re_ok.intrinsic.sub == |si|::CP_CORE_RESIDENT && re_ok.intrinsic.aux == |si|::CORE_RESIDENT_ADOPT_ZEROED);
     assert_true(|si|::sealed_intrinsic_specializes_bodyless_header(re_ok.intrinsic));
-    assert_true(!|bd|::classify_sealed_intrinsic("memory/run.omg", "release_empty", @src[..], @src[..]).found);
+    assert_true(!|bd|::classify_sealed_intrinsic("memory/resident.omg", "adopt_zeroed_fake", @src[..], @src[..]).found);
 
     let pl1: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("memory/layout.omg", "layout_plan_place_private", @src[..], @src[..]);
     let pl2: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("memory/layout.omg", "layout_plan_place_private_field", @src[..], @src[..]);

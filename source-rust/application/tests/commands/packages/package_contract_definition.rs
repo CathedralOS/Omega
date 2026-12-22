@@ -4,12 +4,12 @@ use super::project;
 #[test]
 fn review_identifies_the_owner_of_a_definition_used_by_a_public_invariant() {
     let build = r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "ranges" }; }"#;
-    let core = "use {omega}/language/core/memory/extent.omg as extent;";
+    let core = "use {omega}/language/core/memory/region.omg as region;";
     let local = r#"use {omega}/language/core/proof/foundation.omg as proof;
         let no_wrap(base: address, length: u64): |proof|::Strict<0> =
             embed(base) + embed(length) <= address::Bound;"#;
     for (declaration, predicate, expected) in
-        [(core, "|extent|::no_wrap", true), (local, "no_wrap", false)]
+        [(core, "|region|::no_wrap", true), (local, "no_wrap", false)]
     {
         let api = format!(
             "{declaration}

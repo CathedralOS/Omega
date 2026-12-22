@@ -177,15 +177,17 @@ mod tests {
 
     #[test]
     fn rows_match_only_their_exact_file_declaration_and_source() {
-        let run = crate::bytes(BundledFile::CoreRun);
+        let resident = crate::bytes(BundledFile::CoreResident);
         assert_eq!(
-            SealedIntrinsicCatalog::classify(site("memory/run.omg", "retire_empty", run)),
-            Some(SealedIntrinsic::EmptyRunRelease)
+            SealedIntrinsicCatalog::classify(site("memory/resident.omg", "initialize", resident)),
+            Some(SealedIntrinsic::CompilerPrimitive(
+                CompilerPrimitive::CoreResident(CoreResidentOperation::Initialize)
+            ))
         );
         for lookalike in [
-            site("memory/run.omg", "release_empty", run),
-            site("other.omg", "retire_empty", run),
-            site("memory/run.omg", "retire_empty", b"edited"),
+            site("memory/resident.omg", "initialize_fake", resident),
+            site("other.omg", "initialize", resident),
+            site("memory/resident.omg", "initialize", b"edited"),
         ] {
             assert_eq!(SealedIntrinsicCatalog::classify(lookalike), None);
         }

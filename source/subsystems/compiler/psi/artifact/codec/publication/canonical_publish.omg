@@ -2277,11 +2277,12 @@ public machine append_entry_abi(
     let fields: u64 = input.structural_field_count;
     let types: u64 = input.structural_type_count;
     transition {
-        key.id == 0 || key.physical == key.checked_extent || key.parameter_count > key.parameters.length -> false,
+        key.id == 0 || (key.physical && key.checked_extent) || key.parameter_count > key.parameters.length -> false,
         !|integer_types|::valid_closed_width(true, address_bits) -> false,
         !key.physical && key.result_type.len != 0 -> false,
         key.result_type.len == 0 && key.result_type.start != 0 -> false,
         key.checked_extent && (key.parameter_count != 2 || key.parameters[0].identity == key.parameters[1].identity) -> false,
+        !key.physical && !key.checked_extent && key.parameter_count != 0 -> false,
         slot >= input.interfaces.calling.abis.length || first > input.interfaces.calling.parameters.length || key.parameter_count > input.interfaces.calling.parameters.length - first ->
             false,
         slot > 0 && input.interfaces.calling.abis[slot - 1].id >= key.id -> false,
@@ -2297,7 +2298,7 @@ public machine append_entry_abi(
             // A physical arrival may return unit. A named result must resolve.
             let resolved: bool8 = match key.physical {
                 true -> key.result_type.len == 0 || result_type != 0,
-                false -> record != 0
+                false -> !key.checked_extent || record != 0
             };
             transition resolved && arguments(input, key, address_bits, record, first, 0) {
                 false -> {

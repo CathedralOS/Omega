@@ -107,14 +107,6 @@ pub enum CoreVocabulary {
     AccessPolicy,
     AccessPolicyPlan,
     AccessPlan,
-    /// Core `extent.omg`'s linear `Extent` storage data.
-    Extent,
-    /// One of `Extent`'s declared domains in `extent.omg`.
-    ExtentDomain(ExtentDomain),
-    /// The `ProgramStorageEntry` arrival trait in `extent.omg`.
-    ProgramStorageEntry,
-    /// Core `run.omg`'s dense storage type.
-    Run,
     /// A primitive instruction-effect proposition in core `assembly_model.omg`.
     AssemblyEffect(AssemblyEffect),
     /// A native-binding vocabulary type in core `external_binding.omg`.
@@ -385,25 +377,6 @@ pub enum ExternalBindingVocabulary {
     ForeignExport,
 }
 
-/// The domains `extent.omg` declares over `Extent`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ExtentDomain {
-    Vacant,
-    Resident,
-    Granted,
-}
-
-impl ExtentDomain {
-    /// The domain's declared member name, as checking spells it.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Vacant => "Vacant",
-            Self::Resident => "Resident",
-            Self::Granted => "Granted",
-        }
-    }
-}
-
 /// The `reflect.omg` declarations reflection elaboration is written against.
 /// They live in module `reflect`, so their package paths carry that prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -453,12 +426,6 @@ impl ReflectionDeclaration {
 }
 
 impl CoreVocabulary {
-    /// Whether this is the `extent.omg` domain declared with member `name`.
-    /// Names `extent.omg` does not declare never match.
-    pub fn is_extent_domain_named(self, name: &str) -> bool {
-        matches!(self, Self::ExtentDomain(domain) if domain.name() == name)
-    }
-
     /// Returns true for core nat.omg fuel lemmas read alongside the naturals.
     pub const fn is_natural_fuel_lemma(self) -> bool {
         matches!(
@@ -1125,43 +1092,6 @@ const ROWS: &[CoreVocabularyRow] = &[
         CoreVocabulary::Reflection(ReflectionDeclaration::VisitActiveFieldsMut),
     ),
     row(
-        "memory/extent.omg",
-        "Extent",
-        BundledFile::CoreExtent,
-        CoreVocabulary::Extent,
-    ),
-    row(
-        "memory/extent.omg",
-        "Extent::Vacant",
-        BundledFile::CoreExtent,
-        CoreVocabulary::ExtentDomain(ExtentDomain::Vacant),
-    ),
-    // Generic `Extent::Resident<P, T>` uses `Extent` as its type, so its path matches.
-    row(
-        "memory/extent.omg",
-        "Extent::Resident",
-        BundledFile::CoreExtent,
-        CoreVocabulary::ExtentDomain(ExtentDomain::Resident),
-    ),
-    row(
-        "memory/extent.omg",
-        "Extent::Granted",
-        BundledFile::CoreExtent,
-        CoreVocabulary::ExtentDomain(ExtentDomain::Granted),
-    ),
-    row(
-        "memory/extent.omg",
-        "ProgramStorageEntry",
-        BundledFile::CoreExtent,
-        CoreVocabulary::ProgramStorageEntry,
-    ),
-    row(
-        "memory/run.omg",
-        "Run",
-        BundledFile::CoreRun,
-        CoreVocabulary::Run,
-    ),
-    row(
         "hardware/assembly_model.omg",
         "port_written",
         BundledFile::CoreAssemblyModel,
@@ -1219,7 +1149,6 @@ pub enum CoreSource {
     FloatFormat,
     FloatMeaning,
     Layout,
-    Run,
     CodeLayout,
     Foundation,
 }
@@ -1271,7 +1200,6 @@ const CORE_SOURCES: &[(CoreSource, &str, BundledFile)] = &[
         "memory/layout.omg",
         BundledFile::CoreLayout,
     ),
-    (CoreSource::Run, "memory/run.omg", BundledFile::CoreRun),
     (
         CoreSource::CodeLayout,
         "hardware/code_layout.omg",
@@ -1292,7 +1220,6 @@ impl CoreSource {
             Self::FloatMeaning => "float/float_meaning.omg",
             Self::Foundation => "proof/foundation.omg",
             Self::Layout => "memory/layout.omg",
-            Self::Run => "memory/run.omg",
             Self::CodeLayout => "hardware/code_layout.omg",
         }
     }
@@ -1309,7 +1236,6 @@ impl CoreSource {
             "float/float_meaning.omg" => Self::FloatMeaning,
             "proof/foundation.omg" => Self::Foundation,
             "memory/layout.omg" => Self::Layout,
-            "memory/run.omg" => Self::Run,
             "hardware/code_layout.omg" => Self::CodeLayout,
             _ => return None,
         })
@@ -1371,7 +1297,6 @@ impl CoreVocabularyCatalog {
             BundledFile::CoreFloatMeaning => CoreSource::FloatMeaning,
             BundledFile::CoreFoundation => CoreSource::Foundation,
             BundledFile::CoreLayout => CoreSource::Layout,
-            BundledFile::CoreRun => CoreSource::Run,
             BundledFile::CoreCodeLayout => CoreSource::CodeLayout,
             BundledFile::CoreAccess
             | BundledFile::CoreAarch64
@@ -1385,7 +1310,6 @@ impl CoreVocabularyCatalog {
             | BundledFile::CoreCodeSegment
             | BundledFile::CoreDataSegment
             | BundledFile::CoreEquality
-            | BundledFile::CoreExtent
             | BundledFile::CoreExternalBinding
             | BundledFile::CoreFilesystemAuthority
             | BundledFile::CoreIndexing

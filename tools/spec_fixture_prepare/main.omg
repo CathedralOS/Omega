@@ -6,8 +6,6 @@ use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/memory/extent.omg as extent_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
@@ -17,6 +15,7 @@ use {system}/console_process/console_process.omg as cp;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const FILE_CAP: u64 = 1048576;
@@ -43,15 +42,12 @@ data DrainProgress [copy] {
     length: u64;
 }
 
-domain PrepWorkspace::Storage;
-
 data PrepWorkspace {
     file_buf: [u8; 1048576];
     stdout_buf: [u8; 65536];
     stderr_buf: [u8; 65536];
     receipt_buf: [u8; 32768];
     receipt_len: u64;
-    sha_state: |sha256|::Sha256;
 
     fixture_dir: [u8; 512];
     fixture_len: u64;
@@ -527,9 +523,10 @@ machine digest_file(
             transition count <= FILE_CAP {
                 false -> false,
                 true -> {
-                    |sha256|::digest_slice(@mutable ws.sha_state, @ws.file_buf[0..count]);
-                    $out_digest = ws.sha_state.out32;
-                    !ws.sha_state.bad
+                    mutable sha_state: |sha256|::Sha256;
+                    |sha256|::digest_slice(@mutable sha_state, @ws.file_buf[0..count]);
+                    $out_digest = sha_state.out32;
+                    !sha_state.bad
                 }
             }
         },
@@ -1046,33 +1043,25 @@ public machine main()
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let size: u64 = size_of::<PrepWorkspace>();
-    let capacity: u64 = |vm|::page_round_up_4k(size);
-    transition capacity == 0 || capacity < size {
-        true -> |proc_exit|::ProcessExit::exit_process(1),
-        false -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> |proc_exit|::ProcessExit::exit_process(1),
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run_mod|::Run<PrepWorkspace in PrepWorkspace::Storage, PrepWorkspace> in |run_mod|::Run::Live<PrepWorkspace in PrepWorkspace::Storage, PrepWorkspace> = |run_mod|::Run::initialize_zeroed::<PrepWorkspace in PrepWorkspace::Storage, PrepWorkspace>(move extent);
-                    let slots: @mutable [PrepWorkspace] = |run_mod|::Run::as_mut_slice::<PrepWorkspace in PrepWorkspace::Storage, PrepWorkspace>(@mutable storage);
-                    let exit_code: i32 = match slots.length > 0 {
-                        true -> {
-                            match parse_cli(@mutable slots[0]) {
-                                true -> blocks? execute_prepare(@mutable slots[0]),
-                                false -> {
-                                    |stderr|::ErrorConsole::write_line("usage: spec_fixture_prepare --fixture <dir> --output <dir> --stem <stem> --define <macro> [--target <target>] [--cc <compiler>] [--controls] [--darwin-stat]");
-                                    2
-                                }
-                            }
-                        },
-                        false -> 1
-                    };
-                    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_plain::<PrepWorkspace in PrepWorkspace::Storage, PrepWorkspace>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    |proc_exit|::ProcessExit::exit_process(exit_code);
-                }
-            }
+    transition |pages|::allocate_zeroed::<PrepWorkspace>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> |proc_exit|::ProcessExit::exit_process(1),
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            mutable workspace_buffer: |pages|::PageBuffer<PrepWorkspace> = move storage;
+            let slots: @mutable [PrepWorkspace] = |pages|::as_mut_slice::<PrepWorkspace>(@mutable workspace_buffer);
+            let exit_code: i32 = match slots.length > 0 {
+                true -> {
+                    match parse_cli(@mutable slots[0]) {
+                        true -> blocks? execute_prepare(@mutable slots[0]),
+                        false -> {
+                            |stderr|::ErrorConsole::write_line("usage: spec_fixture_prepare --fixture <dir> --output <dir> --stem <stem> --define <macro> [--target <target>] [--cc <compiler>] [--controls] [--darwin-stat]");
+                            2
+                        }
+                    }
+                },
+                false -> 1
+            };
+            |pages|::release_plain::<PrepWorkspace>(move workspace_buffer);
+            |proc_exit|::ProcessExit::exit_process(exit_code);
         }
     }
 }

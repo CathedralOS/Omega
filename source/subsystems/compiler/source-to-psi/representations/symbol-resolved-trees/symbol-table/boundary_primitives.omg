@@ -59,9 +59,6 @@ public machine index(
 ) -> |vocabulary|::CoreVocabularyResult {
     let classified: |vocabulary|::CoreVocabularyResult = |vocabulary|::core_vocabulary_classify_bundled(file, name);
     match {
-        file == |files|::BF_CORE_RUN -> {
-            index_run(bindings, file, name, symbol);
-        },
         file == |files|::BF_CORE_RESIDENT -> {
             index_resident(bindings, file, name, symbol);
         },
@@ -94,79 +91,6 @@ public machine index(
         _ -> {}
     };
     classified
-}
-
-public machine index_run(
-    bindings: @mutable Bindings,
-    file: u8,
-    name: @[u8],
-    symbol: u32
-) {
-    transition file == |files|::BF_CORE_RUN && symbol != 0u32 {
-        false -> {},
-        true -> {
-            let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
-            match op.found && op.intrinsic.tag == |sealed|::SI_EMPTY_RUN_RELEASE {
-                true -> {
-                    bindings.run.retire_empty = symbol;
-                },
-                false -> {}
-            };
-            match op.found && op.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE {
-                false -> {},
-                true -> {
-                    match op.intrinsic.sub == |sealed|::CP_RUN_PARTITION && op.intrinsic.aux == |sealed|::RUN_PART_SPLIT {
-                        true -> {
-                            bindings.run.split = symbol;
-                        },
-                        false -> {}
-                    };
-                    match op.intrinsic.sub == |sealed|::CP_RUN_PARTITION && op.intrinsic.aux == |sealed|::RUN_PART_MERGE {
-                        true -> {
-                            bindings.run.merge = symbol;
-                        },
-                        false -> {}
-                    };
-                    match op.intrinsic.sub == |sealed|::CP_RUN_SLICE && op.intrinsic.aux == |sealed|::RUN_SLICE_SHARED {
-                        true -> {
-                            bindings.run.as_slice = symbol;
-                        },
-                        false -> {}
-                    };
-                    match op.intrinsic.sub == |sealed|::CP_RUN_SLICE && op.intrinsic.aux == |sealed|::RUN_SLICE_MUTABLE {
-                        true -> {
-                            bindings.run.as_mut_slice = symbol;
-                        },
-                        false -> {}
-                    };
-                    match op.intrinsic.sub == |sealed|::CP_BYTE_RUN && op.intrinsic.aux == |sealed|::BYTE_RUN_INIT_ZEROED {
-                        true -> {
-                            bindings.run.initialize_zeroed_bytes = symbol;
-                        },
-                        false -> {}
-                    };
-                    match op.intrinsic.sub == |sealed|::CP_BYTE_RUN && op.intrinsic.aux == |sealed|::BYTE_RUN_RETIRE_BYTE {
-                        true -> {
-                            bindings.run.retire_byte_run = symbol;
-                        },
-                        false -> {}
-                    };
-                    match op.intrinsic.sub == |sealed|::CP_BYTE_RUN && op.intrinsic.aux == |sealed|::BYTE_RUN_RETIRE_PLAIN {
-                        true -> {
-                            bindings.run.retire_plain = symbol;
-                        },
-                        false -> {}
-                    };
-                    match op.intrinsic.sub == |sealed|::CP_ZEROED_RUN {
-                        true -> {
-                            bindings.run.initialize_zeroed = symbol;
-                        },
-                        false -> {}
-                    };
-                }
-            }
-        }
-    }
 }
 
 public machine index_resident(

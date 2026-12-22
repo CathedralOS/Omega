@@ -51,13 +51,11 @@ pub enum SealedIntrinsic {
     /// Opaque linear `ActivationClaim` data in `activation.omg`: the
     /// exclusive byte descriptor of one live claim.
     ActivationClaimData,
-    /// Releases the backing of an empty core `Run`.
-    EmptyRunRelease,
     /// Core identity body that also records a private-slot placement.
     PrivateLayoutPlacement,
     /// Free placed `read`/`write`/`take`/`swap` primitive in `layout.omg`.
     PlacedPrimitive(PlacedPrimitiveOperation),
-    /// Sealed placement-lifecycle operation on an `Access` or `Run` profile.
+    /// Sealed placement-lifecycle operation on a backed range profile.
     PlacementLifecycle {
         operation: PlacementOperation,
         content: PlacementContent,
@@ -96,14 +94,9 @@ impl SealedIntrinsic {
         matches!(
             self,
             Self::OwnedActivation(_)
-                | Self::EmptyRunRelease
                 | Self::StaticInterrupt(_)
                 | Self::CompilerPrimitive(
-                    CompilerPrimitive::RunPartition(_)
-                        | CompilerPrimitive::RunSlice(_)
-                        | CompilerPrimitive::ByteRun(_)
-                        | CompilerPrimitive::ZeroedRun
-                        | CompilerPrimitive::CoreResident(_)
+                    CompilerPrimitive::CoreResident(_)
                         | CompilerPrimitive::CoreResidentPinnedFieldMut
                         | CompilerPrimitive::CoreEach(_)
                         | CompilerPrimitive::Collection(_)
@@ -124,10 +117,6 @@ pub enum CompilerPrimitive {
     FloatSemantics,
     NaturalRanking,
     Collection(CollectionPrimitive),
-    RunPartition(RunPartitionOperation),
-    RunSlice(RunSliceOperation),
-    ByteRun(ByteRunOperation),
-    ZeroedRun,
     CoreResident(CoreResidentOperation),
     CoreResidentPinnedFieldMut,
     CoreEach(CoreEachOperation),
@@ -1061,24 +1050,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "memory/access.omg",
-        "view_resident_mut",
-        BundledFile::CoreAccess,
-        lifecycle(PlacementOperation::View, PlacementContent::Resident),
-    ),
-    row(
-        "memory/access.omg",
-        "initialize_from_profile",
-        BundledFile::CoreAccess,
-        lifecycle(PlacementOperation::Initialize, PlacementContent::Resident),
-    ),
-    row(
-        "memory/access.omg",
-        "extract_resident",
-        BundledFile::CoreAccess,
-        lifecycle(PlacementOperation::MoveOut, PlacementContent::Resident),
-    ),
-    row(
-        "memory/access.omg",
         "view_backing_from_profile",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::View, PlacementContent::Resident),
@@ -1088,70 +1059,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "view_backing_mut_from_profile",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::View, PlacementContent::Resident),
-    ),
-    row(
-        "memory/run.omg",
-        "retire_empty",
-        BundledFile::CoreRun,
-        SealedIntrinsic::EmptyRunRelease,
-    ),
-    row(
-        "memory/run.omg",
-        "split",
-        BundledFile::CoreRun,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
-            RunPartitionOperation::Split,
-        )),
-    ),
-    row(
-        "memory/run.omg",
-        "merge",
-        BundledFile::CoreRun,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
-            RunPartitionOperation::Merge,
-        )),
-    ),
-    row(
-        "memory/run.omg",
-        "Run::as_slice",
-        BundledFile::CoreRun,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunSlice(RunSliceOperation::Shared)),
-    ),
-    row(
-        "memory/run.omg",
-        "Run::as_mut_slice",
-        BundledFile::CoreRun,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunSlice(RunSliceOperation::Mutable)),
-    ),
-    row(
-        "memory/run.omg",
-        "Run::initialize_zeroed_bytes",
-        BundledFile::CoreRun,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
-            ByteRunOperation::InitializeZeroedBytes,
-        )),
-    ),
-    row(
-        "memory/run.omg",
-        "Run::initialize_zeroed",
-        BundledFile::CoreRun,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ZeroedRun),
-    ),
-    row(
-        "memory/run.omg",
-        "Run::retire_byte_run",
-        BundledFile::CoreRun,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
-            ByteRunOperation::RetireByteRun,
-        )),
-    ),
-    row(
-        "memory/run.omg",
-        "Run::retire_plain",
-        BundledFile::CoreRun,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
-            ByteRunOperation::RetirePlainRun,
-        )),
     ),
     row(
         "memory/resident.omg",
@@ -1708,24 +1615,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "memory/run.omg",
-        "Run::initialize_from_profile",
-        BundledFile::CoreRun,
-        lifecycle(PlacementOperation::Initialize, PlacementContent::Run),
-    ),
-    row(
-        "memory/run.omg",
-        "Run::extract_from_profile",
-        BundledFile::CoreRun,
-        lifecycle(PlacementOperation::MoveOut, PlacementContent::Run),
-    ),
-    row(
-        "memory/run.omg",
-        "Run::relocate_from_profiles",
-        BundledFile::CoreRun,
-        lifecycle(PlacementOperation::Relocate, PlacementContent::Run),
-    ),
-    row(
         "memory/layout.omg",
         "Accessor",
         BundledFile::CoreLayout,
@@ -1742,18 +1631,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "ProcessExit::exit_process",
         BundledFile::CoreProcessExit,
         SealedIntrinsic::HostedRequirement(HostedOperation::ProcessExit),
-    ),
-    row(
-        "memory/extent.omg",
-        "ProgramStorageEntry::enter",
-        BundledFile::CoreExtent,
-        SealedIntrinsic::FixedImageRequirement(FixedImageOperation::ProgramStorageEntry),
-    ),
-    row(
-        "memory/extent.omg",
-        "ProgramStorageEntryNativeProvider::ProgramStorageEntry::enter",
-        BundledFile::CoreExtent,
-        SealedIntrinsic::FixedImageRealization(FixedImageOperation::ProgramStorageEntry),
     ),
     row(
         "process/program_image.omg",

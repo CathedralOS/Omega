@@ -43,7 +43,7 @@ fn bundled_classification_matches_row_paths() {
 fn match_declaration_skips_source_byte_check_for_ordinary_declarations() {
     let source_checks = std::cell::Cell::new(0usize);
     let found = SealedIntrinsicCatalog::match_declaration(
-        Path::new("memory/run.omg"),
+        Path::new("memory/resident.omg"),
         "ordinary_helper",
         |_| {
             source_checks.set(source_checks.get() + 1);

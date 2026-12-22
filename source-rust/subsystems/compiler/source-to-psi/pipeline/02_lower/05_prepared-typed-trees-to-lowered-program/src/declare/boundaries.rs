@@ -226,7 +226,6 @@ impl BoundaryNamespace {
                 && !matches!(
                     execution,
                     CheckedBoundaryExecution::AccessView
-                        | CheckedBoundaryExecution::RunSlice(_)
                         | CheckedBoundaryExecution::CoreResident(
                             language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
                                 | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
@@ -423,18 +422,10 @@ impl BoundaryNamespace {
                 execution,
                 CheckedBoundaryExecution::OwnedActivation(
                     language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable,
-                ) | CheckedBoundaryExecution::RunSlice(_)
-                    | CheckedBoundaryExecution::ByteRun(_)
-                    | CheckedBoundaryExecution::ZeroedRun { .. }
-                    | CheckedBoundaryExecution::CoreResident(_)
+                ) | CheckedBoundaryExecution::CoreResident(_)
                     | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                     | CheckedBoundaryExecution::CoreEach(_)
-                    | CheckedBoundaryExecution::EmptyRunRelease
-                    | CheckedBoundaryExecution::RunPartition(_)
                     | CheckedBoundaryExecution::AccessView
-                    | CheckedBoundaryExecution::AccessInitialize
-                    | CheckedBoundaryExecution::AccessMoveOut
-                    | CheckedBoundaryExecution::AccessRelocate
             ) {
                 Vec::new()
             } else {

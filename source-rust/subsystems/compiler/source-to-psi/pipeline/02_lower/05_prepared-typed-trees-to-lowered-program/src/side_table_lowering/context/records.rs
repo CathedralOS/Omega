@@ -524,7 +524,6 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let element_arg_index = match owner_intrinsic {
-            Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Run) => Some(1),
             Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Resident) => Some(2),
             Some(
                 symbol_resolved_trees::side_table::IntrinsicDeclaration::EachQuantity

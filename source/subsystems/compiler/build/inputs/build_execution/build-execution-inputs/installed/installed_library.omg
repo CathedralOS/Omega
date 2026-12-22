@@ -2,11 +2,10 @@
 // an authored import join the Build. Import slots share the prelude catalog.
 use installed/installed_core.omg as core;
 use installed/installed_math.omg;
-use installed/installed_memory.omg;
 use installed/installed_wire_and_crypto.omg;
 use installed/installed_prelude.omg as installed;
 
-public const FILE_COUNT: u64 = 75;
+public const FILE_COUNT: u64 = 70;
 
 public machine path(
     index: u64
@@ -79,14 +78,9 @@ public machine path(
         64 -> "language/core/cryptography/blake3.omg",
         65 -> "language/core/cryptography/sha256.omg",
         66 -> "language/core/hardware/cache_memory.omg",
-        67 -> "language/core/memory/allocator.omg",
-        68 -> "language/core/collections/slice.omg",
-        69 -> "language/core/memory/record_layout.omg",
-        70 -> "language/core/cryptography/siphash.omg",
-        71 -> "language/core/memory/backing.omg",
-        72 -> "language/core/memory/each.omg",
-        73 -> "language/core/memory/region.omg",
-        74 -> "language/core/memory/resident.omg",
+        67 -> "language/core/collections/slice.omg",
+        68 -> "language/core/memory/record_layout.omg",
+        69 -> "language/core/cryptography/siphash.omg",
         _ -> ""
     }
 }
@@ -206,23 +200,17 @@ public machine source(
         66 ->
             "public machine store_stream_u8x16<'into, 'from>(\n    destination: @'into mutable [u8; 16],\n    value: @'from [u8; 16]\n)\n    reaches none;\n\npublic machine store_stream_f32x8<'into, 'from>(\n    destination: @'into mutable [f32; 8],\n    value: @'from [f32; 8]\n)\n    reaches none;\n\npublic machine prefetch_read_t0<'from>(\n    source: @'from [u8]\n)\n    reaches none;\n\npublic machine prefetch_read_nta<'from>(\n    source: @'from [u8]\n)\n    reaches none;\n\npublic machine cpu_pause()\n    reaches none;\n",
         67 ->
-            "use memory/extent.omg;\n\n// Core `Allocator` boundary trait and `Allocation` handle over `Extent`.\n//\n// Allocation strategies (bump, slab, pool, buddy, heap) live in ordinary\n// libraries built on linear `Extent` values, not in the compiler. This module\n// defines the `Allocator` trait and the linear `Allocation` handle that\n// tracks size, alignment, backing type, access rights, `Granted & Vacant`\n// state, lifetime, and reclamation policy.\n//\n// Calling `Allocator` allocates or frees memory through the selected\n// provider. Splitting or merging memory already owned by the caller does not\n// require reaching `Allocator`: two adjacent allocations can be merged\n// whenever their alignment, backing, rights, lifetime, and reclamation match,\n// even if they came from separate calls.\n//\n// Automatic reclamation via an `AccessPlan`'s `auto_cleanup` (such as\n// `DroppedBy`) must be infallible, non-blocking, and terminating\n// (`reaches none`). Allocators whose release can fail, block, suspend, or\n// coordinate with other tasks use explicit `deallocate` instead.\n\npublic data ReadOnly {}\npublic data WriteOnly {}\npublic data ReadWrite {}\n\npublic data ExplicitRelease {}\npublic data ImplicitReclaim {}\n\npublic data AllocationFailure {\n    case Exhausted;\n    case UnsupportedAlignment;\n    case IncompatibleBacking;\n}\n\npublic data AllocationOutcome<Claim> {\n    case Allocated(claim: Claim);\n    case Rejected(reason: AllocationFailure);\n}\n\n// Linear handle to an allocated `Granted & Vacant` extent with alignment\n// `align`, backing type `Backing`, access `Rights`, `'lifetime`, and\n// `Reclamation` policy. Linearity prevents silent leaks or double frees,\n// `Granted` enforces non-wrapping interval conservation, and `Vacant` ensures\n// any live values are moved out before the memory is reclaimed.\npublic data Allocation<'lifetime, Backing, Rights, Reclamation> [linear]\n    requires self.align > 0 {\n    extent: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;\n    align: u64;\n}\n\npublic data AllocationParts<'lifetime, Backing, Rights, Reclamation> [linear] {\n    left: Allocation<'lifetime, Backing, Rights, Reclamation>;\n    right: Allocation<'lifetime, Backing, Rights, Reclamation>;\n}\n\n// Splits a vacant allocation at an aligned byte offset, keeping the same\n// backing, rights, lifetime, alignment, and reclamation policy on both parts.\npublic machine split_allocation<'lifetime, Backing, Rights, Reclamation>(\n    whole: Allocation<'lifetime, Backing, Rights, Reclamation>,\n    requested: u64\n) -> AllocationParts<'lifetime, Backing, Rights, Reclamation>\n    requires whole.align > 0, requested <= whole.extent.length, requested == 0 || requested == whole.extent.length || (requested % whole.align) == 0\n    ensures result.left.align == whole.align, result.right.align == whole.align, result.left.extent.base == whole.extent.base, result.left.extent.length == requested, result.right.extent.length == whole.extent.length - requested, requested != 0\n        || result.right.extent.base == whole.extent.base, result.right.extent.length == 0\n        || embed(result.right.extent.base) == embed(whole.extent.base) + embed(requested) {\n    let { extent, align } = move whole;\n    let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, requested);\n    AllocationParts {\n        left: Allocation { extent: parts.taken, align: align },\n        right: Allocation { extent: parts.rest, align: align }\n    }\n}\n\n// Merges two adjacent vacant allocations with matching backing, rights,\n// lifetime, reclamation policy, and alignment.\npublic machine merge_allocations<'lifetime, Backing, Rights, Reclamation>(\n    left: Allocation<'lifetime, Backing, Rights, Reclamation>,\n    right: Allocation<'lifetime, Backing, Rights, Reclamation>\n) -> Allocation<'lifetime, Backing, Rights, Reclamation>\n    requires left.align == right.align, embed(left.extent.length) + embed(right.extent.length) <= 18446744073709551615, left.extent.length == 0\n        || right.extent.length == 0\n        || embed(right.extent.base) == embed(left.extent.base) + embed(left.extent.length)\n    ensures result.align == left.align, embed(result.extent.length) == embed(left.extent.length) + embed(right.extent.length), left.extent.length == 0\n        || result.extent.base == left.extent.base, left.extent.length != 0\n        || result.extent.base == right.extent.base {\n    let { extent as left_extent, align as left_align } = move left;\n    let { extent as right_extent, align as _ } = move right;\n    let combined: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |extent|::merge_vacant_extents(left_extent, right_extent);\n    Allocation { extent: combined, align: left_align }\n}\n\n// Scope-exit reclamation trait for `auto_cleanup` / `DroppedBy`.\n// Implementations must finish without crashing, blocking, or suspending.\npublic trait ImplicitReclaimer<Backing, Rights> {\n    machine reclaim<'lifetime>(\n        allocation: Allocation<'lifetime, Backing, Rights, ImplicitReclaim>\n    )\n        reaches none;\n}\n\n// Provider trait for allocating and freeing vacant `Allocation` handles with\n// matching backing, rights, lifetime, and reclamation policy.\npublic boundary trait Allocator<Backing, Rights, Reclamation> {\n    // Strict request: return the promised claim or trap. Use try_allocate\n    // when exhaustion or unsupported geometry is an ordinary outcome.\n    machine allocate<'lifetime>(\n        size: u64,\n        align: u64\n    ) -> Allocation<'lifetime, Backing, Rights, Reclamation>\n        reaches Allocator<Backing, Rights, Reclamation>\n        requires align > 0\n        ensures result.extent.length == size, result.align == align\n        crashes? Trap;\n\n    machine try_allocate<'lifetime>(\n        size: u64,\n        align: u64\n    ) -> AllocationOutcome<Allocation<'lifetime, Backing, Rights, Reclamation>>\n        reaches Allocator<Backing, Rights, Reclamation>\n        requires align > 0;\n\n    machine deallocate<'lifetime>(\n        allocation: Allocation<'lifetime, Backing, Rights, Reclamation>\n    )\n        reaches Allocator<Backing, Rights, Reclamation>;\n}\n",
-        68 ->
             "public machine slice_index<Element [copy]>(\n    items: @[Element],\n    index: u64\n) -> Element\n    requires index < items.length {\n    items[index]\n}\n\npublic machine slice_range<'backing, Element>(\n    items: @'backing [Element],\n    start: u64,\n    end: u64\n) -> @'backing [Element]\n    requires start <= end && end <= items.length\n    ensures result.length == end - start {\n    @items[start..end]\n}\n\n// Copy between disjoint slices. Validate both extents before the first\n// write so a refused copy leaves the destination unchanged.\npublic machine copy_range<Element [copy]>(\n    input: @[Element],\n    output: @mutable [Element],\n    first: u64,\n    destination: u64,\n    count: u64\n) -> bool8\n    terminates by count {\n    transition {\n        first > input.length || count > input.length - first -> false,\n        destination > output.length || count > output.length - destination -> false,\n        count == 0 -> true,\n        first >= input.length || destination >= output.length -> false,\n        _ -> {\n            output[destination] = input[first];\n            copy_range::<Element>(input, output, first + 1, destination + 1, count - 1)\n        }\n    }\n}\n",
-        69 ->
+        68 ->
             "use memory/layout.omg;\nuse types/option.omg;\n\ndata RecordFields {\n    count: u64;\n    fields: [|layout|::SchemaField; 64];\n    order: [u64; 64];\n    c_abi: bool8;\n}\n\n// Both policies align each field and round the extent up to the largest\n// alignment. C additionally restricts which field layouts may participate.\npublic machine plan(\n    schema: |layout|::Schema,\n    c_abi: bool8\n) -> |layout|::LayoutPlan\n    reaches none {\n    mutable entries: [|layout|::FieldEntry; 64];\n    let initial: |layout|::LayoutPlan = |layout|::LayoutPlan {\n        entries: entries,\n        entry_count: 0,\n        size_fixed: 0,\n        size_is_dynamic: false,\n        align: 1\n    };\n    match schema.case_count == 0 && (schema.field_count > 0 || !c_abi) && schema.field_count <= 64 {\n        true ->\n            place_fields(\n                RecordFields {\n                    count: schema.field_count,\n                    fields: schema.fields,\n                    order: schema.field_declaration_order,\n                    c_abi: c_abi\n                },\n                initial,\n                0,\n                0,\n                1,\n                65\n            ),\n        _ -> unsupported(initial)\n    }\n}\n\n// Signals an unsupported schema by returning an out-of-range `entry_count`\n// that the compiler's layout-plan validator rejects.\nmachine unsupported(\n    plan: |layout|::LayoutPlan\n) -> |layout|::LayoutPlan\n    reaches none {\n    mutable updated: |layout|::LayoutPlan = move plan;\n    updated.entry_count = 65;\n    updated\n}\n\nmachine alignment_padding(\n    offset: u64,\n    alignment: u64\n) -> u64\n    reaches none\n    requires alignment >= 1 && alignment <= 16\n    ensures result < alignment {\n    let remainder: u64 = offset % alignment;\n    match remainder == 0 {\n        true -> 0u64,\n        _ -> alignment - remainder\n    }\n}\n\n// C needs an unnumbered schema and an independently represented child.\nmachine c_field(\n    field: @|layout|::SchemaField\n) -> bool8\n    reaches none {\n    match field.identity in |option|::Optional::None {\n        true ->\n            match field.layout_source {\n                |layout|::FieldLayoutSource::Scalar -> true,\n                |layout|::FieldLayoutSource::Explicit -> true,\n                |layout|::FieldLayoutSource::Default -> false\n            },\n        _ -> false\n    }\n}\n\n// Places each record field in declaration order and adds trailing padding to\n// a multiple of the record's alignment, rejecting size overflow rather than\n// wrapping.\nmachine place_fields(\n    record: RecordFields,\n    plan: |layout|::LayoutPlan,\n    index: u64,\n    offset: u64,\n    alignment: u64,\n    remaining_steps: u64\n) -> |layout|::LayoutPlan\n    reaches none\n    terminates by remaining_steps\n    requires index <= 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 65 {\n    transition index < record.count && index < 64 && remaining_steps > 1 {\n        true ->\n            match record.order[index] < record.count && record.order[index] < 64 {\n                true -> place(record.order[index], record, plan, index, offset, alignment, remaining_steps - 1),\n                _ -> unsupported(plan)\n            },\n        _ -> finish(plan, offset, alignment)\n    }\n\n    machine place(\n        field_index: u64,\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64 && field_index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 {\n        let field_align: u64 = record.fields[field_index].align;\n        let field_size: u64 = record.fields[field_index].size;\n        transition field_align >= 1 && field_align <= 16 && (field_align == 1 || field_align == 2 || field_align == 4 || field_align == 8 || field_align == 16) {\n            true -> {\n                let padding: u64 = alignment_padding(offset, field_align);\n                let next_align: u64 = match field_align > alignment {\n                    true -> field_align,\n                    _ -> alignment\n                };\n                match !record.c_abi || c_field(@record.fields[field_index]) {\n                    true -> checked(record, plan, index, field_index, offset, next_align, remaining_steps, padding, field_size),\n                    _ -> unsupported(plan)\n                }\n            },\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine checked(\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        field_index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64,\n        padding: u64,\n        size: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64 && field_index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 {\n        transition padding <= 18446744073709551615u64 - offset {\n            true -> extent(record, plan, index, field_index, offset + padding, alignment, remaining_steps, size),\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine extent(\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        field_index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64,\n        size: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64 && field_index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 {\n        transition size <= 18446744073709551615u64 - offset {\n            true -> append(record, plan, index, field_index, offset, alignment, remaining_steps, size),\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine append(\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        field_index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64,\n        size: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64\n            && field_index < 64\n            && alignment >= 1\n            && alignment <= 16\n            && remaining_steps >= 1\n            && remaining_steps <= 64\n            && size <= 18446744073709551615u64 - offset {\n        mutable updated: |layout|::LayoutPlan = move plan;\n        updated.entries[index] = |layout|::FieldEntry {\n            key: record.fields[field_index].key,\n            representation: |layout|::FieldPlan::At { offset: offset }\n        };\n        updated.entry_count = index + 1;\n        place_fields(record, updated, index + 1, offset + size, alignment, remaining_steps)\n    }\n\n    machine finish(\n        plan: |layout|::LayoutPlan,\n        offset: u64,\n        alignment: u64\n    ) -> |layout|::LayoutPlan\n        requires alignment >= 1 && alignment <= 16 {\n        let padding: u64 = alignment_padding(offset, alignment);\n        transition padding <= 18446744073709551615u64 - offset {\n            true -> complete(plan, offset + padding, alignment),\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine complete(\n        plan: |layout|::LayoutPlan,\n        size: u64,\n        alignment: u64\n    ) -> |layout|::LayoutPlan {\n        mutable updated: |layout|::LayoutPlan = move plan;\n        updated.size_fixed = size;\n        updated.align = alignment;\n        updated\n    }\n}\n",
-        70 -> |installed_wire_and_crypto|::siphash_bytes(),
-        71 -> |installed_memory|::backing_bytes(),
-        72 -> |installed_memory|::each_bytes(),
-        73 -> |installed_memory|::region_bytes(),
-        74 -> |installed_memory|::resident_bytes(),
+        69 -> |installed_wire_and_crypto|::siphash_bytes(),
         _ -> ""
     }
 }
 
 const CORE: u64 = |installed|::UNIT_COUNT;
 const OPTIONAL: u64 = CORE + |core|::FILE_COUNT;
-public const IMPORT_COUNT: u64 = 113;
+public const IMPORT_COUNT: u64 = 96;
 
 public machine library_import(
     index: u64
@@ -632,7 +620,7 @@ public machine library_import(
         80 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 54,
                 ordinal: 1,
-                target_slot: OPTIONAL + 69
+                target_slot: OPTIONAL + 68
             },
         81 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 55,
@@ -690,109 +678,24 @@ public machine library_import(
                 target_slot: CORE + 7
             },
         92 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 67,
-                ordinal: 0,
-                target_slot: CORE + 5
-            },
-        93 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 39,
                 ordinal: 0,
                 target_slot: OPTIONAL + 14
             },
-        94 -> |core|::InstalledImport {
+        93 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 30,
                 ordinal: 0,
                 target_slot: OPTIONAL + 14
             },
-        95 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 69,
+        94 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 68,
                 ordinal: 0,
                 target_slot: CORE + 1
-            },
-        96 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 69,
-                ordinal: 1,
-                target_slot: CORE + 6
-            },
-        97 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 71,
-                ordinal: 0,
-                target_slot: OPTIONAL + 73
-            },
-        98 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 72,
-                ordinal: 0,
-                target_slot: CORE + 1
-            },
-        99 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 72,
-                ordinal: 1,
-                target_slot: OPTIONAL + 74
-            },
-        100 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 72,
-                ordinal: 2,
-                target_slot: CORE + 2
-            },
-        101 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 0,
-                target_slot: CORE + 11
-            },
-        102 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 1,
-                target_slot: OPTIONAL + 71
-            },
-        103 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 2,
-                target_slot: CORE + 1
-            },
-        104 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 3,
-                target_slot: CORE + 8
-            },
-        105 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 4,
-                target_slot: OPTIONAL + 74
-            },
-        106 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 5,
-                target_slot: CORE + 10
-            },
-        107 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 73,
-                ordinal: 6,
-                target_slot: CORE + 2
-            },
-        108 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 74,
-                ordinal: 0,
-                target_slot: CORE + 0
-            },
-        109 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 74,
-                ordinal: 1,
-                target_slot: OPTIONAL + 72
-            },
-        110 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 74,
-                ordinal: 2,
-                target_slot: CORE + 1
-            },
-        111 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 74,
-                ordinal: 3,
-                target_slot: OPTIONAL + 73
             },
         _ -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 74,
-                ordinal: 4,
-                target_slot: CORE + 2
+                importer_slot: OPTIONAL + 68,
+                ordinal: 1,
+                target_slot: CORE + 6
             }
     }
 }

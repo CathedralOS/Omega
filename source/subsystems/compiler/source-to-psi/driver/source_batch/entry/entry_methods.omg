@@ -83,7 +83,7 @@ public machine collect(
             match complete {
                 true -> {
                     entries.count = 2;
-                    entries.checked_extent = storage.generation == generation && surface.requirement_count == 1 && storage.surface.requirement_count == 1;
+                    entries.checked_extent = false;
                 },
                 false -> {}
             }
@@ -166,7 +166,7 @@ machine encode(
     transition {
         |typed|::type_kind(pool, machine_type) != |typed|::TY_KIND_MACHINE || count != |typed|::type_data_b(pool, machine_type) as u64 -> false,
         count > MAX_ENTRY_PARAMETERS || (count > 0 && (start == 0 || signature.parameters.start.generation != generation)) -> false,
-        from_storage && (count != 2 || signature.return_type.arena_index != 0) -> false,
+        from_storage && (count != 0 || signature.return_type.arena_index != 0) -> false,
         signature.return_type.arena_index != 0 && result != |typed|::TYPE_I32 && result != |typed|::TYPE_U32 -> false,
         count > 0 && !parameters(from_storage, source, generation, roots, pool, start - 1, argument, method, @mutable params, @mutable declared, @mutable spans[..], 0, count) ->
             false,

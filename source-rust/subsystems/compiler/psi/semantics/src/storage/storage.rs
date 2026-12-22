@@ -55,7 +55,5 @@ pub(crate) fn storage_use_root(
 pub(crate) mod owned_sequence_bounds;
 #[path = "plain_affine/plain_affine.rs"]
 pub mod plain_affine;
-#[path = "activation/program_storage_entry.rs"]
-pub mod program_storage_entry;
 #[path = "synchronization/synchronization.rs"]
 pub mod synchronization;

@@ -912,45 +912,6 @@ impl<'input> SideTableTyper<'input> {
                 explicit_args.push(argument_type.raw());
             }
         }
-        if let Some(owner) = generic_owner
-            && let Some(owner_sym) = SymbolId::new(owner)
-            && !call.machine_arguments.is_empty()
-            && let Some(machine) = self.find_machine_for_symbol(owner_sym)
-        {
-            let bindings: Vec<_> = self
-                .ast
-                .items
-                .type_parameters(machine.type_parameters)
-                .iter()
-                .zip(&call.machine_arguments)
-                .filter_map(|(parameter, argument)| {
-                    let symbol = self
-                        .resolved
-                        .parameter_symbol(parameter.name.source_span())?;
-                    argument
-                        .type_reference
-                        .is_valid()
-                        .then_some((symbol, argument.type_reference))
-                })
-                .collect();
-            if !bindings.is_empty()
-                && let Some(&entry) = self.ast.items.state_handles(machine.states).first()
-            {
-                let state = self.ast.items.state(entry);
-                for &parameter in self.ast.items.state_parameters(state.parameters) {
-                    let reference = self.ast.items.state_parameter(parameter).type_reference;
-                    self.validate_nested_run_placements_in_ref(reference, &bindings, span, 0);
-                }
-                if state.return_type.is_valid() {
-                    self.validate_nested_run_placements_in_ref(
-                        state.return_type,
-                        &bindings,
-                        span,
-                        0,
-                    );
-                }
-            }
-        }
         let callee_name = if !call.target.as_str(self.ast).is_empty() {
             call.target.as_str(self.ast)
         } else if call.callee.is_valid()

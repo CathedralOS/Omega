@@ -177,24 +177,6 @@ mod tests {
             CoreSource::from_file(CoreSource::Layout.file()),
             Some(CoreSource::Layout)
         );
-        assert_eq!(
-            CoreVocabularyCatalog::classify(site(
-                "memory/extent.omg",
-                "Extent::Resident",
-                crate::bytes(BundledFile::CoreExtent)
-            )),
-            Some(CoreVocabulary::ExtentDomain(ExtentDomain::Resident))
-        );
-        // The parser keeps the fixed carrier in an indexed domain's name,
-        // so the bare member name is no declaration of `extent.omg`.
-        assert_eq!(
-            CoreVocabularyCatalog::classify(site(
-                "memory/extent.omg",
-                "Resident",
-                crate::bytes(BundledFile::CoreExtent)
-            )),
-            None
-        );
         // Bundled core declarations use folder-independent file-local names,
         // so adding a folder prefix matches nothing.
         assert_eq!(

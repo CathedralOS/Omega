@@ -68,12 +68,6 @@ pub(crate) enum ReadAccessLifecycleTarget {
         extent_carrier: StructuralTypeId,
         schema: StructuralTypeId,
     },
-    Run {
-        schema: StructuralTypeId,
-        schema_identity: String,
-        policy_identity: String,
-        policy_plan_machine_identity: String,
-    },
 }
 
 #[derive(Debug, Clone)]

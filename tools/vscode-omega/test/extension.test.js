@@ -16,7 +16,7 @@ const { loadExtension } = require('./fake-vscode');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-definition-'));
 const files = {
-  'source/library/core/memory/extent.omg': 'public data Extent { base: address; length: u64; }\npublic domain Extent::Granted;\n',
+  'source/library/core/memory/region.omg': 'public data Region { base: address; length: u64; }\npublic domain Region::Backed;\n',
   'source/library/core/integer.omg': 'public machine max<T>() -> T;\n',
   'source/library/system/console/console.omg': 'public boundary trait Console {\n    machine write_line(text: @[u8]);\n}\n',
   'app/build.omg': 'machine build(builder: @mutable Build) {\n    dependency(Source::Path { location: "../dep" }); dependency(Source::Bundled { name: "system" });\n}\n',
@@ -30,11 +30,11 @@ const files = {
   'app/tests/fixtures/case/main.omg': 'machine double(x: u64) -> u64 { x }\n',
   'app/main.omg': [
     'use calling.omg as abi;',
-    'use {omega}/language/core/memory/extent.omg;',
+    'use {omega}/language/core/memory/region.omg;',
     'use {system}/console/console.omg;',
     'use {dep}/sound/sound.omg as sound;',
     'use {dep}/wave/wave.omg;',
-    'data Main { extent: |extent|::Extent; count: u64; }',
+    'data Main { region: |region|::Region; count: u64; }',
     'machine entry_start(main: @mutable Main) {',
     '    let total: u64 = |abi|::plan(main.count);',
     '    let doubled: u64 = double(total);',
@@ -90,7 +90,7 @@ test('the package is searched before other packages', async () => {
 });
 
 test('library imports and module-qualified library names', async () => {
-  assert.deepEqual(await where('extent: |extent|::Ext$ent'), ['source/library/core/memory/extent.omg:1']);
+  assert.deepEqual(await where('region: |region|::Reg$ion'), ['source/library/core/memory/region.omg:1']);
   assert.deepEqual(await where('|integer|::ma$x'), ['source/library/core/integer.omg:1']);
   assert.deepEqual(await where('Console::write_$line'), ['source/library/system/console/console.omg:2']);
 });

@@ -15,22 +15,18 @@ use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/float/float_operations.omg as flt;
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega_tensor}/src/backend/cpu.omg;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/console/console.omg;
 use {system}/time/time.omg;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-
-domain<T> T::BenchVmPage;
 
 const ROWS: u64 = 32000u64;
 const COLS: u64 = 2048u64;
 const WEIGHT_LEN: u64 = 65536000u64;
-const ARENA_BYTES: u64 = 268435456u64;
 
 data GemvArena {
     weights: [f32; 65536000]; // 32,000 x 2,048 row-major FP32 weights (~250 MiB).
@@ -139,21 +135,20 @@ public machine main()
         false -> 5u64
     };
 
-    transition |vm|::VirtualMemoryHost::try_allocate(ARENA_BYTES) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            mutable r: |run|::Run<GemvArena in BenchVmPage, GemvArena> in |run|::Run::Live<GemvArena in BenchVmPage, GemvArena> = |run|::Run::initialize_zeroed::<GemvArena in BenchVmPage, GemvArena>(move extent);
-            let slice: @mutable [GemvArena] = |run|::Run::as_mut_slice(@mutable r);
-            let rc: i32 = match slice.length >= 1u64 {
+    transition |pages|::allocate_zeroed::<GemvArena>(1u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            mutable arena_buffer: |pages|::PageBuffer<GemvArena> = move storage;
+            let slice: @mutable [GemvArena] = |pages|::as_mut_slice::<GemvArena>(@mutable arena_buffer);
+            let exit_code: i32 = match slice.length >= 1u64 {
                 true -> {
                     run_bench(iters, slice);
                     0i32
                 },
                 false -> 4i32
             };
-            let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain(move r);
-            |vm|::VirtualMemoryHost::deallocate(move retired);
-            |proc_exit|::ProcessExit::exit_process(rc);
+            |pages|::release_plain::<GemvArena>(move arena_buffer);
+            |proc_exit|::ProcessExit::exit_process(exit_code);
         },
-        |vm|::VirtualMemoryResult::Failed { code } -> |proc_exit|::ProcessExit::exit_process(3i32)
+        |pages|::ZeroedAllocation::Failed -> |proc_exit|::ProcessExit::exit_process(3i32)
     }
 }

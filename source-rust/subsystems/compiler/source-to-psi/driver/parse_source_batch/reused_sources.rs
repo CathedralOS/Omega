@@ -106,10 +106,7 @@ fn adopted_discovery_parse_equals_a_fresh_parse_at_admitted_coordinates() {
             .unwrap();
         assert_eq!(offered, 1);
         assert_eq!(actual, expected, "{}", path.display());
-        if path
-            .file_name()
-            .is_some_and(|name| name == "memory/extent.omg")
-        {
+        if path.ends_with("memory/region.omg") {
             // Equality alone would miss both paths dropping mathematical roots.
             for forest in [fresh.trees.as_ref(), adopted.trees.as_ref()] {
                 let handle = forest
@@ -123,7 +120,7 @@ fn adopted_discovery_parse_equals_a_fresh_parse_at_admitted_coordinates() {
                             .as_str(forest)
                             == "no_wrap"
                     })
-                    .expect("the admitted extent predicate remains a root");
+                    .expect("the admitted region predicate remains a root");
                 let definition = forest.root_mathematical_definition(handle);
                 assert_eq!(
                     definition.name.source_span().source_id,

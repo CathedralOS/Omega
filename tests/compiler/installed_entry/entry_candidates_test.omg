@@ -241,7 +241,7 @@ public machine physical_slot_and_storage_parent(
     // The parser must reject an actual duplicate use before a qualifier
     // can select either occurrence on the entry page.
     mutable duplicate: [u8; 16384];
-    let added: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, "use {omega}/language/core/memory/extent.omg as storage;\n");
+    let added: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, "use {omega}/language/core/memory/region.omg as storage;\n");
     let complete: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], added.next_pos, source);
     match added.ok && complete.ok && complete.next_pos <= duplicate.length {
         true -> require_true(|syntax|::parse_page(@duplicate[..complete.next_pos], 37, 7, @mutable storage.workspace.page) in |syntax|::ParseResult::Parse),
@@ -272,7 +272,7 @@ public machine physical_slot_and_storage_parent(
             require_true(corrupt_address(@mutable duplicate[..copied.next_pos], 14, "Zddress"));
             require_true(!|storage_parent|::project_parent(
                 |targets|::entry_slot_semantic_arrival_requirement(primary),
-                "memory/extent.omg",
+                "entry/entry_shapes.omg",
                 @duplicate[..copied.next_pos],
                 40,
                 6,
@@ -285,7 +285,7 @@ public machine physical_slot_and_storage_parent(
             require_true(corrupt_address(@mutable duplicate[..copied.next_pos], 14, "u64    "));
             require_true(!|storage_parent|::project_parent(
                 |targets|::entry_slot_semantic_arrival_requirement(primary),
-                "memory/extent.omg",
+                "entry/entry_shapes.omg",
                 @duplicate[..copied.next_pos],
                 40,
                 6,
@@ -296,7 +296,16 @@ public machine physical_slot_and_storage_parent(
             require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
         }
     };
-    require_true(!|storage_parent|::project_parent("ProgramStorageEntry::other", "memory/extent.omg", extent, 40, 6, parent, 2, @mutable storage.storage_page));
+    require_true(!|storage_parent|::project_parent(
+        "HostedProgramEntry::other",
+        "entry/entry_shapes.omg",
+        extent,
+        40,
+        6,
+        parent,
+        2,
+        @mutable storage.storage_page
+    ));
     require_true(storage.storage_page.generation == 0);
     let last: |driver|::EntryContractSourceFile = storage.sources.files[2];
     storage.sources.files[2].source_id = 40;

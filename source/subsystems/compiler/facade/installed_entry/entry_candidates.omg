@@ -5,8 +5,6 @@ use {compiler_source_to_psi}/driver/source_batch/entry/entry_policy.omg as polic
 use entry_identity.omg as identity;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_storage.omg as storage_parent;
-use {build_inputs_build_execution_inputs}/installed/installed_core.omg as core;
-use {build_inputs_import_resolution}/file_imports.omg as imports;
 use {backend_target}/target_profile.omg as targets;
 use {backend_target}/image/entry_contract.omg as physical;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
@@ -194,10 +192,19 @@ public machine project_installed_entry(
                         |projection|::Result::NeedsImports -> |vocabulary|::bind(file, input, generation, surface, calling_page),
                         _ -> |vocabulary|::Binding::Refused
                     };
-                    transition binding in |vocabulary|::Binding::Refused || !complete_parents(slot, sources, input, generation, workspace, surface, storage)
-                            || !retain_selected(
+                    transition binding in |vocabulary|::Binding::Refused || !complete_parents(
+                            slot,
+                            sources,
+                            shapes,
+                            input,
+                            generation,
+                            workspace,
+                            surface,
+                            storage
+                        ) || !retain_selected(
                             slot,
                             @sources.files[..sources.file_count],
+                            shapes,
                             input,
                             workspace,
                             file,
@@ -261,11 +268,12 @@ machine installed_profile(
 }
 
 // The selected entry owns the use alias. Resolve its remaining direct
-// parent through Product's core import, outside the contract package.
-// The local source inventory starts with the consecutive seed file IDs.
+// parent (`HostedProgramEntry`) from the installed `entry/entry_shapes.omg`
+// companion file. Alternate and UEFI slots declare their parents locally.
 machine complete_parents(
     slot: |targets|::EntrySlotInfo,
     sources: @|seed|::EntryContractSeeds,
+    shapes: |driver|::EntryContractSourceFile,
     input: @[u8],
     generation: u32,
     workspace: @|frontend|::Workspace,
@@ -277,31 +285,28 @@ machine complete_parents(
     let count: u64 = sources.file_count;
     let first: u64 = sources.files[0].source_id;
     transition {
-        slot.slot_kind == |targets|::ENTRY_SLOT_KIND_ALTERNATE -> surface.import_count == 0,
-        surface.import_count != 1 || index >= count || count > sources.files.length || first > 4294967295 || count > 4294967295 - first -> false,
-        !consecutive(@sources.files[..count], first, 0) -> false,
+        slot.slot_kind == |targets|::ENTRY_SLOT_KIND_ALTERNATE || slot.owner == |targets|::PROFILE_UEFI_X64 -> surface.import_count == 0,
+        surface.import_count != 1 || !shapes.is_selected || index >= count || count > sources.files.length || first > 4294967295 || count > 4294967295 - first ->
+            false,
+        shapes.source_id > 4294967295 || !consecutive(@sources.files[..count], first, 0) -> false,
         _ -> {
             let file: |driver|::EntryContractSourceFile = sources.files[index];
             let start: u64 = file.source.offset;
             let size: u64 = file.source.length;
+            let shapes_start: u64 = shapes.source.offset;
+            let shapes_size: u64 = shapes.source.length;
+            let shapes_route: u64 = shapes.relative_source.offset;
+            let shapes_route_len: u64 = shapes.relative_source.length;
             let parent: |projection|::ImportedParent = surface.imports[0];
             transition {
                 start > input.length || size > input.length - start -> false,
+                shapes_start > input.length || shapes_size > input.length - shapes_start -> false,
+                shapes_route > input.length || shapes_route_len > input.length - shapes_route -> false,
                 _ -> {
                     let ordinal: u64 = |storage_parent|::storage_import(@input[start..start + size], @workspace.page.roots, parent, generation);
-                    let path: [u8; 31] = "language/core/memory/extent.omg";
-                    let core_index: u64 = extent_index(@path[..], 0);
-                    let relative: |imports|::CoreRelativeResult = |imports|::core_relative_strip(@path[..]);
-                    let route: |imports|::FileSelectionOutcome = |imports|::select_toolchain_import(
-                        |imports|::SCOPE_PRODUCT,
-                        @path[..],
-                        core_index < |core|::FILE_COUNT
-                    );
                     transition {
-                        !|frontend|::has_import(workspace, ordinal) || route.kind != |imports|::SELECTION_SELECTED || route.target_kind != |imports|::ROOT_TARGET_TOOLCHAIN_CORE ->
-                            false,
-                        relative.status != |imports|::CORE_STRIP_OK || relative.prefix_offset >= path.length -> false,
-                        !|storage_parent|::project_parent(|targets|::entry_slot_semantic_arrival_requirement(slot), @path[relative.prefix_offset..], |core|::source(core_index), (first + count) as u32, generation, parent, ordinal, storage) ->
+                        !|frontend|::has_import(workspace, ordinal) -> false,
+                        !|storage_parent|::project_parent(|targets|::entry_slot_semantic_arrival_requirement(slot), @input[shapes_route..shapes_route + shapes_route_len], @input[shapes_start..shapes_start + shapes_size], shapes.source_id as u32, generation, parent, ordinal, storage) ->
                             false,
                         _ -> {
                             surface.import_count = 0;
@@ -328,24 +333,12 @@ machine complete_parents(
     }
 }
 
-machine extent_index(
-    path: @[u8],
-    index: u64
-) -> u64
-    requires index <= |core|::FILE_COUNT
-    terminates by |core|::FILE_COUNT - index {
-    transition {
-        index == |core|::FILE_COUNT -> index,
-        |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, |core|::path(index)) -> index,
-        _ -> extent_index(path, index + 1)
-    }
-}
-
 // The selector has already verified the module path and declaration, the
 // manifest and physical source commitment, and the closed trait application.
 machine retain_selected(
     slot: |targets|::EntrySlotInfo,
     files: @[|driver|::EntryContractSourceFile],
+    shapes: |driver|::EntryContractSourceFile,
     input: @[u8],
     workspace: @mutable |frontend|::Workspace,
     calling_file: |driver|::EntryContractSourceFile,
@@ -357,6 +350,12 @@ machine retain_selected(
     names: @mutable |identity|::Names
 ) -> bool8 {
     let index: u64 = workspace.file_index;
+    let shapes_start: u64 = shapes.source.offset;
+    let shapes_size: u64 = shapes.source.length;
+    let parent_source: @[u8] = match shapes.is_selected && shapes_start <= input.length && shapes_size <= input.length - shapes_start {
+        true -> @input[shapes_start..shapes_start + shapes_size],
+        false -> ""
+    };
     transition surface.selection {
         |frontend|::Selection::Selected { source_id,.. } ->
             match index < files.length && files[index].source_id == source_id as u64 {
@@ -370,7 +369,7 @@ machine retain_selected(
                         calling_file,
                         calling_page,
                         surface,
-                        |core|::source(extent_index("language/core/memory/extent.omg", 0)),
+                        parent_source,
                         storage,
                         binding,
                         names

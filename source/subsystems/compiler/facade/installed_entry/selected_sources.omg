@@ -44,7 +44,8 @@ public machine count(
     }
 }
 
-// The physical entry imports extent and calling.omg. Calling selects byte
+// The physical entry imports calling.omg (and entry_shapes.omg for hosted
+// targets, or backing.omg and region.omg for firmware). Calling selects byte
 // observations and float vocabulary. Assembly, layout and indexing are
 // the compiler's implicit core vocabulary (assembly/toolchain.rs).
 machine entry_root(
@@ -54,12 +55,11 @@ machine entry_root(
     |targets|::bytes_eq(path, "language/core/hardware/assembly.omg") || |targets|::bytes_eq(path, "language/core/hardware/code_layout.omg") || |targets|::bytes_eq(
         path,
         "language/core/collections/indexing.omg"
-    ) || |targets|::bytes_eq(path, "language/core/memory/extent.omg") || |targets|::bytes_eq(path, "language/core/collections/byte_observation.omg")
-        || |targets|::bytes_eq(path, "language/core/float/float_operations.omg") || (firmware && (|targets|::bytes_eq(
-        path,
-        "language/core/authority/process_authority.omg"
-    ) || |targets|::bytes_eq(path, "language/core/process/program_image.omg") || |targets|::bytes_eq(path, "language/core/process/uefi_handoff_termination.omg")
-        || |targets|::bytes_eq(path, "language/core/memory/c_layout.omg") || |targets|::bytes_eq(path, "language/core/types/never.omg")))
+    ) || |targets|::bytes_eq(path, "language/core/collections/byte_observation.omg") || |targets|::bytes_eq(path, "language/core/float/float_operations.omg")
+        || (firmware && (|targets|::bytes_eq(path, "language/core/memory/backing.omg") || |targets|::bytes_eq(path, "language/core/memory/region.omg")
+        || |targets|::bytes_eq(path, "language/core/authority/process_authority.omg") || |targets|::bytes_eq(path, "language/core/process/program_image.omg")
+        || |targets|::bytes_eq(path, "language/core/process/uefi_handoff_termination.omg") || |targets|::bytes_eq(path, "language/core/memory/c_layout.omg")
+        || |targets|::bytes_eq(path, "language/core/types/never.omg")))
 }
 
 // This projection needs only installed targets. The capture queue already

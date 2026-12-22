@@ -620,24 +620,12 @@ pub enum SealedBoundaryIntrinsic {
     ActivationLeaseGet,
     ActivationLeaseGetMutable,
     ActivationResumeLease,
-    EmptyRunRelease,
-    RunPartitionSplit,
-    RunPartitionMerge,
-    RunSliceShared,
-    RunSliceMutable,
-    ByteRunInitializeZeroedBytes,
-    ByteRunRetireByteRun,
-    ByteRunRetirePlainRun,
-    ZeroedRun,
     LayoutTargetFacts,
     StaticInterruptInstall,
     StaticInterruptContext,
     StaticInterruptBeginCompletion,
     StaticInterruptFinishCompletion,
     StaticInterruptArrivalFrame,
-    AccessInitialize,
-    AccessMoveOut,
-    AccessRelocate,
     AccessView,
     AlphaConsoleReadByte,
     AlphaConsoleWriteByte,
@@ -759,15 +747,12 @@ pub enum IntrinsicDeclaration {
     Quantity,
     IntervalSet,
     MachineControl,
-    Run,
     Resident,
     EachQuantity,
     Each,
     EachAt,
     SparseEach,
     SparseEachAt,
-    ExtentGranted,
-    ExtentResident,
     ActivationClaim,
     BorrowingOpaqueActivation,
     IsMere,
@@ -898,8 +883,6 @@ pub struct ResolvedSideTable {
     pub bundled_file_aliases: Vec<(SourceId, String, language_core::bundled_files::BundledFile)>,
     /// Candidate natural-order proof-law machine symbols resolved by Stage 02.
     pub natural_order_lemmas: Vec<(NaturalOrderLemmaKind, SymbolId)>,
-    /// Canonical `(base, length)` field ordinals of `core::memory::extent::Extent`.
-    pub extent_field_ordinals: Option<(u32, u32)>,
     /// Verified upstream Section 6 `.psi` interfaces loaded without parsing upstream bodies.
     pub imported_interfaces: Vec<ImportedInterfaceSummary>,
     /// Sorted by `symbol` for O(log K) lookup of imported public declarations.
@@ -990,7 +973,6 @@ impl PartialEq for ResolvedSideTable {
             && self.sealed_boundary_intrinsics == other.sealed_boundary_intrinsics
             && self.bundled_file_aliases == other.bundled_file_aliases
             && self.natural_order_lemmas == other.natural_order_lemmas
-            && self.extent_field_ordinals == other.extent_field_ordinals
             && self.imported_interfaces == other.imported_interfaces
             && self.imported_symbol_bindings == other.imported_symbol_bindings
             && self.imported_machine_summaries == other.imported_machine_summaries
@@ -1058,7 +1040,6 @@ impl ResolvedSideTable {
             sealed_boundary_intrinsics: Vec::new(),
             bundled_file_aliases: Vec::new(),
             natural_order_lemmas: Vec::new(),
-            extent_field_ordinals: None,
             imported_interfaces: Vec::new(),
             imported_symbol_bindings: Vec::new(),
             imported_machine_summaries: Vec::new(),
@@ -1112,10 +1093,6 @@ impl ResolvedSideTable {
         self.natural_order_lemmas
             .iter()
             .filter_map(move |&(entry_kind, symbol)| (entry_kind == kind).then_some(symbol))
-    }
-
-    pub fn extent_field_ordinals(&self) -> Option<(u32, u32)> {
-        self.extent_field_ordinals
     }
 
     #[inline]

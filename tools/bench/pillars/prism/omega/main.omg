@@ -21,8 +21,6 @@ use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/arguments/arguments.omg as args_svc;
@@ -31,6 +29,7 @@ use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time.omg;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 use {prism_frame}/layout.omg;
@@ -41,8 +40,6 @@ use {prism_jpeg}/jpeg.omg;
 use {prism_jpeg}/types.omg as jpeg_types;
 use {prism_flac_frames}/stream_encode.omg as flac_stream;
 use {prism_flac_frames}/verbatim.omg as flac;
-
-domain<T> T::BenchVmPage;
 
 const ARENA_BYTES: u64 = 16777216u64;
 const SCRATCH_BYTES: u64 = 33554432u64;
@@ -145,16 +142,6 @@ machine op_name(
         5u64 -> "flac_enc",
         _ -> "unknown"
     }
-}
-
-machine free_vm_run(
-    r: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8>
-)
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run(move r);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
 }
 
 machine read_file_into(
@@ -483,9 +470,9 @@ public machine main()
         crashes? Trap
         crashes? Abort
         terminates? {
-        transition |vm|::VirtualMemoryHost::try_allocate(ARENA_BYTES) {
-            |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_src(op, iters, in_path, out_path, move extent),
-            |vm|::VirtualMemoryResult::Failed { code } -> fail_exit(3i32)
+        transition |pages|::allocate_bytes(ARENA_BYTES) {
+            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_src(op, iters, in_path, out_path, move storage),
+            |pages|::ZeroedAllocation::Failed -> fail_exit(3i32)
         }
     }
 
@@ -494,22 +481,22 @@ public machine main()
         iters: u64,
         in_path: @[u8],
         out_path: @[u8],
-        src_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        src_buffer: |pages|::PageBuffer<u8>
     )
         blocks?
         reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
         terminates? {
-        mutable src_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move src_ext);
-        let src_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable src_run);
+        mutable src_storage: |pages|::PageBuffer<u8> = move src_buffer;
+        let src_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable src_storage);
         let src_len: u64 = blocks? read_file_into(in_path, src_slice);
-        let rc: i32 = match src_len > 0u64 && src_len <= src_slice.length && src_slice.length <= 1073741824u64 {
+        let exit_code: i32 = match src_len > 0u64 && src_len <= src_slice.length && src_slice.length <= 1073741824u64 {
             true -> blocks? alloc_dst(op, iters, out_path, src_slice, src_len),
             false -> 4i32
         };
-        free_vm_run(move src_run);
-        |proc_exit|::ProcessExit::exit_process(rc);
+        |pages|::release_plain::<u8>(move src_storage);
+        |proc_exit|::ProcessExit::exit_process(exit_code);
     }
 
     machine alloc_dst(
@@ -525,9 +512,9 @@ public machine main()
         crashes? Trap
         crashes? Abort
         terminates? {
-        transition |vm|::VirtualMemoryHost::try_allocate(ARENA_BYTES) {
-            |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_dst(op, iters, out_path, src, src_len, move extent),
-            |vm|::VirtualMemoryResult::Failed { code } -> 3i32
+        transition |pages|::allocate_bytes(ARENA_BYTES) {
+            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_dst(op, iters, out_path, src, src_len, move storage),
+            |pages|::ZeroedAllocation::Failed -> 3i32
         }
     }
 
@@ -537,7 +524,7 @@ public machine main()
         out_path: @[u8],
         src: @[u8],
         src_len: u64,
-        dst_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        dst_buffer: |pages|::PageBuffer<u8>
     ) -> i32
         requires src_len <= src.length && src.length <= 1073741824u64
         blocks?
@@ -545,14 +532,14 @@ public machine main()
         crashes? Trap
         crashes? Abort
         terminates? {
-        mutable dst_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move dst_ext);
-        let dst_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable dst_run);
-        let rc: i32 = match dst_slice.length <= 1073741824u64 {
+        mutable dst_storage: |pages|::PageBuffer<u8> = move dst_buffer;
+        let dst_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable dst_storage);
+        let exit_code: i32 = match dst_slice.length <= 1073741824u64 {
             true -> blocks? alloc_sa(op, iters, out_path, src, src_len, dst_slice),
             false -> 3i32
         };
-        free_vm_run(move dst_run);
-        rc
+        |pages|::release_plain::<u8>(move dst_storage);
+        exit_code
     }
 
     machine alloc_sa(
@@ -569,9 +556,9 @@ public machine main()
         crashes? Trap
         crashes? Abort
         terminates? {
-        transition |vm|::VirtualMemoryHost::try_allocate(SCRATCH_BYTES) {
-            |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_sa(op, iters, out_path, src, src_len, out, move extent),
-            |vm|::VirtualMemoryResult::Failed { code } -> 3i32
+        transition |pages|::allocate_bytes(SCRATCH_BYTES) {
+            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_sa(op, iters, out_path, src, src_len, out, move storage),
+            |pages|::ZeroedAllocation::Failed -> 3i32
         }
     }
 
@@ -582,7 +569,7 @@ public machine main()
         src: @[u8],
         src_len: u64,
         out: @mutable [u8],
-        sa_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        scratch_a_buffer: |pages|::PageBuffer<u8>
     ) -> i32
         requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64
         blocks?
@@ -590,14 +577,14 @@ public machine main()
         crashes? Trap
         crashes? Abort
         terminates? {
-        mutable sa_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move sa_ext);
-        let sa_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable sa_run);
-        let rc: i32 = match sa_slice.length <= 1073741824u64 {
-            true -> blocks? alloc_sb(op, iters, out_path, src, src_len, out, sa_slice),
+        mutable scratch_a_storage: |pages|::PageBuffer<u8> = move scratch_a_buffer;
+        let scratch_a_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch_a_storage);
+        let exit_code: i32 = match scratch_a_slice.length <= 1073741824u64 {
+            true -> blocks? alloc_sb(op, iters, out_path, src, src_len, out, scratch_a_slice),
             false -> 3i32
         };
-        free_vm_run(move sa_run);
-        rc
+        |pages|::release_plain::<u8>(move scratch_a_storage);
+        exit_code
     }
 
     machine alloc_sb(
@@ -615,9 +602,9 @@ public machine main()
         crashes? Trap
         crashes? Abort
         terminates? {
-        transition |vm|::VirtualMemoryHost::try_allocate(SCRATCH_BYTES) {
-            |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_sb(op, iters, out_path, src, src_len, out, sa, move extent),
-            |vm|::VirtualMemoryResult::Failed { code } -> 3i32
+        transition |pages|::allocate_bytes(SCRATCH_BYTES) {
+            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_sb(op, iters, out_path, src, src_len, out, sa, move storage),
+            |pages|::ZeroedAllocation::Failed -> 3i32
         }
     }
 
@@ -629,7 +616,7 @@ public machine main()
         src_len: u64,
         out: @mutable [u8],
         sa: @mutable [u8],
-        sb_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        scratch_b_buffer: |pages|::PageBuffer<u8>
     ) -> i32
         requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64 && sa.length <= 1073741824u64
         blocks?
@@ -637,14 +624,14 @@ public machine main()
         crashes? Trap
         crashes? Abort
         terminates? {
-        mutable sb_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move sb_ext);
-        let sb_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable sb_run);
-        let rc: i32 = match sb_slice.length <= 1073741824u64 {
-            true -> blocks? run_and_report(op, iters, out_path, src, src_len, out, sa, sb_slice),
+        mutable scratch_b_storage: |pages|::PageBuffer<u8> = move scratch_b_buffer;
+        let scratch_b_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch_b_storage);
+        let exit_code: i32 = match scratch_b_slice.length <= 1073741824u64 {
+            true -> blocks? run_and_report(op, iters, out_path, src, src_len, out, sa, scratch_b_slice),
             false -> 3i32
         };
-        free_vm_run(move sb_run);
-        rc
+        |pages|::release_plain::<u8>(move scratch_b_storage);
+        exit_code
     }
 
     machine run_and_report(
