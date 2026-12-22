@@ -1,35 +1,23 @@
-// Query-stamped memo for term remapping. It depends only on generational
-// handles so the term operations can use it without importing the interner.
+// Open-addressed remap memo. A query owns the occupied prefix length
+// and starts at zero, even when all supplied rows contain old results.
 use typing/inferred_types.omg as it;
 
-public const RM_OK: u8 = 0u8;
-public const RM_ERR_FULL: u8 = 1u8;
+public const RM_OK: u8 = 0;
+public const RM_ERR_FULL: u8 = 1;
 
-// Substitution may lift its argument while traversing the same input
-// node. Binding depth alone does not distinguish the two queries.
 public data Scope [copy] {
     depth: u32;
     lift: u32;
 }
 
-machine same_scope(
-    left: Scope,
-    right: Scope
-) -> bool8 {
-    left.depth == right.depth && left.lift == right.lift
-}
-
 public data RemapSlot [copy] {
-    stamp: u32;
-    generation: u32;
-    scope: Scope;
-    result: |it|::GenHandle;
-}
-
-public data RemapOverflowEntry [copy] {
     term: |it|::GenHandle;
     scope: Scope;
     result: |it|::GenHandle;
+    // Occupied slots point back into the current query's dense list of
+    // slot indices. Both arrays share storage and have the same capacity.
+    position: u64;
+    dirty: u64;
 }
 
 public data RemapLookup [copy] {
@@ -37,193 +25,95 @@ public data RemapLookup [copy] {
     result: |it|::GenHandle;
 }
 
-public data RemapMemoHeader [copy] {
-    stamp: u32;
-    overflow_len: u64;
+data Probe [copy] {
+    index: u64;
+    found: bool8;
 }
 
-machine clear_remap_slots(
-    slots: @mutable [RemapSlot],
-    slot_index: u64
-)
-    requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
-        true -> {
-            slots[slot_index] = RemapSlot {
-                stamp: 0u32,
-                generation: 0u32,
-                scope: Scope { .. },
-                result: |it|::GenHandle { index: 0u32, generation: 0u32 }
-            };
-            clear_remap_slots(slots, slot_index + 1u64)
-        },
-        _ -> {}
-    }
-}
-
-public machine rm_init(
-    header: @mutable RemapMemoHeader,
-    slots: @mutable [RemapSlot]
-) {
-    header.stamp = 0u32;
-    header.overflow_len = 0u64;
-    clear_remap_slots(slots, 0u64);
-}
-
-// Mirrors `RemapScratch::begin` over caller-owned slices: O(1) query reset via
-// advancing `stamp`, clearing dense slots only when `stamp` wraps around `u32::MAX`.
-public machine rm_begin(
-    header: @mutable RemapMemoHeader,
-    slots: @mutable [RemapSlot]
-) {
-    header.overflow_len = 0u64;
-    match header.stamp == 4294967295u32 {
-        true -> {
-            clear_remap_slots(slots, 0u64);
-            header.stamp = 1u32;
-        },
-        _ -> {
-            header.stamp = header.stamp + 1u32;
-        }
-    };
-}
-
-machine overflow_lookup(
-    rows: @[RemapOverflowEntry],
-    len: u64,
+machine probe(
+    used: u64,
+    slots: @[RemapSlot],
     term: |it|::GenHandle,
-    scope: Scope,
-    entry_index: u64
-) -> RemapLookup
-    requires len <= rows.length && entry_index <= len
-    terminates by len - entry_index {
-    transition entry_index < len {
-        true -> {
-            let e: RemapOverflowEntry = rows[entry_index];
-            match |it|::handle_eq(e.term, term) && same_scope(e.scope, scope) {
-                true -> RemapLookup { found: true, result: e.result },
-                _ -> overflow_lookup(rows, len, term, scope, entry_index + 1u64)
+    scope: Scope
+) -> Probe {
+    let hash: u32 = (term.index *% 2654435761u32) +% (scope.depth *% 2246822507u32) +% (scope.lift *% 3266489909u32) +% term.generation;
+    transition {
+        slots.length == 0 || used > slots.length -> Probe { index: slots.length, found: false },
+        _ -> search(used, slots, term, scope, (hash as u64) % slots.length, slots.length)
+    }
+
+    machine search(
+        used: u64,
+        slots: @[RemapSlot],
+        term: |it|::GenHandle,
+        scope: Scope,
+        i: u64,
+        remaining: u64
+    ) -> Probe
+        requires used <= slots.length
+        terminates by remaining {
+        transition {
+            remaining == 0 || i >= slots.length -> Probe { index: slots.length, found: false },
+            _ -> {
+                let row: RemapSlot = slots[i];
+                let pos: u64 = row.position;
+                transition {
+                    // Only the current query writes dirty[0..used]. The
+                    // reverse link prevents an old row from claiming a slot.
+                    pos >= used || pos >= slots.length || slots[pos].dirty != i -> Probe { index: i, found: false },
+                    row.term.index == term.index && row.term.generation == term.generation && row.scope.depth == scope.depth && row.scope.lift == scope.lift ->
+                        Probe { index: i, found: true },
+                    _ -> {
+                        let next: u64 = match i + 1 == slots.length {
+                            true -> 0,
+                            false -> i + 1
+                        };
+                        search(used, slots, term, scope, next, remaining - 1)
+                    }
+                }
             }
-        },
-        _ -> RemapLookup {
-                found: false,
-                result: |it|::GenHandle { index: 0u32, generation: 0u32 }
-            }
+        }
     }
 }
 
 public machine rm_get(
-    header: RemapMemoHeader,
+    used: u64,
     slots: @[RemapSlot],
-    overflow: @[RemapOverflowEntry],
     term: |it|::GenHandle,
     scope: Scope
 ) -> RemapLookup {
-    let idx: u64 = term.index as u64;
-    let ov_len: u64 = match header.overflow_len <= overflow.length {
-        true -> header.overflow_len,
-        _ -> overflow.length
-    };
-    match idx < slots.length {
-        true -> {
-            let slot: RemapSlot = slots[idx];
-            match slot.stamp == header.stamp {
-                true ->
-                    match slot.generation == term.generation && same_scope(slot.scope, scope) {
-                        true -> RemapLookup { found: true, result: slot.result },
-                        _ -> overflow_lookup(overflow, ov_len, term, scope, 0u64)
-                    },
-                _ -> overflow_lookup(overflow, ov_len, term, scope, 0u64)
-            }
-        },
-        _ -> overflow_lookup(overflow, ov_len, term, scope, 0u64)
+    let hit: Probe = probe(used, slots, term, scope);
+    match hit.found && hit.index < slots.length {
+        true -> RemapLookup { found: true, result: slots[hit.index].result },
+        false -> RemapLookup { found: false, .. }
     }
 }
 
 public machine rm_put(
-    header: @mutable RemapMemoHeader,
+    used: @mutable u64,
     slots: @mutable [RemapSlot],
-    overflow: @mutable [RemapOverflowEntry],
     term: |it|::GenHandle,
     scope: Scope,
     result: |it|::GenHandle
 ) -> u8 {
-    let idx: u64 = term.index as u64;
-    match idx < slots.length {
-        true -> {
-            let slot: RemapSlot = slots[idx];
-            match slot.stamp != header.stamp {
-                true -> {
-                    slots[idx] = RemapSlot {
-                        stamp: header.stamp,
-                        generation: term.generation,
-                        scope: scope,
-                        result: result
-                    };
-                    RM_OK
-                },
-                _ ->
-                    match slot.generation == term.generation && same_scope(slot.scope, scope) {
-                        true -> {
-                            slots[idx].result = result;
-                            RM_OK
-                        },
-                        _ -> put_overflow(header, overflow, term, scope, result)
-                    }
-            }
+    let count: u64 = $used;
+    let hit: Probe = probe(count, slots, term, scope);
+    let i: u64 = hit.index;
+    transition {
+        i >= slots.length -> RM_ERR_FULL,
+        hit.found -> {
+            slots[i].result = result;
+            RM_OK
         },
-        _ -> put_overflow(header, overflow, term, scope, result)
-    }
-
-    machine put_overflow(
-        header: @mutable RemapMemoHeader,
-        overflow: @mutable [RemapOverflowEntry],
-        term: |it|::GenHandle,
-        scope: Scope,
-        result: |it|::GenHandle
-    ) -> u8 {
-        let ov_len: u64 = match header.overflow_len <= overflow.length {
-            true -> header.overflow_len,
-            _ -> overflow.length
-        };
-        let pos: u64 = find_overflow(@overflow[..], ov_len, term, scope, 0u64);
-        match pos < ov_len {
-            true -> {
-                overflow[pos].result = result;
-                RM_OK
-            },
-            _ ->
-                match ov_len >= overflow.length {
-                    true -> RM_ERR_FULL,
-                    _ -> {
-                        overflow[ov_len] = RemapOverflowEntry { term: term, scope: scope, result: result };
-                        header.overflow_len = ov_len + 1u64;
-                        RM_OK
-                    }
-                }
-        }
-    }
-
-    machine find_overflow(
-        rows: @[RemapOverflowEntry],
-        len: u64,
-        term: |it|::GenHandle,
-        scope: Scope,
-        entry_index: u64
-    ) -> u64
-        requires len <= rows.length && entry_index <= len
-        ensures result <= len
-        terminates by len - entry_index {
-        transition entry_index < len {
-            true -> {
-                let e: RemapOverflowEntry = rows[entry_index];
-                match |it|::handle_eq(e.term, term) && same_scope(e.scope, scope) {
-                    true -> entry_index,
-                    _ -> find_overflow(rows, len, term, scope, entry_index + 1u64)
-                }
-            },
-            _ -> len
+        count >= slots.length -> RM_ERR_FULL,
+        _ -> {
+            slots[count].dirty = i;
+            slots[i].position = count;
+            slots[i].term = term;
+            slots[i].scope = scope;
+            slots[i].result = result;
+            $used = count + 1;
+            RM_OK
         }
     }
 }

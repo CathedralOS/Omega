@@ -4,9 +4,6 @@ use remap_memo.omg as remap;
 use term_syntax_table.omg as syntax;
 
 public data RemapInternTestBufs {
-    memo: |remap|::RemapMemoHeader;
-    slots: [|remap|::RemapSlot; 16];
-    overflow: [|remap|::RemapOverflowEntry; 2];
     intern: |syntax|::TermSyntaxTable;
     nodes: [|tw|::TermNode; 64];
 }
@@ -29,50 +26,35 @@ machine assert_check(
     }
 }
 
-public machine test_remap_memo_stamp_wrap_generation_and_overflow()
+public machine test_remap_memo_reuses_dirty_storage()
     satisfies RemapMemoInternTests::run
     crashes? Trap {
-    mutable storage: RemapInternTestBufs;
-    let bufs: @mutable RemapInternTestBufs = @mutable storage;
-    |remap|::rm_init(@mutable bufs.memo, @mutable bufs.slots[..]);
-    |remap|::rm_begin(@mutable bufs.memo, @mutable bufs.slots[..]);
+    mutable slots: [|remap|::RemapSlot; 3];
+    mutable used: u64 = 0;
+    let term: |it|::GenHandle = |it|::GenHandle { index: 4000, generation: 7 };
+    let fresh: |it|::GenHandle = |it|::GenHandle { index: 4000, generation: 8 };
+    let outer: |remap|::Scope = |remap|::Scope { depth: 1, lift: 0 };
+    let inner: |remap|::Scope = |remap|::Scope { depth: 2, lift: 0 };
+    let lift: |remap|::Scope = |remap|::Scope { depth: 1, lift: 2 };
+    assert_check(|remap|::rm_put(@mutable used, @mutable slots[..0], term, outer, term) == |remap|::RM_ERR_FULL && used == 0);
+    assert_check(|remap|::rm_put(@mutable used, @mutable slots[..], term, outer, term) == |remap|::RM_OK);
+    assert_check(|remap|::rm_put(@mutable used, @mutable slots[..], term, inner, fresh) == |remap|::RM_OK);
+    assert_check(|remap|::rm_put(@mutable used, @mutable slots[..], term, lift, term) == |remap|::RM_OK);
+    assert_check(used == 3 && !|remap|::rm_get(used, @slots[..], fresh, outer).found);
+    assert_check(|remap|::rm_put(@mutable used, @mutable slots[..], fresh, outer, term) == |remap|::RM_ERR_FULL);
+    assert_check(|remap|::rm_put(@mutable used, @mutable slots[..], term, outer, fresh) == |remap|::RM_OK && used == 3);
+    assert_check(|remap|::rm_get(used, @slots[..], term, outer).result.generation == 8);
+    assert_check(|remap|::rm_get(used, @slots[..], term, inner).result.generation == 8);
+    assert_check(|remap|::rm_get(used, @slots[..], term, lift).result.generation == 7);
 
-    let h_a: |it|::GenHandle = |it|::GenHandle { index: 4u32, generation: 1u32 };
-    let h_a_stale: |it|::GenHandle = |it|::GenHandle { index: 4u32, generation: 2u32 };
-    let r0: |it|::GenHandle = |it|::GenHandle { index: 10u32, generation: 1u32 };
-    let r1: |it|::GenHandle = |it|::GenHandle { index: 11u32, generation: 1u32 };
-    let r2: |it|::GenHandle = |it|::GenHandle { index: 12u32, generation: 1u32 };
-
-    // First scope lands in dense slot 4; second scope on the same handle spills to overflow.
-    assert_check(|remap|::rm_put(@mutable bufs.memo, @mutable bufs.slots[..], @mutable bufs.overflow[..], h_a, |remap|::Scope { depth: 0u32, lift: 0 }, r0) == |remap|::RM_OK);
-    assert_check(|remap|::rm_put(@mutable bufs.memo, @mutable bufs.slots[..], @mutable bufs.overflow[..], h_a, |remap|::Scope { depth: 3u32, lift: 0 }, r1) == |remap|::RM_OK);
-    assert_check(bufs.memo.overflow_len == 1u64);
-
-    let g0: |remap|::RemapLookup = |remap|::rm_get(bufs.memo, @bufs.slots[..], @bufs.overflow[..], h_a, |remap|::Scope { depth: 0u32, lift: 0 });
-    let g1: |remap|::RemapLookup = |remap|::rm_get(bufs.memo, @bufs.slots[..], @bufs.overflow[..], h_a, |remap|::Scope { depth: 3u32, lift: 0 });
-    assert_check(g0.found && |it|::handle_eq(g0.result, r0));
-    assert_check(g1.found && |it|::handle_eq(g1.result, r1));
-    // Negative twin: wrong generation at the same slot misses cleanly.
-    assert_check(!|remap|::rm_get(bufs.memo, @bufs.slots[..], @bufs.overflow[..], h_a_stale, |remap|::Scope { depth: 0u32, lift: 0 }).found);
-
-    // Handle outside the dense table goes straight to overflow.
-    let h_far: |it|::GenHandle = |it|::GenHandle { index: 40u32, generation: 1u32 };
-    assert_check(|remap|::rm_put(@mutable bufs.memo, @mutable bufs.slots[..], @mutable bufs.overflow[..], h_far, |remap|::Scope { depth: 0u32, lift: 0 }, r2) == |remap|::RM_OK);
-    let gf: |remap|::RemapLookup = |remap|::rm_get(bufs.memo, @bufs.slots[..], @bufs.overflow[..], h_far, |remap|::Scope { depth: 0u32, lift: 0 });
-    assert_check(gf.found && |it|::handle_eq(gf.result, r2));
-
-    // O(1) query reset invalidates prior dense & overflow entries.
-    |remap|::rm_begin(@mutable bufs.memo, @mutable bufs.slots[..]);
-    assert_check(!|remap|::rm_get(bufs.memo, @bufs.slots[..], @bufs.overflow[..], h_a, |remap|::Scope { depth: 0u32, lift: 0 }).found);
-    assert_check(!|remap|::rm_get(bufs.memo, @bufs.slots[..], @bufs.overflow[..], h_a, |remap|::Scope { depth: 3u32, lift: 0 }).found);
-    assert_check(!|remap|::rm_get(bufs.memo, @bufs.slots[..], @bufs.overflow[..], h_far, |remap|::Scope { depth: 0u32, lift: 0 }).found);
-
-    // Stamp wraparound from u32::MAX resets slots cleanly and starts at stamp 1.
-    bufs.memo.stamp = 4294967295u32;
-    assert_check(|remap|::rm_put(@mutable bufs.memo, @mutable bufs.slots[..], @mutable bufs.overflow[..], h_a, |remap|::Scope { depth: 0u32, lift: 0 }, r0) == |remap|::RM_OK);
-    |remap|::rm_begin(@mutable bufs.memo, @mutable bufs.slots[..]);
-    assert_check(bufs.memo.stamp == 1u32);
-    assert_check(!|remap|::rm_get(bufs.memo, @bufs.slots[..], @bufs.overflow[..], h_a, |remap|::Scope { depth: 0u32, lift: 0 }).found);
+    // The next query overwrites only one row. No stale back-pointer can
+    // make either of the old scopes visible again.
+    used = 0;
+    assert_check(!|remap|::rm_get(used, @slots[..], term, outer).found);
+    assert_check(|remap|::rm_put(@mutable used, @mutable slots[..], fresh, outer, term) == |remap|::RM_OK);
+    assert_check(|remap|::rm_get(used, @slots[..], fresh, outer).found);
+    assert_check(!|remap|::rm_get(used, @slots[..], term, inner).found);
+    assert_check(!|remap|::rm_get(used, @slots[..], term, lift).found);
 }
 
 public machine test_term_syntax_table_deduplicates_and_rejects_dummy()
@@ -138,98 +120,57 @@ public machine test_term_syntax_table_deduplicates_and_rejects_dummy()
     assert_check(r_bad_tag.status == |syntax|::TST_ERR_DUMMY && r_bad_tag.next_len == r3_dup.next_len);
 }
 
-machine put_remap_dense_range(
-    header: @mutable |remap|::RemapMemoHeader,
-    slots: @mutable [|remap|::RemapSlot],
-    overflow: @mutable [|remap|::RemapOverflowEntry],
-    count: u32,
-    idx: u32
-)
-    requires idx <= count && count <= 100000u32
-    terminates by count - idx
-    crashes? Trap {
-    transition idx < count {
-        true -> {
-            let term: |it|::GenHandle = |it|::GenHandle { index: idx, generation: 1u32 };
-            let res: |it|::GenHandle = |it|::GenHandle { index: idx + 1000u32, generation: 2u32 };
-            assert_check(|remap|::rm_put(header, slots, overflow, term, |remap|::Scope { depth: 0u32, lift: 0 }, res) == |remap|::RM_OK);
-            put_remap_dense_range(header, slots, overflow, count, idx + 1u32)
-        },
-        _ -> {}
-    }
-}
-
-machine put_remap_overflow_range(
-    header: @mutable |remap|::RemapMemoHeader,
-    slots: @mutable [|remap|::RemapSlot],
-    overflow: @mutable [|remap|::RemapOverflowEntry],
-    count: u32,
-    idx: u32
-)
-    requires idx <= count && count <= 100000u32
-    terminates by count - idx
-    crashes? Trap {
-    transition idx < count {
-        true -> {
-            let term: |it|::GenHandle = |it|::GenHandle { index: 0u32, generation: 1u32 };
-            let res: |it|::GenHandle = |it|::GenHandle { index: idx + 2000u32, generation: 3u32 };
-            assert_check(|remap|::rm_put(header, slots, overflow, term, |remap|::Scope { depth: idx + 1u32, lift: 0 }, res) == |remap|::RM_OK);
-            put_remap_overflow_range(header, slots, overflow, count, idx + 1u32)
-        },
-        _ -> {}
-    }
-}
-
-public machine test_remap_memo_reuses_dense_and_overflow_storage()
+public machine test_remap_memo_uses_every_slot_for_shared_scopes()
     satisfies RemapMemoInternTests::run
     crashes? Trap {
-    mutable storage: RemapInternTestBufs;
-    let bufs: @mutable RemapInternTestBufs = @mutable storage;
-    mutable header: |remap|::RemapMemoHeader;
-    mutable slots: [|remap|::RemapSlot; 96];
-    mutable overflow: [|remap|::RemapOverflowEntry; 48];
+    mutable slots: [|remap|::RemapSlot; 120];
+    mutable used: u64 = 0;
+    fill(@mutable slots[..], @mutable used, 0);
+    assert_check(used == slots.length);
+    verify(@slots[..], used, 0);
+    used = 0;
+    fill(@mutable slots[..], @mutable used, 0);
+    verify(@slots[..], used, 0);
 
-    |remap|::rm_init(@mutable header, @mutable slots[..]);
-    |remap|::rm_begin(@mutable header, @mutable slots[..]);
+    machine fill(
+        rows: @mutable [|remap|::RemapSlot],
+        count: @mutable u64,
+        i: u32
+    )
+        requires i <= 120
+        terminates by 120u32 - i
+        crashes? Trap {
+        transition i < 120 {
+            false -> {},
+            true -> {
+                let key: |it|::GenHandle = |it|::GenHandle { index: 4000 + (i % 80), generation: 1 };
+                let scope: |remap|::Scope = |remap|::Scope { depth: i / 80, lift: 0 };
+                let mapped: |it|::GenHandle = |it|::GenHandle { index: i, generation: 2 };
+                assert_check(|remap|::rm_put(count, rows, key, scope, mapped) == |remap|::RM_OK);
+                fill(rows, count, i + 1)
+            }
+        }
+    }
 
-    // 80 distinct handles and 40 additional scopes on the first handle.
-    put_remap_dense_range(@mutable header, @mutable slots[..], @mutable overflow[..], 80u32, 0u32);
-    put_remap_overflow_range(@mutable header, @mutable slots[..], @mutable overflow[..], 40u32, 0u32);
-    assert_check(header.overflow_len == 40u64);
-
-    let dense_term: |it|::GenHandle = |it|::GenHandle { index: 79u32, generation: 1u32 };
-    let dense_stale: |it|::GenHandle = |it|::GenHandle { index: 79u32, generation: 9u32 };
-    let dense_hit: |remap|::RemapLookup = |remap|::rm_get(header, @slots[..], @overflow[..], dense_term, |remap|::Scope { depth: 0u32, lift: 0 });
-    assert_check(dense_hit.found && dense_hit.result.index == 1079u32);
-    assert_check(!|remap|::rm_get(header, @slots[..], @overflow[..], dense_stale, |remap|::Scope { depth: 0u32, lift: 0 }).found);
-
-    let ov_term: |it|::GenHandle = |it|::GenHandle { index: 0u32, generation: 1u32 };
-    let ov_hit: |remap|::RemapLookup = |remap|::rm_get(header, @slots[..], @overflow[..], ov_term, |remap|::Scope { depth: 40u32, lift: 0 });
-    assert_check(ov_hit.found && ov_hit.result.index == 2039u32);
-
-    // Fail-closed negative twin: full overflow slice rejects a 41st entry.
-    let ov_extra: |it|::GenHandle = |it|::GenHandle { index: 500u32, generation: 1u32 };
-    assert_check(|remap|::rm_put(
-        @mutable header,
-        @mutable slots[..],
-        @mutable overflow[0u64..40u64],
-        ov_extra,
-        |remap|::Scope { depth: 0u32, lift: 0 },
-        ov_extra
-    ) == |remap|::RM_ERR_FULL);
-
-    // O(1) stamp advance invalidates both dense and overflow; stamp wraparound clears all 96 slots.
-    |remap|::rm_begin(@mutable header, @mutable slots[..]);
-    assert_check(header.overflow_len == 0u64);
-    assert_check(!|remap|::rm_get(header, @slots[..], @overflow[..], dense_term, |remap|::Scope { depth: 0u32, lift: 0 }).found);
-    assert_check(!|remap|::rm_get(header, @slots[..], @overflow[..], ov_term, |remap|::Scope { depth: 40u32, lift: 0 }).found);
-
-    header.stamp = 4294967295u32;
-    assert_check(|remap|::rm_put(@mutable header, @mutable slots[..], @mutable overflow[..], dense_term, |remap|::Scope { depth: 0u32, lift: 0 }, dense_term) == |remap|::RM_OK);
-    |remap|::rm_begin(@mutable header, @mutable slots[..]);
-    assert_check(header.stamp == 1u32);
-    assert_check(!|remap|::rm_get(header, @slots[..], @overflow[..], dense_term, |remap|::Scope { depth: 0u32, lift: 0 }).found);
-    assert_check(bufs.nodes.length == 64u64);
+    machine verify(
+        rows: @[|remap|::RemapSlot],
+        count: u64,
+        i: u32
+    )
+        requires i <= 120
+        terminates by 120u32 - i
+        crashes? Trap {
+        transition i < 120 {
+            false -> {},
+            true -> {
+                let key: |it|::GenHandle = |it|::GenHandle { index: 4000 + (i % 80), generation: 1 };
+                let scope: |remap|::Scope = |remap|::Scope { depth: i / 80, lift: 0 };
+                let hit: |remap|::RemapLookup = |remap|::rm_get(count, rows, key, scope);
+                assert_check(hit.found && hit.result.index == i && hit.result.generation == 2);
+                verify(rows, count, i + 1)
+            }
+        }
+    }
 }
 
 machine intern_vars_range(
