@@ -1,17 +1,9 @@
 use if_convert.omg as ic;
 use arm_lowering_and_branch_extract.omg as al;
-use if_convert_entrypoints.omg as entry;
 
 public trait IfConvertTests {
     machine run()
         crashes? Trap;
-}
-
-public data IfConvertTestFn = machine() crashes? Trap;
-
-public machine run_if_convert_test<const Test: IfConvertTestFn>()
-    crashes? Trap {
-    Test();
 }
 
 machine require_true(
@@ -35,6 +27,7 @@ machine require_true(
 public machine test_arm_safety_chains_and_mdefs()
     satisfies IfConvertTests::run
     crashes? Trap {
+    require_true(|ic|::invert_select_condition(|ic|::COND_EQ) == |ic|::COND_NE);
     // Condition inversion round-trip & local-frame load matching.
     require_true(|ic|::invert_select_condition(|ic|::COND_LT) == |ic|::COND_GE);
     require_true(|ic|::invert_select_condition(|ic|::COND_GE) == |ic|::COND_LT);
@@ -347,36 +340,87 @@ public machine test_lower_arm_shared_defs_elision_and_remapping()
         provenance_mask: 8u64
     };
 
-    let shared_mask: u64 = (1u64 << 5u64) | (1u64 << 6u64);
-    let res: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts[..], 3u64, shared_mask, @origins[..], 1u64, 20u32);
-    require_true(!res.overflow && res.out_count == 2u64 && res.elided_count == 3u64 && res.merged_provenance_mask == 5u64 && res.out_instructions[0u64].instruction_id == 11u32
-        && res.out_instructions[0u64].use_0 == 1u32 && res.out_instructions[0u64].def_vreg == 20u32 && res.out_instructions[1u64].instruction_id == 12u32
-        && res.out_instructions[1u64].def_vreg == 21u32 && res.remap_valid[6u64] && res.remap_vreg[6u64] == 20u32 && res.remap_valid[5u64] && res.remap_vreg[5u64] == 21u32
+    let shared: [u32; 2] = [5u32, 6u32];
+    mutable lowered: [|al|::LowerArmInstruction; 3];
+    mutable remaps: [|al|::VregRemapEntry; 2];
+    mutable elided: [u32; 3];
+    let res: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
+        @insts[0..3],
+        @shared[..],
+        @origins[..],
+        1u64,
+        20u32,
+        @mutable lowered[..],
+        @mutable remaps[..],
+        @mutable elided[..]
+    );
+    require_true(res.overflow_flag == 0u32 && res.out_count == 2u64 && res.elided_count == 3u64 && res.merged_provenance_mask == 5u64 && lowered[0u64].instruction_id == 11u32
+        && lowered[0u64].use_0 == 1u32 && lowered[0u64].def_vreg == 20u32 && lowered[1u64].instruction_id == 12u32 && lowered[1u64].def_vreg == 21u32
+        && |al|::lookup_remap_entry(@remaps[..], res.remap_count, 6u32) == 20u32 && |al|::lookup_remap_entry(@remaps[..], res.remap_count, 5u32) == 21u32
         && res.next_vreg_id == 22u32);
 
     // Negative twin 1: untracked instruction_id >= origin_vregs_by_inst.length conservatively blocks copy elision.
     insts[0u64].instruction_id = 40u32;
-    let untracked_res: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts[..], 1u64, shared_mask, @origins[..], 1u64, 20u32);
-    require_true(!untracked_res.overflow && untracked_res.out_count == 1u64 && untracked_res.out_instructions[0u64].def_vreg == 20u32);
+    let untracked_res: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
+        @insts[0..1],
+        @shared[..],
+        @origins[..],
+        1u64,
+        20u32,
+        @mutable lowered[..],
+        @mutable remaps[..],
+        @mutable elided[..]
+    );
+    require_true(untracked_res.overflow_flag == 0u32 && untracked_res.out_count == 1u64 && lowered[0u64].def_vreg == 20u32);
 
     // Positive twin above old 32-inst cap: supplying a 41-entry origin slice tracks instruction_id 40 and elides the copy.
     mutable wide_origins: [|al|::InstOriginVregs; 41];
-    let tracked40_res: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts[..], 1u64, shared_mask, @wide_origins[..], 1u64, 20u32);
-    require_true(!tracked40_res.overflow && tracked40_res.out_count == 0u64 && tracked40_res.elided_count == 1u64 && tracked40_res.remap_valid[5u64]
-        && tracked40_res.remap_vreg[5u64] == 1u32);
+    let tracked40_res: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
+        @insts[0..1],
+        @shared[..],
+        @wide_origins[..],
+        1u64,
+        20u32,
+        @mutable lowered[..],
+        @mutable remaps[..],
+        @mutable elided[..]
+    );
+    require_true(tracked40_res.overflow_flag == 0u32 && tracked40_res.out_count == 0u64 && tracked40_res.elided_count == 1u64 && |al|::lookup_remap_entry(
+        @remaps[..],
+        tracked40_res.remap_count,
+        5u32
+    ) == 1u32);
 
     // Negative twin 2: next_vreg_id == u32::MAX sets overflow instead of aliasing u32::MAX across defs.
-    let vreg_ov: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts[..], 1u64, shared_mask, @origins[..], 1u64, 4294967295u32);
-    require_true(vreg_ov.overflow);
+    let vreg_ov: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
+        @insts[0..1],
+        @shared[..],
+        @origins[..],
+        1u64,
+        4294967295u32,
+        @mutable lowered[..],
+        @mutable remaps[..],
+        @mutable elided[..]
+    );
+    require_true(vreg_ov.overflow_flag == 1u32);
 
-    // Negative twin 3: untracked def_vreg >= MAX_VREGS sets overflow instead of silently skipping shared-def tracking.
+    // A non-shared register outside the shared set passes through unchanged.
     insts[0u64].instruction_id = 10u32;
     insts[0u64].def_vreg = 35u32;
-    let def_ov: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts[..], 1u64, shared_mask, @origins[..], 1u64, 20u32);
-    require_true(def_ov.overflow);
+    let high: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
+        @insts[0..1],
+        @shared[..],
+        @origins[..],
+        1u64,
+        20u32,
+        @mutable lowered[..],
+        @mutable remaps[..],
+        @mutable elided[..]
+    );
+    require_true(high.overflow_flag == 0u32 && high.out_count == 1u64 && high.remap_count == 0u64 && lowered[0u64].def_vreg == 35u32);
 }
 
-public machine test_resolved_subst_targets_mask_tracks_chain_endpoints()
+public machine test_resolved_subst_targets_track_chain_endpoints()
     satisfies IfConvertTests::run
     crashes? Trap {
     let none: u32 = |ic|::NO_SUBST_VREG;
@@ -385,13 +429,35 @@ public machine test_resolved_subst_targets_mask_tracks_chain_endpoints()
     require_true(|ic|::resolve_subst_vreg(@subst[..], 1u32) == 7u32);
     require_true(|ic|::resolve_subst_vreg(@subst[..], 5u32) == 9u32);
     require_true(|ic|::resolve_subst_vreg(@subst[..], 4u32) == 4u32);
-    let mask: u64 = |ic|::collect_resolved_subst_targets_mask(@subst[..], 10u64);
-    // Endpoints are v7 (1 << 7 = 128) and v9 (1 << 9 = 512) => 640.
-    require_true(mask == 640u64);
-
-    // Out-of-mask resolved target (>= 64) conservatively poisons all mask bits instead of silently dropping it.
+    mutable flags: [bool8; 10];
+    require_true(|ic|::collect_resolved_subst_targets(@subst[..], @mutable flags[..]));
+    require_true(flags[7u64] && flags[9u64] && !flags[2u64] && !flags[3u64]);
     let big_subst: [u32; 2] = [none, 64u32];
-    require_true(|ic|::collect_resolved_subst_targets_mask(@big_subst[..], 2u64) == 18446744073709551615u64);
+    require_true(!|ic|::collect_resolved_subst_targets(@big_subst[..], @mutable flags[..]));
+}
+
+public machine test_resolve_subst_vreg_follows_twelve_hops()
+    satisfies IfConvertTests::run
+    crashes? Trap {
+    let chain: [u32; 13] = [
+        |ic|::NO_SUBST_VREG,
+        0u32,
+        1u32,
+        2u32,
+        3u32,
+        4u32,
+        5u32,
+        6u32,
+        7u32,
+        8u32,
+        9u32,
+        10u32,
+        11u32
+    ];
+    require_true(|ic|::resolve_subst_vreg(@chain[..], 12u32) == 0u32);
+    mutable flags: [bool8; 1];
+    require_true(|ic|::collect_resolved_subst_targets(@chain[..], @mutable flags[..]));
+    require_true(flags[0u64]);
 }
 
 public machine test_guarded_return_input_simplification()
@@ -548,15 +614,6 @@ public machine test_direct_local_ranges_disjoint_refuses_u32_max_overflow_overla
     require_true(!|ic|::direct_local_ranges_disjoint(1u32, 0u32, 8u8, true, 1u32, 16u32, 18446744073709551615u64));
 }
 
-public machine test_if_convert_entrypoints_wiring()
-    satisfies IfConvertTests::run
-    crashes? Trap {
-    require_true(|entry|::invert_select_condition(|ic|::COND_EQ) == |ic|::COND_NE);
-    require_true(|entry|::materialize_boolean_for_select(|ic|::COND_EQ) == |al|::MAT_BOOL_EQ);
-    let orig: |al|::InstOriginVregs = |entry|::record_origin_vreg(|al|::InstOriginVregs { state: |al|::ORIGIN_EMPTY, single_vreg: 0u32 }, 7u32);
-    require_true((orig.state == |al|::ORIGIN_SINGLE) && (orig.single_vreg == 7u32));
-}
-
 public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     satisfies IfConvertTests::run
     crashes? Trap {
@@ -567,16 +624,16 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     subst[70u64] = 120u32;
     subst[80u64] = 95u32;
     mutable target_flags: [bool8; 128];
-    let ok_targets: bool8 = |entry|::collect_resolved_subst_targets_slice(@subst[..], 128u64, @mutable target_flags[..]);
+    let ok_targets: bool8 = |ic|::collect_resolved_subst_targets(@subst[..], @mutable target_flags[..]);
     require_true(ok_targets);
     require_true(target_flags[120u64] && target_flags[95u64]);
     require_true(!target_flags[10u64] && !target_flags[70u64] && !target_flags[80u64]);
 
     // Fail-closed twin: undersized out_is_target buffer (< 121) returns false.
-    let small_ok: bool8 = |entry|::collect_resolved_subst_targets_slice(@subst[..], 128u64, @mutable target_flags[0..100]);
+    let small_ok: bool8 = |ic|::collect_resolved_subst_targets(@subst[..], @mutable target_flags[0..100]);
     require_true(!small_ok);
 
-    // 2. Unbounded arm shared-def lowering over 20 instructions (> MAX_ARM_INSTS=16) and vregs > MAX_VREGS=32.
+    // 2. Unbounded arm shared-def lowering over 20 instructions and high register IDs.
     mutable insts: [|al|::LowerArmInstruction; 20];
     mutable origins: [|al|::InstOriginVregs; 20];
     fill_arm_insts(@mutable insts[..], @mutable origins[..], 0u64);
@@ -636,12 +693,10 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     mutable out_elided: [u32; 20];
 
     // 2a. Empty shared_mdefs fast path copies all 20 instructions untouched.
-    let empty_mdefs: [u32; 1] = [0u32];
-    let fast_sum: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
+    let shared_mdefs: [u32; 2] = [500u32, 1000u32];
+    let fast_sum: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
         @insts[..],
-        20u64,
-        @empty_mdefs[..],
-        0u64,
+        @shared_mdefs[0..0],
         @origins[..],
         1u64,
         3000u32,
@@ -653,12 +708,9 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     require_true(out_insts[0u64].def_vreg == 500u32 && out_insts[19u64].use_0 == 500u32);
 
     // 2b. Full lowering with sorted shared_mdefs = [500, 1000].
-    let shared_mdefs: [u32; 2] = [500u32, 1000u32];
-    let sum: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
+    let sum: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
         @insts[..],
-        20u64,
         @shared_mdefs[..],
-        2u64,
         @origins[..],
         1u64,
         3000u32,
@@ -677,11 +729,9 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
 
     // 2c. Fail-closed twins: unsorted shared_mdefs, undersized out_remaps, undersized out_insts, next_vreg_id == u32::MAX.
     let unsorted_mdefs: [u32; 2] = [1000u32, 500u32];
-    let bad_sort: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
+    let bad_sort: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
         @insts[..],
-        20u64,
         @unsorted_mdefs[..],
-        2u64,
         @origins[..],
         1u64,
         3000u32,
@@ -691,11 +741,9 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     );
     require_true(bad_sort.overflow_flag == 1u32);
 
-    let bad_remap_cap: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
+    let bad_remap_cap: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
         @insts[..],
-        20u64,
         @shared_mdefs[..],
-        2u64,
         @origins[..],
         1u64,
         3000u32,
@@ -705,11 +753,9 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     );
     require_true(bad_remap_cap.overflow_flag == 1u32);
 
-    let bad_out_cap: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
+    let bad_out_cap: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
         @insts[..],
-        20u64,
         @shared_mdefs[..],
-        2u64,
         @origins[..],
         1u64,
         3000u32,
@@ -719,11 +765,9 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     );
     require_true(bad_out_cap.overflow_flag == 1u32);
 
-    let bad_vreg_max: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
+    let bad_vreg_max: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs(
         @insts[..],
-        20u64,
         @shared_mdefs[..],
-        2u64,
         @origins[..],
         1u64,
         4294967295u32,
