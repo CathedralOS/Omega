@@ -203,6 +203,8 @@ machine seed_prelude_data_types(
     _ = seed_field(resolved, cpu_policies, catalog.member_windows_x86_64);
     _ = seed_field(resolved, cpu_policies, catalog.member_windows_arm64);
     _ = seed_field(resolved, cpu_policies, catalog.member_uefi_x86_64);
+    _ = seed_field(resolved, cpu_policies, catalog.member_ios_arm64);
+    _ = seed_field(resolved, cpu_policies, catalog.member_ios_arm64_simulator);
 
     seed_optimization_enum(resolved, catalog);
 
