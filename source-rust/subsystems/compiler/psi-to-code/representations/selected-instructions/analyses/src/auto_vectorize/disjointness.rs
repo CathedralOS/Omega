@@ -111,25 +111,36 @@ pub(super) fn resolve_memory_place(
     None
 }
 
+/// Maximum constant byte offset admitted for a multi-tap load `slice[i + k]`.
+pub(super) const MAX_TAP_BYTES: u32 = 4096;
+
 /// The selected memory opcode determines the bytes fetched. The arithmetic
 /// width can differ after the load, including when selection folded a cast.
-pub(super) fn unit_stride_load_bytes(kind: SelectedInstructionKind, promoted: bool) -> Option<u8> {
+pub(super) fn unit_stride_load_bytes(kind: SelectedInstructionKind, _promoted: bool) -> Option<u8> {
     use SelectedInstructionKind as Kind;
     // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for unit-stride loads.
     #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
-        Kind::Load8Indexed | Kind::Load8 { byte_offset: 0 } => Some(1),
-        Kind::Load16Indexed | Kind::Load16 { byte_offset: 0 } => Some(2),
-        Kind::Load32Indexed | Kind::Load32 { byte_offset: 0 } => Some(4),
+        Kind::Load8Indexed => Some(1),
+        Kind::Load8 { byte_offset } if byte_offset <= MAX_TAP_BYTES => Some(1),
+        Kind::Load16Indexed => Some(2),
+        Kind::Load16 { byte_offset }
+            if byte_offset <= MAX_TAP_BYTES && byte_offset.is_multiple_of(2) =>
+        {
+            Some(2)
+        }
+        Kind::Load32Indexed => Some(4),
+        Kind::Load32 { byte_offset }
+            if byte_offset <= MAX_TAP_BYTES && byte_offset.is_multiple_of(4) =>
+        {
+            Some(4)
+        }
         Kind::LoadIndexed {
             byte_offset,
             byte_size,
             scale,
             ..
-        } if (byte_offset == 0 || promoted && byte_offset > 0)
-            && byte_size == scale
-            && matches!(byte_size, 1 | 2 | 4) =>
-        {
+        } if byte_offset >= 0 && byte_size == scale && matches!(byte_size, 1 | 2 | 4) => {
             Some(byte_size)
         }
         _ => None,

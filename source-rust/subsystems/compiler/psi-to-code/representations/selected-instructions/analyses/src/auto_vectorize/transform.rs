@@ -30,6 +30,93 @@ pub(super) fn push_vreg(
     Ok(id)
 }
 
+pub(super) fn tap_sib_displacement(
+    memory: VectorMemory,
+    base: BasePointerSource,
+    tap_bytes: u32,
+) -> Option<i32> {
+    if !(memory.x86 && memory.indexed) {
+        return None;
+    }
+    let base_disp = u32::try_from(base.sib_displacement()).ok()?;
+    let total = base_disp.checked_add(tap_bytes)?;
+    (total <= i32::MAX as u32 - 3 * 32).then_some(total as i32)
+}
+
+pub(super) fn tap_base_key(
+    memory: VectorMemory,
+    base: BasePointerSource,
+    lane_bytes: u8,
+    tap_bytes: u32,
+) -> (BasePointerSource, u8, u32) {
+    if tap_bytes == 0
+        || memory.width == VectorWidth::Bits512
+        || tap_sib_displacement(memory, base, tap_bytes).is_some()
+    {
+        (base, lane_bytes, 0)
+    } else {
+        (base, lane_bytes, tap_bytes)
+    }
+}
+
+pub(super) fn emit_vector_select(
+    emit: &mut unroll::Emitter<'_>,
+    memory: VectorMemory,
+    compare: VectorCompareOp,
+    cmp_lhs: VirtualRegisterId,
+    cmp_rhs: VirtualRegisterId,
+    when_true: VirtualRegisterId,
+    when_false: VirtualRegisterId,
+    out: &mut Vec<SelectedInstruction>,
+) -> Result<VirtualRegisterId, VectorizationError> {
+    if memory.wide() {
+        let cmp_kind = compare
+            .avx2_kind()
+            .ok_or(VectorizationError::MalformedLoop)?;
+        let key = emit
+            .constraints
+            .packed_add_f32x8_reg
+            .ok_or(VectorizationError::MalformedLoop)?;
+        let mask = emit.scratch(when_true, 2)?;
+        out.push(emit.instruction(cmp_kind, key, &[cmp_lhs, cmp_rhs, mask])?);
+        let true_part = emit.scratch(when_true, 2)?;
+        out.push(emit.instruction(
+            SelectedInstructionKind::PackedAndU8x32Reg,
+            key,
+            &[mask, when_true, true_part],
+        )?);
+        let false_part = emit.scratch(when_false, 2)?;
+        out.push(emit.instruction(
+            SelectedInstructionKind::PackedAndNotU8x32Reg,
+            key,
+            &[mask, when_false, false_part],
+        )?);
+        let result = emit.scratch(when_true, 2)?;
+        out.push(emit.instruction(
+            SelectedInstructionKind::PackedOrU8x32Reg,
+            key,
+            &[true_part, false_part, result],
+        )?);
+        return Ok(result);
+    }
+    let (cmp_kind, cmp_key) = compare
+        .kind_and_key(emit.constraints)
+        .ok_or(VectorizationError::MalformedLoop)?;
+    let select_key = emit
+        .constraints
+        .packed_bit_select_i16x8_reg
+        .ok_or(VectorizationError::MalformedLoop)?;
+    let mask = emit.scratch(when_true, 2)?;
+    out.push(emit.instruction(cmp_kind, cmp_key, &[cmp_lhs, cmp_rhs, mask])?);
+    let result = emit.scratch(when_true, 3)?;
+    out.push(emit.instruction(
+        SelectedInstructionKind::PackedBitSelectI16x8Reg,
+        select_key,
+        &[mask, when_true, when_false, result],
+    )?);
+    Ok(result)
+}
+
 pub(super) fn transform_loop(
     function: &mut SelectedFunction,
     lp: &VectorizableLoop,
@@ -150,8 +237,28 @@ pub(super) fn transform_loop(
         && !matches!(lp.limit, LoopLimit::Constant(end) if end > u64::MAX >> shift);
     let advance_bytes =
         byte_index && (!single_vector || matches!(lp.output, LoopOutput::Reduce(_)));
+    let (max_tap_elements, any_wrapping_tap) =
+        lp.dag
+            .iter()
+            .fold((0u64, false), |(max_tap, wrapping), node| match *node {
+                VecDagNode::Load {
+                    tap_elements,
+                    offset_exact,
+                    ..
+                } if tap_elements > 0 => (
+                    max_tap.max(u64::from(tap_elements)),
+                    wrapping || !offset_exact,
+                ),
+                VecDagNode::Broadcast(_)
+                | VecDagNode::Widening(_)
+                | VecDagNode::Load { .. }
+                | VecDagNode::SignExtend { .. }
+                | VecDagNode::Binary { .. }
+                | VecDagNode::Select { .. } => (max_tap, wrapping),
+            });
     let scaled_counter = advance_bytes && shift != 0;
-    let guard_scale = needs_remaining && scaled_counter;
+    let guard_scale =
+        needs_remaining && (scaled_counter || (max_tap_elements > 0 && any_wrapping_tap));
     let byte_sum = !memory.x86 && shift == 0 && matches!(lp.output, LoopOutput::Reduce(_));
     let batch = byte_sum
         && !matches!(lp.limit, LoopLimit::Constant(end) if end < absolute_difference::BYTE_BATCH + 16);
@@ -369,15 +476,19 @@ pub(super) fn transform_loop(
     if let LoopLimit::Register(limit) = lp.limit
         && guard_scale
     {
-        // A runtime end with high bits set cannot be represented in bytes.
-        // Take the untouched scalar path before shifting either operand.
+        // A runtime end with high bits set cannot be represented in bytes or
+        // safely shifted by the maximum tap offset. Take the untouched scalar
+        // path before shifting or offsetting either operand.
         let mut instructions = Vec::new();
-        let overflow = constant_limit(
-            function,
-            &mut instructions,
-            1u64 << (64 - shift),
-            next_inst_id,
-        )?;
+        let scale_bound = if shift == 0 {
+            u64::MAX
+        } else {
+            1u64 << (64 - shift)
+        };
+        let overflow = scale_bound
+            .checked_sub(max_tap_elements)
+            .ok_or(VectorizationError::MalformedLoop)?;
+        let overflow = constant_limit(function, &mut instructions, overflow, next_inst_id)?;
         instructions.push(compare_index(alloc_inst(next_inst_id), limit, overflow)?);
         function.blocks.push(SelectedBlock {
             id: scale_guard_id,
@@ -543,23 +654,35 @@ pub(super) fn transform_loop(
     let mut needed_bases = Vec::new();
     for node in &lp.dag {
         if let VecDagNode::Load {
-            base, lane_bytes, ..
-        } = node
-            && !needed_bases.contains(&(*base, *lane_bytes))
+            base,
+            lane_bytes,
+            tap_elements,
+            ..
+        } = *node
         {
-            needed_bases.push((*base, *lane_bytes));
+            let tap_bytes = tap_elements
+                .checked_mul(u32::from(lane_bytes))
+                .ok_or(VectorizationError::MalformedLoop)?;
+            let key = tap_base_key(memory, base, lane_bytes, tap_bytes);
+            if !needed_bases.contains(&key) {
+                needed_bases.push(key);
+            }
         }
     }
-    if let LoopOutput::Store { base, .. } = lp.output
-        && !needed_bases.contains(&(base, store_bytes))
-    {
-        needed_bases.push((base, store_bytes));
+    if let LoopOutput::Store { base, .. } = lp.output {
+        let key = (base, store_bytes, 0u32);
+        if !needed_bases.contains(&key) {
+            needed_bases.push(key);
+        }
     }
-    for (base, lane_bytes) in needed_bases {
+    for (base, lane_bytes, tap_bytes) in needed_bases {
         let mut address = match base {
             BasePointerSource::Direct { ptr_vreg } => ptr_vreg,
             BasePointerSource::Field { root, .. }
-                if memory.x86 && memory.indexed && base.sib_displacement() != 0 =>
+                if memory.x86
+                    && memory.indexed
+                    && tap_sib_displacement(memory, base, tap_bytes).is_some()
+                    && base.sib_displacement() != 0 =>
             {
                 root
             }
@@ -622,7 +745,24 @@ pub(super) fn transform_loop(
                 address = adjusted;
             }
         }
-        base_ptr_map.insert((base, lane_bytes), address);
+        if tap_bytes != 0 {
+            let instruction = alloc_inst(next_inst_id);
+            let biased = push_vreg(function, gpr_class, u64_ty, instruction, 1)?;
+            preheader_insts.push(build_inst(
+                instruction,
+                SelectedInstructionKind::AddressOffset {
+                    byte_offset: tap_bytes,
+                },
+                constraints
+                    .address_offset
+                    .ok_or(VectorizationError::MalformedLoop)?,
+                &[address, biased],
+                catalog,
+                op_prov.clone(),
+            )?);
+            address = biased;
+        }
+        base_ptr_map.insert((base, lane_bytes, tap_bytes), address);
     }
     let preheader_jmp_id = alloc_inst(next_inst_id);
     let preheader_jmp = build_inst(
@@ -662,11 +802,13 @@ pub(super) fn transform_loop(
                        place: PlaceId,
                        original: SelectedInstructionId,
                        lane_bytes: u8,
+                       tap_bytes: u32,
                        store_value: Option<VirtualRegisterId>,
                        next_inst_id: &mut u32|
      -> Result<VirtualRegisterId, VectorizationError> {
+        let base_key = tap_base_key(memory, base, lane_bytes, tap_bytes);
         let base_register = *base_ptr_map
-            .get(&(base, lane_bytes))
+            .get(&base_key)
             .ok_or(VectorizationError::MalformedLoop)?;
         let address = if memory.indexed {
             base_register
@@ -685,11 +827,7 @@ pub(super) fn transform_loop(
         };
         let instruction = alloc_inst(next_inst_id);
         let byte_count = u32::from(lane_bytes) * vl as u32;
-        let byte_offset = if memory.x86 {
-            base.sib_displacement()
-        } else {
-            0
-        };
+        let byte_offset = tap_sib_displacement(memory, base, tap_bytes).unwrap_or(0);
         let (value, role, key, kind) = match store_value {
             None if byte_count == 4 || byte_count == 8 => {
                 let loaded = push_vreg(function, vec128_class, vec128_ty, instruction, 2)?;
@@ -738,7 +876,13 @@ pub(super) fn transform_loop(
                 let operand = if memory.indexed { 2 } else { 1 };
                 let loaded = push_vreg(function, vector_class, vector_ty, instruction, operand)?;
                 let kind = if zmm {
-                    SelectedInstructionKind::PackedLoadInteger512 { lane_bytes }
+                    if tap_bytes != 0 {
+                        SelectedInstructionKind::PackedLoad512 {
+                            byte_offset: tap_bytes,
+                        }
+                    } else {
+                        SelectedInstructionKind::PackedLoadInteger512 { lane_bytes }
+                    }
                 } else if memory.wide() {
                     SelectedInstructionKind::PackedLoad256Indexed {
                         byte_offset,
@@ -824,7 +968,9 @@ pub(super) fn transform_loop(
             Some(_) => 0,
             None => place_index
                 .access(function, original)
-                .map_or(0, |access| access.byte_offset),
+                .map_or(0, |access| access.byte_offset)
+                .checked_add(tap_bytes)
+                .ok_or(VectorizationError::MalformedLoop)?,
         };
         function.memory_accesses.push(SelectedMemoryAccess {
             instruction,
@@ -915,7 +1061,12 @@ pub(super) fn transform_loop(
                 place,
                 instruction,
                 lane_bytes,
+                tap_elements,
+                ..
             } => {
+                let tap_bytes = tap_elements
+                    .checked_mul(u32::from(*lane_bytes))
+                    .ok_or(VectorizationError::MalformedLoop)?;
                 dag_vregs.push(emit_access(
                     function,
                     &mut body_insts,
@@ -923,6 +1074,7 @@ pub(super) fn transform_loop(
                     *place,
                     *instruction,
                     *lane_bytes,
+                    tap_bytes,
                     None,
                     next_inst_id,
                 )?);
@@ -1237,6 +1389,32 @@ pub(super) fn transform_loop(
                 };
                 dag_vregs.push(emit.finish_binary(*op, vres, memory, &mut body_insts)?);
             }
+            VecDagNode::Select {
+                compare,
+                cmp_lhs,
+                cmp_rhs,
+                when_true,
+                when_false,
+            } => {
+                let mut emit = unroll::Emitter {
+                    function,
+                    constraints,
+                    catalog,
+                    next_id: next_inst_id,
+                    provenance: op_prov.clone(),
+                };
+                let selected = emit_vector_select(
+                    &mut emit,
+                    memory,
+                    *compare,
+                    dag_vregs[*cmp_lhs],
+                    dag_vregs[*cmp_rhs],
+                    dag_vregs[*when_true],
+                    dag_vregs[*when_false],
+                    &mut body_insts,
+                )?;
+                dag_vregs.push(selected);
+            }
         }
     }
 
@@ -1482,6 +1660,7 @@ pub(super) fn transform_loop(
             place,
             instruction,
             store_bytes,
+            0,
             Some(stored),
             next_inst_id,
         )?;

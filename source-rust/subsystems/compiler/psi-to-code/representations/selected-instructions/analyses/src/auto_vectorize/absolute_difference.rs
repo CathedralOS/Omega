@@ -245,6 +245,8 @@ impl Body<'_> {
                     base,
                     place,
                     instruction: instruction.id,
+                    tap_elements: 0,
+                    offset_exact: true,
                 });
                 Value::Input(side, self.lane)
             }

@@ -58,6 +58,18 @@ pub(super) enum VectorBinaryOp {
     AddF32x4,
     SubF32x4,
     MulF32x4,
+    MinU8x16,
+    MaxU8x16,
+    MinI8x16,
+    MaxI8x16,
+    MinI16x8,
+    MaxI16x8,
+    MinU16x8,
+    MaxU16x8,
+    MinI32x4,
+    MaxI32x4,
+    MinU32x4,
+    MaxU32x4,
 }
 
 impl VectorBinaryOp {
@@ -198,6 +210,110 @@ impl VectorBinaryOp {
                 SelectedInstructionKind::PackedMulF32x4Reg,
                 keys.packed_mul_f32x4_reg?,
             )),
+            Self::MinU8x16 => Some((
+                SelectedInstructionKind::PackedMinU8x16Reg,
+                keys.packed_min_u8x16_reg?,
+            )),
+            Self::MaxU8x16 => Some((
+                SelectedInstructionKind::PackedMaxU8x16Reg,
+                keys.packed_max_u8x16_reg?,
+            )),
+            Self::MinI8x16 => Some((
+                SelectedInstructionKind::PackedMinI8x16Reg,
+                keys.packed_min_i8x16_reg?,
+            )),
+            Self::MaxI8x16 => Some((
+                SelectedInstructionKind::PackedMaxI8x16Reg,
+                keys.packed_max_i8x16_reg?,
+            )),
+            Self::MinI16x8 => Some((
+                SelectedInstructionKind::PackedMinI16x8Reg,
+                keys.packed_min_i16x8_reg?,
+            )),
+            Self::MaxI16x8 => Some((
+                SelectedInstructionKind::PackedMaxI16x8Reg,
+                keys.packed_max_i16x8_reg?,
+            )),
+            Self::MinU16x8 => Some((
+                SelectedInstructionKind::PackedMinU16x8Reg,
+                keys.packed_min_u16x8_reg?,
+            )),
+            Self::MaxU16x8 => Some((
+                SelectedInstructionKind::PackedMaxU16x8Reg,
+                keys.packed_max_u16x8_reg?,
+            )),
+            Self::MinI32x4 => Some((
+                SelectedInstructionKind::PackedMinI32x4Reg,
+                keys.packed_min_i32x4_reg?,
+            )),
+            Self::MaxI32x4 => Some((
+                SelectedInstructionKind::PackedMaxI32x4Reg,
+                keys.packed_max_i32x4_reg?,
+            )),
+            Self::MinU32x4 => Some((
+                SelectedInstructionKind::PackedMinU32x4Reg,
+                keys.packed_min_u32x4_reg?,
+            )),
+            Self::MaxU32x4 => Some((
+                SelectedInstructionKind::PackedMaxU32x4Reg,
+                keys.packed_max_u32x4_reg?,
+            )),
+        }
+    }
+}
+
+/// Canonical vector lane comparison producing an all-ones/all-zeros lane mask
+/// for branchless `SelectI64` lowering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum VectorCompareOp {
+    EqU8,
+    GtI8,
+    EqI16,
+    GtI16,
+    EqU32,
+    GtI32,
+}
+
+impl VectorCompareOp {
+    pub(super) fn kind_and_key(
+        self,
+        constraints: &SelectedConstraintKeys,
+    ) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
+        let keys = constraints;
+        match self {
+            Self::EqU8 => Some((
+                SelectedInstructionKind::PackedCmpEqU8x16Reg,
+                keys.packed_cmpeq_u8x16_reg?,
+            )),
+            Self::GtI8 => Some((
+                SelectedInstructionKind::PackedCmpGtI8x16Reg,
+                keys.packed_cmpgt_i8x16_reg?,
+            )),
+            Self::EqI16 => Some((
+                SelectedInstructionKind::PackedCmpEqI16x8Reg,
+                keys.packed_cmpeq_i16x8_reg?,
+            )),
+            Self::GtI16 => Some((
+                SelectedInstructionKind::PackedCmpGtI16x8Reg,
+                keys.packed_cmpgt_i16x8_reg?,
+            )),
+            Self::EqU32 => Some((
+                SelectedInstructionKind::PackedCmpEqU32x4Reg,
+                keys.packed_cmpeq_u32x4_reg?,
+            )),
+            Self::GtI32 => Some((
+                SelectedInstructionKind::PackedCmpGtI32x4Reg,
+                keys.packed_cmpgt_i32x4_reg?,
+            )),
+        }
+    }
+
+    pub(super) fn avx2_kind(self) -> Option<SelectedInstructionKind> {
+        match self {
+            Self::GtI8 => Some(SelectedInstructionKind::PackedCmpGtI8x32Reg),
+            Self::EqI16 => Some(SelectedInstructionKind::PackedCmpEqI16x16Reg),
+            Self::GtI16 => Some(SelectedInstructionKind::PackedCmpGtI16x16Reg),
+            Self::EqU8 | Self::EqU32 | Self::GtI32 => None,
         }
     }
 }
@@ -273,6 +389,8 @@ pub(super) enum VecDagNode {
         base: BasePointerSource,
         place: PlaceId,
         instruction: SelectedInstructionId,
+        tap_elements: u32,
+        offset_exact: bool,
     },
     SignExtend {
         input: usize,
@@ -282,6 +400,13 @@ pub(super) enum VecDagNode {
         op: VectorBinaryOp,
         lhs: usize,
         rhs: usize,
+    },
+    Select {
+        compare: VectorCompareOp,
+        cmp_lhs: usize,
+        cmp_rhs: usize,
+        when_true: usize,
+        when_false: usize,
     },
 }
 
@@ -384,6 +509,18 @@ impl VectorizableLoop {
                 VecDagNode::Binary { lhs, rhs, .. } => {
                     last_use[lhs] = position;
                     last_use[rhs] = position;
+                }
+                VecDagNode::Select {
+                    cmp_lhs,
+                    cmp_rhs,
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    last_use[cmp_lhs] = position;
+                    last_use[cmp_rhs] = position;
+                    last_use[when_true] = position;
+                    last_use[when_false] = position;
                 }
                 VecDagNode::Widening(mut operation) => {
                     for &input in operation.operands().iter() {
@@ -559,6 +696,8 @@ mod tests {
                     base: direct,
                     place: src_place,
                     instruction: SelectedInstructionId(0),
+                    tap_elements: 0,
+                    offset_exact: true,
                 },
                 VecDagNode::Broadcast(UniformScalar::Literal(5)),
                 VecDagNode::Binary {
@@ -580,6 +719,8 @@ mod tests {
             base: direct,
             place: dst_place,
             instruction: SelectedInstructionId(0),
+            tap_elements: 0,
+            offset_exact: true,
         };
         assert!(!self_read_loop.can_repeat_stores());
 

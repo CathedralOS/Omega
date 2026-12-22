@@ -23,14 +23,38 @@ pub(super) fn plan(
     );
     let mut needs_sse4_1 = reduce_mul || candidate.widening;
     let mut needs_ssse3 = false;
+    let mut needs_avx_128 = false;
     let mut has_f32_splat = false;
+    let mut has_select = false;
+    let mut avx2_select_legal = true;
     for node in &candidate.dag {
         match *node {
             VecDagNode::Broadcast(UniformScalar::Float32(_)) => has_f32_splat = true,
             VecDagNode::Binary {
-                op: VectorBinaryOp::MulI32x4,
+                op:
+                    VectorBinaryOp::MulI32x4
+                    | VectorBinaryOp::MinU16x8
+                    | VectorBinaryOp::MaxU16x8
+                    | VectorBinaryOp::MinI32x4
+                    | VectorBinaryOp::MaxI32x4
+                    | VectorBinaryOp::MinU32x4
+                    | VectorBinaryOp::MaxU32x4,
                 ..
             } => needs_sse4_1 = true,
+            VecDagNode::Binary {
+                op: VectorBinaryOp::MinI8x16 | VectorBinaryOp::MaxI8x16,
+                ..
+            } => {
+                needs_sse4_1 = true;
+                needs_avx_128 = true;
+            }
+            VecDagNode::Select { compare, .. } => {
+                has_select = true;
+                needs_avx_128 = true;
+                if compare.avx2_kind().is_none() {
+                    avx2_select_legal = false;
+                }
+            }
             VecDagNode::Binary {
                 op: VectorBinaryOp::Difference { operation, .. },
                 ..
@@ -102,8 +126,19 @@ pub(super) fn plan(
             VecDagNode::Binary { op, .. } => op.zmm_operation().is_some(),
             VecDagNode::Broadcast(UniformScalar::Gpr(_) | UniformScalar::Literal(_))
             | VecDagNode::SignExtend { .. } => true,
-            VecDagNode::Load { lane_bytes, .. } => *lane_bytes == candidate.domain.elem_size(),
-            VecDagNode::Widening(_) | VecDagNode::Broadcast(UniformScalar::Float32(_)) => false,
+            VecDagNode::Load {
+                lane_bytes,
+                tap_elements,
+                ..
+            } => {
+                *lane_bytes == candidate.domain.elem_size()
+                    && tap_elements
+                        .checked_mul(u32::from(*lane_bytes))
+                        .is_some_and(|bytes| i32::try_from(bytes).is_ok())
+            }
+            VecDagNode::Widening(_)
+            | VecDagNode::Broadcast(UniformScalar::Float32(_))
+            | VecDagNode::Select { .. } => false,
         })
         && let (Some(load), Some(store)) = (keys.packed_load_512, keys.packed_store_512)
         && let Some(row) = catalog.constraint(load)
@@ -124,6 +159,7 @@ pub(super) fn plan(
     }
     let lanes = candidate.domain.vector_lanes() * 2;
     if features.contains(X86TargetFeature::Avx2)
+        && (!has_select || avx2_select_legal)
         && !matches!(candidate.limit, LoopLimit::Constant(end) if end < lanes)
         && let (Some(load), Some(store)) =
             (keys.packed_load_256_indexed, keys.packed_store_256_indexed)
@@ -157,6 +193,12 @@ pub(super) fn plan(
             },
             output.class,
         ));
+    }
+    if needs_avx_128 && !features.contains(X86TargetFeature::Avx) {
+        return None;
+    }
+    if has_select && keys.packed_bit_select_i16x8_reg.is_none() {
+        return None;
     }
     keys.packed_binary_128_tied_left_reg?;
     keys.packed_copy_128_reg?;
@@ -388,7 +430,17 @@ impl VectorBinaryOp {
             Self::SaturatingSubU8 => SseIntegerOp::SubBytesUnsignedSaturating,
             Self::SaturatingAddI16 => SseIntegerOp::AddWordsSignedSaturating,
             Self::SaturatingSubI16 => SseIntegerOp::SubWordsSignedSaturating,
-            Self::Difference { .. } => return None,
+            Self::MinU8x16 => SseIntegerOp::MinBytesUnsigned,
+            Self::MaxU8x16 => SseIntegerOp::MaxBytesUnsigned,
+            Self::MinI16x8 => SseIntegerOp::MinWordsSigned,
+            Self::MaxI16x8 => SseIntegerOp::MaxWordsSigned,
+            Self::MinU16x8 => SseIntegerOp::MinWordsUnsigned,
+            Self::MaxU16x8 => SseIntegerOp::MaxWordsUnsigned,
+            Self::MinI32x4 => SseIntegerOp::MinDoublewordsSigned,
+            Self::MaxI32x4 => SseIntegerOp::MaxDoublewordsSigned,
+            Self::MinU32x4 => SseIntegerOp::MinDoublewordsUnsigned,
+            Self::MaxU32x4 => SseIntegerOp::MaxDoublewordsUnsigned,
+            Self::MinI8x16 | Self::MaxI8x16 | Self::Difference { .. } => return None,
         })
     }
 
@@ -418,7 +470,22 @@ impl VectorBinaryOp {
             Self::BitAndU8x16 | Self::BitAndU32x4 => Binary::And,
             Self::BitOrU8x16 | Self::BitOrU32x4 => Binary::Or,
             Self::BitXorU8x16 | Self::BitXorU32x4 => Binary::Xor,
-            Self::AddF32x4 | Self::SubF32x4 | Self::MulF32x4 | Self::Difference { .. } => {
+            Self::MinU8x16 => Binary::MinUnsignedByte,
+            Self::MaxU8x16 => Binary::MaxUnsignedByte,
+            Self::MinI8x16 => Binary::MinSignedByte,
+            Self::MaxI8x16 => Binary::MaxSignedByte,
+            Self::MinI16x8 => Binary::MinSignedWord,
+            Self::MaxI16x8 => Binary::MaxSignedWord,
+            Self::MinU16x8 => Binary::MinUnsignedWord,
+            Self::MaxU16x8 => Binary::MaxUnsignedWord,
+            Self::MinI32x4 => Binary::MinSignedDword,
+            Self::MaxI32x4 => Binary::MaxSignedDword,
+            Self::MinU32x4
+            | Self::MaxU32x4
+            | Self::AddF32x4
+            | Self::SubF32x4
+            | Self::MulF32x4
+            | Self::Difference { .. } => {
                 return None;
             }
         })
@@ -453,6 +520,18 @@ impl VectorBinaryOp {
             Self::SaturatingSubU8 => Kind::PackedSaturatingSubU8x32Reg,
             Self::SaturatingAddI16 => Kind::PackedSaturatingAddI16x16Reg,
             Self::SaturatingSubI16 => Kind::PackedSaturatingSubI16x16Reg,
+            Self::MinU8x16 => Kind::PackedMinU8x32Reg,
+            Self::MaxU8x16 => Kind::PackedMaxU8x32Reg,
+            Self::MinI8x16 => Kind::PackedMinI8x32Reg,
+            Self::MaxI8x16 => Kind::PackedMaxI8x32Reg,
+            Self::MinI16x8 => Kind::PackedMinI16x16Reg,
+            Self::MaxI16x8 => Kind::PackedMaxI16x16Reg,
+            Self::MinU16x8 => Kind::PackedMinU16x16Reg,
+            Self::MaxU16x8 => Kind::PackedMaxU16x16Reg,
+            Self::MinI32x4 => Kind::PackedMinI32x8Reg,
+            Self::MaxI32x4 => Kind::PackedMaxI32x8Reg,
+            Self::MinU32x4 => Kind::PackedMinU32x8Reg,
+            Self::MaxU32x4 => Kind::PackedMaxU32x8Reg,
             Self::Difference { .. } => return None,
         })
     }
@@ -496,7 +575,19 @@ impl VectorMemory {
                 | VectorBinaryOp::BitAndU32x4
                 | VectorBinaryOp::BitOrU32x4
                 | VectorBinaryOp::BitXorU32x4
-                | VectorBinaryOp::AddF32x4 => constraints.packed_add_f32x8_reg?,
+                | VectorBinaryOp::AddF32x4
+                | VectorBinaryOp::MinU8x16
+                | VectorBinaryOp::MaxU8x16
+                | VectorBinaryOp::MinI8x16
+                | VectorBinaryOp::MaxI8x16
+                | VectorBinaryOp::MinI16x8
+                | VectorBinaryOp::MaxI16x8
+                | VectorBinaryOp::MinU16x8
+                | VectorBinaryOp::MaxU16x8
+                | VectorBinaryOp::MinI32x4
+                | VectorBinaryOp::MaxI32x4
+                | VectorBinaryOp::MinU32x4
+                | VectorBinaryOp::MaxU32x4 => constraints.packed_add_f32x8_reg?,
             };
             return Some((kind, key));
         }
