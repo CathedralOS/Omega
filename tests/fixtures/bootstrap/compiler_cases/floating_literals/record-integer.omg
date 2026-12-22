@@ -1,0 +1,5 @@
+data Bounds [copy] { x: f64; y: f64; width: f64; height: f64; }
+data View [copy] { bounds: Bounds; scale: f32; }
+
+machine narrow(view: View) -> u32 { view.scale }
+machine main() -> u8 { 42 }

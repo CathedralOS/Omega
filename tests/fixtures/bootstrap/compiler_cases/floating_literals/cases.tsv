@@ -4,3 +4,7 @@ argument	refuse	2
 empty-exponent	refuse	1
 integer-suffix	refuse	1
 retired-suffix	refuse	1
+record-layout	exit	42
+record-integer	refuse	1
+record-mixed	refuse	1
+record-arithmetic	refuse	1
