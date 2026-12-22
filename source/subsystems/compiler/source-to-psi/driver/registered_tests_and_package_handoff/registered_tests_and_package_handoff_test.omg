@@ -2,7 +2,12 @@ use {source_to_psi_demands_and_frontier}/demands.omg;
 use {compiler_foundation}/test-selection/selection.omg as roster;
 use package_handoff.omg as handoff;
 use registered_tests.omg as tests;
-use registered_tests_and_package_handoff_entrypoints.omg as ep;
+use {retained_product_selections}/selections.omg as sel;
+use {source_admission}/custody.omg as cu;
+use {source_declarations}/selections/product_operands.omg as po;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as targets;
+use source_paths.omg as paths;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 
 public trait CompilerDriverRegisteredTestsAndPackageHandoffTests {
     machine run()
@@ -102,192 +107,286 @@ public machine test_late_operands_are_checked_after_the_first_eight()
     require_true(|tests|::selection_status(named, @filters[..]) == |tests|::TEST_SELECT_UNKNOWN_GROUP);
 }
 
-public machine test_package_handoff_defaults_and_required_source_paths()
+public machine test_invalid_registration_status()
     satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
     crashes? Trap {
-    let incoming_defaults: [|handoff|::RetainedProviderEntry; 3] = [
-        // Native-only target -> ignored for interpreter
-        |handoff|::RetainedProviderEntry {
-            selection_id: 1u64,
-            has_target: true,
-            target_kind: |handoff|::TARGET_NATIVE,
-            subject_path_id: 10u64,
-            subject_stratum: |handoff|::STRATUM_BASE,
-            record_path_id: 99u64,
-            record_stratum: |handoff|::STRATUM_BASE,
-            has_application_anchor: false,
-            application_source_present: false,
-            application_path_id: 0u64,
-            application_stratum: |handoff|::STRATUM_BASE
-        },
-        // Interpreter-applicable default whose subject (10) IS in Build -> requires missing record (50)
-        |handoff|::RetainedProviderEntry {
-            selection_id: 2u64,
-            has_target: false,
-            target_kind: |handoff|::TARGET_INTERPRETER,
-            subject_path_id: 10u64,
-            subject_stratum: |handoff|::STRATUM_BASE,
-            record_path_id: 50u64,
-            record_stratum: |handoff|::STRATUM_BASE,
-            has_application_anchor: true,
-            application_source_present: true,
-            application_path_id: 60u64,
-            application_stratum: |handoff|::STRATUM_GENERATED
-        },
-        // Interpreter-applicable default whose subject (77) is NOT in Build -> stays dormant
-        |handoff|::RetainedProviderEntry {
-            selection_id: 3u64,
-            has_target: true,
-            target_kind: |handoff|::TARGET_INTERPRETER,
-            subject_path_id: 77u64,
-            subject_stratum: |handoff|::STRATUM_BASE,
-            record_path_id: 88u64,
-            record_stratum: |handoff|::STRATUM_BASE,
-            has_application_anchor: false,
-            application_source_present: false,
-            application_path_id: 0u64,
-            application_stratum: |handoff|::STRATUM_BASE
-        }
-    ];
-
-    mutable defaults_table: |handoff|::InterpretedDefaultTable;
-    defaults_table.count = 0u64;
-    let ext_status: u8 = |handoff|::extend_interpreter_package_defaults(incoming_defaults[0u64..3u64], @mutable defaults_table);
-    require_true(ext_status == |handoff|::HANDOFF_OK && defaults_table.count == 2u64);
-
-    // Override requires missing base path 25 and 50 (deduped with active default -> [25, 50])
-    let overrides: [|handoff|::RetainedProviderEntry; 1] = [|handoff|::RetainedProviderEntry { selection_id: 9u64, has_target: true, target_kind: |handoff|::TARGET_INTERPRETER, subject_path_id: 25u64, subject_stratum: |handoff|::STRATUM_BASE, record_path_id: 50u64, record_stratum: |handoff|::STRATUM_BASE, has_application_anchor: false, application_source_present: false, application_path_id: 0u64, application_stratum: |handoff|::STRATUM_BASE }];
-    let sorted_build_paths: [u64; 1] = [10u64];
-    mutable required: |handoff|::RequiredSourcePathTable;
-    let req_status: u8 = |handoff|::collect_required_handoff_source_paths(
-        overrides[0u64..1u64],
-        defaults_table.entries[0u64..2u64],
-        sorted_build_paths[0u64..1u64],
-        @mutable required
-    );
-    require_true(req_status == |handoff|::HANDOFF_OK && required.count == 2u64);
-    require_true(required.path_ids[0u64] == 25u64 && required.path_ids[1u64] == 50u64);
-
-    // Negative twin: override with missing captured application source refuses
-    let broken_override: [|handoff|::RetainedProviderEntry; 1] = [|handoff|::RetainedProviderEntry { selection_id: 10u64, has_target: false, target_kind: |handoff|::TARGET_INTERPRETER, subject_path_id: 10u64, subject_stratum: |handoff|::STRATUM_BASE, record_path_id: 10u64, record_stratum: |handoff|::STRATUM_BASE, has_application_anchor: true, application_source_present: false, application_path_id: 0u64, application_stratum: |handoff|::STRATUM_BASE }];
-    mutable broken_required: |handoff|::RequiredSourcePathTable;
-    let broken_status: u8 = |handoff|::collect_required_handoff_source_paths(
-        broken_override[0u64..1u64],
-        defaults_table.entries[0u64..0u64],
-        sorted_build_paths[0u64..1u64],
-        @mutable broken_required
-    );
-    require_true(broken_status == |handoff|::HANDOFF_MISSING_CAPTURED_SOURCE);
-}
-
-public machine test_wired_all_registered_tests_and_package_handoff_entrypoints()
-    satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
-    crashes? Trap {
-    // package_handoff.omg through facade
-    let interp_entry: |handoff|::RetainedProviderEntry = |handoff|::RetainedProviderEntry {
-        selection_id: 1u64,
-        has_target: true,
-        target_kind: |handoff|::TARGET_INTERPRETER,
-        subject_path_id: 10u64,
-        subject_stratum: |handoff|::STRATUM_BASE,
-        record_path_id: 20u64,
-        record_stratum: |handoff|::STRATUM_BASE,
-        has_application_anchor: false,
-        application_source_present: false,
-        application_path_id: 0u64,
-        application_stratum: |handoff|::STRATUM_BASE
-    };
-    let other_entry: |handoff|::RetainedProviderEntry = |handoff|::RetainedProviderEntry {
-        selection_id: 2u64,
-        has_target: true,
-        target_kind: 99u8,
-        subject_path_id: 10u64,
-        subject_stratum: |handoff|::STRATUM_BASE,
-        record_path_id: 20u64,
-        record_stratum: |handoff|::STRATUM_BASE,
-        has_application_anchor: false,
-        application_source_present: false,
-        application_path_id: 0u64,
-        application_stratum: |handoff|::STRATUM_BASE
-    };
-    require_true(|ep|::provider_applies_to_interpreter(interp_entry));
-    require_true(!|ep|::provider_applies_to_interpreter(other_entry));
-
-    // registered_tests.omg through facade
     let name: |roster|::Text = |roster|::Text { start: 0, end: 4 };
     let groups: [|roster|::Group; 1] = [|roster|::Group { name: name, first_tag: 0, tag_end: 0 }];
     let tags: [|roster|::Text; 0] = [];
     let selectors: [|roster|::Selector; 0] = [];
     let ok_sel: |roster|::Selection = |roster|::select_group("Unit", @groups[..], @tags[..], @selectors[..], 0);
     let bad_sel: |roster|::Selection = |roster|::select_group("Unit", @groups[..], @tags[..], @selectors[..], 5);
-    require_true(|ep|::selection_status(ok_sel, @selectors[..]) == |tests|::TEST_SELECT_OK);
-    require_true(|ep|::selection_status(bad_sel, @selectors[..]) == |tests|::TEST_SELECT_INVALID_REGISTRATION);
+    require_true(|tests|::selection_status(ok_sel, @selectors[..]) == |tests|::TEST_SELECT_OK);
+    require_true(|tests|::selection_status(bad_sel, @selectors[..]) == |tests|::TEST_SELECT_INVALID_REGISTRATION);
 }
 
-public machine test_package_handoff_into_exceed_legacy_16_caps()
+machine source(
+    start: u64
+) -> |cu|::SourceFile {
+    |cu|::SourceFile {
+        path: |cu|::TextSpan { start: start, len: 1 },
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        resolution_stratum: |cu|::STRATUM_BASE,
+        ..
+    }
+}
+
+machine ready(
+    result: |paths|::Outcome,
+    expected: u64
+) -> bool8 {
+    match result {
+        |paths|::Outcome::Ready { count } -> count == expected,
+        _ -> false
+    }
+}
+
+public machine test_interpreter_defaults_use_retained_targets_and_slots()
     satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
     crashes? Trap {
-    // 24 interpreter-applicable defaults (> MAX_HANDOFF_DEFAULTS = 16) with reverse record paths 523..500.
-    mutable incoming: [|handoff|::RetainedProviderEntry; 24];
-    fill_handoff_entries(@mutable incoming[..], 0u64);
-    mutable defaults_out: [|handoff|::RetainedProviderEntry; 24];
-    let ext_ok: |handoff|::HandoffCollectionOutcome = |ep|::extend_interpreter_package_defaults_into(@incoming[..], @mutable defaults_out[..], 0u64);
-    require_true(ext_ok.status == |handoff|::HANDOFF_OK && ext_ok.count == 24u64);
-    require_true(defaults_out[0u64].selection_id == 100u64 && defaults_out[23u64].selection_id == 123u64);
+    mutable choices: [|sel|::RetainedProviderSelection; 3];
+    choices[0].target = |targets|::TARGET_LINUX_ARM64;
+    choices[1].target = |targets|::TARGET_INTERPRETER;
+    choices[2].target = |targets|::TARGET_NONE;
+    let incoming: [u64; 4] = [0, 1, 2, 1];
+    mutable defaults: [u64; 2];
+    defaults[0] = 2;
+    require_true(ready(|handoff|::extend_package_defaults(@choices[..], @incoming[..], @mutable defaults[..], 1), 2));
+    require_true(defaults[0] == 2 && defaults[1] == 1);
+    choices[1].target = 99;
+    require_true(|handoff|::extend_package_defaults(@choices[..], @incoming[..], @mutable defaults[..], 0) in |paths|::Outcome::Malformed);
+    require_true(|handoff|::extend_package_defaults(@choices[..], @incoming[..], @mutable defaults[..], 3) in |paths|::Outcome::Malformed);
+}
 
-    // Undersized 23-slot slice and legacy fixed-16 wrapper both fail closed.
-    let ext_short: |handoff|::HandoffCollectionOutcome = |ep|::extend_interpreter_package_defaults_into(@incoming[..], @mutable defaults_out[0u64..23u64], 0u64);
-    require_true(ext_short.status == |handoff|::HANDOFF_CAPACITY_EXCEEDED && ext_short.count == 23u64);
-
-    // Collect 24 sorted unique required base source paths (> MAX_REQUIRED_PATHS = 16).
-    let sorted_build_paths: [u64; 1] = [10u64];
-    mutable req_paths_out: [u64; 24];
-    let paths_ok: |handoff|::HandoffCollectionOutcome = |ep|::collect_required_handoff_source_paths_into(
-        @incoming[0u64..0u64],
-        @defaults_out[..],
-        @sorted_build_paths[..],
-        @mutable req_paths_out[..]
+public machine test_activation_follows_all_subject_and_record_declarations()
+    satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
+    crashes? Trap {
+    mutable choices: [|sel|::RetainedProviderSelection; 1];
+    choices[0].subject.kind = |sel|::SUBJECT_OPERATOR_FAMILY;
+    choices[0].subject.family.coord_len = 2;
+    choices[0].provider.source = source(2);
+    choices[0].record_const_len = 3;
+    mutable coordinates: [|sel|::RetainedOperatorCoordinate; 2];
+    coordinates[0].declaration.source = source(0);
+    coordinates[1].declaration.source = source(1);
+    mutable constants: [|cu|::RetainedDeclaration; 3];
+    constants[0].source = source(3);
+    constants[1].source = source(4);
+    constants[2].source = source(5);
+    constants[2].source.resolution_stratum = |cu|::STRATUM_DEP_ACTIVATION_EXT;
+    let apps: [|sel|::RetainedProductApplication; 0] = [];
+    let names: [|po|::ProductOperandName; 0] = [];
+    let ops: [|po|::ProductStaticOperand; 0] = [];
+    let files: [|cu|::SourceFile; 1] = [source(1)];
+    let slots: [u64; 1] = [0];
+    mutable out: [|cu|::TextSpan; 3];
+    // The second family member activates the default. The two 'a'
+    // declarations have distinct spans and refer to one file.
+    let active: |paths|::Outcome = |handoff|::required_source_paths(
+        @choices[..],
+        @slots[..0],
+        @slots[..],
+        @coordinates[..],
+        @constants[..],
+        @apps[..],
+        @names[..],
+        @ops[..],
+        @files[..0],
+        "zbcaag",
+        @files[..],
+        @mutable out[..]
     );
-    require_true(paths_ok.status == |handoff|::HANDOFF_OK && paths_ok.count == 24u64);
-    require_true(req_paths_out[0u64] == 500u64 && req_paths_out[23u64] == 523u64);
-
-    let paths_short: |handoff|::HandoffCollectionOutcome = |ep|::collect_required_handoff_source_paths_into(
-        @incoming[0u64..0u64],
-        @defaults_out[..],
-        @sorted_build_paths[..],
-        @mutable req_paths_out[0u64..23u64]
+    require_true(ready(active, 3));
+    require_true(out[0].start == 3 && out[1].start == 2 && out[2].start == 0);
+    let cold: |paths|::Outcome = |handoff|::required_source_paths(
+        @choices[..],
+        @slots[..0],
+        @slots[..],
+        @coordinates[..],
+        @constants[..],
+        @apps[..],
+        @names[..],
+        @ops[..],
+        @files[..0],
+        "zbcaag",
+        @files[..0],
+        @mutable out[..]
     );
-    require_true(paths_short.status == |handoff|::HANDOFF_CAPACITY_EXCEEDED && paths_short.count == 23u64);
+    require_true(ready(cold, 0));
+    let full: |paths|::Outcome = |handoff|::required_source_paths(
+        @choices[..],
+        @slots[..],
+        @slots[..0],
+        @coordinates[..],
+        @constants[..],
+        @apps[..],
+        @names[..],
+        @ops[..],
+        @files[..0],
+        "zbcaag",
+        @files[..0],
+        @mutable out[..]
+    );
+    require_true(full in |paths|::Outcome::Full);
+    choices[0].record_const_start = 1;
+    require_true(|handoff|::required_source_paths(
+        @choices[..],
+        @slots[..],
+        @slots[..0],
+        @coordinates[..],
+        @constants[..],
+        @apps[..],
+        @names[..],
+        @ops[..],
+        @files[..0],
+        "zbcaag",
+        @files[..],
+        @mutable out[..]
+    ) in |paths|::Outcome::Malformed);
+    choices[0].record_const_start = 0;
+    choices[0].subject.family.coord_len = 3;
+    require_true(|handoff|::required_source_paths(
+        @choices[..],
+        @slots[..],
+        @slots[..0],
+        @coordinates[..],
+        @constants[..],
+        @apps[..],
+        @names[..],
+        @ops[..],
+        @files[..0],
+        "zbcaag",
+        @files[..],
+        @mutable out[..]
+    ) in |paths|::Outcome::Malformed);
+}
 
-    mutable legacy_paths: |handoff|::RequiredSourcePathTable;
-    require_true(|ep|::collect_required_handoff_source_paths(@incoming[0u64..0u64], @defaults_out[..], @sorted_build_paths[..], @mutable legacy_paths) == |handoff|::HANDOFF_CAPACITY_EXCEEDED);
-    require_true(legacy_paths.count == 16u64);
+public machine test_both_retained_applications_use_their_own_source_maps()
+    satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
+    crashes? Trap {
+    mutable choices: [|sel|::RetainedProviderSelection; 1];
+    choices[0].subject.kind = |sel|::SUBJECT_DECLARATION;
+    choices[0].subject.declaration.source = source(0);
+    choices[0].subject.has_application = true;
+    choices[0].has_provider_application = true;
+    choices[0].provider_application_idx = 1;
+    choices[0].provider.source = source(0);
+    let coordinates: [|sel|::RetainedOperatorCoordinate; 0] = [];
+    let constants: [|cu|::RetainedDeclaration; 0] = [];
+    mutable apps: [|sel|::RetainedProductApplication; 2];
+    apps[0].name_len = 1;
+    apps[0].source_len = 1;
+    apps[1].operand_len = 1;
+    apps[1].source_start = 1;
+    apps[1].source_len = 1;
+    mutable names: [|po|::ProductOperandName; 1];
+    names[0].has_declaration = true;
+    mutable ops: [|po|::ProductStaticOperand; 1];
+    ops[0].has_declaration = true;
+    let selected: [|cu|::SourceFile; 1] = [source(0)];
+    let captures: [|cu|::SourceFile; 2] = [source(1), source(2)];
+    let slots: [u64; 1] = [0];
+    mutable out: [|cu|::TextSpan; 2];
+    let ok: |paths|::Outcome = |handoff|::required_source_paths(
+        @choices[..],
+        @slots[..],
+        @slots[..0],
+        @coordinates[..],
+        @constants[..],
+        @apps[..],
+        @names[..],
+        @ops[..],
+        @captures[..],
+        "bac",
+        @selected[..],
+        @mutable out[..]
+    );
+    require_true(ready(ok, 2));
+    require_true(out[0].start == 1 && out[1].start == 2);
+    ops[0].declaration.source_id.index = 1;
+    let lost: |paths|::Outcome = |handoff|::required_source_paths(
+        @choices[..],
+        @slots[..],
+        @slots[..0],
+        @coordinates[..],
+        @constants[..],
+        @apps[..],
+        @names[..],
+        @ops[..],
+        @captures[..],
+        "bac",
+        @selected[..],
+        @mutable out[..]
+    );
+    require_true(lost in |paths|::Outcome::MissingCapture);
+}
 
-    machine fill_handoff_entries(
-        dst: @mutable [|handoff|::RetainedProviderEntry],
-        idx: u64
+public machine test_package_defaults_and_paths_use_the_caller_extent()
+    satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
+    crashes? Trap {
+    mutable choices: [|sel|::RetainedProviderSelection; 24];
+    mutable slots: [u64; 24];
+    fill(@mutable choices[..], @mutable slots[..], 0);
+    mutable defaults: [u64; 24];
+    let short: |paths|::Outcome = |handoff|::extend_package_defaults(@choices[..], @slots[..], @mutable defaults[..23], 0);
+    require_true(short in |paths|::Outcome::Full);
+    require_true(ready(|handoff|::extend_package_defaults(@choices[..], @slots[..], @mutable defaults[..], 0), 24));
+    require_true(defaults[0] == 0 && defaults[23] == 23);
+    let coords: [|sel|::RetainedOperatorCoordinate; 0] = [];
+    let constants: [|cu|::RetainedDeclaration; 0] = [];
+    let apps: [|sel|::RetainedProductApplication; 0] = [];
+    let names: [|po|::ProductOperandName; 0] = [];
+    let ops: [|po|::ProductStaticOperand; 0] = [];
+    let files: [|cu|::SourceFile; 1] = [source(0)];
+    mutable out: [|cu|::TextSpan; 24];
+    let small: |paths|::Outcome = |handoff|::required_source_paths(
+        @choices[..],
+        @slots[..0],
+        @defaults[..],
+        @coords[..],
+        @constants[..],
+        @apps[..],
+        @names[..],
+        @ops[..],
+        @files[..0],
+        "zyxwvutsrqponmlkjihgfedcb",
+        @files[..],
+        @mutable out[..23]
+    );
+    require_true(small in |paths|::Outcome::Full);
+    let result: |paths|::Outcome = |handoff|::required_source_paths(
+        @choices[..],
+        @slots[..0],
+        @defaults[..],
+        @coords[..],
+        @constants[..],
+        @apps[..],
+        @names[..],
+        @ops[..],
+        @files[..0],
+        "zyxwvutsrqponmlkjihgfedcb",
+        @files[..],
+        @mutable out[..]
+    );
+    require_true(ready(result, 24));
+    require_true(out[0].start == 24 && out[23].start == 1);
+
+    machine fill(
+        choices: @mutable [|sel|::RetainedProviderSelection],
+        slots: @mutable [u64],
+        index: u64
     )
-        reaches none
-        requires idx <= dst.length
-        requires dst.length == 24u64
-        terminates by dst.length - idx {
-        match idx == dst.length {
-            true -> {},
-            false -> {
-                dst[idx] = |handoff|::RetainedProviderEntry {
-                    selection_id: 100u64 + idx,
-                    subject_path_id: 10u64,
-                    record_path_id: 523u64 - idx,
-                    application_path_id: 0u64,
-                    has_target: true,
-                    target_kind: |handoff|::TARGET_INTERPRETER,
-                    subject_stratum: |handoff|::STRATUM_BASE,
-                    record_stratum: |handoff|::STRATUM_BASE,
-                    has_application_anchor: false,
-                    application_source_present: false,
-                    application_stratum: |handoff|::STRATUM_BASE
-                };
-                fill_handoff_entries(dst, idx + 1u64)
+        requires index <= slots.length && slots.length <= choices.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            false -> {},
+            true -> {
+                slots[index] = index;
+                choices[index].target = |targets|::TARGET_NONE;
+                choices[index].subject.kind = |sel|::SUBJECT_DECLARATION;
+                choices[index].subject.declaration.source = source(0);
+                choices[index].provider.source = source(index + 1);
+                fill(choices, slots, index + 1)
             }
         }
     }
