@@ -40,11 +40,41 @@ impl SynchronizationReport {
             self.first.get_or_insert((self.rows, tag));
         }
     }
+}
 
-    pub(crate) fn inspect(module: &TerminalModule) -> Self {
-        let mut report = Self::default();
-        visit(module, |_, row| report.observe(row.tag()));
-        report
+// Derived only from the receiving in-memory module. The report describes
+// every row, while each admission policy retains its own first rejection.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct ClosedSynchronization {
+    pub report: SynchronizationReport,
+    pub native: Option<(u64, u8)>,
+    preparation: Option<(u64, u8)>,
+}
+
+impl ClosedSynchronization {
+    pub fn inspect(module: &TerminalModule) -> Self {
+        let root = preparation_root(module);
+        let inventory = HardwareInventory::inspect(module, Admission::Native);
+        let native = inventory.review(module, module.entry, Admission::Native);
+        let preparation = inventory.review(module, root, Admission::Preparation);
+        let mut result = Self::default();
+        visit(module, |machine, row| {
+            result.report.observe(row.tag());
+            result.native = result.native.or_else(|| native(machine, row));
+            if root == module.entry {
+                result.preparation = result.preparation.or_else(|| preparation(machine, row));
+            }
+        });
+        // Entryless components use a representative machine for preparation.
+        // Their published inventory still describes the absent default entry.
+        if root != module.entry {
+            result.preparation = first_rejection(module, root, false, preparation);
+        }
+        result
+    }
+
+    pub fn admit_preparation(&self) -> Result<(), String> {
+        admission_result(self.preparation)
     }
 }
 
@@ -530,37 +560,72 @@ fn first_unreviewed_hardware_row(
     root: Option<TargetMachineCallable>,
     admission: Admission,
 ) -> Option<(u64, u8)> {
-    let interrupts = interrupts::reviewed(module);
-    let callbacks = admission != Admission::Publication
-        && module
-            .interfaces
-            .installed_interrupt_registrations
-            .is_empty()
-        && (!module.interfaces.callback_applications.is_empty() || has_registrar(module))
-        && review_registrations(module).is_ok();
-    let portable = std::cell::LazyCell::new(|| {
-        admission != Admission::Native && transfers::portable_provider_calls(module)
-    });
-    let dormant_crossings = std::cell::LazyCell::new(|| {
-        admission == Admission::Native && transfers::dormant_portable_provider_calls(module, root)
-    });
-    first_unreviewed_with(
+    let inventory = HardwareInventory::inspect(module, admission);
+    first_rejection(
         module,
         root,
-        |row| {
-            reviewed_for_publication(row)
-                || (matches!(row, SynchronizationRow::Other(121 | 122)) && *portable)
-                || (row == SynchronizationRow::Other(121) && *dormant_crossings)
-        },
-        |id| {
-            local_provider_choice(module, id, admission, interrupts)
-                || (admission != Admission::Native && open_service_contract(module, id))
-                || (module.activation_operation(id).is_some() && *portable)
-        },
-        interrupts,
-        CallbackReview::Inventory(callbacks),
-        matches!(admission, Admission::Native | Admission::Preparation),
+        false,
+        inventory.review(module, root, admission),
     )
+}
+
+struct HardwareInventory {
+    interrupts: bool,
+    callbacks: bool,
+}
+
+impl HardwareInventory {
+    fn inspect(module: &TerminalModule, admission: Admission) -> Self {
+        let interrupts = interrupts::reviewed(module);
+        let callbacks = admission != Admission::Publication
+            && module
+                .interfaces
+                .installed_interrupt_registrations
+                .is_empty()
+            && (!module.interfaces.callback_applications.is_empty() || has_registrar(module))
+            && review_registrations(module).is_ok();
+        Self {
+            interrupts,
+            callbacks,
+        }
+    }
+
+    fn review(
+        &self,
+        module: &TerminalModule,
+        root: Option<TargetMachineCallable>,
+        admission: Admission,
+    ) -> impl Fn(Option<&terminal_psi::TerminalMachine>, SynchronizationRow) -> Option<(u64, u8)>
+    {
+        let Self {
+            interrupts,
+            callbacks,
+        } = *self;
+        let portable = std::cell::LazyCell::new(move || {
+            admission != Admission::Native && transfers::portable_provider_calls(module)
+        });
+        let dormant_crossings = std::cell::LazyCell::new(move || {
+            admission == Admission::Native
+                && transfers::dormant_portable_provider_calls(module, root)
+        });
+        review_rows(
+            module,
+            root,
+            move |row| {
+                reviewed_for_publication(row)
+                    || (matches!(row, SynchronizationRow::Other(121 | 122)) && *portable)
+                    || (row == SynchronizationRow::Other(121) && *dormant_crossings)
+            },
+            move |id| {
+                local_provider_choice(module, id, admission, interrupts)
+                    || (admission != Admission::Native && open_service_contract(module, id))
+                    || (module.activation_operation(id).is_some() && *portable)
+            },
+            interrupts,
+            CallbackReview::Inventory(callbacks),
+            matches!(admission, Admission::Native | Admission::Preparation),
+        )
+    }
 }
 
 enum CallbackReview {
@@ -577,15 +642,45 @@ fn first_unreviewed_with(
     callbacks: CallbackReview,
     checked_fences: bool,
 ) -> Option<(u64, u8)> {
-    let caller = std::cell::LazyCell::new(
-        || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
-    );
-    let mut rejected = None;
     let serial = matches!(callbacks, CallbackReview::SerialEntry);
+    let review = review_rows(
+        module,
+        root,
+        admit_row,
+        pending_provider,
+        interrupts,
+        callbacks,
+        checked_fences,
+    );
+    first_rejection(module, root, serial, review)
+}
+
+fn first_rejection(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+    serial: bool,
+    review: impl Fn(Option<&terminal_psi::TerminalMachine>, SynchronizationRow) -> Option<(u64, u8)>,
+) -> Option<(u64, u8)> {
+    let mut rejected = None;
     visit_inventory(module, root, serial, |machine, row| {
-        if rejected.is_some() {
-            return;
-        }
+        rejected = rejected.or_else(|| review(machine, row));
+    });
+    rejected
+}
+
+fn review_rows(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+    admit_row: impl Fn(SynchronizationRow) -> bool,
+    pending_provider: impl Fn(BoundaryMachineId) -> bool,
+    interrupts: bool,
+    callbacks: CallbackReview,
+    checked_fences: bool,
+) -> impl Fn(Option<&terminal_psi::TerminalMachine>, SynchronizationRow) -> Option<(u64, u8)> {
+    let caller = std::cell::LazyCell::new(
+        move || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
+    );
+    move |machine, row| {
         let accepted = match row {
             SynchronizationRow::ProcessExit(id) => reviewed_boundary(module, id, false),
             SynchronizationRow::BoundaryCall(id) => {
@@ -633,11 +728,8 @@ fn first_unreviewed_with(
             | SynchronizationRow::Atomic(_)
             | SynchronizationRow::CatalogCall => admit_row(row),
         };
-        if !accepted {
-            rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
-        }
-    });
-    rejected
+        (!accepted).then(|| (machine.map_or(0, |body| body.id.get()), row.tag()))
+    }
 }
 
 /// A reentrant service may execute in Psi only when the entire synchronous
@@ -730,13 +822,21 @@ pub fn admit_psi_preparation(module: &TerminalModule) -> Result<(), String> {
 }
 
 fn admit_program(module: &TerminalModule, admission: Admission) -> Result<(), String> {
-    let root = module.entry.or_else(|| {
+    let root = preparation_root(module);
+    admission_result(first_unreviewed_hardware_row(module, root, admission))
+}
+
+fn preparation_root(module: &TerminalModule) -> Option<TargetMachineCallable> {
+    module.entry.or_else(|| {
         module
             .machines
             .first()
             .map(|body| TargetMachineCallable::Machine(body.id))
-    });
-    if let Some((machine, tag)) = first_unreviewed_hardware_row(module, root, admission) {
+    })
+}
+
+fn admission_result(rejection: Option<(u64, u8)>) -> Result<(), String> {
+    if let Some((machine, tag)) = rejection {
         return Err(format!(
             "Psi synchronization admission refused machine {machine}, tag {tag}"
         ));
