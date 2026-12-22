@@ -82,6 +82,7 @@ public machine map_token_wait_status(
         |tw|::WAIT_CYCLE -> FAIL_LOCK_ORDER_CYCLE,
         |tw|::CIRCULAR_COMPLETION -> FAIL_CIRCULAR_COMPLETION,
         |tw|::CAPACITY_EXHAUSTED -> FAIL_CAPACITY_EXHAUSTED,
+        |tw|::UNCHECKED_WAIT_WAKE -> FAIL_UNPROVED_EXTERNAL,
         _ ->
             match missing_import {
                 true -> FAIL_UNPROVED_IMPORT,

@@ -1163,6 +1163,13 @@ public machine test_live_token_effects()
     require_true(token_status(token) == |token_wait|::MASKED_BLOCKING);
     token.may_suspend = false;
     require_true(token_status(token) == |token_wait|::PROVED);
+    token.internal_wait_wake = true;
+    require_true(token_status(token) == |token_wait|::MASKED_BLOCKING);
+    token.kind = |token_wait|::GUARD;
+    require_true(token_status(token) == |token_wait|::UNCHECKED_WAIT_WAKE);
+    token.kind = |token_wait|::TASK_COMPLETION;
+    require_true(token_status(token) == |token_wait|::PROVED);
+    token.internal_wait_wake = false;
     token.kind = |token_wait|::TASK_COMPLETION;
     token.recoverable_crash = true;
     token.internal_suspend = true;

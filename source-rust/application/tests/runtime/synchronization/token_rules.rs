@@ -180,6 +180,18 @@ fn a_guard_permits_blocking_external_io() {
 }
 
 #[test]
+fn a_guard_rejects_unchecked_raw_wait_wake() {
+    let raw_wait = GUARD.replace(
+        "machine write(value: u64) reaches none blocks?;",
+        "machine write(value: u64) reaches |wait_wake|::WaitWake blocks?;",
+    );
+    inspect(
+        &raw_wait,
+        Some("no checked or admitted action establishes progress"),
+    );
+}
+
+#[test]
 fn an_unranked_back_edge_cannot_carry_a_guard() {
     let bounded = GUARD
         .replace(
