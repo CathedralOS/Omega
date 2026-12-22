@@ -296,10 +296,58 @@ fn installed_library_core_sources_match_the_authenticated_library() {
             BundledFile::CoreFloatOperations,
             BundledFile::CoreWaitWake,
             BundledFile::CoreWasmPrimitives,
-            BundledFile::CoreBacking,
-            BundledFile::CoreEach,
-            BundledFile::CoreRegion,
-            BundledFile::CoreResident,
         ],
     );
+}
+
+#[test]
+fn installed_memory_core_sources_match_the_authenticated_library() {
+    let installed_lib = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../../source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed/installed_library.omg"
+    ));
+    let installed_mem = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../../source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed/installed_memory.omg"
+    ));
+    let (paths, sources) = installed_lib.split_once("public machine source(").unwrap();
+    for (file, helper) in [
+        (BundledFile::CoreBacking, "backing_bytes"),
+        (BundledFile::CoreEach, "each_bytes"),
+        (BundledFile::CoreRegion, "region_bytes"),
+        (BundledFile::CoreResident, "resident_bytes"),
+    ] {
+        let path = file.core_relative_path();
+        let suffix = format!(" -> \"language/core/{path}\",");
+        let slot = paths
+            .lines()
+            .find_map(|line| line.trim().strip_suffix(&suffix))
+            .unwrap_or_else(|| panic!("missing installed path for {path}"));
+        let dispatch = format!("{slot} -> |installed_memory|::{helper}(),");
+        assert!(
+            sources.lines().any(|line| line.trim() == dispatch),
+            "missing dispatch for {path}: {dispatch}"
+        );
+        let signature = format!("public machine {helper}(");
+        let mut lines = installed_mem.lines().map(str::trim);
+        assert!(
+            lines.any(|line| line == signature),
+            "missing helper {helper} for {path}"
+        );
+        assert_eq!(lines.next(), Some(") -> @[u8] {"));
+        let library = std::str::from_utf8(bytes(file)).unwrap();
+        assert_eq!(
+            lines.next(),
+            Some(format!("{library:?}").as_str()),
+            "installed {path} differs from its library source"
+        );
+        let relative = std::path::Path::new(path);
+        assert_eq!(
+            recognize_core_file(relative, library.as_bytes()),
+            Some(file)
+        );
+        let mut changed = library.as_bytes().to_vec();
+        changed[0] ^= 1;
+        assert_eq!(recognize_core_file(relative, &changed), None, "{path}");
+    }
 }
