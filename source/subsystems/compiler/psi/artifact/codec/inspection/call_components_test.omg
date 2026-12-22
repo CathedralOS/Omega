@@ -12,7 +12,7 @@ use publication/closed_module.omg as closed;
 public data CallChainBufs {
     input: |canon|::CanonicalPublishInput;
     scratch: |canon|::CanonicalPublishScratch;
-    artifact: [u8; 33554432];
+    artifact: [u8; |canon|::CANONICAL_MAX_MACHINES * 2048u64];
     parameters: [|scalar|::ScalarValue; 16];
     operations: [|scalar|::ScalarOperation; |canon|::CANONICAL_MAX_MACHINES];
     arguments: [u64; 16];

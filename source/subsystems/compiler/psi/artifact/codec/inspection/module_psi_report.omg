@@ -1,3 +1,4 @@
+use publication/canonical_publish.omg as canon;
 // Pure byte-buffer inspection report formatter for validated Terminal Psi
 // modules (`module_inspection::ModuleSummary` + `ModuleCatalogTables`).
 //
@@ -4683,7 +4684,7 @@ public machine reopen_publication(
 // A subsequent publication can reuse the same storage, including after refusal.
 public data ReopenWorkspace {
     identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
-    declarations: [u8; 65536];
+    declarations: [u8; |canon|::CANONICAL_MAX_META_BYTES];
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
 }

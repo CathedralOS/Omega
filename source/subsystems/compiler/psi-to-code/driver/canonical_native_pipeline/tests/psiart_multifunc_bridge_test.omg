@@ -1286,7 +1286,7 @@ public machine test_full_machine_directory_and_overflow(
     // Each machine needs its own identities in addition to the shared result type.
     check_chain_image(bufs, |canonical_publish|::CANONICAL_MAX_MACHINES);
     bufs.publish_input.machine_count = bufs.publish_input.machines.length + 1;
-    mutable artifact: [u8; 33554432];
+    mutable artifact: [u8; |canonical_publish|::CANONICAL_MAX_MACHINES * 2048u64];
     let rejected: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
@@ -1302,7 +1302,7 @@ machine check_chain_image(
     requires count > 0 && count <= 99999
     crashes? Trap {
     direct_call_chain(@mutable bufs.publish_input, count);
-    mutable artifact: [u8; 33554432];
+    mutable artifact: [u8; |canonical_publish|::CANONICAL_MAX_MACHINES * 2048u64];
     let publication: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
@@ -1357,9 +1357,10 @@ machine check_call(
             let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.call_patch_offsets[caller];
             let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.function_offsets[callee];
             require_ok(image.text_byte_length >= 4 && patch <= image.text_byte_length - 4 && target < image.text_byte_length);
-            require_ok(patch <= 65532 && image.text_file_offset <= 65532 - patch);
+            let last: u64 = bufs.image_output.length - 4;
+            require_ok(patch <= last && image.text_file_offset <= last - patch);
             let at: u64 = image.text_file_offset + patch;
-            require_ok(at <= 65532);
+            require_ok(at <= last);
             let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
             require_ok(target == ((patch +% 4 +% delta) & 4294967295u64));
         }

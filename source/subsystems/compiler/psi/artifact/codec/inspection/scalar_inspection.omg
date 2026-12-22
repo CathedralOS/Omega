@@ -1,3 +1,4 @@
+use publication/canonical_publish.omg as canon;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
 use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
@@ -153,7 +154,7 @@ public data InspectionStatus {
 // A hosted project lends this storage to one inspection at a time.
 // Each table is read only over the prefix produced by this decode.
 public data InspectionWorkspace {
-    declaration_scratch: [u8; 65536];
+    declaration_scratch: [u8; |canon|::CANONICAL_MAX_META_BYTES];
     metadata: |publication|::PublishedEntryMetadata;
     goals: [|evidence|::GoalLink; 8192];
     tables: |catalog|::ModuleCatalogTables;
