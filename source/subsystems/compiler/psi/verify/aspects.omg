@@ -18,6 +18,7 @@ use {psi_access_capabilities}/capabilities.omg as access_capabilities;
 use {psi_validated_placements}/validated_placements.omg;
 use {psi_semantics_access_lifecycles}/access_lifecycles.omg;
 use {access_referent}/access_referent.omg as referent_semantics;
+use {psi_artifact_wire}/verification/proof_system.omg;
 use {psi_proof_evidence}/proof_evidence.omg;
 use {psi_proof_evidence}/node_ops.omg as proof_node_ops;
 use {psi_proofs_evidence}/declarations.omg as proof_declarations;
@@ -397,7 +398,7 @@ public machine verify_proof_evidence_bundle(
 ) -> |refusals|::AspectVerifyOutcome
     requires scalar_param_count <= 1000000u64
     requires type_params.length <= 1000000u64 {
-    transition !|proof_evidence|::proof_system_marker_valid(proof_envelope.proof_system_marker) {
+    transition !|proof_system|::accepts(proof_envelope.proof_system_marker) {
         true ->
             |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::ProofSystemMarkerUnsupported { marker: proof_envelope.proof_system_marker }

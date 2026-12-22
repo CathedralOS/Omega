@@ -7,7 +7,7 @@
 // (64-bit non-zero little-endian). Decoder machines are total (no `crashes?`),
 // zero-allocation, and return zero counts and the original offset on any refusal.
 
-use {psi_proof_evidence}/proof_evidence.omg;
+use verification/proof_system.omg;
 use codecs/proofs/crash_routes.omg as routes;
 use {psi_callable_encoding}/machine_declarations.omg as declarations;
 use {psi_callable_encoding}/result_and_proof_evidence.omg as rules;
@@ -988,7 +988,7 @@ public machine decode_proof_evidence_envelope(
             let marker_result: |wire|::ReadU16Result = |wire|::read_u16(reader, bytes);
             transition {
                 marker_result.status != |codec|::CODEC_OK -> invalid_envelope(marker_result.status),
-                !|proof_evidence|::proof_system_marker_valid(marker_result.value) -> invalid_envelope(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
+                !|proof_system|::accepts(marker_result.value) -> invalid_envelope(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
                 _ -> {
                     let begin_result: |term_table|::TermTableBeginResult = |term_table|::term_table_begin(reader, bytes, 1u64);
                     match begin_result.status != |codec|::CODEC_OK {

@@ -1,6 +1,6 @@
 // Fixed-integer evidence. Encode the selected proof against the
 // whole reconstructed goal, including alternatives the proof did not use.
-use {psi_proof_evidence}/proof_evidence.omg;
+use {psi_artifact_wire}/verification/proof_system.omg;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
@@ -108,7 +108,7 @@ machine begin_proof(
     identity: u64
 ) {
     word(writer, identity);
-    short(writer, |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT);
+    short(writer, |proof_system|::CURRENT);
 }
 
 machine word(

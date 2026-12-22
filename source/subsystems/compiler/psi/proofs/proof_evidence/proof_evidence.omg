@@ -2,17 +2,9 @@
 // Port of `source-rust/subsystems/compiler/psi/proofs/proof_evidence.rs`.
 //
 // Directory map (`source/subsystems/compiler/psi/proofs/proof_evidence/`):
-// - `proof_evidence.omg` (this file) — package entry point, proof node types, and system markers
+// - `proof_evidence.omg` (this file) — package entry point, proof node types and evidence envelopes
 // - `node_ops.omg` — structural proof node equality and slice-backed graph comparison
 // - `proof_evidence_test.omg` — package tests
-
-public const PROOF_SYSTEM_MARKER_CURRENT: u16 = 12u16;
-
-public machine proof_system_marker_valid(
-    raw: u16
-) -> bool8 {
-    raw == PROOF_SYSTEM_MARKER_CURRENT
-}
 
 public const ADMISSION_FOREIGN_BOUNDARY: u8 = 0u8;
 public const ADMISSION_PROVIDER_FACT: u8 = 1u8;

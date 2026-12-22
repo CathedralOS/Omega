@@ -22,6 +22,7 @@ use {psi_machine_primitives}/atomic.omg as atomic_primitives;
 use {psi_access_capabilities}/capabilities.omg as access_capabilities;
 use {psi_semantics_access_lifecycles}/access_lifecycles.omg;
 use {access_referent}/access_referent.omg as referent_semantics;
+use {psi_artifact_wire}/verification/proof_system.omg;
 use {psi_proof_evidence}/proof_evidence.omg;
 use {psi_proofs_evidence}/declarations.omg as proof_declarations;
 use {psi_publication_records}/checked_program_entry.omg;
@@ -1562,7 +1563,7 @@ public machine test_machine_access_semantics_and_proof_twins(
     // Proof evidence bundle positive and negative twins.
     let valid_envelope: |proof_evidence|::ProofEvidenceEnvelope = |proof_evidence|::ProofEvidenceEnvelope {
         identity: 1u64,
-        proof_system_marker: |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT,
+        proof_system_marker: |proof_system|::CURRENT,
         root_node: 1u64
     };
     let stale_envelope: |proof_evidence|::ProofEvidenceEnvelope = |proof_evidence|::ProofEvidenceEnvelope {

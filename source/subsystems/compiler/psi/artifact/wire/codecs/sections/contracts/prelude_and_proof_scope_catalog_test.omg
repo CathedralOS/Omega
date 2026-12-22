@@ -1,7 +1,7 @@
 // Comprehensive positive and negative unit tests for the 1:1 streaming
 // prelude and proof-scope wire catalog decoder (`prelude_and_proof_scope_catalog.omg`).
 
-use {psi_proof_evidence}/proof_evidence.omg;
+use verification/proof_system.omg;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -198,7 +198,7 @@ machine put_proof_evidence_truth(
 )
     crashes? Trap {
     put_id(writer, buffer, evidence_id);
-    put_u16(writer, buffer, |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT);
+    put_u16(writer, buffer, |proof_system|::CURRENT);
     put_u32(writer, buffer, 1u32); // 1 proof row
     put_u8(writer, buffer, 2u8); // Primitive rule
     put_u8(writer, buffer, 0u8); // PrimitiveJudgment::Truth
@@ -1293,7 +1293,7 @@ public machine test_theorem_citation_checks_the_proof_root_handles()
     put_u32(@mutable writer, @mutable data [..], 0);
     put_u32(@mutable writer, @mutable data [..], 1);
     put_id(@mutable writer, @mutable data [..], 9);
-    put_u16(@mutable writer, @mutable data [..], |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT);
+    put_u16(@mutable writer, @mutable data [..], |proof_system|::CURRENT);
     put_u32(@mutable writer, @mutable data [..], 2);
     put_u8(@mutable writer, @mutable data [..], 2);
     put_u8(@mutable writer, @mutable data [..], 0);

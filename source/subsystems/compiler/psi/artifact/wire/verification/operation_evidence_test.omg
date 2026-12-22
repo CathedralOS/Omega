@@ -1,4 +1,4 @@
-use {psi_proof_evidence}/proof_evidence.omg;
+use verification/proof_system.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
@@ -82,7 +82,7 @@ machine seal_parts(
     require_true(|bytes|::write_bytes(data, start + 21, "\x01\0\0\0\x01\0\0\0\x01").ok);
     require_true(|bytes|::write_bytes(data, start + 30, "\x01\0\0\0\x01\0\0\0\x01").ok);
     require_true(|bytes|::write_u64(data, start + 39, 3).ok);
-    require_true(|bytes|::write_u16(data, start + 47, |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_u16(data, start + 47, |proof_system|::CURRENT).ok);
     require_true(|bytes|::write_bytes(data, start + 49, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
 }
 
@@ -331,7 +331,7 @@ public machine test_proof_rule_count_excludes_fixed_premises()
     mutable data: [u8; 43];
     // Two rows. Transport with no equalities still takes its premise.
     require_true(|bytes|::write_u64(@mutable data [..], 0, 1).ok);
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
     require_true(|bytes|::write_u32(@mutable data [..], 10, 2).ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x02\0\x01\0\0\0\x01").ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 21, "\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0").ok);
@@ -398,7 +398,7 @@ public machine test_proof_scope_is_local_to_each_branch()
     crashes? Trap {
     mutable data: [u8; 70];
     require_true(|bytes|::write_u64(@mutable data [..], 0, 1).ok);
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
     require_true(|bytes|::write_u32(@mutable data [..], 10, 4).ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x04\x02\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x04\x04\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
@@ -474,7 +474,7 @@ public machine test_relation_proofs_preserve_entire_value_id()
     crashes? Trap {
     mutable data: [u8; 106];
     data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
     data [10] = 1;
     data [14] = 2;
     data [15] = 1;
@@ -500,7 +500,7 @@ public machine test_order_rules_check_middle_strictness_and_carrier()
     crashes? Trap {
     mutable data: [u8; 158];
     data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
     data [10] = 3;
     data [14] = 4;
     data [62] = 4;
@@ -534,7 +534,7 @@ public machine test_weakening_and_transitivity_lift_order_endpoints()
     crashes? Trap {
     mutable data: [u8; 156];
     data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
     data [10] = 2;
     data [14] = 4;
     // The fixed and mathematical Value rows put the ID on opposite
@@ -581,7 +581,7 @@ public machine test_math_literal_weakening_preserves_both_words()
     // Neither math literal alone names its carrier.
     mutable data: [u8; 132];
     data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
     data [10] = 2;
     data [14] = 4;
     data [23] = 1;
@@ -681,7 +681,7 @@ public machine test_implication_body_requires_the_complete_child()
     data [44] = 1;
     require_true(|bytes|::write_bytes(@mutable data [..], 64, "\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0").ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 89, "\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0").ok);
-    require_true(|bytes|::write_u16(@mutable data [..], 105, |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_u16(@mutable data [..], 105, |proof_system|::CURRENT).ok);
     require_true(|bytes|::write_bytes(
         @mutable data [..],
         107,
