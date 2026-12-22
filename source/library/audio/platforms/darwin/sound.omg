@@ -1,0 +1,19 @@
+use audio.omg;
+use {system}/audio/audio.omg as output;
+use {system}/audio/platforms/darwin/sound.omg as darwin;
+
+// Complete WAV playback must also work in serial Psi. The streaming PCM
+// provider requires a native callback to return each AudioQueue buffer.
+Playback satisfies |audio|::AudioPlayback {
+    machine play(
+        image: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |output|::AudioOutput {
+        transition |audio|::valid_wave(image) {
+            true -> blocks? |darwin|::play_wave(image),
+            false -> -1
+        }
+    }
+}

@@ -243,7 +243,7 @@ fn is_system_memset(target: &str, locator: &ForeignLocatorCandidate) -> bool {
 }
 
 // Target-specific allow-list for host audio output symbols (macOS
-// AudioToolbox + libSystem helpers, Windows winmm.dll) used by audio fixtures.
+// AppKit, AudioToolbox and their support libraries, Windows winmm.dll).
 fn is_host_audio_symbol(target: &str, locator: &ForeignLocatorCandidate) -> bool {
     match (target, locator) {
         (
@@ -253,20 +253,35 @@ fn is_host_audio_symbol(target: &str, locator: &ForeignLocatorCandidate) -> bool
                 symbol,
             },
         ) => {
-            (install_name == b"/usr/lib/libSystem.B.dylib"
-                && matches!(
-                    symbol.as_slice(),
-                    b"_dlsym"
-                        | b"_memmove"
-                        | b"_bcopy"
-                        | b"_usleep"
-                        | b"_memcpy"
-                        | b"_dispatch_group_create"
-                        | b"_dispatch_group_enter"
-                        | b"_dispatch_group_leave"
-                        | b"_dispatch_group_wait"
-                        | b"_dispatch_release"
-                ))
+            (install_name == b"/System/Library/Frameworks/AppKit.framework/AppKit"
+                && symbol == b"_NSApplicationLoad")
+                || (install_name
+                    == b"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
+                    && matches!(symbol.as_slice(), b"_CFDataCreate" | b"_CFRelease"))
+                || (install_name == b"/usr/lib/libobjc.A.dylib"
+                    && matches!(
+                        symbol.as_slice(),
+                        b"_objc_autoreleasePoolPush"
+                            | b"_objc_autoreleasePoolPop"
+                            | b"_objc_getClass"
+                            | b"_sel_registerName"
+                            | b"_objc_msgSend"
+                            | b"_objc_release"
+                    ))
+                || (install_name == b"/usr/lib/libSystem.B.dylib"
+                    && matches!(
+                        symbol.as_slice(),
+                        b"_dlsym"
+                            | b"_memmove"
+                            | b"_bcopy"
+                            | b"_usleep"
+                            | b"_memcpy"
+                            | b"_dispatch_group_create"
+                            | b"_dispatch_group_enter"
+                            | b"_dispatch_group_leave"
+                            | b"_dispatch_group_wait"
+                            | b"_dispatch_release"
+                    ))
                 || (install_name
                     == b"/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox"
                     && matches!(
@@ -327,6 +342,18 @@ fn playback_grants_do_not_authorize_capture() {
         library: b"winmm.dll".to_vec(),
         export: export.to_vec(),
     };
+    let appkit = |symbol: &[u8]| ForeignLocatorCandidate::MachODylibSymbol {
+        install_name: b"/System/Library/Frameworks/AppKit.framework/AppKit".to_vec(),
+        symbol: symbol.to_vec(),
+    };
+    assert!(is_host_audio_symbol(
+        "macos_arm64",
+        &appkit(b"_NSApplicationLoad")
+    ));
+    assert!(!is_host_audio_symbol(
+        "macos_arm64",
+        &appkit(b"_objc_msgSend")
+    ));
     let queue = |symbol: &[u8]| ForeignLocatorCandidate::MachODylibSymbol {
         install_name: b"/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox".to_vec(),
         symbol: symbol.to_vec(),
