@@ -430,6 +430,90 @@ public machine test_type_applied_constructor_slots_per_file()
     check(symbols.static_syms[0] == |side|::SYMBOL_NONE && typed.static_types[0] == |types|::TYPE_NONE);
 }
 
+public machine test_constant_indices_keep_their_unsigned_carrier()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    let source: @[u8] = "data Span { bytes: [u8; BIG]; } const BYTE: u8 = 14u8; const BIG: u64 = BYTE as u64; const DOWN: u8 = BIG as u8; const SIGNED: i32 = 14i32; const OTHER: u64 = SIGNED as u64;";
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let span: u32 = |side|::find_child_by_name_and_kind(@resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, "Span"), |side|::KIND_DATA);
+    let field: u32 = |side|::find_child_by_name_and_kind(@resolved, span, |side|::lookup_name_id(@resolved.names, "bytes"), |side|::KIND_FIELD);
+    check(field > 0 && (field as u64) <= typed.sym_types.length);
+    match |types|::array_length(@typed.pool, typed.sym_types[(field as u64) -| 1]) {
+        |types|::FixedArrayLength::Literal { value } -> check(value == 14),
+        _ -> check(false)
+    };
+    check(saved(@resolved, @typed, "BYTE") in |types|::IndexValue::NarrowUnsigned);
+    check(saved(@resolved, @typed, "BIG") in |types|::IndexValue::Literal);
+    check(saved(@resolved, @typed, "DOWN") in |types|::IndexValue::Unknown);
+    check(saved(@resolved, @typed, "OTHER") in |types|::IndexValue::Unknown);
+
+    machine saved(
+        resolved: @|side|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        name: @[u8]
+    ) -> |types|::IndexValue
+        crashes? Trap {
+        let symbol: u32 = |side|::find_child_by_name_and_kind(
+            resolved,
+            |side|::ROOT_SYMBOL,
+            |side|::lookup_name_id(@resolved.names, name),
+            |side|::KIND_CONSTANT
+        );
+        check(symbol != 0 && (symbol as u64) <= typed.index_values.length);
+        typed.index_values[(symbol as u64) -| 1]
+    }
+}
+
+public machine test_cross_module_unsigned_constant_widening()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    // The widening chain is longer than the number of files. Resolve
+    // the defining widths before the importing page freezes the array.
+    let f0: @[u8] = "const COUNT: u64 = WIDE; data Selection { values: [u8; COUNT]; }";
+    let f1: @[u8] = "const LAST: u8 = 14u8; const MID: u16 = LAST as u16; const WIDE: u64 = MID as u64;";
+    let bytes: @[u8] = "const COUNT: u64 = WIDE; data Selection { values: [u8; COUNT]; }const LAST: u8 = 14u8; const MID: u16 = LAST as u16; const WIDE: u64 = MID as u64;";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, f0.length), file(1, f0.length, f1.length)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..f0.length],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+
+    let selection: u32 = |side|::find_child_by_name_and_kind(
+        @symbols,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@symbols.names, "Selection"),
+        |side|::KIND_DATA
+    );
+    let field: u32 = |side|::find_child_by_name_and_kind(@symbols, selection, |side|::lookup_name_id(@symbols.names, "values"), |side|::KIND_FIELD);
+    check(field > 0 && (field as u64) <= typed.sym_types.length);
+    match |types|::array_length(@typed.pool, typed.sym_types[(field as u64) -| 1]) {
+        |types|::FixedArrayLength::Literal { value } -> check(value == 14),
+        _ -> check(false)
+    };
+}
+
 public machine test_cross_module_const_array_extent_aliases()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {

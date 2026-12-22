@@ -86,6 +86,9 @@ public data IndexValue [copy] {
     case Unknown;
     case Literal(value: u64);
     case Input(symbol: u32, position: u32);
+    // The symbol retains its unsigned carrier. Only an explicit conversion
+    // can turn this operand into a u64 literal for an index.
+    case NarrowUnsigned(value: u64);
 }
 
 // Reference access tags stored in `data_b` for `TY_KIND_REFERENCE`.
