@@ -1,0 +1,4 @@
+public data Token [linear, erased] {}
+public data Ticket [linear] { proof [erased]: Token; byte: u8; }
+machine consume(t: [Ticket; 2]) {}
+machine main() -> u8 { 42 }

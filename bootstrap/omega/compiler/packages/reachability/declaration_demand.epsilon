@@ -177,11 +177,18 @@ machine OmegaScalarCompiler::demand_push_expr(@mutable self, expr_index: i32) {
 }
 
 // A template keeps the authored field and follows its type and domain
-// dependencies. A concrete field still needs witness and ownership checks.
+// dependencies. A concrete linear record supports existing loans only.
+// Its erased fields have no storage and cannot introduce an owned witness.
 machine OmegaScalarCompiler::demand_field(@mutable self, source: @[u8], owner: OmegaDataSyntax, field: OmegaDataFieldSyntax) -> i32 {
     transition (field.is_erased == 0) || (self.is_generic_template_row(owner) == 1) {
         true -> dependencies()
-        _ -> unsupported()
+        _ -> concrete()
+    }
+    machine concrete() {
+        transition owner.multiplicity {
+            OmegaDataMultiplicity::Linear -> dependencies()
+            _ -> unsupported()
+        }
     }
     machine dependencies() {
         self.demand_push_type(field.type_reference);
