@@ -1,4 +1,5 @@
 use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use driver/source_batch/type_source_batch.omg as type_batch;
 use source-syntax/source_syntax.omg as syntax;
@@ -181,6 +182,73 @@ public machine test_typed_work_rows_are_empty_between_files()
         check(typed.expr_types[slot] == 0 && typed.member_fields[slot] == 0 && typed.selection_ids[slot] == 0);
         check(typed.call_targets[slot] == 0 && typed.inferred_calls[slot] == 0 && typed.default_trait_applications[slot] == 0);
         check(typed.membership_domains[slot] == 0 && typed.expr_meaning_kinds[slot] == 0 && typed.expr_result_routes[slot] == 0);
+    }
+}
+
+public machine test_typed_pages_copy_only_known_syntax_rows()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable page: |type_batch|::TypedPage;
+    page.syntax_extent = |side|::syntax_extent(2, 2, 0, 2);
+    bind(@mutable typed, 0, 3);
+    bind(@mutable typed, 1, 4);
+    |type_batch|::publish_expressions(@mutable typed, @mutable page, 0);
+    check(page.static_types[1] == 4 && page.type_ref_types[1] == 4 && page.fact_targets[1] == 4);
+    check(page.fact_indices[1].count == 4 && page.fact_values[1].arena_index == 4);
+    check_bound(@typed, 0, 0);
+    check_bound(@typed, 1, 0);
+    |type_batch|::load_expressions(@page, @mutable typed, 0);
+    check_bound(@typed, 0, 3);
+    check_bound(@typed, 1, 4);
+    |type_batch|::clear_fixed_rows(@mutable typed, page.syntax_extent);
+    check_bound(@typed, 0, 0);
+    check_bound(@typed, 1, 0);
+
+    // A range with fewer rows replaces the longer file in a reused page.
+    mutable blocks: [|type_batch|::TypedPage; 1];
+    blocks[0].ranges[0].syntax_extent = |side|::syntax_extent(1, 1, 0, 1);
+    blocks[0].ranges[0].static_types[0] = 5;
+    blocks[0].ranges[0].type_ref_types[0] = 5;
+    blocks[0].ranges[0].fact_targets[0] = 5;
+    check(|type_batch|::unpack(@blocks[..], 0, 0, 0, @mutable page));
+    check(page.static_types[0] == 5 && page.type_ref_types[0] == 5 && page.fact_targets[0] == 5);
+    check(page.static_types[1] == 0 && page.type_ref_types[1] == 0 && page.fact_targets[1] == 0);
+    check(page.fact_indices[1].count == 0 && page.fact_values[1].arena_index == 0);
+
+    // Without an extent, every row belongs to the range or snapshot.
+    blocks[0].ranges[1].fact_targets[7] = 6;
+    check(|type_batch|::unpack(@blocks[..], 1, 0, 0, @mutable page));
+    check(page.fact_targets[7] == 6 && page.static_types[0] == 0);
+    check(page.syntax_extent in |side|::SyntaxExtent::Unknown);
+    |type_batch|::load_expressions(@page, @mutable typed, 0);
+    check(typed.fact_targets[7] == 6);
+    page.syntax_extent = |side|::syntax_extent(1, 1, 0, 1);
+    |type_batch|::save_page(@typed, @mutable page);
+    check(page.syntax_extent in |side|::SyntaxExtent::Unknown && page.fact_targets[7] == 6);
+
+    machine bind(
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        slot: u64,
+        value: u32
+    )
+        requires slot < 8 {
+        typed.static_types[slot] = value;
+        typed.type_ref_types[slot] = value;
+        typed.fact_targets[slot] = value;
+        typed.fact_indices[slot] = |rel|::PageHandleSpan { count: value, .. };
+        typed.fact_values[slot] = |rel|::PageHandle { arena_index: value, .. };
+    }
+
+    machine check_bound(
+        typed: @|types|::TypedSyntaxSideTable,
+        slot: u64,
+        value: u32
+    )
+        crashes? Trap
+        requires slot < 8 {
+        check(typed.static_types[slot] == value && typed.type_ref_types[slot] == value && typed.fact_targets[slot] == value);
+        check(typed.fact_indices[slot].count == value && typed.fact_values[slot].arena_index == value);
     }
 }
 

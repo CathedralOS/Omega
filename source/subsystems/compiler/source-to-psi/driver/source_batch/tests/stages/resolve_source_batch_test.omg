@@ -446,6 +446,85 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
     }
 }
 
+public machine test_page_loads_copy_only_known_syntax_rows()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap {
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable large: |resolve_batch|::ResolvedPage;
+    mutable small: |resolve_batch|::ResolvedPage;
+    |side|::init_side_table(@mutable symbols);
+    // Direct resolution leaves the extent unknown, so the last row counts.
+    symbols.type_syms[|side|::MAX_TYPE_SYMS - 1] = 9;
+    |side|::cover_syntax(@mutable symbols, |side|::syntax_extent(1, 1, 1, 1));
+    check(symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
+    |side|::clear_syntax(@mutable symbols);
+    check(symbols.type_syms[|side|::MAX_TYPE_SYMS - 1] == 0 && symbols.syntax_extent in |side|::SyntaxExtent::Rows);
+
+    |side|::cover_syntax(@mutable symbols, |side|::syntax_extent(2, 2, 2, 2));
+    bind(@mutable symbols, 0, 1);
+    bind(@mutable symbols, 1, 2);
+    |resolve_batch|::save_binding(@mutable symbols, @mutable large, 0);
+    |side|::clear_syntax(@mutable symbols);
+    check_bound(@symbols, 0, 0);
+    check_bound(@symbols, 1, 0);
+    |side|::cover_syntax(@mutable symbols, |side|::syntax_extent(1, 1, 1, 1));
+    bind(@mutable symbols, 0, 3);
+    |resolve_batch|::save_binding(@mutable symbols, @mutable small, 0);
+
+    |resolve_batch|::load_binding(@large, @mutable symbols);
+    check_bound(@symbols, 0, 1);
+    check_bound(@symbols, 1, 2);
+    |resolve_batch|::load_binding(@small, @mutable symbols);
+    check_bound(@symbols, 0, 3);
+    check_bound(@symbols, 1, 0);
+
+    // Saving a smaller file over a larger one leaves nothing behind.
+    |resolve_batch|::save_binding(@mutable symbols, @mutable large, 0);
+    check(large.static_syms[0] == 3 && large.static_syms[1] == 0 && large.type_syms[1] == 0 && large.local_syms[1] == 0);
+    check(large.scalar_guarantee_owner[1] == 0 && large.fact_syms[1] == 0);
+
+    // A restored snapshot can use any row.
+    bind(@mutable symbols, 5, 6);
+    let saved: |type_batch|::ActiveBinding = |type_batch|::current_binding(@symbols);
+    |type_batch|::restore_binding(@saved, @mutable symbols);
+    check(symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
+    check_bound(@symbols, 5, 6);
+    |resolve_batch|::load_binding(@small, @mutable symbols);
+    check_bound(@symbols, 0, 3);
+    check_bound(@symbols, 5, 0);
+
+    // A page built by hand has no extent. All of its rows are loaded.
+    mutable authored: |resolve_batch|::ResolvedPage;
+    authored.fact_syms[4] = 8;
+    |resolve_batch|::load_binding(@authored, @mutable symbols);
+    check(symbols.fact_syms[4] == 8 && symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
+    check(|side|::syntax_extent(0, |side|::MAX_TYPE_SYMS + 1, 0, 0) in |side|::SyntaxExtent::Unknown);
+
+    machine bind(
+        symbols: @mutable |side|::ResolvedSyntaxSideTable,
+        slot: u64,
+        symbol: u32
+    )
+        requires slot < 8 {
+        symbols.static_syms[slot] = symbol;
+        symbols.type_syms[slot] = symbol;
+        symbols.local_syms[slot] = symbol;
+        symbols.scalar_guarantee_owner[slot] = symbol;
+        symbols.fact_syms[slot] = symbol;
+    }
+
+    machine check_bound(
+        symbols: @|side|::ResolvedSyntaxSideTable,
+        slot: u64,
+        symbol: u32
+    )
+        crashes? Trap
+        requires slot < 8 {
+        check(symbols.static_syms[slot] == symbol && symbols.type_syms[slot] == symbol && symbols.local_syms[slot] == symbol);
+        check(symbols.scalar_guarantee_owner[slot] == symbol && symbols.fact_syms[slot] == symbol);
+    }
+}
+
 public machine test_measure_components_and_signature_across_pages()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
