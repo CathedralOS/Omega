@@ -5886,7 +5886,7 @@ public machine test_inductive_search_outgrows_its_small_table()
     let second: u32 = declare_symbol(@mutable resolved, outer, |rside|::KIND_FIELD, "second", 1);
     let third: u32 = declare_symbol(@mutable resolved, outer, |rside|::KIND_FIELD, "third", 2);
     // Together with the earlier cases, these need more rows than the small table has.
-    declare_variants(@mutable resolved, wide, |lowerer|::INDUCTIVE_SEARCH_ROWS - 2, 8);
+    declare_variants(@mutable resolved, wide, (|lowerer|::INDUCTIVE_SEARCH_ROWS - 2) as u32, 8);
     let last: u32 = declare_symbol(@mutable resolved, wide, |rside|::KIND_VARIANT, "Last", 0);
     let link: u32 = declare_symbol(@mutable resolved, last, |rside|::KIND_FIELD, "link", 0);
     require_ok(|rside|::is_ok(@resolved));
@@ -5913,15 +5913,15 @@ public machine test_inductive_search_outgrows_its_small_table()
     machine declare_variants(
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         parent: u32,
-        index: u64,
+        index: u32,
         remaining: u64
     )
         terminates by remaining {
         transition remaining > 0 {
             false -> {},
             true -> {
-                _ = declare_symbol(resolved, parent, |rside|::KIND_VARIANT, "Case", index as u32);
-                declare_variants(resolved, parent, index +| 1, remaining - 1)
+                _ = declare_symbol(resolved, parent, |rside|::KIND_VARIANT, "Case", index);
+                declare_variants(resolved, parent, index +| 1u32, remaining - 1)
             }
         }
     }

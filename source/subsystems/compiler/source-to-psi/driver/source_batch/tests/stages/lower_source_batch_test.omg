@@ -1170,7 +1170,7 @@ public machine test_omitted_fields_ignore_earlier_literals()
         crashes? Trap {
         check(value > 0 && value <= program.inst_count && (value as u64) <= program.insts.length);
         let instruction: |ir|::LoweredInst = program.insts[(value - 1) as u64];
-        check(instruction.op == |ir|::OP_CONST_INT && instruction.imm_u64 == expected);
+        check(instruction.op == |ir|::OP_CONST_UINT && instruction.imm_u64 == expected);
     }
 }
 
