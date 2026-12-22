@@ -2343,7 +2343,7 @@ machine extract_call_static_type_args(
                                 match {
                                     (folded_const_expr.kind == |pside|::CONST_UINT && folded_const_expr.u64_val <= MAX_U32_U64) || folded_const_expr.kind == |pside|::CONST_BOOL ->
                                         |rside|::SYMBOL_NONE,
-                                    type_slot < |rside|::MAX_TYPE_SYMS -> resolved.type_syms[type_slot],
+                                    type_slot < |rside|::MAX_TYPE_SYMS -> |static_args|::canonical_type_symbol(resolved, typed, resolved.type_syms[type_slot]),
                                     _ -> |rside|::SYMBOL_NONE
                                 }
                             },
@@ -2357,7 +2357,10 @@ machine extract_call_static_type_args(
                                 match |exprs|::has_application(application) {
                                     true -> applied_operand(tables, resolved, typed, caller, raw_sym, application, @mutable pending[offset], prepared),
                                     false -> {
-                                        let concrete: u32 = |static_args|::concrete_type_symbol(resolved, raw_sym);
+                                        let concrete: u32 = |static_args|::concrete_type_symbol(
+                                            resolved,
+                                            |static_args|::canonical_type_symbol(resolved, typed, raw_sym)
+                                        );
                                         match {
                                             concrete != |rside|::SYMBOL_NONE -> concrete,
                                             |static_args|::caller_binder(resolved, caller, raw_sym) -> raw_sym,
