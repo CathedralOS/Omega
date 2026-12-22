@@ -1082,6 +1082,7 @@ machine OmegaScalarCompiler::check_requirement_lifetimes(@mutable self, source: 
     machine binder_type(offset: i32, row: OmegaStaticParameterSyntax) {
         transition row.kind {
             OmegaStaticParameterKind::Const -> check_binder_type(offset, row.type_reference)
+            OmegaStaticParameterKind::Value -> check_binder_type(offset, row.type_reference)
             _ -> binder(offset + 1)
         }
     }

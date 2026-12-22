@@ -468,6 +468,7 @@ data OmegaStaticParameterKind {
     case Lifetime;
     case Type;
     case Const;
+    case Value;
 }
 
 data OmegaMultiplicitySyntax {
@@ -687,6 +688,7 @@ data OmegaWideMagnitude {
 }
 
 data OmegaDataFieldSyntax {
+    is_erased: i32;
     identity: OmegaSchemaIdentity;
     name: OmegaRelativeSpan;
     type_reference: i32;
@@ -1902,6 +1904,7 @@ data OmegaParser {
     data_multiplicity: OmegaDataMultiplicity;
     data_asserts_multiplicity: i32;
     type_operand_start: i32;
+    field_erased: i32;
     type_subject_start: i32;
     type_subject_name_start: i32;
     type_subject_name_end: i32;
