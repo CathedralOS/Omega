@@ -161,9 +161,26 @@ pub(super) fn collect_reachable_machine_sources(
             enqueue(policy_source, &mut reachable, &mut worklist);
         }
     }
+    let mut conformance_sources: FlatFnvMap<(u32, u32), Vec<MachineSource>> = FlatFnvMap::new();
+    for &(_, candidate) in all_sources {
+        if let Some(conformance_item) = candidate.conformance() {
+            let key = (
+                conformance_item.arena_index(),
+                conformance_item.generation(),
+            );
+            if let Some(bucket) = conformance_sources.get_mut(key) {
+                bucket.push(candidate);
+            } else {
+                conformance_sources.insert(key, vec![candidate]);
+            }
+        }
+    }
     // Explicit providers are roots. A dependency default enters the worklist
     // when its service is used, including from another provider.
     let mut default_methods: Vec<(u32, MachineSource, bool)> = Vec::new();
+    let mut default_methods_by_member: FlatFnvMap<u32, Vec<(MachineSource, bool)>> =
+        FlatFnvMap::new();
+    let mut has_generic_defaults = false;
     let mut register =
         |explicit: bool,
          candidate: MachineSource,
@@ -182,7 +199,13 @@ pub(super) fn collect_reachable_machine_sources(
                         _ => None,
                     })
                     .unwrap_or(false);
+                has_generic_defaults |= is_generic;
                 default_methods.push((member.raw(), candidate, is_generic));
+                if let Some(bucket) = default_methods_by_member.get_mut(member.raw()) {
+                    bucket.push((candidate, is_generic));
+                } else {
+                    default_methods_by_member.insert(member.raw(), vec![(candidate, is_generic)]);
+                }
             }
         };
     for method in &context.selected_provider_methods {
@@ -196,10 +219,11 @@ pub(super) fn collect_reachable_machine_sources(
         let Some(item) = context.item_for_symbol(conformance_symbol) else {
             continue;
         };
-        for &(_, candidate) in all_sources {
-            if candidate.conformance() != Some(item) {
-                continue;
-            }
+        let Some(candidates) = conformance_sources.get((item.arena_index(), item.generation()))
+        else {
+            continue;
+        };
+        for &candidate in candidates {
             let requirement = context
                 .machine_decl(candidate)
                 .and_then(|machine| match candidate {
@@ -230,25 +254,28 @@ pub(super) fn collect_reachable_machine_sources(
     // Seed monomorphic operator machines (`machine == ...`) and data automatic
     // cleanup machines (`data T access DroppedBy<drop_t>`) so they are not
     // pruned as unreachable when lowering from an explicit entry specialization.
-    let mut cleanup_symbols: Vec<_> = context
-        .syntax
-        .root_items()
-        .filter_map(|item| {
-            let Item::Data(definition) = item else {
-                return None;
-            };
-            let policy = definition.access_policy.as_deref()?;
-            let plan = super::super::access::policy_plan(context, policy)?;
-            let cleanup = plan.auto_cleanup?;
-            super::super::access::callable_symbol(context, cleanup).map(|(sym, _)| sym)
-        })
-        .collect();
+    let mut cleanup_symbols: FlatFnvMap<u32, ()> = FlatFnvMap::new();
+    for item in context.syntax.root_items() {
+        let Item::Data(definition) = item else {
+            continue;
+        };
+        let Some(policy) = definition.access_policy.as_deref() else {
+            continue;
+        };
+        let Some(plan) = super::super::access::policy_plan(context, policy) else {
+            continue;
+        };
+        let Some(cleanup) = plan.auto_cleanup else {
+            continue;
+        };
+        if let Some((sym, _)) = super::super::access::callable_symbol(context, cleanup) {
+            cleanup_symbols.insert(sym.raw(), ());
+        }
+    }
     // Also seed zero-argument machines referenced in fixed-array length expressions
     // on authored data declarations (e.g. `bytes: [u8; extent()]`).
     for extent_sym in collect_array_extent_machine_symbols_in_root_items(context) {
-        if !cleanup_symbols.contains(&extent_sym) {
-            cleanup_symbols.push(extent_sym);
-        }
+        cleanup_symbols.insert(extent_sym.raw(), ());
     }
     for &(symbol, candidate) in all_sources {
         if let Some(cand_decl) = context.machine_decl(candidate)
@@ -259,9 +286,7 @@ pub(super) fn collect_reachable_machine_sources(
                 && (cand_decl.is_public
                     || seed_source_id
                         .is_none_or(|sid| cand_decl.name.source_span().source_id == sid));
-            let is_cleanup = cleanup_symbols
-                .iter()
-                .any(|cleanup| cleanup.raw() == symbol);
+            let is_cleanup = cleanup_symbols.contains_key(symbol);
             if is_operator_in_primary || is_cleanup {
                 enqueue(candidate, &mut reachable, &mut worklist);
             }
@@ -362,11 +387,9 @@ pub(super) fn collect_reachable_machine_sources(
             // requirement in the syntax. Preparation knows the selected member
             // separately for each specialization of the reachable caller.
             if !spec_entry.type_args.is_empty() {
-                for local_index in 0..spec_entry.body_expression_count {
-                    if let Some(prepared_source::side_table::PreparedCallTarget::Machine {
-                        spec_id: target,
-                    }) = context.prepared.closed_call_target(spec_id, local_index)
-                        && let Some(target) = context.prepared.specialization(target)
+                for &target_raw in edges.targets_for(spec_slot) {
+                    let target = SpecId::from_zero_based(target_raw as usize);
+                    if let Some(target) = context.prepared.specialization(target)
                         && let Some(
                             member @ (MachineSource::ConformanceMember { .. }
                             | MachineSource::TraitDefault { .. }),
@@ -390,11 +413,11 @@ pub(super) fn collect_reachable_machine_sources(
                 if let Some((selected, _)) = parameters
                     .get(position)
                     .and_then(|parameter| operator_supplier(context, parameter, raw_arg))
+                    && let Some(candidates) =
+                        conformance_sources.get((selected.arena_index(), selected.generation()))
                 {
-                    for &(_, candidate) in all_sources {
-                        if matches!(candidate, MachineSource::ConformanceMember { conformance_item, .. }
-                            if conformance_item == selected)
-                        {
+                    for &candidate in candidates {
+                        if matches!(candidate, MachineSource::ConformanceMember { .. }) {
                             enqueue(candidate, &mut reachable, &mut worklist);
                         }
                     }
@@ -417,7 +440,7 @@ pub(super) fn collect_reachable_machine_sources(
         // A bare call can select a sibling through the enclosing block.
         // Other methods of a dependency default stay deferred.
         referenced_symbols.clear();
-        let has_generic_defaults = default_methods.iter().any(|&(_, _, is_generic)| is_generic);
+
         let active = first_slot.get(source).copied().map(SpecId::from_zero_based);
         let mut sites = CallSites {
             owner: context.enclosing_conformance(source, active),
@@ -444,12 +467,13 @@ pub(super) fn collect_reachable_machine_sources(
         sites.owner = None;
         if has_generic_defaults {
             for &(sym, call_expr) in &sites.providers {
-                for &(member, implementation, is_generic) in &default_methods {
-                    if is_generic
-                        && member == sym
-                        && default_method_matches_call_site(context, implementation, call_expr)
-                    {
-                        enqueue(implementation, &mut reachable, &mut worklist);
+                if let Some(methods) = default_methods_by_member.get(sym) {
+                    for &(implementation, is_generic) in methods {
+                        if is_generic
+                            && default_method_matches_call_site(context, implementation, call_expr)
+                        {
+                            enqueue(implementation, &mut reachable, &mut worklist);
+                        }
                     }
                 }
             }
@@ -470,9 +494,11 @@ pub(super) fn collect_reachable_machine_sources(
                     .filter(|row| row.requirement == sym)
                     .map(|row| row.implementation),
             );
-            for &(member, implementation, is_generic) in &default_methods {
-                if !is_generic && member == sym {
-                    enqueue(implementation, &mut reachable, &mut worklist);
+            if let Some(methods) = default_methods_by_member.get(sym) {
+                for &(implementation, is_generic) in methods {
+                    if !is_generic {
+                        enqueue(implementation, &mut reachable, &mut worklist);
+                    }
                 }
             }
             if let Some(target) = context.machine_source_for_symbol(sym) {
@@ -502,16 +528,17 @@ pub(super) fn collect_reachable_machine_sources(
                         None,
                     );
                     for &(call_sym, call_expr) in &sites.providers[prev_len..] {
-                        for &(member, implementation, is_generic) in &default_methods {
-                            if is_generic
-                                && member == call_sym
-                                && default_method_matches_call_site(
-                                    context,
-                                    implementation,
-                                    call_expr,
-                                )
-                            {
-                                enqueue(implementation, &mut reachable, &mut worklist);
+                        if let Some(methods) = default_methods_by_member.get(call_sym) {
+                            for &(implementation, is_generic) in methods {
+                                if is_generic
+                                    && default_method_matches_call_site(
+                                        context,
+                                        implementation,
+                                        call_expr,
+                                    )
+                                {
+                                    enqueue(implementation, &mut reachable, &mut worklist);
+                                }
                             }
                         }
                     }
