@@ -100,7 +100,7 @@ boundary trait PageGeometry {
         reaches |vm|::OsPageMemory;
 }
 
-public LinuxArm64Pages satisfies |pages|::NativePages {
+LinuxArm64Pages satisfies |pages|::NativePages {
     machine reclaim_zero_pages(
         base: u64,
         length: u64

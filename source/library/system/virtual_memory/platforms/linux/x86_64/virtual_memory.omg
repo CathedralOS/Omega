@@ -94,7 +94,7 @@ public LinuxX64ZeroedVirtualMemory satisfies |vm|::ZeroedVirtualMemoryHost {
     }
 }
 
-public LinuxX64Pages satisfies |pages|::NativePages {
+LinuxX64Pages satisfies |pages|::NativePages {
     machine reclaim_zero_pages(
         base: u64,
         length: u64

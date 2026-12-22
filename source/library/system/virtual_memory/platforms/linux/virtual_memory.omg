@@ -166,7 +166,7 @@ machine wrap_zeroed_ok<base: address, aligned: u64>(
     runtime_aligned: u64
 ) -> |vm|::ZeroedVirtualMemoryResult
     requires runtime_base == base, runtime_aligned == aligned, base != 0, |region|::no_wrap(base, aligned), embed(base) % 4096 == 0
-    reaches |vm|::OsPageMemory {
+    reaches none {
     let reg: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, aligned> in |region|::Region::Backed & |region|::Region::Vacant = |region|::OsPageZeroedRegionProvider::grant::<base, aligned>(
         runtime_base,
         runtime_aligned

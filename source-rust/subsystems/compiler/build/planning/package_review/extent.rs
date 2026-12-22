@@ -49,6 +49,8 @@ pub(super) fn layout_query_operand(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     owner_path: Option<&str>,
+    owner_parameters: &[TypeParameter],
+    local_parameters: &[TypeParameter],
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Result<PackageReviewTypeIdentity, Vec<Diagnostic>> {
     let syntax = &declarations.syntax;
@@ -71,7 +73,23 @@ pub(super) fn layout_query_operand(
         return Err(incomplete());
     };
     if type_arg.type_reference.is_valid() {
-        let canonical = declared_type(declarations, files, type_arg.type_reference, owner_path)?;
+        let canonical = if let Some(owner) = owner_path
+            && (!owner_parameters.is_empty() || !local_parameters.is_empty())
+        {
+            let mut combined = Vec::with_capacity(owner_parameters.len() + local_parameters.len());
+            combined.extend_from_slice(owner_parameters);
+            combined.extend_from_slice(local_parameters);
+            open_type(
+                declarations,
+                files,
+                &combined,
+                owner,
+                type_arg.type_reference,
+                0,
+            )?
+        } else {
+            declared_type(declarations, files, type_arg.type_reference, owner_path)?
+        };
         return Ok(PackageReviewTypeIdentity { canonical });
     }
     if type_arg.application.is_some() || type_arg.const_literal.is_some() {
@@ -79,10 +97,40 @@ pub(super) fn layout_query_operand(
     }
     let last = type_arg.path.last().ok_or_else(incomplete)?;
     let spelling = last.as_str(ast);
+    if type_arg.path.len() == 1 {
+        if let Some(position) = owner_parameters.iter().position(|parameter| {
+            matches!(parameter.kind, TypeParameterKind::Type)
+                && parameter.name.as_str(ast) == spelling
+        }) {
+            return Ok(PackageReviewTypeIdentity {
+                canonical: compound(
+                    TypeForm::Named,
+                    [atom(Label::Name, &format!("type-parameter:{position}"))],
+                ),
+            });
+        }
+        if let Some(position) = local_parameters.iter().position(|parameter| {
+            matches!(parameter.kind, TypeParameterKind::Type)
+                && parameter.name.as_str(ast) == spelling
+        }) {
+            let ordinal = owner_parameters.len() + position;
+            return Ok(PackageReviewTypeIdentity {
+                canonical: compound(
+                    TypeForm::Named,
+                    [atom(Label::Name, &format!("type-parameter:{ordinal}"))],
+                ),
+            });
+        }
+    }
     if type_arg.path.len() == 1
         && matches!(
             spelling,
             "bool"
+                | "bool1"
+                | "bool8"
+                | "bool16"
+                | "bool32"
+                | "bool64"
                 | "f32"
                 | "f64"
                 | "address"
@@ -295,8 +343,9 @@ pub(super) fn target_dependent_const_expression(
                 {
                     return Err(unavailable("the evaluated constant"));
                 }
-                let operand = layout_query_operand(declarations, files, Some(owner_path), call)
-                    .map_err(|_| unavailable("the evaluated constant"))?;
+                let operand =
+                    layout_query_operand(declarations, files, Some(owner_path), &[], &[], call)
+                        .map_err(|_| unavailable("the evaluated constant"))?;
                 let kind = match query {
                     DataLayoutQueryKind::Size => PackageReviewLayoutQueryKind::Size,
                     DataLayoutQueryKind::Alignment => PackageReviewLayoutQueryKind::Alignment,

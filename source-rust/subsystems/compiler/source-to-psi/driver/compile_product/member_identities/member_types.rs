@@ -312,14 +312,15 @@ impl Encoder<'_> {
                             program.ast.items.type_parameters(domain.type_parameters);
                         let constraint_args = types.type_reference_handles(constraint.arguments);
                         let index_args = types.type_reference_handles(domain.index_arguments);
-                        if constraint_args.len() != domain_params.len()
+                        if constraint_args.len() != index_args.len()
                             || !domain_params.iter().all(|param| {
                                 matches!(
                                     param.kind,
-                                    TypeParameterKind::Type | TypeParameterKind::Const { .. }
+                                    TypeParameterKind::Type
+                                        | TypeParameterKind::Const { .. }
+                                        | TypeParameterKind::Value { .. }
                                 )
                             })
-                            || (!index_args.is_empty() && index_args.len() != domain_params.len())
                             || (domain.alias.is_some() && !constraint_args.is_empty())
                         {
                             return Err("member type requires a closed declared domain".into());
@@ -396,10 +397,25 @@ impl Encoder<'_> {
                         } else {
                             let mut parts = Vec::with_capacity(1 + constraint_args.len());
                             parts.push(atom(Label::Name, &domain_name));
-                            for (param, &arg) in domain_params.iter().zip(constraint_args) {
-                                let encoded = match param.kind {
-                                    TypeParameterKind::Type => self.reference(arg, depth + 1)?,
-                                    TypeParameterKind::Const { .. } => {
+                            for (&index_arg, &arg) in index_args.iter().zip(constraint_args) {
+                                let param_kind = match types.type_reference(index_arg) {
+                                    TypeReferenceNode::Named(ident) => domain_params
+                                        .iter()
+                                        .find(|param| {
+                                            param.name.as_str(&program.ast)
+                                                == ident.as_str(&program.ast)
+                                        })
+                                        .map(|param| &param.kind),
+                                    _ => None,
+                                };
+                                let encoded = match param_kind {
+                                    Some(TypeParameterKind::Type) => {
+                                        self.reference(arg, depth + 1)?
+                                    }
+                                    Some(
+                                        TypeParameterKind::Const { .. }
+                                        | TypeParameterKind::Value { .. },
+                                    ) => {
                                         if let Some(arg_type) = program.type_reference_type(arg)
                                             && let Ok(closed) =
                                                 self.closed(arg_type, true, depth + 1)
