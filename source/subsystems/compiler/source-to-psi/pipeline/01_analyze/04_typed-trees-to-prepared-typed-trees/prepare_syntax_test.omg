@@ -1,4 +1,5 @@
 use prepare_syntax.omg as prep;
+use static_arguments.omg as static_args;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -5214,4 +5215,71 @@ public machine test_constrained_static_type_arg_unwraps_non_policy_domains()
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, id_decl, id_sym, 1u32, @mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body, main_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && prepared.specs.type_args_count == 1u32 && prepared.specs.type_args[0] == wrap_sym);
+}
+
+public machine test_canonical_type_symbol_unwraps_type_aliases()
+    satisfies ConstStringPrepareTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name_inner: u32 = |rside|::intern_name(@mutable resolved.names, "Block");
+    let name_alias: u32 = |rside|::intern_name(@mutable resolved.names, "ParsedSource");
+    let name_gen_alias: u32 = |rside|::intern_name(@mutable resolved.names, "GenAlias");
+    let name_empty_alias: u32 = |rside|::intern_name(@mutable resolved.names, "EmptyAlias");
+    let inner_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, name_inner, true, 0u32, 0u64, 5u64);
+    let alias_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TYPE_ALIAS, |rside|::ROOT_SYMBOL, name_alias, true, 1u32, 6u64, 18u64);
+    let gen_alias_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_TYPE_ALIAS,
+        |rside|::ROOT_SYMBOL,
+        name_gen_alias,
+        true,
+        2u32,
+        19u64,
+        27u64
+    );
+    let empty_alias_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_TYPE_ALIAS,
+        |rside|::ROOT_SYMBOL,
+        name_empty_alias,
+        true,
+        3u32,
+        28u64,
+        38u64
+    );
+    let name_u64: u32 = |rside|::lookup_name_id(@resolved.names, "u64");
+    let u64_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, name_u64, |rside|::NS_TYPE);
+    let name_u64_alias: u32 = |rside|::intern_name(@mutable resolved.names, "Word");
+    let u64_alias_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_TYPE_ALIAS,
+        |rside|::ROOT_SYMBOL,
+        name_u64_alias,
+        true,
+        4u32,
+        39u64,
+        43u64
+    );
+    require_ok(inner_sym != 0u32 && alias_sym != 0u32 && gen_alias_sym != 0u32 && empty_alias_sym != 0u32 && u64_sym != 0u32 && u64_alias_sym != 0u32);
+    require_ok((gen_alias_sym as u64) <= resolved.type_parameters.length);
+    resolved.type_parameters[(gen_alias_sym - 1u32) as u64] = make_span(0u64, 1u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let inner_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
+    typed.sym_types[(inner_sym - 1u32) as u64] = inner_ty;
+    typed.sym_types[(alias_sym - 1u32) as u64] = inner_ty;
+    typed.sym_types[(gen_alias_sym - 1u32) as u64] = inner_ty;
+    typed.sym_types[(empty_alias_sym - 1u32) as u64] = |tside|::TYPE_NONE;
+    typed.sym_types[(u64_sym - 1u32) as u64] = |tside|::TYPE_U64;
+    typed.sym_types[(u64_alias_sym - 1u32) as u64] = |tside|::TYPE_U64;
+
+    // Positive twins: non-generic nominal & builtin aliases resolve to their canonical concrete symbol.
+    require_ok(|static_args|::canonical_type_symbol(@resolved, @typed, inner_sym) == inner_sym);
+    require_ok(|static_args|::canonical_type_symbol(@resolved, @typed, alias_sym) == inner_sym);
+    require_ok(|static_args|::canonical_type_symbol(@resolved, @typed, u64_alias_sym) == u64_sym);
+    // Negative twins: generic alias and untyped alias fail closed to SYMBOL_NONE.
+    require_ok(|static_args|::canonical_type_symbol(@resolved, @typed, gen_alias_sym) == |rside|::SYMBOL_NONE);
+    require_ok(|static_args|::canonical_type_symbol(@resolved, @typed, empty_alias_sym) == |rside|::SYMBOL_NONE);
 }

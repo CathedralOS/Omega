@@ -11,6 +11,34 @@ public const MAX_SPEC_TYPE_ARGS: u64 = 16u64;
 const MAX_U64: u64 = 18446744073709551615u64;
 const MAX_U32_U64: u64 = 4294967295u64;
 
+// Resolve a non-generic type alias to its canonical concrete symbol so
+// `ParsedSource = |packed|::Block` keys the same specialization as `Block`.
+// Compound aliases (arrays, slices, generic instances) return SYMBOL_NONE
+// so `static_structure` carries their closed type identity instead.
+public machine canonical_type_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && resolved.symbol_kind[id - 1] == |rside|::KIND_TYPE_ALIAS {
+        false -> symbol,
+        true -> {
+            transition id <= typed.sym_types.length && resolved.type_parameters[id - 1].count == 0 {
+                false -> |rside|::SYMBOL_NONE,
+                true -> {
+                    let target: u32 = typed.sym_types[id - 1];
+                    match {
+                        target == |tside|::TYPE_NONE -> |rside|::SYMBOL_NONE,
+                        |tside|::type_kind(@typed.pool, target) == |tside|::TY_KIND_DATA -> |tside|::type_data_a(@typed.pool, target),
+                        _ -> inferred_builtin_symbol(resolved, typed, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A bare name can also denote a binder or a value. Only closed types
 // can be keyed by the selected declaration alone.
 public machine concrete_type_symbol(
