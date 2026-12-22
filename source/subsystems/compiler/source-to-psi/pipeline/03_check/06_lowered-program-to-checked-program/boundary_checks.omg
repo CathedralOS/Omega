@@ -30,7 +30,7 @@ machine record_selected_boundary_provider_calls(
         true -> {
             let row: |lpir|::BoundaryProviderSelection = program.boundary_provider_selections[index];
             match row.requirement_member == member && row.receiver == receiver && row.provider_machine > 0u32 && row.provider_machine <= program.machine_count {
-                true -> |call_progress|::record(@mutable workspace.calls, program, facts, caller, row.provider_machine, block_idx, inst_id, verdict),
+                true -> |call_progress|::record(workspace, program, facts, caller, row.provider_machine, block_idx, inst_id, verdict),
                 false -> {}
             };
             record_selected_boundary_provider_calls(program, facts, member, receiver, caller, block_idx, inst_id, index + 1u64, workspace, verdict)

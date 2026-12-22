@@ -1081,6 +1081,45 @@ public machine test_literal_distance_needs_an_entry_bound_and_a_strict_step()
     );
 }
 
+public machine test_dynamic_clamped_distance_requires_a_strict_guard_on_the_same_operands()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let cycle: u8 = |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE;
+    expect(
+        "machine step(s: @[u8], i: u64) -> u64 terminates by s.length -| i { transition { i >= s.length -> i, s[i] == 0u8 -> i, _ -> step(s, i + 1) } }",
+        ok,
+        @mutable workspace
+    );
+    expect("machine step(i: u64, n: u64) terminates by n -| i { transition i < n { true -> step(i + 1, n), false -> {} } }", ok, @mutable workspace);
+    expect(
+        "machine step(i: u64, n: u64) requires i < 256 terminates by n -| i { transition i <= n && i < 255 { true -> step(i + 1, n), false -> {} } }",
+        cycle,
+        @mutable workspace
+    );
+    expect(
+        "machine step(s: @[u8], i: u64) terminates by s.length -| i { transition i < 10 { true -> step(s, i + 1), false -> {} } }",
+        cycle,
+        @mutable workspace
+    );
+    expect(
+        "machine step(s: @[u8], t: @[u8], i: u64) terminates by s.length -| i { transition i < t.length { true -> step(s, t, i + 1), false -> {} } }",
+        cycle,
+        @mutable workspace
+    );
+    expect(
+        "machine step(s: @[u8], t: @[u8], i: u64) terminates by s.length -| i { transition i < s.length { true -> step(t, s, i + 1), false -> {} } }",
+        cycle,
+        @mutable workspace
+    );
+    expect(
+        "machine step(s: @[u8], i: u64) terminates by s.length -| i { transition i < s.length { true -> step(s, i), false -> {} } }",
+        cycle,
+        @mutable workspace
+    );
+}
+
 public machine test_positive_rank_division_requires_a_strictly_smaller_quotient()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
