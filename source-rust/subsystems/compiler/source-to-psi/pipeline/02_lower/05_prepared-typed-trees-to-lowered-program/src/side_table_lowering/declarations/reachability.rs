@@ -414,73 +414,36 @@ pub(super) fn collect_reachable_machine_sources(
                 );
             }
         }
-        // Inside an instantiated trait default or conformance member, bare sibling
-        // calls (e.g. `base()` inside `Metric::doubled`) target the enclosing
-        // conformance's selected machines and sibling members.
-        if let MachineSource::ConformanceMember {
-            conformance_item, ..
-        }
-        | MachineSource::TraitDefault {
-            conformance_item, ..
-        } = source
-            && let Item::Conformance(conformance) = context.syntax.items.item(conformance_item)
-            && let Some(conf_sym) = context
-                .resolved
-                .item_symbol(context.dense_index, conformance_item)
-        {
-            for (member_index, member) in context
-                .syntax
-                .items
-                .conformance_members(conformance.members)
-                .iter()
-                .enumerate()
-            {
-                if let syntax_trees::item::ConformanceMember::Selection { .. } = member
-                    && let Some(selected) = context
-                        .resolved
-                        .conformance_member_symbol(conf_sym.raw(), member_index)
-                        .and_then(|member_sym| context.resolved.selected_machine(member_sym))
-                    && let Some(target) = context.machine_source_for_symbol(selected.raw())
-                {
-                    enqueue(target, &mut reachable, &mut worklist);
-                }
-            }
-            for &(_, candidate) in all_sources {
-                if matches!(
-                    candidate,
-                    MachineSource::ConformanceMember {
-                        conformance_item: ci,
-                        ..
-                    } | MachineSource::TraitDefault {
-                        conformance_item: ci,
-                        ..
-                    } if ci == conformance_item
-                ) {
-                    enqueue(candidate, &mut reachable, &mut worklist);
-                }
-            }
-        }
+        // A bare call can select a sibling through the enclosing block.
+        // Other methods of a dependency default stay deferred.
         referenced_symbols.clear();
         let has_generic_defaults = default_methods.iter().any(|&(_, _, is_generic)| is_generic);
-        let mut default_call_sites: Vec<(u32, Option<syntax_trees::expression::ExpressionHandle>)> =
-            Vec::new();
-
+        let active = first_slot.get(source).copied().map(SpecId::from_zero_based);
+        let mut sites = CallSites {
+            owner: context.enclosing_conformance(source, active),
+            ..CallSites::default()
+        };
         for state in (0..).map_while(|index| context.machine_state(source, index)) {
             for &stmt_handle in context.syntax.items.statements(state.statements) {
-                if has_generic_defaults {
+                if has_generic_defaults || sites.owner.is_some() {
                     collect_refs_in_stmt(
                         context,
                         stmt_handle,
                         &mut referenced_symbols,
-                        Some(&mut default_call_sites),
+                        Some(&mut sites),
                     );
                 } else {
                     collect_machine_refs_in_stmt(context, stmt_handle, &mut referenced_symbols);
                 }
             }
         }
+        for target in sites.siblings.drain(..) {
+            enqueue(target, &mut reachable, &mut worklist);
+        }
+        // Initializers have their own lexical scope.
+        sites.owner = None;
         if has_generic_defaults {
-            for &(sym, call_expr) in &default_call_sites {
+            for &(sym, call_expr) in &sites.providers {
                 for &(member, implementation, is_generic) in &default_methods {
                     if is_generic
                         && member == sym
@@ -530,15 +493,15 @@ pub(super) fn collect_reachable_machine_sources(
                 // The initializer has its own lexical scope. Only carry
                 // resolved symbols into the referencing machine's closure.
                 if has_generic_defaults {
-                    let prev_len = default_call_sites.len();
+                    let prev_len = sites.providers.len();
                     collect_refs_in_expr(
                         context,
                         value,
                         &mut referenced_symbols,
-                        Some(&mut default_call_sites),
+                        Some(&mut sites),
                         None,
                     );
-                    for &(call_sym, call_expr) in &default_call_sites[prev_len..] {
+                    for &(call_sym, call_expr) in &sites.providers[prev_len..] {
                         for &(member, implementation, is_generic) in &default_methods {
                             if is_generic
                                 && member == call_sym
@@ -702,11 +665,18 @@ pub(super) fn collect_machine_refs_in_stmt(
     collect_refs_in_stmt(context, stmt_handle, symbols, None);
 }
 
+#[derive(Default)]
+struct CallSites {
+    owner: Option<ItemHandle>,
+    siblings: Vec<MachineSource>,
+    providers: Vec<(u32, Option<syntax_trees::expression::ExpressionHandle>)>,
+}
+
 fn collect_refs_in_stmt(
     context: &SideTableContext<'_>,
     stmt_handle: syntax_trees::statement::StatementHandle,
     symbols: &mut Vec<u32>,
-    mut call_sites: Option<&mut Vec<(u32, Option<syntax_trees::expression::ExpressionHandle>)>>,
+    mut call_sites: Option<&mut CallSites>,
 ) {
     use syntax_trees::statement::{StatementNode, TransitionGuardNode};
     if !stmt_handle.is_valid() {
@@ -845,7 +815,7 @@ fn collect_refs_in_stmt(
                                     {
                                         symbols.push(sym.raw());
                                         if let Some(sites) = call_sites.as_deref_mut() {
-                                            sites.push((sym.raw(), None));
+                                            sites.providers.push((sym.raw(), None));
                                         }
                                     }
                                 }
@@ -863,7 +833,7 @@ fn collect_refs_in_pattern(
     context: &SideTableContext<'_>,
     pattern: syntax_trees::expression::MatchPattern,
     symbols: &mut Vec<u32>,
-    mut call_sites: Option<&mut Vec<(u32, Option<syntax_trees::expression::ExpressionHandle>)>>,
+    mut call_sites: Option<&mut CallSites>,
 ) {
     use syntax_trees::expression::{MatchFieldAction, MatchPattern};
     match pattern {
@@ -894,7 +864,7 @@ fn collect_refs_in_expr(
     context: &SideTableContext<'_>,
     expr_handle: syntax_trees::expression::ExpressionHandle,
     symbols: &mut Vec<u32>,
-    mut call_sites: Option<&mut Vec<(u32, Option<syntax_trees::expression::ExpressionHandle>)>>,
+    mut call_sites: Option<&mut CallSites>,
     suppress_symbol: Option<u32>,
 ) {
     use syntax_trees::expression::ExpressionNode;
@@ -927,7 +897,7 @@ fn collect_refs_in_expr(
         if Some(sym) != suppress_symbol
             && let Some(sites) = call_sites.as_deref_mut()
         {
-            sites.push((sym, None));
+            sites.providers.push((sym, None));
         }
     } else if let Some(slot) = context.dense_index.expression_slot(expr_handle)
         && let Some(call_sym) = context.typed.call_target_for_expression(slot)
@@ -939,23 +909,29 @@ fn collect_refs_in_expr(
         ) {
             call_target_for_callee_suppress = Some(call_sym);
             if let Some(sites) = call_sites.as_deref_mut() {
-                sites.push((call_sym, Some(expr_handle)));
+                sites.providers.push((call_sym, Some(expr_handle)));
             }
         } else if Some(call_sym) != suppress_symbol
             && let Some(sites) = call_sites.as_deref_mut()
         {
-            sites.push((call_sym, None));
+            sites.providers.push((call_sym, None));
         }
     } else if let Some(sym) = context.effective_expression_symbol(None, expr_handle) {
         symbols.push(sym.raw());
         if Some(sym.raw()) != suppress_symbol
             && let Some(sites) = call_sites.as_deref_mut()
         {
-            sites.push((sym.raw(), None));
+            sites.providers.push((sym.raw(), None));
         }
     }
     match context.syntax.expressions.expression(expr_handle) {
         ExpressionNode::Call(call) => {
+            if let Some(sites) = call_sites.as_deref_mut()
+                && let Some(owner) = sites.owner
+                && let Some(target) = context.sibling_call_source(owner, expr_handle)
+            {
+                sites.siblings.push(target);
+            }
             if let Some(operation) = super::super::build_ops::designated_call(context, expr_handle)
             {
                 if let Some((_, encoder)) =
@@ -964,7 +940,7 @@ fn collect_refs_in_expr(
                     // Enum exclusions evaluate their value and call the installed encoder.
                     symbols.push(encoder);
                     if let Some(sites) = call_sites.as_deref_mut() {
-                        sites.push((encoder, None));
+                        sites.providers.push((encoder, None));
                     }
                     for &argument in context
                         .syntax
@@ -1008,7 +984,7 @@ fn collect_refs_in_expr(
                     {
                         symbols.push(machine.raw());
                         if let Some(sites) = call_sites.as_deref_mut() {
-                            sites.push((machine.raw(), None));
+                            sites.providers.push((machine.raw(), None));
                         }
                     }
                 };
@@ -1105,7 +1081,7 @@ fn collect_refs_in_expr(
                 if let (Some(declaration), None) = (declarations.next(), declarations.next()) {
                     symbols.push(declaration.raw());
                     if let Some(sites) = call_sites.as_deref_mut() {
-                        sites.push((declaration.raw(), None));
+                        sites.providers.push((declaration.raw(), None));
                     }
                 }
             }
