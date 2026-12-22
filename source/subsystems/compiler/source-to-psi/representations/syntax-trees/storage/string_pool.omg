@@ -25,6 +25,14 @@ public data StringPool {
     buckets: [u32; BUCKETS];
 }
 
+// Stage the full 256 KiB zero value in a cold helper so `clear` keeps a small
+// stack frame and avoids probing 256 KiB on the O(1) epoch fast path.
+machine clear_all_buckets(
+    pool: @mutable StringPool
+) {
+    pool.buckets = zero_value::<[u32; BUCKETS]>();
+}
+
 public machine clear(
     pool: @mutable StringPool
 ) {
@@ -41,7 +49,7 @@ public machine clear(
         },
         _ -> {
             pool.epoch = 1u32;
-            pool.buckets = zero_value::<[u32; BUCKETS]>();
+            clear_all_buckets(pool);
         }
     }
 }
