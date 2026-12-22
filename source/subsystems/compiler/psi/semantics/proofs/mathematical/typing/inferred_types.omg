@@ -6,12 +6,6 @@
 public const IT_OK: u8 = 0u8;
 public const IT_ERR_FULL: u8 = 1u8;
 
-public const IT_MAX_SCOPES: u64 = 64u64;
-public const IT_MAX_ACTIVE: u64 = 32u64;
-public const IT_MAX_PREFIX_ZERO: u64 = 32u64;
-public const IT_MAX_SCOPE_ZERO: u64 = 64u64;
-public const IT_MAX_SCOPED_TYPES: u64 = 64u64;
-
 public data GenHandle [copy] {
     index: u32;
     generation: u32;
@@ -55,27 +49,13 @@ public data TypeLookup [copy] {
     ty: GenHandle;
 }
 
-public data InferredTypesHeader [copy] {
+public data InferredTypes [copy] {
     initial_bindings: u64;
     base_len: u32;
     scope_edge_count: u64;
     active_len: u64;
     prefix_count: u64;
     scoped_type_count: u64;
-}
-
-public data InferredTypes {
-    initial_bindings: u64;
-    base_len: u32;
-    scope_edge_count: u64;
-    scope_edges: [ScopeEdge; 64];
-    active_len: u64;
-    active_bindings: [ActiveBinding; 32];
-    prefix_count: u64;
-    prefix_scope_zero: [PrefixEntry; 32];
-    scope_zero: [ScopeZeroSlot; 64];
-    scoped_type_count: u64;
-    scoped_types: [ScopedTypeEntry; 64];
 }
 
 public machine handle_eq(
@@ -85,33 +65,8 @@ public machine handle_eq(
     a.index == b.index && a.generation == b.generation
 }
 
-machine it_header_load(
-    it: @InferredTypes
-) -> InferredTypesHeader {
-    InferredTypesHeader {
-        initial_bindings: it.initial_bindings,
-        base_len: it.base_len,
-        scope_edge_count: it.scope_edge_count,
-        active_len: it.active_len,
-        prefix_count: it.prefix_count,
-        scoped_type_count: it.scoped_type_count
-    }
-}
-
-machine it_header_store(
-    it: @mutable InferredTypes,
-    header: InferredTypesHeader
-) {
-    it.initial_bindings = header.initial_bindings;
-    it.base_len = header.base_len;
-    it.scope_edge_count = header.scope_edge_count;
-    it.active_len = header.active_len;
-    it.prefix_count = header.prefix_count;
-    it.scoped_type_count = header.scoped_type_count;
-}
-
-public machine it_init_slice(
-    header: @mutable InferredTypesHeader,
+public machine it_init(
+    header: @mutable InferredTypes,
     scope_zero: @mutable [ScopeZeroSlot],
     initial_bindings: u64,
     base_len: u32
@@ -144,20 +99,10 @@ public machine it_init_slice(
     }
 }
 
-public machine it_init(
-    it: @mutable InferredTypes,
-    initial_bindings: u64,
-    base_len: u32
-) {
-    mutable header: InferredTypesHeader = it_header_load(it);
-    it_init_slice(@mutable header, @mutable it.scope_zero[..], initial_bindings, base_len);
-    it_header_store(it, header);
-}
-
 // Mirrors `InferredTypes::clear_scoped`: clears scoped binder trie, active
 // prefix, and non-zero scoped types while retaining scope-zero entries.
-public machine it_clear_scoped_header(
-    header: @mutable InferredTypesHeader
+public machine it_clear_scoped(
+    header: @mutable InferredTypes
 ) {
     header.initial_bindings = 0u64;
     header.scope_edge_count = 0u64;
@@ -165,19 +110,20 @@ public machine it_clear_scoped_header(
     header.scoped_type_count = 0u64;
 }
 
-public machine it_clear_scoped(
-    it: @mutable InferredTypes
-) {
-    mutable header: InferredTypesHeader = it_header_load(it);
-    it_clear_scoped_header(@mutable header);
-    it_header_store(it, header);
+// The first term after the existing prefix occupies dense slot zero.
+machine local_slot(
+    base: u32,
+    index: u32
+) -> u64
+    requires index > base {
+    (index - base - 1u32) as u64
 }
 
 // Mirrors `InferredTypes::get` over caller-owned slices: O(1)
 // generation-authenticated lookup for local scope-zero handles, prefix table
 // lookup for `index <= base_len`, and scoped key lookup for non-zero scopes.
-public machine it_get_slice(
-    header: InferredTypesHeader,
+public machine it_get(
+    header: InferredTypes,
     prefix_scope_zero: @[PrefixEntry],
     scope_zero: @[ScopeZeroSlot],
     scoped_types: @[ScopedTypeEntry],
@@ -188,14 +134,13 @@ public machine it_get_slice(
         true ->
             match term.index <= header.base_len {
                 true -> {
-                    let pn: u64 = match header.prefix_count <= prefix_scope_zero.length {
-                        true -> header.prefix_count,
-                        _ -> prefix_scope_zero.length
-                    };
-                    lookup_prefix(prefix_scope_zero, pn, term, 0u64)
+                    match header.prefix_count <= prefix_scope_zero.length {
+                        true -> lookup_prefix(prefix_scope_zero, header.prefix_count, term, 0u64),
+                        false -> TypeLookup { .. }
+                    }
                 },
                 _ -> {
-                    let slot: u64 = (term.index - header.base_len) as u64;
+                    let slot: u64 = local_slot(header.base_len, term.index);
                     match slot < scope_zero.length {
                         true -> {
                             let entry: ScopeZeroSlot = scope_zero[slot];
@@ -215,11 +160,10 @@ public machine it_get_slice(
                 }
             },
         _ -> {
-            let sn: u64 = match header.scoped_type_count <= scoped_types.length {
-                true -> header.scoped_type_count,
-                _ -> scoped_types.length
-            };
-            lookup_scoped(scoped_types, sn, scope, term, 0u64)
+            match header.scoped_type_count <= scoped_types.length {
+                true -> lookup_scoped(scoped_types, header.scoped_type_count, scope, term, 0u64),
+                false -> TypeLookup { .. }
+            }
         }
     }
 
@@ -271,17 +215,9 @@ public machine it_get_slice(
     }
 }
 
-public machine it_get(
-    it: @InferredTypes,
-    scope: u32,
-    term: GenHandle
-) -> TypeLookup {
-    it_get_slice(it_header_load(it), @it.prefix_scope_zero[..], @it.scope_zero[..], @it.scoped_types[..], scope, term)
-}
-
 // Mirrors `InferredTypes::insert` 1:1 over caller-owned slices.
-public machine it_insert_slice(
-    header: @mutable InferredTypesHeader,
+public machine it_insert(
+    header: @mutable InferredTypes,
     prefix_scope_zero: @mutable [PrefixEntry],
     scope_zero: @mutable [ScopeZeroSlot],
     scoped_types: @mutable [ScopedTypeEntry],
@@ -289,12 +225,14 @@ public machine it_insert_slice(
     term: GenHandle,
     ty: GenHandle
 ) -> u8 {
-    match scope == 0u32 {
-        true ->
+    transition {
+        scope != 0 && header.scoped_type_count > scoped_types.length -> IT_ERR_FULL,
+        scope == 0 && term.index <= header.base_len && header.prefix_count > prefix_scope_zero.length -> IT_ERR_FULL,
+        scope == 0 ->
             match term.index <= header.base_len {
                 true -> insert_prefix(header, prefix_scope_zero, term, ty),
                 _ -> {
-                    let slot: u64 = (term.index - header.base_len) as u64;
+                    let slot: u64 = local_slot(header.base_len, term.index);
                     match slot < scope_zero.length {
                         true -> {
                             scope_zero[slot] = ScopeZeroSlot { populated: true, generation: term.generation, ty: ty };
@@ -308,15 +246,13 @@ public machine it_insert_slice(
     }
 
     machine insert_prefix(
-        header: @mutable InferredTypesHeader,
+        header: @mutable InferredTypes,
         rows: @mutable [PrefixEntry],
         term: GenHandle,
         ty: GenHandle
-    ) -> u8 {
-        let pn: u64 = match header.prefix_count <= rows.length {
-            true -> header.prefix_count,
-            _ -> rows.length
-        };
+    ) -> u8
+        requires header.prefix_count <= rows.length {
+        let pn: u64 = header.prefix_count;
         let pos: u64 = find_prefix(@rows[..], pn, term, 0u64);
         match pos < pn {
             true -> {
@@ -355,16 +291,14 @@ public machine it_insert_slice(
     }
 
     machine insert_scoped(
-        header: @mutable InferredTypesHeader,
+        header: @mutable InferredTypes,
         rows: @mutable [ScopedTypeEntry],
         scope: u32,
         term: GenHandle,
         ty: GenHandle
-    ) -> u8 {
-        let sn: u64 = match header.scoped_type_count <= rows.length {
-            true -> header.scoped_type_count,
-            _ -> rows.length
-        };
+    ) -> u8
+        requires header.scoped_type_count <= rows.length {
+        let sn: u64 = header.scoped_type_count;
         let pos: u64 = find_scoped(@rows[..], sn, scope, term, 0u64);
         match pos < sn {
             true -> {
@@ -406,51 +340,29 @@ public machine it_insert_slice(
     }
 }
 
-public machine it_insert(
-    it: @mutable InferredTypes,
-    scope: u32,
-    term: GenHandle,
-    ty: GenHandle
-) -> u8 {
-    mutable header: InferredTypesHeader = it_header_load(it);
-    let status: u8 = it_insert_slice(
-        @mutable header,
-        @mutable it.prefix_scope_zero[..],
-        @mutable it.scope_zero[..],
-        @mutable it.scoped_types[..],
-        scope,
-        term,
-        ty
-    );
-    it_header_store(it, header);
-    status
-}
-
 // Mirrors `InferredTypes::scope` over caller-owned `scope_edges` and
 // `active_bindings` slices: assigns scope keys only to binders introduced
 // after `initial_bindings`, reusing the longest shared prefix cached in
 // `active_bindings`. Fails closed if either slice is exhausted or if
 // `scope_edge_count` would overflow `u32` scope IDs.
-public machine it_scope_slice(
-    header: @mutable InferredTypesHeader,
+public machine it_scope(
+    header: @mutable InferredTypes,
     scope_edges: @mutable [ScopeEdge],
     active_bindings: @mutable [ActiveBinding],
     bindings: @[GenHandle],
     binding_len: u64
 ) -> ScopeResult
     requires binding_len <= bindings.length {
-    match binding_len <= header.initial_bindings {
-        true -> {
+    transition {
+        header.active_len > active_bindings.length || header.scope_edge_count > scope_edges.length -> ScopeResult { status: IT_ERR_FULL, scope: 0 },
+        binding_len <= header.initial_bindings -> {
             header.active_len = 0u64;
             ScopeResult { status: IT_OK, scope: 0u32 }
         },
         _ -> {
             let ext_base: u64 = header.initial_bindings;
             let ext_len: u64 = binding_len - ext_base;
-            let cur_active: u64 = match header.active_len <= active_bindings.length {
-                true -> header.active_len,
-                _ -> active_bindings.length
-            };
+            let cur_active: u64 = header.active_len;
             let common: u64 = count_common(@active_bindings[..], cur_active, bindings, ext_base, ext_len, 0u64);
             header.active_len = common;
             let start_scope: u32 = match common > 0u64 {
@@ -509,7 +421,7 @@ public machine it_scope_slice(
     }
 
     machine extend_loop(
-        header: @mutable InferredTypesHeader,
+        header: @mutable InferredTypes,
         scope_edges: @mutable [ScopeEdge],
         active_bindings: @mutable [ActiveBinding],
         bindings: @[GenHandle],
@@ -520,55 +432,45 @@ public machine it_scope_slice(
     ) -> ScopeResult
         requires ext_base <= bindings.length && ext_len <= bindings.length - ext_base && binding_index <= ext_len
         terminates by ext_len - binding_index {
-        transition binding_index < ext_len {
-            true -> {
-                let b: GenHandle = bindings[ext_base + binding_index];
-                let en: u64 = match header.scope_edge_count <= scope_edges.length {
-                    true -> header.scope_edge_count,
-                    _ -> scope_edges.length
-                };
-                let pos: u64 = find_edge(@scope_edges[..], en, scope, b, 0u64);
-                match pos < en {
-                    true -> {
-                        let next_scope: u32 = scope_edges[pos].child;
-                        let al: u64 = header.active_len;
-                        match al >= active_bindings.length {
-                            true -> ScopeResult { status: IT_ERR_FULL, scope: 0u32 },
-                            _ -> {
-                                active_bindings[al] = ActiveBinding { binding: b, scope: next_scope };
-                                header.active_len = al + 1u64;
-                                extend_loop(header, scope_edges, active_bindings, bindings, ext_base, ext_len, binding_index + 1u64, next_scope)
-                            }
-                        }
-                    },
-                    _ ->
-                        match en >= scope_edges.length || en >= 4294967295u64 || header.active_len >= active_bindings.length {
-                            true -> ScopeResult { status: IT_ERR_FULL, scope: 0u32 },
-                            _ -> {
-                                let next_scope: u32 = (en + 1u64) as u32;
-                                scope_edges[en] = ScopeEdge { parent: scope, binding: b, child: next_scope };
-                                header.scope_edge_count = en + 1u64;
-                                let al: u64 = header.active_len;
-                                active_bindings[al] = ActiveBinding { binding: b, scope: next_scope };
-                                header.active_len = al + 1u64;
-                                extend_loop(header, scope_edges, active_bindings, bindings, ext_base, ext_len, binding_index + 1u64, next_scope)
-                            }
-                        }
+        let en: u64 = header.scope_edge_count;
+        transition {
+            binding_index == ext_len -> ScopeResult { status: IT_OK, scope: scope },
+            en > scope_edges.length || binding_index >= active_bindings.length -> ScopeResult { status: IT_ERR_FULL, scope: 0 },
+            _ -> {
+                let binding: GenHandle = bindings[ext_base + binding_index];
+                let next: u32 = intern_child(header, scope_edges, scope, binding, en);
+                transition next == 0 {
+                    true -> ScopeResult { status: IT_ERR_FULL, scope: 0 },
+                    false -> {
+                        active_bindings[binding_index] = ActiveBinding { binding: binding, scope: next };
+                        header.active_len = binding_index + 1;
+                        extend_loop(header, scope_edges, active_bindings, bindings, ext_base, ext_len, binding_index + 1, next)
+                    }
                 }
-            },
-            _ -> ScopeResult { status: IT_OK, scope: scope }
+            }
         }
     }
-}
 
-public machine it_scope(
-    it: @mutable InferredTypes,
-    bindings: @[GenHandle],
-    binding_len: u64
-) -> ScopeResult
-    requires binding_len <= bindings.length {
-    mutable header: InferredTypesHeader = it_header_load(it);
-    let res: ScopeResult = it_scope_slice(@mutable header, @mutable it.scope_edges[..], @mutable it.active_bindings[..], bindings, binding_len);
-    it_header_store(it, header);
-    res
+    // Every edge introduces a nonzero scope. Zero denotes the base
+    // scope and can never be the destination of a binder extension.
+    machine intern_child(
+        header: @mutable InferredTypes,
+        edges: @mutable [ScopeEdge],
+        scope: u32,
+        binding: GenHandle,
+        count: u64
+    ) -> u32
+        requires count <= edges.length {
+        let pos: u64 = find_edge(@edges[..], count, scope, binding, 0);
+        transition {
+            pos < count -> edges[pos].child,
+            count == edges.length || count >= 4294967295u64 -> 0,
+            _ -> {
+                let next: u32 = (count + 1) as u32;
+                edges[count] = ScopeEdge { parent: scope, binding: binding, child: next };
+                header.scope_edge_count = count + 1;
+                next
+            }
+        }
+    }
 }
