@@ -1551,10 +1551,15 @@ pub(super) fn specialize_encoded_scalar_codecs(
         machine_to_idx.insert(f.machine, i);
     }
 
-    let analyses: Vec<FuncAnalysis> = functions
-        .iter()
-        .map(|f| analyze_function(f, &machine_to_idx))
-        .collect();
+    // Each summary reads the unchanged program. Keep the input order for
+    // the caller lattice and its bounded worklist.
+    let analyze = |function: &SelectedFunction| analyze_function(function, &machine_to_idx);
+    let analyses: Vec<FuncAnalysis> = if n > 1 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        functions.par_iter().map(analyze).collect()
+    } else {
+        functions.iter().map(analyze).collect()
+    };
 
     // 1. Determine which functions may be called externally / indirectly.
     let mut has_internal_caller = vec![false; n];

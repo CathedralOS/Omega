@@ -188,6 +188,7 @@ fn can_advance_load(rows: &[SelectedInstruction], start: usize, load: usize) -> 
         })
 }
 
+#[cfg(test)]
 pub(super) fn promote(
     functions: &mut [SelectedFunction],
     contracts: &SelectedProgramContracts,
@@ -197,13 +198,26 @@ pub(super) fn promote(
     use X86TargetFeature::{Avx512bw, Avx512f};
     let entries =
         FunctionMachineContext::entry_features(functions, Some(contracts), &[Avx512f, Avx512bw]);
-    let mut machines = MachineContexts::new(contracts, environment);
-    for (function, entry) in functions.iter_mut().zip(entries) {
+    promote_with_entries(functions, &entries, contracts, environment, keys)
+}
+
+pub(super) fn promote_with_entries(
+    functions: &mut [SelectedFunction],
+    entries: &[target::X86FeatureSet],
+    contracts: &SelectedProgramContracts,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> Result<(), StructuralRewriteError> {
+    use X86TargetFeature::{Avx512bw, Avx512f};
+    debug_assert_eq!(functions.len(), entries.len());
+    let run = |machines: &mut MachineContexts<'_>,
+               (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
+     -> Result<(), StructuralRewriteError> {
         if is_checked_assembly_function(Some(contracts), function.machine) {
-            continue;
+            return Ok(());
         }
         let Some(machine) = machines.for_feature(function, entry, Avx512f) else {
-            continue;
+            return Ok(());
         };
         let has_wide_storage = halves::Copies::has_wide_storage(function);
         let mut next = function
@@ -405,6 +419,20 @@ pub(super) fn promote(
                 prune_dead_metadata(function);
             }
             renumber_function(function);
+        }
+        Ok(())
+    };
+    if functions.len() > 1 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        functions
+            .par_iter_mut()
+            .zip(entries.par_iter())
+            .map_init(|| MachineContexts::new(contracts, environment), run)
+            .collect::<Result<Vec<()>, StructuralRewriteError>>()?;
+    } else {
+        let mut machines = MachineContexts::new(contracts, environment);
+        for item in functions.iter_mut().zip(entries.iter()) {
+            run(&mut machines, item)?;
         }
     }
     Ok(())

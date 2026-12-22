@@ -51,15 +51,13 @@ impl IntoIterator for VregSet {
 
 #[derive(Clone)]
 pub(super) struct VregMap<T> {
-    slots: Vec<Option<T>>,
-    count: usize,
+    inner: FlatMap<VirtualRegisterId, T>,
 }
 
 impl<T> Default for VregMap<T> {
     fn default() -> Self {
         Self {
-            slots: Vec::new(),
-            count: 0,
+            inner: FlatMap::new(),
         }
     }
 }
@@ -70,55 +68,37 @@ impl<T> VregMap<T> {
     }
 
     pub(super) fn len(&self) -> usize {
-        self.count
+        self.inner.entries.len()
     }
 
     pub(super) fn contains_key(&self, key: &VirtualRegisterId) -> bool {
-        self.slots.get(key.0 as usize).is_some_and(Option::is_some)
+        self.inner.contains_key(key)
     }
 
     pub(super) fn get(&self, key: &VirtualRegisterId) -> Option<&T> {
-        self.slots.get(key.0 as usize).and_then(Option::as_ref)
+        self.inner.get(key)
     }
 
     pub(super) fn insert(&mut self, key: VirtualRegisterId, value: T) {
-        let idx = key.0 as usize;
-        if idx >= self.slots.len() {
-            self.slots.resize_with(idx + 1, || None);
-        }
-        if self.slots[idx].is_none() {
-            self.count += 1;
-        }
-        self.slots[idx] = Some(value);
+        self.inner.insert(key, value);
     }
 
     pub(super) fn insert_if_vacant(&mut self, key: VirtualRegisterId, value: T) {
-        if !self.contains_key(&key) {
-            self.insert(key, value);
+        if !self.inner.contains_key(&key) {
+            self.inner.insert(key, value);
         }
     }
 
     pub(super) fn clear(&mut self) {
-        self.slots.clear();
-        self.count = 0;
+        self.inner.clear();
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (VirtualRegisterId, &T)> {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter_map(|(i, slot)| slot.as_ref().map(|v| (VirtualRegisterId(i as u32), v)))
+        self.inner.entries.iter().map(|(key, value)| (*key, value))
     }
 
     pub(super) fn retain(&mut self, mut f: impl FnMut(VirtualRegisterId, &mut T) -> bool) {
-        for (i, slot) in self.slots.iter_mut().enumerate() {
-            if let Some(val) = slot
-                && !f(VirtualRegisterId(i as u32), val)
-            {
-                *slot = None;
-                self.count -= 1;
-            }
-        }
+        self.inner.retain(|key, value| f(*key, value));
     }
 }
 
@@ -171,24 +151,16 @@ impl InstSet {
     }
 }
 
-pub(super) struct InstMapEntry<'a, T> {
-    slot: &'a mut Option<T>,
-}
-
-impl<'a, T: Default> InstMapEntry<'a, T> {
-    pub(super) fn or_default(self) -> &'a mut T {
-        self.slot.get_or_insert_with(T::default)
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct InstMap<T> {
-    slots: Vec<Option<T>>,
+    inner: FlatMap<SelectedInstructionId, T>,
 }
 
 impl<T> Default for InstMap<T> {
     fn default() -> Self {
-        Self { slots: Vec::new() }
+        Self {
+            inner: FlatMap::new(),
+        }
     }
 }
 
@@ -198,37 +170,30 @@ impl<T> InstMap<T> {
     }
 
     pub(super) fn contains_key(&self, key: &SelectedInstructionId) -> bool {
-        self.slots.get(key.0 as usize).is_some_and(Option::is_some)
+        self.inner.contains_key(key)
     }
 
     pub(super) fn get(&self, key: &SelectedInstructionId) -> Option<&T> {
-        self.slots.get(key.0 as usize).and_then(Option::as_ref)
+        self.inner.get(key)
     }
 
     pub(super) fn insert(&mut self, key: SelectedInstructionId, value: T) {
-        let idx = key.0 as usize;
-        if idx >= self.slots.len() {
-            self.slots.resize_with(idx + 1, || None);
-        }
-        self.slots[idx] = Some(value);
+        self.inner.insert(key, value);
     }
 
-    pub(super) fn entry(&mut self, key: SelectedInstructionId) -> InstMapEntry<'_, T> {
-        let idx = key.0 as usize;
-        if idx >= self.slots.len() {
-            self.slots.resize_with(idx + 1, || None);
-        }
-        InstMapEntry {
-            slot: &mut self.slots[idx],
-        }
+    pub(super) fn entry(
+        &mut self,
+        key: SelectedInstructionId,
+    ) -> FlatMapEntry<'_, SelectedInstructionId, T> {
+        self.inner.entry(key)
     }
 
-    pub(super) fn clear(&mut self) {
-        self.slots.clear();
+    pub(super) fn is_empty(&self) -> bool {
+        self.inner.is_empty()
     }
 
     pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.slots.iter_mut().filter_map(Option::as_mut)
+        self.inner.entries.iter_mut().map(|(_, value)| value)
     }
 }
 
@@ -587,7 +552,7 @@ pub(super) struct BlockCtx<'a> {
     pub(super) multi_def_vregs: &'a VregSet,
     pub(super) low8_only_vregs: &'a VregSet,
     pub(super) param_place_info: &'a VregMap<ParamPlaceInfo>,
-    pub(super) vreg_use_blocks: &'a VregMap<usize>,
+    pub(super) vreg_use_blocks: &'a selected_instructions::scratch::StampMap<usize>,
     pub(super) obligation_read_insts: &'a InstSet,
     pub(super) flag_units: &'a [register_model::RegisterUnitId],
     pub(super) frame_address_clobbers_flags: bool,
@@ -700,7 +665,7 @@ pub(super) fn rehome_promoted_origins(
     }
 }
 
-#[derive(Clone)]
+/// Moved to a single successor. External store coalescing is local to the predecessor.
 pub(super) struct SavedBlockCtxState {
     pub(super) slot_bytes: SlotMap<Vec<SymByte>>,
     pub(super) pending_vec_writes: SlotMap<Vec<PendingVecWrite>>,
@@ -717,7 +682,6 @@ pub(super) struct SavedBlockCtxState {
     pub(super) materialized_scaled_mul: FlatMap<(VirtualRegisterId, u64), VirtualRegisterId>,
     pub(super) materialized_indexed_base:
         FlatMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
-    pub(super) ext_store_info: InstMap<ExtStoreInfo>,
     pub(super) ext_load8_origin: VregMap<ExtLoad8Origin>,
     pub(super) ext_load4_origin: VregMap<ExtLoad8Origin>,
     pub(super) ext_load2_origin: VregMap<ExtLoad8Origin>,
@@ -763,7 +727,7 @@ impl<'a> BlockCtx<'a> {
         multi_def_vregs: &'a VregSet,
         low8_only_vregs: &'a VregSet,
         param_place_info: &'a VregMap<ParamPlaceInfo>,
-        vreg_use_blocks: &'a VregMap<usize>,
+        vreg_use_blocks: &'a selected_instructions::scratch::StampMap<usize>,
         obligation_read_insts: &'a InstSet,
         flag_policy: FlagClobberPolicy<'a>,
         next_inst_id: &'a mut u32,
@@ -846,40 +810,39 @@ impl<'a> BlockCtx<'a> {
         }
     }
 
-    pub(super) fn save_state(&mut self) -> SavedBlockCtxState {
+    pub(super) fn into_forwarded_state(self) -> SavedBlockCtxState {
         SavedBlockCtxState {
-            slot_bytes: std::mem::take(&mut self.slot_bytes.written),
-            pending_vec_writes: self.pending_vec_writes.clone(),
-            ptr_origin: self.ptr_origin.clone(),
-            gpr_const: self.gpr_const.clone(),
-            gpr_bytes: self.gpr_bytes.clone(),
-            vec_high8_zero: self.vec_high8_zero.clone(),
+            slot_bytes: self.slot_bytes.written,
+            pending_vec_writes: self.pending_vec_writes,
+            ptr_origin: self.ptr_origin,
+            gpr_const: self.gpr_const,
+            gpr_bytes: self.gpr_bytes,
+            vec_high8_zero: self.vec_high8_zero,
             materialized_zero_xmm: self.materialized_zero_xmm,
-            materialized_const_xmm: self.materialized_const_xmm.clone(),
-            materialized_const_gpr: self.materialized_const_gpr.clone(),
-            materialized_local_addr: self.materialized_local_addr.clone(),
-            gpr_linear_offset: self.gpr_linear_offset.clone(),
-            gpr_scaled: self.gpr_scaled.clone(),
-            materialized_scaled_mul: self.materialized_scaled_mul.clone(),
-            materialized_indexed_base: self.materialized_indexed_base.clone(),
-            ext_store_info: self.ext_store_info.clone(),
-            ext_load8_origin: self.ext_load8_origin.clone(),
-            ext_load4_origin: self.ext_load4_origin.clone(),
-            ext_load2_origin: self.ext_load2_origin.clone(),
-            ext_load_pair_vec: self.ext_load_pair_vec.clone(),
-            ext_load_single_vec: self.ext_load_single_vec.clone(),
-            ext_load16_vec: self.ext_load16_vec.clone(),
-            ext_vec_store_origin: self.ext_vec_store_origin.clone(),
-            ext_load4_quad_vec: self.ext_load4_quad_vec.clone(),
-            gpr_splat_vec: self.gpr_splat_vec.clone(),
-            fpr_splat_vec: self.fpr_splat_vec.clone(),
-            bits_to_f32_origin: self.bits_to_f32_origin.clone(),
-            bits_to_f64_origin: self.bits_to_f64_origin.clone(),
-            gpr_to_fpr_origin: self.gpr_to_fpr_origin.clone(),
-            fpr_copy_origin: self.fpr_copy_origin.clone(),
-            clmul_origin: self.clmul_origin.clone(),
-            bit_and_origin: self.bit_and_origin.clone(),
-            bit_andnot_origin: self.bit_andnot_origin.clone(),
+            materialized_const_xmm: self.materialized_const_xmm,
+            materialized_const_gpr: self.materialized_const_gpr,
+            materialized_local_addr: self.materialized_local_addr,
+            gpr_linear_offset: self.gpr_linear_offset,
+            gpr_scaled: self.gpr_scaled,
+            materialized_scaled_mul: self.materialized_scaled_mul,
+            materialized_indexed_base: self.materialized_indexed_base,
+            ext_load8_origin: self.ext_load8_origin,
+            ext_load4_origin: self.ext_load4_origin,
+            ext_load2_origin: self.ext_load2_origin,
+            ext_load_pair_vec: self.ext_load_pair_vec,
+            ext_load_single_vec: self.ext_load_single_vec,
+            ext_load16_vec: self.ext_load16_vec,
+            ext_vec_store_origin: self.ext_vec_store_origin,
+            ext_load4_quad_vec: self.ext_load4_quad_vec,
+            gpr_splat_vec: self.gpr_splat_vec,
+            fpr_splat_vec: self.fpr_splat_vec,
+            bits_to_f32_origin: self.bits_to_f32_origin,
+            bits_to_f64_origin: self.bits_to_f64_origin,
+            gpr_to_fpr_origin: self.gpr_to_fpr_origin,
+            fpr_copy_origin: self.fpr_copy_origin,
+            clmul_origin: self.clmul_origin,
+            bit_and_origin: self.bit_and_origin,
+            bit_andnot_origin: self.bit_andnot_origin,
         }
     }
 
@@ -898,7 +861,6 @@ impl<'a> BlockCtx<'a> {
         self.gpr_scaled = state.gpr_scaled;
         self.materialized_scaled_mul = state.materialized_scaled_mul;
         self.materialized_indexed_base = state.materialized_indexed_base;
-        self.ext_store_info = state.ext_store_info;
         self.ext_load8_origin = state.ext_load8_origin;
         self.ext_load4_origin = state.ext_load4_origin;
         self.ext_load2_origin = state.ext_load2_origin;

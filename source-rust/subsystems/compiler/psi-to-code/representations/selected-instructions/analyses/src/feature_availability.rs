@@ -232,7 +232,6 @@ pub fn analyze_feature_availability_with_entry(
         block_index_by_id[block.id.0 as usize] = block_position;
     }
 
-    let mut entry_states: Vec<Option<BlockEntryState>> = vec![None; block_table_len];
     let entry_block_slot = function.entry_block.0 as usize;
     if entry_block_slot >= block_table_len || block_index_by_id[entry_block_slot] == usize::MAX {
         return FeatureAvailability {
@@ -242,6 +241,47 @@ pub fn analyze_feature_availability_with_entry(
     }
 
     let initial_features = seed_entry_features(policies, entry_established);
+    let has_probe = function.blocks.iter().any(|block| {
+        block.instructions.iter().any(|instruction| {
+            matches!(
+                instruction.kind,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: RegisterOperation::CpuFeatureProbe(_),
+                }
+            )
+        })
+    });
+    if !has_probe {
+        // Without runtime feature probes, every reachable block observes the
+        // exact entry feature set; skip per-edge `probe_facts` vector cloning.
+        let mut block_entry = vec![None; block_table_len];
+        let mut worklist = Vec::with_capacity(function.blocks.len());
+        block_entry[entry_block_slot] = Some(initial_features);
+        worklist.push(entry_block_slot);
+        while let Some(block_slot) = worklist.pop() {
+            let block_position = block_index_by_id[block_slot];
+            if block_position == usize::MAX {
+                continue;
+            }
+            let block = &function.blocks[block_position];
+            for successor in terminator_successors(&block.terminator) {
+                let target_slot = successor.block.0 as usize;
+                if target_slot < block_table_len
+                    && block_index_by_id[target_slot] != usize::MAX
+                    && block_entry[target_slot].is_none()
+                {
+                    block_entry[target_slot] = Some(initial_features);
+                    worklist.push(target_slot);
+                }
+            }
+        }
+        return FeatureAvailability {
+            policies,
+            block_entry,
+        };
+    }
+
+    let mut entry_states: Vec<Option<BlockEntryState>> = vec![None; block_table_len];
     entry_states[entry_block_slot] = Some(BlockEntryState {
         features: initial_features,
         probe_facts: vec![ProbeFact::Unknown; vreg_table_len],
@@ -690,7 +730,7 @@ fn apply_edge_bindings(probe_facts: &[ProbeFact], successor: &SelectedSuccessor)
 /// Used identically by both `vector_promotion` (selective internal `vzeroupper`)
 /// and frame-protocol/post-alloc lowering (VEX `vmovups` Win64 callee saves and
 /// full-function VEX-128 promotion).
-pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
+pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction> + Sync>(
     functions: &[F],
     contracts: Option<&SelectedProgramContracts>,
     vec256_class: Option<RegisterClassId>,
@@ -700,7 +740,7 @@ pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
 
 /// A private helper may use a wider ISA only if every incoming edge proves it.
 /// Merely using a YMM register proves nothing about AVX-512.
-pub fn compute_x86_entry_feature<F: std::borrow::Borrow<SelectedFunction>>(
+pub fn compute_x86_entry_feature<F: std::borrow::Borrow<SelectedFunction> + Sync>(
     functions: &[F],
     contracts: &SelectedProgramContracts,
     feature: X86TargetFeature,
@@ -708,7 +748,179 @@ pub fn compute_x86_entry_feature<F: std::borrow::Borrow<SelectedFunction>>(
     compute_entry_proof(functions, Some(contracts), feature, None)
 }
 
-fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction>>(
+/// Batch version of `compute_x86_entry_feature` that builds the call graph and
+/// runs per-probed-function feature availability once across all `requested` features.
+pub fn compute_x86_entry_features<F: std::borrow::Borrow<SelectedFunction> + Sync>(
+    functions: &[F],
+    contracts: &SelectedProgramContracts,
+    requested: &[X86TargetFeature],
+) -> Vec<X86FeatureSet> {
+    let function_count = functions.len();
+    let mut entries = vec![X86FeatureSet::EMPTY; function_count];
+    if function_count == 0 || requested.is_empty() {
+        return entries;
+    }
+    let deployment_features = contracts.x86_deployment_features().with_implied();
+    let needed: Vec<X86TargetFeature> = requested
+        .iter()
+        .copied()
+        .filter(|&feature| !deployment_features.contains(feature))
+        .collect();
+    if needed.is_empty() {
+        return entries;
+    }
+
+    let lookup_index = if functions.is_sorted_by_key(|func| func.borrow().machine) {
+        None
+    } else {
+        let mut index: Vec<(MachineId, usize)> = functions
+            .iter()
+            .enumerate()
+            .map(|(position, func)| (func.borrow().machine, position))
+            .collect();
+        index.sort_unstable_by_key(|&(machine, _)| machine);
+        Some(index)
+    };
+    let lookup_machine = |machine: MachineId| -> Option<usize> {
+        if let Some(index) = lookup_index.as_deref() {
+            index
+                .binary_search_by_key(&machine, |&(candidate, _)| candidate)
+                .ok()
+                .map(|position| index[position].1)
+        } else {
+            functions
+                .binary_search_by_key(&machine, |func| func.borrow().machine)
+                .ok()
+        }
+    };
+
+    let profile = contracts
+        .profile()
+        .unwrap_or(target::TargetProfile::LinuxX64);
+    let policies = target_cpu_feature_policies(profile, deployment_features, &[])
+        .ok()
+        .flatten();
+
+    let scan_caller = |function: &F| -> (X86FeatureSet, Vec<(usize, X86FeatureSet)>) {
+        let function = function.borrow();
+        let mut probes = X86FeatureSet::EMPTY;
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let SelectedInstructionKind::RegisterAccess {
+                    operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(feature)),
+                } = instruction.kind
+                {
+                    probes = probes.union(X86FeatureSet::from_feature(feature));
+                }
+            }
+        }
+        let availability = (!probes.is_empty())
+            .then_some(policies)
+            .flatten()
+            .map(|resolved_policies| analyze_feature_availability(function, resolved_policies));
+
+        let mut outgoing = Vec::new();
+        for block in &function.blocks {
+            let block_features = availability.as_ref().map_or(X86FeatureSet::EMPTY, |avail| {
+                avail.x86_features_at_block(block.id)
+            });
+            for instruction in &block.instructions {
+                if let Some(target_machine) = direct_call_machine(&instruction.kind)
+                    && let Some(callee_index) = lookup_machine(target_machine)
+                {
+                    outgoing.push((callee_index, block_features));
+                }
+            }
+            let terminator_inst = terminator_instruction(&block.terminator);
+            if let Some(target_machine) = direct_call_machine(&terminator_inst.kind)
+                && let Some(callee_index) = lookup_machine(target_machine)
+            {
+                outgoing.push((callee_index, block_features));
+            }
+        }
+        (probes, outgoing)
+    };
+
+    let caller_summaries: Vec<(X86FeatureSet, Vec<(usize, X86FeatureSet)>)> =
+        if function_count > 1 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            functions.par_iter().map(scan_caller).collect()
+        } else {
+            functions.iter().map(scan_caller).collect()
+        };
+
+    let mut all_probes = X86FeatureSet::EMPTY;
+    for &(probes, _) in &caller_summaries {
+        all_probes = all_probes.union(probes);
+    }
+    let implied_probes = all_probes.with_implied();
+    let active_features: Vec<X86TargetFeature> = needed
+        .into_iter()
+        .filter(|&feature| implied_probes.contains(feature))
+        .collect();
+    if active_features.is_empty() {
+        return entries;
+    }
+
+    let mut has_internal_caller = vec![false; function_count];
+    let mut incoming_sites: Vec<Vec<(usize, X86FeatureSet)>> = vec![Vec::new(); function_count];
+    for (caller_index, (_, outgoing)) in caller_summaries.into_iter().enumerate() {
+        for (callee_index, site_features) in outgoing {
+            has_internal_caller[callee_index] = true;
+            incoming_sites[callee_index].push((caller_index, site_features));
+        }
+    }
+
+    let mut externally_entered = vec![true; function_count];
+    if let Some(execution) = contracts.execution() {
+        let roots = &execution.callable_invocations().roots;
+        for (function_index, function) in functions.iter().enumerate() {
+            let function = function.borrow();
+            let is_external = contracts.requires_entry_integer_normalization(function.machine)
+                || roots.binary_search(&function.machine).is_ok()
+                || function.machine == execution.roots().entry
+                || !has_internal_caller[function_index]
+                || contracts.function_abi(function.machine).is_some_and(|abi| {
+                    abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                });
+            externally_entered[function_index] = is_external;
+        }
+    }
+
+    let mut entry_proven = vec![false; function_count];
+    for feature in active_features {
+        for function_index in 0..function_count {
+            entry_proven[function_index] = !externally_entered[function_index];
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for function_index in 0..function_count {
+                if !entry_proven[function_index] {
+                    continue;
+                }
+                if incoming_sites[function_index]
+                    .iter()
+                    .any(|&(caller_index, site_features)| {
+                        !site_features.contains(feature) && !entry_proven[caller_index]
+                    })
+                {
+                    entry_proven[function_index] = false;
+                    changed = true;
+                }
+            }
+        }
+        let feature_set = X86FeatureSet::from_feature(feature).with_implied();
+        for (entry, &proven) in entries.iter_mut().zip(&entry_proven) {
+            if proven {
+                *entry = entry.union(feature_set);
+            }
+        }
+    }
+    entries
+}
+
+fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
     functions: &[F],
     contracts: Option<&SelectedProgramContracts>,
     feature: X86TargetFeature,
@@ -756,18 +968,12 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction>>(
         .ok()
         .flatten();
 
-    let mut entry_instruction_proof = vec![false; function_count];
-    let mut has_internal_caller = vec![false; function_count];
-    let mut incoming_sites: Vec<Vec<(usize, bool)>> = vec![Vec::new(); function_count];
-
-    for (caller_index, function) in functions.iter().enumerate() {
+    let scan_caller = |function: &F| -> (bool, Vec<(usize, bool)>) {
         let function = function.borrow();
         let vec256_vregs = vec256_class.map(|class| build_vec256_vreg_mask(function, class));
-        if let Some(mask) = vec256_vregs.as_deref()
-            && entry_block_unconditionally_executes_vec256(function, mask)
-        {
-            entry_instruction_proof[caller_index] = true;
-        }
+        let entry_proof = vec256_vregs
+            .as_deref()
+            .is_some_and(|mask| entry_block_unconditionally_executes_vec256(function, mask));
 
         let has_probe = function.blocks.iter().any(|block| {
             block.instructions.iter().any(|instruction| {
@@ -784,6 +990,7 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction>>(
             .flatten()
             .map(|resolved_policies| analyze_feature_availability(function, resolved_policies));
 
+        let mut outgoing = Vec::new();
         for block in &function.blocks {
             let guarded = availability.as_ref().is_some_and(|avail| {
                 avail.is_available_at_block(block.id, CpuFeature::X86_64(feature))
@@ -793,9 +1000,8 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction>>(
                 if let Some(target_machine) = direct_call_machine(&instruction.kind)
                     && let Some(callee_index) = lookup_machine(target_machine)
                 {
-                    has_internal_caller[callee_index] = true;
                     let site_proven = guarded || saw_vec256_in_block;
-                    incoming_sites[callee_index].push((caller_index, site_proven));
+                    outgoing.push((callee_index, site_proven));
                 }
                 if let Some(mask) = vec256_vregs.as_deref()
                     && instruction_uses_vec256(instruction, mask)
@@ -807,10 +1013,29 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction>>(
             if let Some(target_machine) = direct_call_machine(&terminator_inst.kind)
                 && let Some(callee_index) = lookup_machine(target_machine)
             {
-                has_internal_caller[callee_index] = true;
                 let site_proven = guarded || saw_vec256_in_block;
-                incoming_sites[callee_index].push((caller_index, site_proven));
+                outgoing.push((callee_index, site_proven));
             }
+        }
+        (entry_proof, outgoing)
+    };
+
+    let caller_summaries: Vec<(bool, Vec<(usize, bool)>)> =
+        if function_count > 1 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            functions.par_iter().map(scan_caller).collect()
+        } else {
+            functions.iter().map(scan_caller).collect()
+        };
+
+    let mut entry_instruction_proof = vec![false; function_count];
+    let mut has_internal_caller = vec![false; function_count];
+    let mut incoming_sites: Vec<Vec<(usize, bool)>> = vec![Vec::new(); function_count];
+    for (caller_index, (entry_proof, outgoing)) in caller_summaries.into_iter().enumerate() {
+        entry_instruction_proof[caller_index] = entry_proof;
+        for (callee_index, site_proven) in outgoing {
+            has_internal_caller[callee_index] = true;
+            incoming_sites[callee_index].push((caller_index, site_proven));
         }
     }
 

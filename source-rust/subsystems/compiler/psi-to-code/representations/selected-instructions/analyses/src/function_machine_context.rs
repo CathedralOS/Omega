@@ -10,7 +10,7 @@
 //! again after moving an operation and rebuild the context after CFG changes.
 
 use crate::feature_availability::{
-    FeatureAvailability, analyze_feature_availability_with_entry, compute_x86_entry_feature,
+    FeatureAvailability, analyze_feature_availability_with_entry, compute_x86_entry_features,
 };
 use crate::loop_optimization::legality::LoopVectorBank;
 use crate::simd_cost::{RegisterBudget, SimdProfile};
@@ -46,46 +46,15 @@ impl FunctionMachineContext {
     }
 
     /// Compute caller proofs on the original program before rewriting any body.
-    pub fn entry_features<F: std::borrow::Borrow<SelectedFunction>>(
+    pub fn entry_features<F: std::borrow::Borrow<SelectedFunction> + Sync>(
         functions: &[F],
         contracts: Option<&SelectedProgramContracts>,
         requested: &[X86TargetFeature],
     ) -> Vec<X86FeatureSet> {
-        let mut entries = vec![X86FeatureSet::EMPTY; functions.len()];
         let Some(contracts) = contracts else {
-            return entries;
+            return vec![X86FeatureSet::EMPTY; functions.len()];
         };
-        let deployment = contracts.x86_deployment_features().with_implied();
-        let mut probes = X86FeatureSet::EMPTY;
-        for function in functions {
-            for instruction in function.borrow().instructions() {
-                if let selected_instructions::SelectedInstructionKind::RegisterAccess {
-                    operation:
-                        selected_instructions::RegisterOperation::CpuFeatureProbe(
-                            target::CpuFeature::X86_64(feature),
-                        ),
-                } = instruction.kind
-                {
-                    probes = probes.union(X86FeatureSet::from_feature(feature));
-                }
-            }
-        }
-        for &feature in requested {
-            if deployment.contains(feature) || !probes.with_implied().contains(feature) {
-                continue;
-            }
-            for (entry, proved) in entries
-                .iter_mut()
-                .zip(compute_x86_entry_feature(functions, contracts, feature))
-            {
-                if proved {
-                    *entry = entry
-                        .union(X86FeatureSet::from_feature(feature))
-                        .with_implied();
-                }
-            }
-        }
-        entries
+        compute_x86_entry_features(functions, contracts, requested)
     }
 
     pub fn with_entry(

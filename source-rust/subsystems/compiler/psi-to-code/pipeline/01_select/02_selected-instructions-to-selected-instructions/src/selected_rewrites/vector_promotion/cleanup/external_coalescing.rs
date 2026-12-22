@@ -954,6 +954,25 @@ fn packed_dest_slot_or_regs_live_outside(
     false
 }
 
+/// Destination operand and number of bytes written by a structure transpose.
+#[allow(
+    clippy::wildcard_enum_match_arm,
+    reason = "only transpose stores can absorb a destination copy"
+)]
+pub(super) fn packed_copy_destination(kind: &SelectedInstructionKind) -> Option<(usize, usize)> {
+    match kind {
+        SelectedInstructionKind::PackedDeinterleave3U8x16
+        | SelectedInstructionKind::PackedInterleave3U8x16 => Some((1, 48)),
+        SelectedInstructionKind::PackedDeinterleave4U8x16
+        | SelectedInstructionKind::PackedInterleave4U8x16 => Some((1, 64)),
+        SelectedInstructionKind::PackedInterleave4U8x8 => Some((1, 32)),
+        SelectedInstructionKind::PackedInterleave3U8x16RegsToMem => Some((0, 48)),
+        SelectedInstructionKind::PackedInterleave4U8x16RegsToMem => Some((0, 64)),
+        SelectedInstructionKind::PackedInterleave4U8x8RegsToMem => Some((0, 32)),
+        _ => None,
+    }
+}
+
 /// Folds generic and register-promoted AoS<->SoA structure-transpose instructions
 /// (`PackedDeinterleave3U8x16` / `PackedInterleave3U8x16` /
 /// `PackedDeinterleave4U8x16` / `PackedInterleave4U8x16` / `PackedInterleave4U8x8` /
@@ -1014,21 +1033,9 @@ pub(super) fn coalesce_packed_dest_copies(
             i += 1;
             continue;
         }
-        #[allow(clippy::wildcard_enum_match_arm)]
-        // Targeted packed-interleave/deinterleave copy elision; unmatched instructions are skipped unchanged.
-        let (dest_op, n_bytes) = match insts[i].kind {
-            SelectedInstructionKind::PackedDeinterleave3U8x16
-            | SelectedInstructionKind::PackedInterleave3U8x16 => (1usize, 48usize),
-            SelectedInstructionKind::PackedDeinterleave4U8x16
-            | SelectedInstructionKind::PackedInterleave4U8x16 => (1usize, 64usize),
-            SelectedInstructionKind::PackedInterleave4U8x8 => (1usize, 32usize),
-            SelectedInstructionKind::PackedInterleave3U8x16RegsToMem => (0usize, 48usize),
-            SelectedInstructionKind::PackedInterleave4U8x16RegsToMem => (0usize, 64usize),
-            SelectedInstructionKind::PackedInterleave4U8x8RegsToMem => (0usize, 32usize),
-            _ => {
-                i += 1;
-                continue;
-            }
+        let Some((dest_op, n_bytes)) = packed_copy_destination(&insts[i].kind) else {
+            i += 1;
+            continue;
         };
         if insts[i].operands.len() <= dest_op
             || insts[i].operands[dest_op].access != RegisterOperandAccess::Use
