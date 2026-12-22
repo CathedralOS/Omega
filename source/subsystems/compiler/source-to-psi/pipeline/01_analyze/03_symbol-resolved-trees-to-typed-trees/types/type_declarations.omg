@@ -212,7 +212,13 @@ public machine init_typed_side_table(
         initialize_zeroed: resolved.primitives.run.initialize_zeroed,
         retire_empty: resolved.primitives.run.retire_empty,
         split: resolved.primitives.run.split,
-        merge: resolved.primitives.run.merge
+        merge: resolved.primitives.run.merge,
+        resident_borrow_slice: resolved.primitives.run.resident_borrow_slice,
+        resident_borrow_slice_in: resolved.primitives.run.resident_borrow_slice_in,
+        resident_borrow_slice_mut: resolved.primitives.run.resident_borrow_slice_mut,
+        resident_borrow_slice_mut_in: resolved.primitives.run.resident_borrow_slice_mut_in,
+        resident_adopt_zeroed: resolved.primitives.run.resident_adopt_zeroed,
+        resident_retire_plain: resolved.primitives.run.resident_retire_plain
     };
     extend_typed_side_table(resolved, typed, 0);
     match resolved.module_in_build_scope[0] && resolved.build_plan != |rside|::SYMBOL_NONE {
