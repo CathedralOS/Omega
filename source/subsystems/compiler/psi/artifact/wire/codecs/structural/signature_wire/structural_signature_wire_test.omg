@@ -116,6 +116,15 @@ public machine test_execution_tags_and_sub_ops_round_trip()
     };
     let w3: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 8u64, e_hosted);
     assert_true(w3.code == |ssig|::OK && w3.offset == 18u64);
+    // Validation fails before writing the tag. An unknown operation
+    // takes precedence over its missing request identity.
+    mutable bad_host: |ssig|::ExecutionRecord = e_hosted;
+    bad_host.id_payload = 0;
+    let zero: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 8, bad_host);
+    assert_true(zero.code == |ssig|::ERR_ZERO_IDENTITY && zero.offset == 8);
+    bad_host.sub_op = 255;
+    let invalid: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 8, bad_host);
+    assert_true(invalid.code == |ssig|::ERR_INVALID_TAG && invalid.offset == 8);
     let d3: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 8u64);
     assert_true(d3.code == |ssig|::OK && d3.offset == 18u64 && d3.value.id_payload == 42u64);
 

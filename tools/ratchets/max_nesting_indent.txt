@@ -790,7 +790,7 @@
 116 source/subsystems/compiler/psi/artifact/wire/codecs/storage/atomic_operations/atomic_operations.omg
 100 source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire/structural_field_wire.omg
 108 source/subsystems/compiler/psi/artifact/wire/codecs/structural/result_wire/structural_result_wire.omg
-64 source/subsystems/compiler/psi/artifact/wire/codecs/structural/signature_wire/structural_signature_wire.omg
+52 source/subsystems/compiler/psi/artifact/wire/codecs/structural/signature_wire/structural_signature_wire.omg
 72 source/subsystems/compiler/psi/artifact/wire/contract_forms/calls/contract_forms/contract_forms.omg
 68 source/subsystems/compiler/psi/artifact/wire/debug_map.omg
 60 source/subsystems/compiler/psi/artifact/wire/foundation_validation/calls/boundary_contracts/scalar_boundary_contracts.omg
