@@ -98,6 +98,52 @@ fn seeds_for_search(
         .collect()
 }
 
+/// A shared slot can introduce fresh reload conflicts as fast as we
+/// retire victims. Bound that search in whole spill rounds. A long run
+/// of splits or rematerializations alone does not spend this budget.
+#[derive(Default)]
+pub(super) struct SharedSpillProgress {
+    previous: Vec<RegisterHomeError>,
+    recorded_steps: usize,
+    stalled_rounds: usize,
+}
+
+impl SharedSpillProgress {
+    // Allow a small neighborhood to drain before trying the next scope.
+    // This limits speculation only. The caller retries without pruning
+    // if the other scopes cannot produce a fully checked allocation.
+    const MAX_STALLED_ROUNDS: usize = 8;
+
+    pub(super) fn should_retry(
+        &mut self,
+        failure: &RegisterHomeError,
+        pending: &[RegisterHomeError],
+        recorded: &[PostAllocationSelectedTransformation],
+        exhausted: impl FnOnce() -> bool,
+    ) -> bool {
+        let previous = self.previous.split_last();
+        let same_front = previous
+            .is_some_and(|(first, backlog)| first == failure && pending.len() >= backlog.len());
+        if !same_front {
+            self.stalled_rounds = 0;
+        } else if recorded[self.recorded_steps..]
+            .contains(&PostAllocationSelectedTransformation::RuntimeSpill)
+        {
+            self.stalled_rounds += 1;
+        }
+        if self.stalled_rounds >= Self::MAX_STALLED_ROUNDS
+            || (previous == Some((failure, pending)) && exhausted())
+        {
+            return true;
+        }
+        self.recorded_steps = recorded.len();
+        self.previous.clear();
+        self.previous.extend_from_slice(pending);
+        self.previous.push(failure.clone());
+        false
+    }
+}
+
 /// A failed home can have thousands of spillable neighbors while a smaller
 /// clique has already exhausted its spill candidates. Look only at
 /// singleton domains in the focused adjacency rows. Missing rows, wide
@@ -681,6 +727,53 @@ fn choose<Outcome>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_spills_count_stagnant_probes_even_when_reloads_grow_the_backlog() {
+        let failure = |register| RegisterHomeError::NoCompatibleHome {
+            function: 0,
+            register,
+        };
+        let spill = PostAllocationSelectedTransformation::RuntimeSpill;
+        let split = PostAllocationSelectedTransformation::RuntimeSplit;
+        for growth in [0, 2] {
+            let mut progress = SharedSpillProgress::default();
+            let mut pending = Vec::new();
+            let mut steps = Vec::new();
+            let limit = SharedSpillProgress::MAX_STALLED_ROUNDS;
+            for _ in 0..=limit {
+                steps.push(split);
+                assert!(!progress.should_retry(&failure(0), &pending, &steps, || false));
+            }
+            for round in 1..=limit {
+                // A batch of spills costs one probe, regardless of its size.
+                steps.extend([spill; 3]);
+                pending.extend((1..=growth).map(failure));
+                assert_eq!(
+                    progress.should_retry(&failure(0), &pending, &steps, || false),
+                    round == limit
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn changing_the_failed_home_or_reducing_pressure_restarts_the_search_budget() {
+        let failure = |register| RegisterHomeError::NoCompatibleHome {
+            function: 0,
+            register,
+        };
+        let mut progress = SharedSpillProgress::default();
+        let mut steps = Vec::new();
+        let limit = SharedSpillProgress::MAX_STALLED_ROUNDS;
+        for (first, pending) in [(0, vec![failure(2)]), (1, vec![failure(2)]), (1, vec![])] {
+            for _ in 0..limit {
+                steps.push(PostAllocationSelectedTransformation::RuntimeSpill);
+                assert!(!progress.should_retry(&failure(first), &pending, &steps, || false));
+            }
+        }
+        assert!(progress.should_retry(&failure(1), &[], &steps, || true));
+    }
 
     #[test]
     fn exhausted_call_survivors_need_more_views_than_their_common_palette() {

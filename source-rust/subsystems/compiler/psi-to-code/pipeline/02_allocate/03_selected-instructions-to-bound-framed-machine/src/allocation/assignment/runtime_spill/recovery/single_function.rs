@@ -240,23 +240,24 @@ fn try_scopes(
     mut skipped: Option<&mut bool>,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     let pending_pressure = &input.pending_pressure;
-    let mut try_pass = |scope, allow_shared, priorities: &[VirtualRegisterId]| {
-        let mut spilled = false;
-        let result = recover_single_function_pass(
-            input.clone(),
-            RecoveryPassOptions {
-                scope,
-                callees,
-                allow_shared,
-                priorities,
-                search,
-            },
-            &mut spilled,
-            skipped.as_deref_mut(),
-        );
-        (result, spilled)
-    };
-    let mut try_recovery = |scope, allow_shared| {
+    let try_pass =
+        |scope, allow_shared, priorities: &[VirtualRegisterId], skipped: Option<&mut bool>| {
+            let mut spilled = false;
+            let result = recover_single_function_pass(
+                input.clone(),
+                RecoveryPassOptions {
+                    scope,
+                    callees,
+                    allow_shared,
+                    priorities,
+                    search,
+                },
+                &mut spilled,
+                skipped,
+            );
+            (result, spilled)
+        };
+    let try_recovery = |scope, allow_shared, mut skipped: Option<&mut bool>| {
         // Large backlogs often need the interfering-domain retry. Each
         // scope must score its own ordinary run before considering a plan.
         if (matches!(scope, RewriteScope::FailedDomain)
@@ -273,10 +274,10 @@ fn try_scopes(
                 pending_pressure,
                 input.environment,
                 callees,
-                |priorities| try_pass(scope, allow_shared, priorities),
+                |priorities| try_pass(scope, allow_shared, priorities, skipped.as_deref_mut()),
             );
         }
-        try_pass(scope, allow_shared, &[])
+        try_pass(scope, allow_shared, &[], skipped)
     };
     // Rewriting neighbors of several failed homes can leave every original
     // failure in place. Try splitting or rematerializing their members first.
@@ -285,20 +286,39 @@ fn try_scopes(
     let try_local = !(super::trace::enabled() && std::env::var_os("OMEGA_RECOVERY_WIDE").is_some());
     #[cfg(not(feature = "allocation-research"))]
     let try_local = true;
-    if !pending_pressure.is_empty()
-        && try_local
-        && let (Ok(recovered), _) = try_recovery(RewriteScope::FailedDomain, true)
-    {
-        return Ok(recovered);
+    let mut local_shared_stalled = false;
+    if !pending_pressure.is_empty() && try_local {
+        let already_skipped = skipped.as_deref().copied().unwrap_or(false);
+        if let (Ok(recovered), _) =
+            try_recovery(RewriteScope::FailedDomain, true, skipped.as_deref_mut())
+        {
+            return Ok(recovered);
+        }
+        // When the local shared-slot search aborts due to an exhausted clique
+        // or stalled spill loop, jump straight to private-slot recovery; if
+        // that fails, `recover_with_callees` retries all scopes unpruned.
+        local_shared_stalled = !already_skipped && skipped.as_deref().copied().unwrap_or(false);
     }
-    match try_recovery(RewriteScope::InterferingDomains, true) {
+    if local_shared_stalled {
+        return try_recovery(
+            RewriteScope::InterferingDomains,
+            false,
+            skipped.as_deref_mut(),
+        )
+        .0;
+    }
+    match try_recovery(
+        RewriteScope::InterferingDomains,
+        true,
+        skipped.as_deref_mut(),
+    ) {
         (Ok(recovered), _) => Ok(recovered),
         (
             Err(RuntimeSpillAllocationError::Homes(
                 crate::allocation::RegisterHomeError::NoCompatibleHome { .. },
             )),
             true,
-        ) => try_recovery(RewriteScope::InterferingDomains, false).0,
+        ) => try_recovery(RewriteScope::InterferingDomains, false, skipped).0,
         (Err(error), _) => Err(error),
     }
 }
@@ -419,7 +439,7 @@ fn recover_single_function_pass(
     // Allow a trial to resolve the initial backlog, but bound additional
     // rewrites. The ordinary pass remains the fallback.
     let trial_limit = frontier::MAX_STEPS + pending_pressure.len().min(512);
-    let mut previous_pressure = Vec::new();
+    let mut progress = frontier::SharedSpillProgress::default();
     let mut failure = initial_failure;
     let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
     let mut analysis_source = current.clone();
@@ -613,25 +633,21 @@ fn recover_single_function_pass(
                 failure,
                 crate::allocation::RegisterHomeError::NoCompatibleHome { .. }
             )
+            && progress.should_retry(&failure, &pending_pressure, &recorded, || {
+                batch_indices[pressured].as_ref().is_some_and(|index| {
+                    frontier::exhausted_pressure(
+                        &failure,
+                        &pending_pressure,
+                        roster,
+                        index,
+                        &current_facts.range_functions()[pressured],
+                        &current_facts.legality_functions()[pressured],
+                    )
+                })
+            })
         {
-            let repeated =
-                previous_pressure.split_last() == Some((&failure, pending_pressure.as_slice()));
-            if repeated
-                && let Some(index) = batch_indices.get(pressured).and_then(Option::as_ref)
-                && frontier::exhausted_pressure(
-                    &failure,
-                    &pending_pressure,
-                    roster,
-                    index,
-                    &current_facts.range_functions()[pressured],
-                    &current_facts.legality_functions()[pressured],
-                )
-            {
-                *skipped = true;
-                break;
-            }
-            previous_pressure.clone_from(&pending_pressure);
-            previous_pressure.push(failure.clone());
+            *skipped = true;
+            break;
         }
         if !priorities.is_empty() && roster.priorities.is_empty() {
             roster.priorities.extend_from_slice(priorities);
