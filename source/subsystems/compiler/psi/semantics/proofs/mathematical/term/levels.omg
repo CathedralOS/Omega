@@ -1023,297 +1023,157 @@ public machine sorts_equal(
     (left.kind == SORT_TYPE || left.kind == SORT_STRICT) && left.kind == right.kind && levels_equal(nodes, len, left.level, right.level)
 }
 
-/// Caller-owned slice variant of `level_instantiate` supporting unbounded work
-/// and value stacks and caller-specified step budgets.
-public machine level_instantiate_into(
-    nodes: @mutable [LevelNode],
-    len: u32,
-    root: u32,
-    arguments: @[u32],
-    work_kind: @mutable [u8],
-    work_handle: @mutable [u32],
-    values: @mutable [u32],
-    step_budget: u64
-) -> LevelAllocResult {
-    let work_cap: u64 = match work_kind.length <= work_handle.length {
-        true -> work_kind.length,
-        _ -> work_handle.length
-    };
-    match work_cap == 0u64 || values.length == 0u64 {
-        true -> LevelAllocResult {
-                status: LEVEL_ERR_STACK_OVERFLOW,
-                handle: 0u32,
-                next_len: len,
-                unbound_param: 0u32
-            },
-        _ -> {
-            work_kind[0u64] = 0u8;
-            work_handle[0u64] = root;
-            step(nodes, len, arguments, work_kind, work_handle, work_cap, 1u64, values, 0u64, step_budget)
-        }
-    }
-
-    machine step(
-        nodes: @mutable [LevelNode],
-        len: u32,
-        arguments: @[u32],
-        work_kind: @mutable [u8],
-        work_handle: @mutable [u32],
-        work_cap: u64,
-        wsp: u64,
-        values: @mutable [u32],
-        vsp: u64,
-        remaining_steps: u64
-    ) -> LevelAllocResult
-        requires work_cap <= work_kind.length && work_cap <= work_handle.length && wsp <= work_cap && vsp <= values.length
-        terminates by remaining_steps {
-        transition wsp > 0u64 {
-            true ->
-                match remaining_steps == 0u64 {
-                    true -> LevelAllocResult {
-                            status: LEVEL_ERR_STACK_OVERFLOW,
-                            handle: 0u32,
-                            next_len: len,
-                            unbound_param: 0u32
-                        },
-                    _ -> {
-                        let next_wsp: u64 = wsp - 1u64;
-                        let wk: u8 = work_kind[next_wsp];
-                        let wh: u32 = work_handle[next_wsp];
-                        match wk {
-                            0u8 -> {
-                                let idx: u64 = wh as u64;
-                                match wh < len && idx < nodes.length {
-                                    true -> {
-                                        let n: LevelNode = nodes[idx];
-                                        match n.tag {
-                                            0u8 ->
-                                                match vsp < values.length {
-                                                    true -> {
-                                                        values[vsp] = wh;
-                                                        step(
-                                                            nodes,
-                                                            len,
-                                                            arguments,
-                                                            work_kind,
-                                                            work_handle,
-                                                            work_cap,
-                                                            next_wsp,
-                                                            values,
-                                                            vsp + 1u64,
-                                                            remaining_steps - 1u64
-                                                        )
-                                                    },
-                                                    _ -> LevelAllocResult {
-                                                            status: LEVEL_ERR_STACK_OVERFLOW,
-                                                            handle: 0u32,
-                                                            next_len: len,
-                                                            unbound_param: 0u32
-                                                        }
-                                                },
-                                            1u8 -> {
-                                                let ai: u64 = n.payload as u64;
-                                                match ai < arguments.length {
-                                                    true ->
-                                                        match vsp < values.length {
-                                                            true -> {
-                                                                values[vsp] = arguments[ai];
-                                                                step(
-                                                                    nodes,
-                                                                    len,
-                                                                    arguments,
-                                                                    work_kind,
-                                                                    work_handle,
-                                                                    work_cap,
-                                                                    next_wsp,
-                                                                    values,
-                                                                    vsp + 1u64,
-                                                                    remaining_steps - 1u64
-                                                                )
-                                                            },
-                                                            _ ->
-                                                                LevelAllocResult {
-                                                                    status: LEVEL_ERR_STACK_OVERFLOW,
-                                                                    handle: 0u32,
-                                                                    next_len: len,
-                                                                    unbound_param: 0u32
-                                                                }
-                                                        },
-                                                    _ ->
-                                                        LevelAllocResult {
-                                                            status: LEVEL_ERR_UNBOUND_PARAMETER,
-                                                            handle: 0u32,
-                                                            next_len: len,
-                                                            unbound_param: n.payload
-                                                        }
-                                                }
-                                            },
-                                            2u8 ->
-                                                match work_cap >= 2u64 && next_wsp <= work_cap - 2u64 {
-                                                    true -> {
-                                                        work_kind[next_wsp] = 1u8;
-                                                        work_handle[next_wsp] = 0u32;
-                                                        work_kind[next_wsp + 1u64] = 0u8;
-                                                        work_handle[next_wsp + 1u64] = n.left;
-                                                        step(
-                                                            nodes,
-                                                            len,
-                                                            arguments,
-                                                            work_kind,
-                                                            work_handle,
-                                                            work_cap,
-                                                            next_wsp + 2u64,
-                                                            values,
-                                                            vsp,
-                                                            remaining_steps - 1u64
-                                                        )
-                                                    },
-                                                    _ -> LevelAllocResult {
-                                                            status: LEVEL_ERR_STACK_OVERFLOW,
-                                                            handle: 0u32,
-                                                            next_len: len,
-                                                            unbound_param: 0u32
-                                                        }
-                                                },
-                                            3u8 ->
-                                                match work_cap >= 3u64 && next_wsp <= work_cap - 3u64 {
-                                                    true -> {
-                                                        work_kind[next_wsp] = 2u8;
-                                                        work_handle[next_wsp] = 0u32;
-                                                        work_kind[next_wsp + 1u64] = 0u8;
-                                                        work_handle[next_wsp + 1u64] = n.right;
-                                                        work_kind[next_wsp + 2u64] = 0u8;
-                                                        work_handle[next_wsp + 2u64] = n.left;
-                                                        step(
-                                                            nodes,
-                                                            len,
-                                                            arguments,
-                                                            work_kind,
-                                                            work_handle,
-                                                            work_cap,
-                                                            next_wsp + 3u64,
-                                                            values,
-                                                            vsp,
-                                                            remaining_steps - 1u64
-                                                        )
-                                                    },
-                                                    _ -> LevelAllocResult {
-                                                            status: LEVEL_ERR_STACK_OVERFLOW,
-                                                            handle: 0u32,
-                                                            next_len: len,
-                                                            unbound_param: 0u32
-                                                        }
-                                                },
-                                            _ -> LevelAllocResult {
-                                                    status: LEVEL_ERR_INVALID_HANDLE,
-                                                    handle: 0u32,
-                                                    next_len: len,
-                                                    unbound_param: 0u32
-                                                }
-                                        }
-                                    },
-                                    _ -> LevelAllocResult {
-                                            status: LEVEL_ERR_INVALID_HANDLE,
-                                            handle: 0u32,
-                                            next_len: len,
-                                            unbound_param: 0u32
-                                        }
-                                }
-                            },
-                            1u8 ->
-                                match vsp >= 1u64 {
-                                    true -> {
-                                        let inner: u32 = values[vsp - 1u64];
-                                        let built: LevelAllocResult = level_successor(nodes, len, inner);
-                                        match built.status != LEVEL_OK {
-                                            true -> built,
-                                            _ -> {
-                                                values[vsp - 1u64] = built.handle;
-                                                step(
-                                                    nodes,
-                                                    built.next_len,
-                                                    arguments,
-                                                    work_kind,
-                                                    work_handle,
-                                                    work_cap,
-                                                    next_wsp,
-                                                    values,
-                                                    vsp,
-                                                    remaining_steps - 1u64
-                                                )
-                                            }
-                                        }
-                                    },
-                                    _ -> LevelAllocResult {
-                                            status: LEVEL_ERR_STACK_OVERFLOW,
-                                            handle: 0u32,
-                                            next_len: len,
-                                            unbound_param: 0u32
-                                        }
-                                },
-                            _ ->
-                                match vsp >= 2u64 {
-                                    true -> {
-                                        let right: u32 = values[vsp - 1u64];
-                                        let left: u32 = values[vsp - 2u64];
-                                        let built: LevelAllocResult = level_maximum(nodes, len, left, right);
-                                        match built.status != LEVEL_OK {
-                                            true -> built,
-                                            _ -> {
-                                                values[vsp - 2u64] = built.handle;
-                                                step(
-                                                    nodes,
-                                                    built.next_len,
-                                                    arguments,
-                                                    work_kind,
-                                                    work_handle,
-                                                    work_cap,
-                                                    next_wsp,
-                                                    values,
-                                                    vsp - 1u64,
-                                                    remaining_steps - 1u64
-                                                )
-                                            }
-                                        }
-                                    },
-                                    _ -> LevelAllocResult {
-                                            status: LEVEL_ERR_STACK_OVERFLOW,
-                                            handle: 0u32,
-                                            next_len: len,
-                                            unbound_param: 0u32
-                                        }
-                                }
-                        }
-                    }
-                },
-            _ ->
-                match vsp == 1u64 {
-                    true -> LevelAllocResult {
-                            status: LEVEL_OK,
-                            handle: values[0u64],
-                            next_len: len,
-                            unbound_param: 0u32
-                        },
-                    _ -> LevelAllocResult {
-                            status: LEVEL_ERR_STACK_OVERFLOW,
-                            handle: 0u32,
-                            next_len: len,
-                            unbound_param: 0u32
-                        }
-                }
-        }
-    }
+// One pending operation per ancestor. A maximum retains its right input
+// until its left value is available, then retains that value in the same row.
+public data InstantiationFrame [copy] {
+    case Successor;
+    case VisitRight(right: u32);
+    case Maximum(left: u32);
 }
 
-// Iterative worklist instantiation matching Rust `map_parameters` 1:1.
 public machine level_instantiate(
     nodes: @mutable [LevelNode],
     len: u32,
     root: u32,
-    arguments: @[u32]
+    arguments: @[u32],
+    work: @mutable [InstantiationFrame],
+    step_budget: u64
 ) -> LevelAllocResult {
-    mutable work_kind: [u8; 64] = zero_value::<[u8; 64]>();
-    mutable work_handle: [u32; 64] = zero_value::<[u32; 64]>();
-    mutable values: [u32; 64] = zero_value::<[u32; 64]>();
-    level_instantiate_into(nodes, len, root, arguments, @mutable work_kind[..], @mutable work_handle[..], @mutable values[..], DEFAULT_LEVEL_STEPS)
+    step(nodes, len, arguments, work, 0, LevelAllocResult { status: LEVEL_OK, handle: root, next_len: len,.. }, true, step_budget)
+
+    machine step(
+        nodes: @mutable [LevelNode],
+        input_len: u32,
+        arguments: @[u32],
+        work: @mutable [InstantiationFrame],
+        depth: u64,
+        current: LevelAllocResult,
+        visit: bool8,
+        remaining: u64
+    ) -> LevelAllocResult
+        requires depth <= work.length
+        terminates by remaining {
+        transition {
+            current.status != LEVEL_OK || (!visit && depth == 0) -> current,
+            remaining == 0 -> LevelAllocResult {
+                    status: LEVEL_ERR_STACK_OVERFLOW,
+                    next_len: current.next_len,
+                    ..
+                },
+            visit -> {
+                let index: u64 = current.handle as u64;
+                // Inputs cannot name rows appended during this traversal.
+                match current.handle >= input_len || index >= nodes.length {
+                    true -> LevelAllocResult {
+                            status: LEVEL_ERR_INVALID_HANDLE,
+                            next_len: current.next_len,
+                            ..
+                        },
+                    _ -> {
+                        let node: LevelNode = nodes[index];
+                        transition {
+                            node.tag == LEVEL_CONSTANT -> step(nodes, input_len, arguments, work, depth, current, false, remaining - 1),
+                            node.tag == LEVEL_PARAMETER -> {
+                                let parameter: u64 = node.payload as u64;
+                                match parameter < arguments.length {
+                                    false ->
+                                        LevelAllocResult {
+                                            status: LEVEL_ERR_UNBOUND_PARAMETER,
+                                            next_len: current.next_len,
+                                            unbound_param: node.payload,
+                                            ..
+                                        },
+                                    true -> {
+                                        let arg: u32 = arguments[parameter];
+                                        match arg < input_len && (arg as u64) < nodes.length {
+                                            false -> LevelAllocResult {
+                                                    status: LEVEL_ERR_INVALID_HANDLE,
+                                                    next_len: current.next_len,
+                                                    ..
+                                                },
+                                            true ->
+                                                step(
+                                                    nodes,
+                                                    input_len,
+                                                    arguments,
+                                                    work,
+                                                    depth,
+                                                    LevelAllocResult { status: LEVEL_OK, handle: arg, next_len: current.next_len, .. },
+                                                    false,
+                                                    remaining - 1
+                                                )
+                                        }
+                                    }
+                                }
+                            },
+                            node.tag != LEVEL_SUCCESSOR && node.tag != LEVEL_MAXIMUM ->
+                                LevelAllocResult {
+                                    status: LEVEL_ERR_INVALID_HANDLE,
+                                    next_len: current.next_len,
+                                    ..
+                                },
+                            depth == work.length -> LevelAllocResult {
+                                    status: LEVEL_ERR_STACK_OVERFLOW,
+                                    next_len: current.next_len,
+                                    ..
+                                },
+                            _ -> {
+                                work[depth] = match node.tag == LEVEL_SUCCESSOR {
+                                    true -> InstantiationFrame::Successor,
+                                    false -> InstantiationFrame::VisitRight { right: node.right }
+                                };
+                                step(
+                                    nodes,
+                                    input_len,
+                                    arguments,
+                                    work,
+                                    depth + 1,
+                                    LevelAllocResult {
+                                        status: LEVEL_OK,
+                                        handle: node.left,
+                                        next_len: current.next_len,
+                                        ..
+                                    },
+                                    true,
+                                    remaining - 1
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let parent: u64 = depth - 1;
+                let frame: InstantiationFrame = work[parent];
+                match frame {
+                    InstantiationFrame::Successor -> {
+                        let built: LevelAllocResult = level_successor(nodes, current.next_len, current.handle);
+                        step(nodes, input_len, arguments, work, parent, built, false, remaining - 1)
+                    },
+                    InstantiationFrame::VisitRight { right } -> {
+                        work[parent] = InstantiationFrame::Maximum { left: current.handle };
+                        step(
+                            nodes,
+                            input_len,
+                            arguments,
+                            work,
+                            depth,
+                            LevelAllocResult {
+                                status: LEVEL_OK,
+                                handle: right,
+                                next_len: current.next_len,
+                                ..
+                            },
+                            true,
+                            remaining - 1
+                        )
+                    },
+                    InstantiationFrame::Maximum { left } -> {
+                        let built: LevelAllocResult = level_maximum(nodes, current.next_len, left, current.handle);
+                        step(nodes, input_len, arguments, work, parent, built, false, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
 }

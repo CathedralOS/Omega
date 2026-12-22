@@ -102,14 +102,23 @@ public machine test_level_folding_arity_and_instantiation()
     require_true(|lv|::level_parameter_arity(@arena[..], len, expr.handle) == 3u32);
 
     let args: [u32; 3] = [c2.handle, c3.handle, c5.handle];
-    let inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @args[..]);
+    mutable frames: [|lv|::InstantiationFrame; 2];
+    let invalid_args: [u32; 3] = [c2.handle, c3.handle, len];
+    // The successor appends a row at len. That row is not an argument.
+    let invalid: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @invalid_args[..], @mutable frames[..], 16);
+    require_true(invalid.status == |lv|::LEVEL_ERR_INVALID_HANDLE);
+    let leaf: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, p0.handle, @args[..], @mutable frames[..0], 1);
+    require_true(leaf.status == |lv|::LEVEL_OK && leaf.handle == c2.handle && leaf.next_len == len);
+    let exhausted: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @args[..], @mutable frames[..], 1);
+    require_true(exhausted.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
+    let inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @args[..], @mutable frames[..], 16);
     require_true(inst.status == |lv|::LEVEL_OK);
     len = inst.next_len;
     require_true(|lv|::levels_equal(@arena[..], len, inst.handle, c5.handle));
 
     // Missing parameter 2 fails closed with unbound_param == 2.
     let short_args: [u32; 2] = [c2.handle, c3.handle];
-    let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @short_args[..]);
+    let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @short_args[..], @mutable frames[..], 16);
     require_true(bad.status == |lv|::LEVEL_ERR_UNBOUND_PARAMETER && bad.unbound_param == 2u32);
 
     // Out-of-bounds level handle fails closed with saturating U32_MAX arity.
@@ -4478,46 +4487,20 @@ public machine test_levels_unbounded_slices()
     );
     require_true(leq_no.ok && !leq_no.holds);
 
-    // 4. level_instantiate_into beyond 64-frame work stack:
     let c5: |lv|::LevelAllocResult = |lv|::level_constant(@mutable nodes[..], len, 5u32);
     require_true(c5.status == |lv|::LEVEL_OK);
     len = c5.next_len;
     mutable args: [u32; 72] = zero_value::<[u32; 72]>();
     fill_const_args(@mutable args[..], c5.handle, 0u64);
 
-    // Legacy 64-frame wrapper overflows work stack on depth-72 spine.
-    let legacy_inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], len, fwd_root, @args[..]);
-    require_true(legacy_inst.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
-
-    mutable wk: [u8; 256] = zero_value::<[u8; 256]>();
-    mutable wh: [u32; 256] = zero_value::<[u32; 256]>();
-    mutable vals: [u32; 256] = zero_value::<[u32; 256]>();
-    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate_into(
-        @mutable nodes[..],
-        len,
-        fwd_root,
-        @args[..],
-        @mutable wk[..],
-        @mutable wh[..],
-        @mutable vals[..],
-        8192u64
-    );
+    // 71 pending maxima and a successor at the deepest leaf.
+    mutable frames: [|lv|::InstantiationFrame; 72];
+    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], len, fwd_root, @args[..], @mutable frames[..], 8192u64);
     require_true(inst_ok.status == |lv|::LEVEL_OK);
     let inst_idx: u64 = inst_ok.handle as u64;
     require_true(inst_idx < nodes.length && nodes[inst_idx].tag == |lv|::LEVEL_CONSTANT && nodes[inst_idx].payload == 6u32);
 
-    // Fail-closed on undersized work_kind slice (16):
-    mutable tiny_wk: [u8; 16] = zero_value::<[u8; 16]>();
-    let inst_oom: |lv|::LevelAllocResult = |lv|::level_instantiate_into(
-        @mutable nodes[..],
-        inst_ok.next_len,
-        fwd_root,
-        @args[..],
-        @mutable tiny_wk[..],
-        @mutable wh[..],
-        @mutable vals[..],
-        8192u64
-    );
+    let inst_oom: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], inst_ok.next_len, fwd_root, @args[..], @mutable frames[..71], 8192u64);
     require_true(inst_oom.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 
     machine build_succ_params(
