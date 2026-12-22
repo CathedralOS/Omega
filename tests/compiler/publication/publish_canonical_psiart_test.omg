@@ -1706,6 +1706,8 @@ public machine test_generic_payload_publication_needs_its_own_field_application(
     require_ok(|typed_table|::append_type_arg(@mutable typed.pool, concrete));
     let application: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, owner, first, 1);
     let array: u32 = |typed_table|::intern_array(@mutable typed.pool, application, |typed_table|::FixedArrayLength::Literal { value: 5 });
+    // The declared generic parameter at index zero starts at arena slot one.
+    resolved.type_parameters[(owner - 1) as u64].start.arena_index = 1;
     resolved.type_parameters[(owner - 1) as u64].count = 1;
     resolved.build_prelude_data[(owner - 1) as u64] = true;
     resolved.build_prelude_data[(feature - 1) as u64] = true;
