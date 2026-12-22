@@ -14,6 +14,7 @@ machine record_selected_boundary_provider_calls(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     member: u32,
+    receiver: u32,
     caller: u32,
     block_idx: u32,
     inst_id: u32,
@@ -28,11 +29,11 @@ machine record_selected_boundary_provider_calls(
         false -> {},
         true -> {
             let row: |lpir|::BoundaryProviderSelection = program.boundary_provider_selections[index];
-            match row.requirement_member == member && row.provider_machine > 0u32 && row.provider_machine <= program.machine_count {
+            match row.requirement_member == member && row.receiver == receiver && row.provider_machine > 0u32 && row.provider_machine <= program.machine_count {
                 true -> |call_progress|::record(@mutable workspace.calls, program, facts, caller, row.provider_machine, block_idx, inst_id, verdict),
                 false -> {}
             };
-            record_selected_boundary_provider_calls(program, facts, member, caller, block_idx, inst_id, index + 1u64, workspace, verdict)
+            record_selected_boundary_provider_calls(program, facts, member, receiver, caller, block_idx, inst_id, index + 1u64, workspace, verdict)
         }
     }
 }

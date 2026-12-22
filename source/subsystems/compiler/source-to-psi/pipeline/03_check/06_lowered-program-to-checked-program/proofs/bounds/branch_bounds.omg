@@ -233,7 +233,11 @@ machine operand_with_mode(
                 true -> |types|::type_data_a(@facts.pool, raw_ty),
                 false -> raw_ty
             };
-            let width: u32 = |types|::type_data_b(@facts.pool, ty);
+            let raw_width: u32 = |types|::type_data_b(@facts.pool, ty);
+            let width: u32 = match ty == |types|::TYPE_ADDRESS {
+                true -> 64u32,
+                false -> raw_width
+            };
             let kind: u32 = |types|::type_data_a(@facts.pool, ty);
             let full: |checks|::Interval = carrier(width, kind == 1);
             let known: |checks|::Interval = verdict.ranges[slot];

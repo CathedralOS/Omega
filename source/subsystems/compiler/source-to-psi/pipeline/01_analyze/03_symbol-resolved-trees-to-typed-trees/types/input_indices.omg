@@ -150,10 +150,32 @@ machine bind_indices(
             |types|::TYPE_NONE
         },
         !needs_binding(@typed.pool, first, count) -> declared,
+        count <= 32u64 -> {
+            mutable resolved_args: [u32; 32];
+            fill_outer_args(expressions, resolved, source, fields, first, count, 0u64, @mutable resolved_args[..], typed);
+            let outer_start: u32 = typed.pool.args_count;
+            append_resolved_args(@resolved_args[..], count, 0u64, typed);
+            let owner: u32 = |types|::type_data_a(@typed.pool, declared);
+            |type_declarations|::finish_instance(owner, outer_start, count as u32, typed)
+        },
         _ -> {
             substitute(expressions, resolved, source, fields, first, count, typed);
             let owner: u32 = |types|::type_data_a(@typed.pool, declared);
             |type_declarations|::finish_instance(owner, start as u32, count as u32, typed)
+        }
+    }
+
+    machine has_flat_input_index(
+        pool: @|types|::TypePool,
+        first: u64,
+        count: u64
+    ) -> bool8
+        terminates by count {
+        transition {
+            count == 0u64 -> false,
+            first >= pool.args.length -> false,
+            |types|::type_kind(pool, pool.args[first]) == |types|::TY_KIND_INPUT_INDEX -> true,
+            _ -> has_flat_input_index(pool, first +| 1u64, count - 1u64)
         }
     }
 
@@ -166,8 +188,148 @@ machine bind_indices(
         transition {
             count == 0 -> false,
             first >= pool.args.length -> true,
-            |types|::type_kind(pool, pool.args[first]) == |types|::TY_KIND_INPUT_INDEX -> true,
-            _ -> needs_binding(pool, first + 1, count - 1)
+            _ -> {
+                let arg: u32 = pool.args[first];
+                let kind: u8 = |types|::type_kind(pool, arg);
+                transition {
+                    kind == |types|::TY_KIND_INPUT_INDEX -> true,
+                    kind == |types|::TY_KIND_GENERIC_INSTANCE && has_flat_input_index(pool, |types|::type_data_b(pool, arg) as u64, |types|::type_data_c(pool, arg) as u64) ->
+                        true,
+                    _ -> needs_binding(pool, first +| 1u64, count - 1u64)
+                }
+            }
+        }
+    }
+
+    machine bind_leaf(
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        source: Source,
+        fields: @[u32],
+        original: u32,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    ) -> u32 {
+        let position: u32 = |types|::type_data_b(@typed.pool, original);
+        let symbol: u32 = |types|::type_data_a(@typed.pool, original);
+        let field: bool8 = |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_FIELD;
+        // Written arguments already carry the caller's indices. Only
+        // the callee's own parameters refer to operand positions.
+        let bind: bool8 = match source {
+            Source::Call { callee,.. } ->
+                |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length
+                    && resolved.symbol_parent[(symbol - 1) as u64] == callee,
+            Source::Payload { .. } -> !(field && position != 0u32),
+            Source::Construction { .. } -> !(field && position != 0u32)
+        };
+        transition bind {
+            false -> original,
+            true -> {
+                let captured: |types|::IndexValue = match source {
+                    Source::Call { operands,.. } -> {
+                        let handle: u64 = (operands.start.arena_index as u64) + (position as u64);
+                        match !field && operands.start.arena_index > 0 && position < operands.count {
+                            true -> capture_operand(expressions, resolved, handle, typed),
+                            false -> |types|::IndexValue::Unknown
+                        }
+                    },
+                    Source::Payload { capture } ->
+                        match field && position == 0 && capture != 0 {
+                            true -> |types|::IndexValue::Input { symbol: symbol, position: capture },
+                            false -> |types|::IndexValue::Unknown
+                        },
+                    Source::Construction { base, count as field_count } ->
+                        match field && position == 0 {
+                            true -> capture_field(expressions, resolved, fields, base, field_count, symbol, typed),
+                            false -> |types|::IndexValue::Unknown
+                        }
+                };
+                match captured {
+                    |types|::IndexValue::Input { symbol as binder,.. } ->
+                        match |type_declarations|::lookup_symbol_kind(resolved, binder) == |symbols|::KIND_GENERIC_PARAM {
+                            true -> |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0),
+                            false -> |type_declarations|::index_argument(typed, captured)
+                        },
+                    _ -> |type_declarations|::index_argument(typed, captured)
+                }
+            }
+        }
+    }
+
+    machine bind_flat_instance(
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        source: Source,
+        fields: @[u32],
+        nested: u32,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    ) -> u32 {
+        let nested_first: u64 = |types|::type_data_b(@typed.pool, nested) as u64;
+        let nested_count: u64 = |types|::type_data_c(@typed.pool, nested) as u64;
+        let nested_start: u64 = typed.pool.args_count as u64;
+        transition {
+            !|types|::is_ok(typed) || |types|::type_kind(@typed.pool, nested) != |types|::TY_KIND_GENERIC_INSTANCE -> nested,
+            nested_first > nested_start || nested_start > typed.pool.args.length || nested_count > nested_start - nested_first -> nested,
+            !has_flat_input_index(@typed.pool, nested_first, nested_count) -> nested,
+            _ -> {
+                substitute(expressions, resolved, source, fields, nested_first, nested_count, typed);
+                let owner: u32 = |types|::type_data_a(@typed.pool, nested);
+                |type_declarations|::finish_instance(owner, nested_start as u32, nested_count as u32, typed)
+            }
+        }
+    }
+
+    machine fill_outer_args(
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        source: Source,
+        fields: @[u32],
+        first: u64,
+        count: u64,
+        offset: u64,
+        out_args: @mutable [u32],
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        requires offset <= count && count <= out_args.length
+        terminates by count - offset {
+        transition {
+            offset == count || !|types|::is_ok(typed) -> {},
+            _ -> {
+                let slot: u64 = first +| offset;
+                transition slot >= typed.pool.args.length {
+                    true -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    false -> {
+                        let original: u32 = typed.pool.args[slot];
+                        let kind: u8 = |types|::type_kind(@typed.pool, original);
+                        let bound: u32 = match {
+                            kind == |types|::TY_KIND_INPUT_INDEX -> bind_leaf(expressions, resolved, source, fields, original, typed),
+                            kind == |types|::TY_KIND_GENERIC_INSTANCE -> bind_flat_instance(expressions, resolved, source, fields, original, typed),
+                            _ -> original
+                        };
+                        transition bound == |types|::TYPE_NONE {
+                            true -> {},
+                            false -> {
+                                out_args[offset] = bound;
+                                fill_outer_args(expressions, resolved, source, fields, first, count, offset + 1u64, out_args, typed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_resolved_args(
+        out_args: @[u32],
+        count: u64,
+        offset: u64,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        requires offset <= count && count <= out_args.length
+        terminates by count - offset {
+        transition {
+            offset == count || !|types|::is_ok(typed) -> {},
+            |types|::append_type_arg(@mutable typed.pool, out_args[offset]) -> append_resolved_args(out_args, count, offset + 1u64, typed),
+            _ -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
         }
     }
 
@@ -186,53 +348,14 @@ machine bind_indices(
             first >= typed.pool.args.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
             _ -> {
                 let original: u32 = typed.pool.args[first];
-                let position: u32 = |types|::type_data_b(@typed.pool, original);
-                let symbol: u32 = |types|::type_data_a(@typed.pool, original);
-                // Written arguments already carry the caller's indices. Only
-                // the callee's own parameters refer to operand positions.
-                let bind: bool8 = match source {
-                    Source::Call { callee,.. } ->
-                        |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length
-                            && resolved.symbol_parent[(symbol - 1) as u64] == callee,
-                    Source::Payload { .. } -> true,
-                    Source::Construction { .. } -> true
-                };
-                let bound: u32 = match bind && |types|::type_kind(@typed.pool, original) == |types|::TY_KIND_INPUT_INDEX {
+                let bound: u32 = match |types|::type_kind(@typed.pool, original) == |types|::TY_KIND_INPUT_INDEX {
                     false -> original,
-                    true -> {
-                        let field: bool8 = |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_FIELD;
-                        let captured: |types|::IndexValue = match source {
-                            Source::Call { operands,.. } -> {
-                                let handle: u64 = (operands.start.arena_index as u64) + (position as u64);
-                                match !field && operands.start.arena_index > 0 && position < operands.count {
-                                    true -> capture_operand(expressions, resolved, handle, typed),
-                                    false -> |types|::IndexValue::Unknown
-                                }
-                            },
-                            Source::Payload { capture } ->
-                                match field && position == 0 && capture != 0 {
-                                    true -> |types|::IndexValue::Input { symbol: symbol, position: capture },
-                                    false -> |types|::IndexValue::Unknown
-                                },
-                            Source::Construction { base, count as field_count } ->
-                                match field && position == 0 {
-                                    true -> capture_field(expressions, resolved, fields, base, field_count, symbol, typed),
-                                    false -> |types|::IndexValue::Unknown
-                                }
-                        };
-                        match captured {
-                            |types|::IndexValue::Input { symbol as binder,.. } ->
-                                match |type_declarations|::lookup_symbol_kind(resolved, binder) == |symbols|::KIND_GENERIC_PARAM {
-                                    true -> |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0),
-                                    false -> |type_declarations|::index_argument(typed, captured)
-                                },
-                            _ -> |type_declarations|::index_argument(typed, captured)
-                        }
-                    }
+                    true -> bind_leaf(expressions, resolved, source, fields, original, typed)
                 };
                 transition {
                     bound == |types|::TYPE_NONE -> {},
-                    |types|::append_type_arg(@mutable typed.pool, bound) -> substitute(expressions, resolved, source, fields, first + 1, count - 1, typed),
+                    |types|::append_type_arg(@mutable typed.pool, bound) ->
+                        substitute(expressions, resolved, source, fields, first +| 1u64, count - 1u64, typed),
                     _ -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
                 }
             }

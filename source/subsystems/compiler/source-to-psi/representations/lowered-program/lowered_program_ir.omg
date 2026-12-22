@@ -383,6 +383,7 @@ public data CaseTypeEquation [copy] {
 
 public data BoundaryProviderSelection [copy] {
     requirement_member: u32;
+    receiver: u32;
     provider_machine: u32;
 }
 
@@ -553,11 +554,15 @@ public data ResultBinary [copy] {
     suffix: u64;
 }
 
-// A direct integer field of the returned record must equal an immutable
-// input parameter. A zero parameter means no such obligation.
+// A direct integer/address field of the returned record must equal an
+// immutable input parameter or one of its direct fields.
+public const MAX_RESULT_FIELD_IDENTITIES: u64 = 2048u64;
 public data ResultFieldIdentity [copy] {
+    owner: u64;
     parameter: u32;
     position: u32;
+    source_has_field: bool8;
+    source_position: u32;
 }
 
 // Postcondition on the final value stored through a @mutable or @write
@@ -707,7 +712,8 @@ public data LoweredProgram {
     reach: ServiceRows;
     entries: ServiceRows;
     result_binary: [ResultBinary; MAX_LOWERED_MACHINES];
-    result_fields: [ResultFieldIdentity; MAX_LOWERED_MACHINES];
+    result_field_identities: [ResultFieldIdentity; MAX_RESULT_FIELD_IDENTITIES];
+    result_field_identity_count: u64;
     // One-based immutable parameter whose mathematical value must be returned.
     result_embeddings: [u32; MAX_LOWERED_MACHINES];
     // The ownership rule survives release of the declaring syntax page.
@@ -1157,6 +1163,15 @@ public machine record_boundary_provider_selection(
     requirement_member: u32,
     provider_machine: u32
 ) {
+    record_applied_boundary_provider_selection(program, requirement_member, 0u32, provider_machine);
+}
+
+public machine record_applied_boundary_provider_selection(
+    program: @mutable LoweredProgram,
+    requirement_member: u32,
+    receiver: u32,
+    provider_machine: u32
+) {
     let count: u64 = program.boundary_provider_selection_count;
     transition requirement_member == 0u32 || provider_machine == 0u32 || !is_ok(program) {
         true -> {},
@@ -1165,6 +1180,7 @@ public machine record_boundary_provider_selection(
                 true -> {
                     program.boundary_provider_selections[count] = BoundaryProviderSelection {
                         requirement_member: requirement_member,
+                        receiver: receiver,
                         provider_machine: provider_machine
                     };
                     program.boundary_provider_selection_count = count + 1u64;
@@ -1306,6 +1322,7 @@ public machine init_lowered_program(
     program.comparison_indexed_count = 0u64;
     program.comparison_max_owner = 0u64;
     program.boundary_result_range_count = 0u64;
+    program.result_field_identity_count = 0u64;
     program.result_lower_bound_count = 0u64;
     program.boundary_result_range_indexed_count = 0u64;
     program.field_bound_count = 0;
@@ -1360,7 +1377,7 @@ public machine init_lowered_program(
             program.entries.authored = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
             program.entries.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
             program.result_binary = zero_value::<[ResultBinary; MAX_LOWERED_MACHINES]>();
-            program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
+            program.result_field_identities = zero_value::<[ResultFieldIdentity; MAX_RESULT_FIELD_IDENTITIES]>();
             program.result_embeddings = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
             program.callable_bounds = zero_value::<[CallableBound; MAX_RECORD_SYMBOLS]>();
             program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();

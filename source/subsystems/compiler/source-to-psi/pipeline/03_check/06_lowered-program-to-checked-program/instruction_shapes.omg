@@ -181,7 +181,8 @@ machine valid_record_projection(
                                     let field: |lpir|::SourceField = program.fields[slot];
                                     let id: u64 = field.symbol as u64;
                                     transition {
-                                        id == 0 || id > facts.sym_types.length || field.erased || field.type_id == |lowered_types|::TYPE_NONE -> false,
+                                        id == 0 || id > facts.sym_types.length || (field.erased && inst.op != |lpir|::OP_FIELD_READ) || field.type_id == |lowered_types|::TYPE_NONE ->
+                                            false,
                                         facts.sym_types[id - 1] != field.type_id -> false,
                                         _ -> {
                                             let expected: u32 = |lowered_types|::applied_field_type(facts, ty, field.symbol);

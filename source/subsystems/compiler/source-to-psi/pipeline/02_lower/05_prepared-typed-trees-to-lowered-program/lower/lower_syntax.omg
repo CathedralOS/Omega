@@ -2310,6 +2310,7 @@ machine selected_target(
 }
 
 machine specialized_result(
+    tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
@@ -2323,11 +2324,33 @@ machine specialized_result(
         _ -> 0
     };
     let index: u64 = spec as u64;
+    let direct_sym: u32 = match slot < resolved.expr_syms.length {
+        true -> resolved.expr_syms[slot],
+        false -> |rside|::SYMBOL_NONE
+    };
+    let callee_sym: u32 = match direct_sym != |rside|::SYMBOL_NONE {
+        true -> direct_sym,
+        false ->
+            match slot < tables.expressions.nodes.length {
+                true ->
+                    match tables.expressions.nodes[slot] {
+                        |exprs|::ExpressionNode::Call { value } -> {
+                            let callee_idx: u64 = value.callee.arena_index as u64;
+                            match callee_idx > 0u64 && callee_idx <= resolved.expr_syms.length {
+                                true -> resolved.expr_syms[callee_idx - 1u64],
+                                false -> |rside|::SYMBOL_NONE
+                            }
+                        },
+                        _ -> |rside|::SYMBOL_NONE
+                    },
+                false -> |rside|::SYMBOL_NONE
+            }
+    };
     let valid: bool8 = match {
-        index == 0 || spec > prepared.specs.count || index > prepared.specs.template_sym.length || slot >= resolved.expr_syms.length -> false,
-        prepared.specs.arg_count[index - 1] == 0 || prepared.specs.template_sym[index - 1] != resolved.expr_syms[slot] -> false,
+        index == 0 || spec > prepared.specs.count || index > prepared.specs.template_sym.length || callee_sym == |rside|::SYMBOL_NONE -> false,
+        prepared.specs.arg_count[index - 1] == 0 || prepared.specs.template_sym[index - 1] != callee_sym -> false,
         _ -> {
-            let signature: u32 = get_sym_type(typed, resolved.expr_syms[slot]);
+            let signature: u32 = get_sym_type(typed, callee_sym);
             |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE && |tside|::type_data_c(@typed.pool, signature) == declared
         }
     };
@@ -2376,7 +2399,7 @@ machine finish_lower_expr(
                     };
                     let instance: u32 = match tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Call && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_GENERIC_INSTANCE
                             && |instance_types|::lookup(@val_map.substitutions, declared) == |tside|::TYPE_NONE {
-                        true -> specialized_result(resolved, typed, prepared, val_map.owner_spec, slot, declared, program),
+                        true -> specialized_result(tables, resolved, typed, prepared, val_map.owner_spec, slot, declared, program),
                         false -> instance_type(@val_map.substitutions, declared, program)
                     };
                     let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
@@ -5072,7 +5095,7 @@ public machine closed_instance(
                 let valid: bool8 = match {
                     is_const -> !plain_types && symbol == |rside|::SYMBOL_NONE && structure == |tside|::TYPE_NONE,
                     structure != |tside|::TYPE_NONE && (|tside|::argument_extent(@typed.pool, structure) in |tside|::FixedArrayLength::Literal) ->
-                        !plain_types && symbol == |rside|::SYMBOL_NONE && parameter_type(resolved, typed, owner, count) == |tside|::TYPE_U64,
+                        !plain_types && symbol == |rside|::SYMBOL_NONE && |tside|::is_int_type(@typed.pool, parameter_type(resolved, typed, owner, count)),
                     structure != |tside|::TYPE_NONE ->
                         symbol == |rside|::SYMBOL_NONE && |tside|::structured_argument(resolved, @typed.pool, structure) == structure,
                     id > |pside|::MAX_PREPARED_SYMS -> !plain_types && closed_callback(resolved, typed, prepared, symbol, start),
@@ -5082,6 +5105,11 @@ public machine closed_instance(
                         let value: |pside|::ConstValue = |pside|::get_sym_const(prepared, symbol);
                         !plain_types && carrier != |tside|::TYPE_NONE && parameter_type(resolved, typed, owner, count) == carrier && (value.kind == |pside|::CONST_AGGREGATE
                             || value.kind == |pside|::CONST_UINT || value.kind == |pside|::CONST_INT || value.kind == |pside|::CONST_BOOL || value.kind == |pside|::CONST_CASE)
+                    },
+                    resolved.symbol_kind[id - 1] == |rside|::KIND_LOCAL || resolved.symbol_kind[id - 1] == |rside|::KIND_PARAMETER || resolved.symbol_kind[id - 1] == |rside|::KIND_PATTERN_BINDING -> {
+                        let carrier: u32 = get_sym_type(typed, symbol);
+                        let param_ty: u32 = parameter_type(resolved, typed, owner, count);
+                        !plain_types && carrier != |tside|::TYPE_NONE && param_ty == carrier && |tside|::is_int_type(@typed.pool, carrier)
                     },
                     resolved.symbol_kind[id - 1] == |rside|::KIND_CONFORMANCE -> !plain_types,
                     _ ->

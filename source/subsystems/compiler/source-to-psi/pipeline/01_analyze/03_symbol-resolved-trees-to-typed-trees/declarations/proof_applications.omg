@@ -101,7 +101,7 @@ machine erased_application(
             |tside|::type_kind(@typed.pool, typed.pool.args[index]) != |tside|::TY_KIND_CONST_INTEGER -> false,
             _ -> {
                 let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, slot as u32, |rside|::KIND_GENERIC_PARAM);
-                transition |type_declarations|::get_sym_type(typed, binder) == |tside|::TYPE_U64 {
+                transition |tside|::is_int_type(@typed.pool, |type_declarations|::get_sym_type(typed, binder)) {
                     true -> closed_indices(resolved, typed, symbol, parameters, instance, remaining - 1),
                     false -> false
                 }

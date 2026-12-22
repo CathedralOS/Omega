@@ -57,13 +57,24 @@ machine check_integer_cast(
             let slot: u64 = id - 1;
             let original: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[slot].type_id);
             let target_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, target_type);
-            let from_width: u32 = |lowered_types|::type_data_b(@facts.pool, original);
-            let to_width: u32 = |lowered_types|::type_data_b(@facts.pool, target_carrier);
+            let raw_from_width: u32 = |lowered_types|::type_data_b(@facts.pool, original);
+            let raw_to_width: u32 = |lowered_types|::type_data_b(@facts.pool, target_carrier);
+            let from_is_address: bool8 = original == |lowered_types|::TYPE_ADDRESS;
+            let to_is_address: bool8 = target_carrier == |lowered_types|::TYPE_ADDRESS;
+            let from_width: u32 = match from_is_address {
+                true -> 64u32,
+                false -> raw_from_width
+            };
+            let to_width: u32 = match to_is_address {
+                true -> 64u32,
+                false -> raw_to_width
+            };
             let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, original);
             let target_signed: bool8 = |scalar_facts|::int_type_is_signed(facts, target_carrier);
+            let address_boundary_cast: bool8 = from_is_address != to_is_address;
             transition {
                 |lowered_types|::type_kind(@facts.pool, original) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_kind(@facts.pool, target_carrier) != |lowered_types|::TY_KIND_INT || from_width == 0 || from_width > 64 || to_width == 0 || to_width > 64 -> {},
-                original == target_carrier || (from_width < to_width && (!signed || target_signed)) -> {
+                original == target_carrier || (!address_boundary_cast && from_width < to_width && (!signed || target_signed)) -> {
                     let bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
                     let operand: |s6_kb|::KnownBits = match bits.width == from_width {
                         true -> bits,

@@ -922,9 +922,10 @@ public machine emit(
                                         false -> invalid
                                     },
                                 declared_mask != 0u8 && interval in |ir|::EntryRange::Unrestricted -> make_emitted(first_req, req_count, first_ens, 0u64),
-                                // The scalar wire cannot express a binary result equation.
-                                // Publish no identity for the proved computation.
-                                interval in |ir|::EntryRange::Unrestricted && program.result_binary[machine_slot].left != 0 ->
+                                // The scalar wire cannot express a binary result equation or
+                                // a disjunctive zero-or-lower-bound relation. Publish no wire
+                                // identity for the Stage-06-proved contract.
+                                interval in |ir|::EntryRange::Unrestricted && (program.result_binary[machine_slot].left != 0 || has_result_lower_bound(program, machine_slot, 0u64)) ->
                                     make_emitted(first_req, req_count, first_ens, 0u64),
                                 interval in |ir|::EntryRange::Unrestricted && block_count == 1 && block_ext_count == 0 ->
                                     match emit_parameter_identity(
@@ -957,6 +958,20 @@ public machine emit(
                 }
             }
         }
+    }
+}
+
+machine has_result_lower_bound(
+    program: @|ir|::LoweredProgram,
+    owner: u64,
+    offset: u64
+) -> bool8
+    requires offset <= |ir|::MAX_RESULT_LOWER_BOUNDS
+    terminates by |ir|::MAX_RESULT_LOWER_BOUNDS - offset {
+    transition {
+        offset >= program.result_lower_bound_count || offset >= program.result_lower_bounds.length -> false,
+        program.result_lower_bounds[offset].owner == owner -> true,
+        _ -> has_result_lower_bound(program, owner, offset + 1u64)
     }
 }
 

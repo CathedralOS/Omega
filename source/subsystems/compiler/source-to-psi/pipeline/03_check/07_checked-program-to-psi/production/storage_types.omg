@@ -196,7 +196,7 @@ public machine scalar_field(
     typed: @|typed_table|::LoweredTypes,
     ty: u32
 ) -> bool8 {
-    ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 || scalar_referent(typed, ty)
+    ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 || ty == |typed_table|::TYPE_ADDRESS || scalar_referent(typed, ty)
 }
 
 public machine fixed_cast_scalar(
@@ -208,7 +208,8 @@ public machine fixed_cast_scalar(
     transition {
         direct != |typed_table|::TYPE_NONE -> direct,
         effective == |typed_table|::TYPE_UNTYPED_INT -> |typed_table|::TYPE_U64,
-        effective == |typed_table|::TYPE_USIZE || effective == |typed_table|::TYPE_ISIZE -> |typed_table|::TYPE_NONE,
+        effective == |typed_table|::TYPE_ADDRESS -> |typed_table|::TYPE_ADDRESS,
+        effective == |typed_table|::TYPE_ISIZE -> |typed_table|::TYPE_NONE,
         _ -> {
             let kind: u8 = |typed_table|::type_kind(@typed.pool, effective);
             match {

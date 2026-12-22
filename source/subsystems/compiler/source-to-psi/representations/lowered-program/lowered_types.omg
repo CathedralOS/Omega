@@ -600,13 +600,136 @@ public machine types_compatible(
                 false -> {
                     let expected_kind: u8 = type_kind(pool, expected);
                     let actual_kind: u8 = type_kind(pool, actual);
-                    transition (actual_kind == TY_KIND_UNTYPED_INT && expected_kind == TY_KIND_INT) || (expected_kind == TY_KIND_UNTYPED_INT && actual_kind == TY_KIND_INT)
-                            || (actual_kind == TY_KIND_UNTYPED_FLOAT && expected_kind == TY_KIND_FLOAT) || (expected_kind == TY_KIND_UNTYPED_FLOAT
-                            && actual_kind == TY_KIND_FLOAT) {
-                        true -> true,
-                        false -> false
+                    transition {
+                        (actual_kind == TY_KIND_UNTYPED_INT && expected_kind == TY_KIND_INT) || (expected_kind == TY_KIND_UNTYPED_INT && actual_kind == TY_KIND_INT) || (actual_kind == TY_KIND_UNTYPED_FLOAT && expected_kind == TY_KIND_FLOAT) || (expected_kind == TY_KIND_UNTYPED_FLOAT && actual_kind == TY_KIND_FLOAT) ->
+                            true,
+                        expected_kind == TY_KIND_GENERIC_INSTANCE && actual_kind == TY_KIND_GENERIC_INSTANCE ->
+                            compatible_outer_instances(pool, expected, actual),
+                        _ -> false
                     }
                 }
+            }
+        }
+    }
+
+    machine is_value_index_kind(
+        kind: u8
+    ) -> bool8 {
+        kind == TY_KIND_INPUT_INDEX || kind == TY_KIND_CONST_INTEGER
+    }
+
+    machine compatible_leaf_arg(
+        pool: @TypePool,
+        expected_arg: u32,
+        actual_arg: u32
+    ) -> bool8 {
+        transition expected_arg == actual_arg {
+            true -> true,
+            false -> {
+                let left_kind: u8 = type_kind(pool, expected_arg);
+                let right_kind: u8 = type_kind(pool, actual_arg);
+                is_value_index_kind(left_kind) && is_value_index_kind(right_kind) && ((left_kind == TY_KIND_INPUT_INDEX && type_data_b(pool, expected_arg) == 0u32)
+                    || (right_kind == TY_KIND_INPUT_INDEX && type_data_b(pool, actual_arg) == 0u32))
+            }
+        }
+    }
+
+    machine compatible_flat_instances(
+        pool: @TypePool,
+        expected_inst: u32,
+        actual_inst: u32
+    ) -> bool8 {
+        let owner: u32 = type_data_a(pool, expected_inst);
+        let count: u64 = type_data_c(pool, expected_inst) as u64;
+        let left_base: u64 = type_data_b(pool, expected_inst) as u64;
+        let right_base: u64 = type_data_b(pool, actual_inst) as u64;
+        let used: u64 = pool.args_count as u64;
+        transition {
+            owner == 0u32 || owner != type_data_a(pool, actual_inst) || count != (type_data_c(pool, actual_inst) as u64) -> false,
+            left_base > used || count > used - left_base || right_base > used || count > used - right_base -> false,
+            left_base > pool.args.length || count > pool.args.length - left_base || right_base > pool.args.length || count > pool.args.length - right_base ->
+                false,
+            _ -> compare_flat_args(pool, left_base, right_base, 0u64, count)
+        }
+
+        machine compare_flat_args(
+            pool: @TypePool,
+            left_base: u64,
+            right_base: u64,
+            offset: u64,
+            count: u64
+        ) -> bool8
+            requires offset <= count
+                && left_base <= pool.args.length
+                && count <= pool.args.length - left_base
+                && right_base <= pool.args.length
+                && count <= pool.args.length - right_base
+            terminates by count - offset {
+            transition offset == count {
+                true -> true,
+                false ->
+                    match compatible_leaf_arg(pool, pool.args[left_base + offset], pool.args[right_base + offset]) {
+                        true -> compare_flat_args(pool, left_base, right_base, offset + 1u64, count),
+                        false -> false
+                    }
+            }
+        }
+    }
+
+    machine compatible_outer_arg(
+        pool: @TypePool,
+        expected_arg: u32,
+        actual_arg: u32
+    ) -> bool8 {
+        transition compatible_leaf_arg(pool, expected_arg, actual_arg) {
+            true -> true,
+            false ->
+                type_kind(pool, expected_arg) == TY_KIND_GENERIC_INSTANCE && type_kind(pool, actual_arg) == TY_KIND_GENERIC_INSTANCE && compatible_flat_instances(
+                    pool,
+                    expected_arg,
+                    actual_arg
+                )
+        }
+    }
+
+    machine compatible_outer_instances(
+        pool: @TypePool,
+        expected_inst: u32,
+        actual_inst: u32
+    ) -> bool8 {
+        let owner: u32 = type_data_a(pool, expected_inst);
+        let count: u64 = type_data_c(pool, expected_inst) as u64;
+        let left_base: u64 = type_data_b(pool, expected_inst) as u64;
+        let right_base: u64 = type_data_b(pool, actual_inst) as u64;
+        let used: u64 = pool.args_count as u64;
+        transition {
+            owner == 0u32 || owner != type_data_a(pool, actual_inst) || count != (type_data_c(pool, actual_inst) as u64) -> false,
+            left_base > used || count > used - left_base || right_base > used || count > used - right_base -> false,
+            left_base > pool.args.length || count > pool.args.length - left_base || right_base > pool.args.length || count > pool.args.length - right_base ->
+                false,
+            _ -> compare_outer_args(pool, left_base, right_base, 0u64, count)
+        }
+
+        machine compare_outer_args(
+            pool: @TypePool,
+            left_base: u64,
+            right_base: u64,
+            offset: u64,
+            count: u64
+        ) -> bool8
+            requires offset <= count
+                && left_base <= pool.args.length
+                && count <= pool.args.length - left_base
+                && right_base <= pool.args.length
+                && count <= pool.args.length - right_base
+            terminates by count - offset {
+            transition offset == count {
+                true -> true,
+                false ->
+                    match compatible_outer_arg(pool, pool.args[left_base + offset], pool.args[right_base + offset]) {
+                        true -> compare_outer_args(pool, left_base, right_base, offset + 1u64, count),
+                        false -> false
+                    }
             }
         }
     }

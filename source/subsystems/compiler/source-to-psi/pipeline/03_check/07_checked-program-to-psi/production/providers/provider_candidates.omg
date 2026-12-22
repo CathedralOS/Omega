@@ -1,5 +1,5 @@
 // Static provider candidates belong to the closed applications that made it
-// into this module. Join on requirement symbols before translating either ID.
+// into this module. Join on requirement symbols and receivers before translating either ID.
 // Matches attach_provider_contracts and the static conformance publisher.
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -22,54 +22,98 @@ public machine publish(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
     let count: u64 = program.boundary_provider_selection_count;
-    let n: u64 = input.boundary_machine_count;
+    let boundary_count: u64 = input.boundary_machine_count;
     transition {
         input.candidate_count != 0 -> false,
         count == 0 -> true,
-        count > program.boundary_provider_selections.length || n > applications.length || n > input.boundary_machines.length -> false,
+        count > program.boundary_provider_selections.length || count > scratch.boundaries.length || boundary_count > applications.length || boundary_count > input.boundary_machines.length ->
+            false,
         _ -> {
-            mutable by_member: [u32; |symbols|::MAX_SYMBOLS];
-            mutable empty: [u32; |symbols|::MAX_SYMBOLS];
-            scratch.boundaries = empty;
-            index_selections(program, @program.boundary_provider_selections[..count], @mutable by_member[..], 0) && emit(
+            clear_boundaries(@mutable scratch.boundaries[..], count, 0u64);
+            let selections: @[|ir|::BoundaryProviderSelection] = @program.boundary_provider_selections[..count];
+            validate_selections(program, selections, 0u64) && emit(
                 program,
                 resolved,
                 typed,
                 numbering,
-                @applications[..n],
-                @by_member[..],
+                @applications[..boundary_count],
+                selections,
                 @mutable scratch.boundaries[..],
                 input,
-                0
-            ) && |selected|::publish(program, resolved, typed, @by_member[..], target, key, scratch, input)
+                0u64
+            ) && |selected|::publish(program, resolved, typed, @applications[..boundary_count], target, key, scratch, input)
         }
     }
 }
 
-machine index_selections(
+machine clear_boundaries(
+    boundaries: @mutable [u32],
+    count: u64,
+    index: u64
+)
+    requires index <= count && count <= boundaries.length
+    terminates by count - index {
+    transition index == count {
+        true -> {},
+        false -> {
+            boundaries[index] = 0u32;
+            clear_boundaries(boundaries, count, index + 1u64)
+        }
+    }
+}
+
+machine has_duplicate_selection(
+    selections: @[|ir|::BoundaryProviderSelection],
+    member: u32,
+    receiver: u32,
+    limit: u64,
+    index: u64
+) -> bool8
+    requires index <= limit && limit <= selections.length
+    terminates by limit - index {
+    transition {
+        index == limit -> false,
+        selections[index].requirement_member == member && selections[index].receiver == receiver -> true,
+        _ -> has_duplicate_selection(selections, member, receiver, limit, index + 1u64)
+    }
+}
+
+machine validate_selections(
     program: @|ir|::LoweredProgram,
     selections: @[|ir|::BoundaryProviderSelection],
-    by_member: @mutable [u32],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= selections.length
-    terminates by selections.length - i {
-    transition i == selections.length {
+    requires index <= selections.length
+    terminates by selections.length - index {
+    transition index == selections.length {
         true -> true,
         false -> {
-            let row: |ir|::BoundaryProviderSelection = selections[i];
+            let row: |ir|::BoundaryProviderSelection = selections[index];
             let member: u64 = row.requirement_member as u64;
             let machine_id: u64 = row.provider_machine as u64;
             transition {
-                member == 0 || member > by_member.length || by_member[member - 1] != 0 -> false,
-                machine_id == 0 || row.provider_machine > program.machine_count || machine_id > program.machine_requirement.length -> false,
-                program.machine_requirement[machine_id - 1] != row.requirement_member -> false,
-                _ -> {
-                    by_member[member - 1] = row.provider_machine;
-                    index_selections(program, selections, by_member, i + 1)
-                }
+                member == 0u64 || has_duplicate_selection(selections, row.requirement_member, row.receiver, index, 0u64) -> false,
+                machine_id == 0u64 || row.provider_machine > program.machine_count || machine_id > program.machine_requirement.length -> false,
+                program.machine_requirement[machine_id - 1u64] != row.requirement_member -> false,
+                _ -> validate_selections(program, selections, index + 1u64)
             }
         }
+    }
+}
+
+machine find_selection(
+    selections: @[|ir|::BoundaryProviderSelection],
+    member: u32,
+    receiver: u32,
+    index: u64
+) -> u64
+    requires index <= selections.length
+    ensures result <= selections.length
+    terminates by selections.length - index {
+    transition {
+        index == selections.length -> selections.length,
+        selections[index].requirement_member == member && selections[index].receiver == receiver -> index,
+        _ -> find_selection(selections, member, receiver, index + 1u64)
     }
 }
 
@@ -81,35 +125,37 @@ machine emit(
     typed: @|types|::LoweredTypes,
     numbering: |order|::Numbering,
     applications: @[u32],
-    by_member: @[u32],
+    selections: @[|ir|::BoundaryProviderSelection],
     boundaries: @mutable [u32],
     input: @mutable |codec|::CanonicalPublishInput,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= applications.length
-    terminates by applications.length - i {
-    transition i == applications.length {
+    requires index <= applications.length
+    terminates by applications.length - index {
+    transition index == applications.length {
         true -> true,
         false -> {
-            let id: u64 = applications[i] as u64;
-            let slot: u64 = id -| 1;
+            let app_id: u32 = applications[index];
+            let id: u64 = app_id as u64;
+            let slot: u64 = id -| 1u64;
             transition {
-                id == 0 || id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
+                id == 0u64 || id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
                 _ -> {
                     let app: |types|::BoundaryApplication = typed.boundary_applications[slot];
-                    let member: u64 = app.symbol as u64;
-                    transition {
-                        member == 0 || member > by_member.length || member > boundaries.length -> false,
-                        _ -> {
-                            let body: u64 = by_member[member - 1] as u64;
-                            let machine_slot: u64 = body -| 1;
+                    let sel_idx: u64 = find_selection(selections, app.symbol, app.receiver, 0u64);
+                    transition sel_idx >= selections.length {
+                        true -> emit(program, resolved, typed, numbering, applications, selections, boundaries, input, index + 1u64),
+                        false -> {
+                            let body: u64 = selections[sel_idx].provider_machine as u64;
+                            let machine_slot: u64 = body -| 1u64;
                             transition {
-                                body == 0 -> emit(program, resolved, typed, numbering, applications, by_member, boundaries, input, i + 1),
-                                machine_slot >= program.machines.length || boundaries[member - 1] != 0 || i >= 4294967295 -> false,
-                                !append(resolved, typed, app, program.machines[machine_slot].sym_id, i + 1, |order|::published(numbering, body), input) -> false,
+                                body == 0u64 || machine_slot >= program.machines.length || sel_idx >= boundaries.length || boundaries[sel_idx] != 0u32 || index >= 4294967295u64 ->
+                                    false,
+                                !append(resolved, typed, app, app_id, program.machines[machine_slot].sym_id, index + 1u64, |order|::published(numbering, body), input) ->
+                                    false,
                                 _ -> {
-                                    boundaries[member - 1] = (i + 1) as u32;
-                                    emit(program, resolved, typed, numbering, applications, by_member, boundaries, input, i + 1)
+                                    boundaries[sel_idx] = (index + 1u64) as u32;
+                                    emit(program, resolved, typed, numbering, applications, selections, boundaries, input, index + 1u64)
                                 }
                             }
                         }
@@ -124,55 +170,66 @@ machine append(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     app: |types|::BoundaryApplication,
+    app_id: u32,
     implementation: u32,
     boundary: u64,
     candidate: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
     let index: u64 = input.candidate_count;
-    let member: u64 = (app.symbol as u64) -| 1;
-    let body: u64 = (implementation as u64) -| 1;
+    let member: u64 = (app.symbol as u64) -| 1u64;
+    let body: u64 = (implementation as u64) -| 1u64;
+    let expected_sig: u32 = |types|::applied_boundary_signature(typed, app_id);
     transition {
-        app.receiver != 0 || app.member_arguments != 0 || app.signature == 0 || app.signature != |types|::boundary_signature(typed, app.symbol) -> false,
-        implementation == 0 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> false,
+        app.member_arguments != 0u32 || app.signature == 0u32 || app.signature != expected_sig -> false,
+        implementation == 0u32 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> false,
         member >= typed.boundary_owner.length || member >= resolved.symbol_name.length || body >= resolved.symbol_name.length -> false,
         typed.sym_types[body] != app.signature || resolved.symbol_name[member] != resolved.symbol_name[body] -> false,
-        index >= input.candidates.length || candidate == 0 || candidate > input.machine_count -> false,
+        index >= input.candidates.length || candidate == 0u64 || candidate > input.machine_count -> false,
         _ -> {
             let owner: u32 = typed.boundary_owner[member];
             let provider: u32 = resolved.symbol_parent[body];
-            let slot: u64 = (provider as u64) -| 1;
+            let slot: u64 = (provider as u64) -| 1u64;
             transition {
-                provider == 0 || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE -> false,
+                provider == 0u32 || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE -> false,
                 _ -> {
-                    // These source names are distinct from the qualified callable
-                    // and requirement identities assigned by the module interner.
-                    let service: |storage|::Name = |storage|::push_name(resolved, owner, "", input);
-                    let requirement: |storage|::Name = |storage|::push_name(resolved, app.symbol, "::", input);
-                    let path: |storage|::Name = |storage|::push_declaration_path(resolved, owner, input);
-                    let leaf: |storage|::Name = |storage|::push_name(resolved, app.symbol, "::", input);
-                    let prefix: @[u8] = "side_table::provider::";
-                    let declaration: |storage|::Name = |storage|::push_name(resolved, provider, prefix, input);
-                    let method: |storage|::Name = |storage|::push_name(resolved, implementation, "::", input);
-                    transition {
-                        boundary == 0 || boundary > input.boundary_machines.length || path.len == 0 || leaf.len == 0 -> false,
-                        service.len == 0 || requirement.len == 0 || declaration.len <= prefix.length || method.len == 0 -> false,
-                        !bind_receiver(input, boundary, service) -> false,
-                        _ -> {
-                            let start: u64 = declaration.start +| prefix.length;
-                            let length: u64 = declaration.len - prefix.length;
-                            input.boundary_machines[boundary - 1].source.path = |candidates|::name(path.start, path.len +| leaf.len);
-                            input.candidates[index] = |candidates|::Candidate {
-                                boundary: boundary,
-                                candidate: candidate,
-                                application: |candidates|::name(service.start, service.len),
-                                source_requirement: |candidates|::name(service.start, service.len +| requirement.len),
-                                declaration: |candidates|::name(declaration.start, declaration.len),
-                                provider: |candidates|::name(start, length),
-                                source_candidate: |candidates|::name(start, length +| method.len)
+                    mutable name_buf: [u8; 512];
+                    let name_len: u64 = |selected|::format_receiver_name(resolved, typed, owner, app.receiver, @mutable name_buf[..]);
+                    transition name_len == 0u64 || name_len > name_buf.length {
+                        true -> false,
+                        false -> {
+                            let service_start: u64 = |codec|::push_name_bytes(input, @name_buf[..name_len]);
+                            let service: |storage|::Name = match service_start < |codec|::CANONICAL_MAX_NAMES {
+                                true -> |storage|::Name { start: service_start, len: name_len, .. },
+                                false -> |storage|::Name { full: true, .. }
                             };
-                            input.candidate_count = index + 1;
-                            true
+                            let requirement: |storage|::Name = |storage|::push_name(resolved, app.symbol, "::", input);
+                            let path: |storage|::Name = |storage|::push_declaration_path(resolved, owner, input);
+                            let leaf: |storage|::Name = |storage|::push_name(resolved, app.symbol, "::", input);
+                            let prefix: @[u8] = "side_table::provider::";
+                            let declaration: |storage|::Name = |storage|::push_name(resolved, provider, prefix, input);
+                            let method: |storage|::Name = |storage|::push_name(resolved, implementation, "::", input);
+                            transition {
+                                boundary == 0u64 || boundary > input.boundary_machines.length || path.len == 0u64 || leaf.len == 0u64 -> false,
+                                service.len == 0u64 || requirement.len == 0u64 || declaration.len <= prefix.length || method.len == 0u64 -> false,
+                                !bind_receiver(input, boundary, service) -> false,
+                                _ -> {
+                                    let start: u64 = declaration.start +| prefix.length;
+                                    let length: u64 = declaration.len - prefix.length;
+                                    input.boundary_machines[boundary - 1u64].source.path = |candidates|::name(path.start, path.len +| leaf.len);
+                                    input.candidates[index] = |candidates|::Candidate {
+                                        boundary: boundary,
+                                        candidate: candidate,
+                                        application: |candidates|::name(service.start, service.len),
+                                        source_requirement: |candidates|::name(service.start, service.len +| requirement.len),
+                                        declaration: |candidates|::name(declaration.start, declaration.len),
+                                        provider: |candidates|::name(start, length),
+                                        source_candidate: |candidates|::name(start, length +| method.len)
+                                    };
+                                    input.candidate_count = index + 1u64;
+                                    true
+                                }
+                            }
                         }
                     }
                 }
@@ -189,15 +246,15 @@ machine bind_receiver(
     boundary: u64,
     receiver: |storage|::Name
 ) -> bool8 {
-    let slot: u64 = boundary -| 1;
+    let slot: u64 = boundary -| 1u64;
     transition {
-        boundary == 0 || boundary > input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
+        boundary == 0u64 || boundary > input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
         _ -> {
             let row: |codec|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
             let service: u64 = row.owning_service;
             transition {
-                row.id != boundary || !row.has_owning_service || service == 0 || service > input.service_count || service > input.services.length -> false,
-                _ -> assign(@mutable input.services[service - 1], service, receiver)
+                row.id != boundary || !row.has_owning_service || service == 0u64 || service > input.service_count || service > input.services.length -> false,
+                _ -> assign(@mutable input.services[service - 1u64], service, receiver)
             }
         }
     }
