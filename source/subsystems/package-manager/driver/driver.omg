@@ -776,6 +776,103 @@ public machine inspect_source_closure_target(
     }
 }
 
+// Reads `<label> <64hex>` into `digest_out`.
+machine read_digest_field(
+    section: @[u8],
+    cursor: @mutable TextCursor,
+    label: @[u8],
+    digest_out: @mutable [u8; 32]
+) -> LockfileStatus {
+    let field: ParsedLineField = read_labeled_field(section, cursor, label);
+    transition field.valid && field.value_start <= section.length && field.value_length <= section.length - field.value_start {
+        false -> LockfileStatus::InvalidFraming,
+        true ->
+            match parse_digest64(@section[field.value_start..field.value_start + field.value_length], digest_out) {
+                false -> LockfileStatus::InvalidHexDigest,
+                true -> LockfileStatus::Valid
+            }
+    }
+}
+
+data AcceptanceRow [copy] {
+    status: LockfileStatus;
+    kind: u64;
+    key: [u8; 32];
+}
+
+machine rejected_acceptance_row(
+    status: LockfileStatus
+) -> AcceptanceRow {
+    mutable empty_key: [u8; 32];
+    AcceptanceRow { status: status, kind: ROW_KIND_INVALID, key: empty_key }
+}
+
+// Reads the `row` kind and `key` digest that order acceptance rows.
+machine read_acceptance_row(
+    section: @[u8],
+    cursor: @mutable TextCursor
+) -> AcceptanceRow {
+    let row_field: ParsedLineField = read_labeled_field(section, cursor, "row");
+    transition row_field.valid && row_field.value_start <= section.length && row_field.value_length <= section.length - row_field.value_start {
+        false -> rejected_acceptance_row(LockfileStatus::InvalidFraming),
+        true -> {
+            let row_kind: u64 = parse_acceptance_row_kind(@section[row_field.value_start..row_field.value_start + row_field.value_length]);
+            match row_kind > |lock_budget|::MAX_VALID_ROW_KIND {
+                true -> rejected_acceptance_row(LockfileStatus::InvalidFraming),
+                false -> {
+                    mutable decoded_key: [u8; 32];
+                    let key_status: LockfileStatus = read_digest_field(section, cursor, "key", @mutable decoded_key);
+                    match !is_lockfile_valid(key_status) {
+                        true -> rejected_acceptance_row(key_status),
+                        false -> AcceptanceRow {
+                                status: LockfileStatus::Valid,
+                                kind: row_kind,
+                                key: decoded_key
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Reads the length-delimited `meaning`, which must be nonempty and end in LF.
+machine check_acceptance_meaning(
+    section: @[u8],
+    cursor: @mutable TextCursor
+) -> LockfileStatus {
+    let meaning: ParsedSection = read_length_delimited_section(section, cursor, "meaning", section.length);
+    let meaning_start: u64 = meaning.start;
+    let meaning_length: u64 = meaning.length;
+    match !is_lockfile_valid(meaning.status) {
+        true -> meaning.status,
+        false -> {
+            transition meaning_length > 0u64 && meaning_start < section.length && meaning_length <= section.length - meaning_start {
+                false -> LockfileStatus::InvalidFraming,
+                true -> check_final_newline(section, meaning_start, meaning_length - 1u64)
+            }
+        }
+    }
+
+    machine check_final_newline(
+        section: @[u8],
+        meaning_start: u64,
+        last_offset: u64
+    ) -> LockfileStatus
+        requires meaning_start <= section.length {
+        transition last_offset < section.length - meaning_start && meaning_start <= 18446744073709551615u64 - last_offset {
+            false -> LockfileStatus::InvalidFraming,
+            true -> {
+                let last_position: u64 = meaning_start + last_offset;
+                transition last_position < section.length && section[last_position] == 10u8 {
+                    false -> LockfileStatus::InvalidFraming,
+                    true -> LockfileStatus::Valid
+                }
+            }
+        }
+    }
+}
+
 machine parse_acceptance_rows_loop(
     section: @[u8],
     cursor: @mutable TextCursor,
@@ -788,82 +885,79 @@ machine parse_acceptance_rows_loop(
     transition remaining_rows == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
-            let row_field: ParsedLineField = read_labeled_field(section, cursor, "row");
-            transition row_field.valid && row_field.value_start <= section.length && row_field.value_length <= section.length - row_field.value_start {
-                false -> LockfileStatus::InvalidFraming,
-                true -> {
-                    let row_kind: u64 = parse_acceptance_row_kind(@section[row_field.value_start..row_field.value_start + row_field.value_length]);
-                    match row_kind > |lock_budget|::MAX_VALID_ROW_KIND {
+            let row: AcceptanceRow = read_acceptance_row(section, cursor);
+            match !is_lockfile_valid(row.status) {
+                true -> row.status,
+                false -> {
+                    let order_ok: bool8 = match !has_previous {
+                        true -> true,
+                        false -> previous_kind < row.kind || (previous_kind == row.kind && |review_decision|::digest32_cmp(previous_key, row.key) < 0i8)
+                    };
+                    match !order_ok {
                         true -> LockfileStatus::InvalidFraming,
                         false -> {
-                            let key_field: ParsedLineField = read_labeled_field(section, cursor, "key");
-                            transition key_field.valid && key_field.value_start <= section.length && key_field.value_length <= section.length - key_field.value_start {
-                                false -> LockfileStatus::InvalidFraming,
-                                true -> {
-                                    mutable decoded_key: [u8; 32];
-                                    let hex_ok: bool8 = parse_digest64(
-                                        @section[key_field.value_start..key_field.value_start + key_field.value_length],
-                                        @mutable decoded_key
-                                    );
-                                    match !hex_ok {
-                                        true -> LockfileStatus::InvalidHexDigest,
-                                        false -> {
-                                            let order_ok: bool8 = match !has_previous {
-                                                true -> true,
-                                                false ->
-                                                    previous_kind < row_kind || (previous_kind == row_kind && |review_decision|::digest32_cmp(
-                                                        previous_key,
-                                                        decoded_key
-                                                    ) < 0i8)
-                                            };
-                                            match !order_ok {
-                                                true -> LockfileStatus::InvalidFraming,
-                                                false -> {
-                                                    let meaning: ParsedSection = read_length_delimited_section(section, cursor, "meaning", section.length);
-                                                    match !is_lockfile_valid(meaning.status) {
-                                                        true -> meaning.status,
-                                                        false -> {
-                                                            let meaning_start: u64 = meaning.start;
-                                                            let meaning_len: u64 = meaning.length;
-                                                            transition meaning_len > 0u64 && meaning_start < section.length && meaning_len <= section.length - meaning_start {
-                                                                false -> LockfileStatus::InvalidFraming,
-                                                                true -> {
-                                                                    let last_offset: u64 = meaning_len - 1u64;
-                                                                    transition last_offset < section.length - meaning_start && meaning_start <= 18446744073709551615u64 - last_offset {
-                                                                        false -> LockfileStatus::InvalidFraming,
-                                                                        true -> {
-                                                                            let last_pos: u64 = meaning_start + last_offset;
-                                                                            transition last_pos < section.length {
-                                                                                false -> LockfileStatus::InvalidFraming,
-                                                                                true ->
-                                                                                    match section[last_pos] == 10u8 {
-                                                                                        false -> LockfileStatus::InvalidFraming,
-                                                                                        true ->
-                                                                                            parse_acceptance_rows_loop(
-                                                                                                section,
-                                                                                                cursor,
-                                                                                                remaining_rows - 1u64,
-                                                                                                true,
-                                                                                                row_kind,
-                                                                                                decoded_key
-                                                                                            )
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            let meaning_status: LockfileStatus = check_acceptance_meaning(section, cursor);
+                            match !is_lockfile_valid(meaning_status) {
+                                true -> meaning_status,
+                                false -> parse_acceptance_rows_loop(section, cursor, remaining_rows - 1u64, true, row.kind, row.key)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine budget_charge_status(
+    charge_status: u64
+) -> LockfileStatus {
+    match charge_status == |lock_budget|::TEXT_OK {
+        true -> LockfileStatus::Valid,
+        false ->
+            match charge_status == |lock_budget|::ERR_COUNT_LIMIT_EXCEEDED {
+                true -> LockfileStatus::CountLimitExceeded,
+                false -> LockfileStatus::AllocationLimitExceeded
+            }
+    }
+}
+
+// Checks the acceptance schema, then admits and charges the `rows` count.
+machine admit_acceptance_row_count(
+    section: @[u8],
+    cursor: @mutable TextCursor,
+    budget: @mutable |lock_budget|::LockTextBudget
+) -> ParsedCountField {
+    let schema_field: ParsedCountField = read_count_field(section, cursor, "acceptance_schema", 1000000u64);
+    match !is_lockfile_valid(schema_field.status) {
+        true -> ParsedCountField { status: schema_field.status, value: 0u64 },
+        false ->
+            match schema_field.value != |lock_budget|::CURRENT_ACCEPTANCE_SCHEMA {
+                true -> ParsedCountField {
+                        status: LockfileStatus::UnsupportedAcceptanceSchema,
+                        value: 0u64
+                    },
+                false -> {
+                    let rows_field: ParsedCountField = read_count_field(section, cursor, "rows", budget.remaining_policy_elements);
+                    match !is_lockfile_valid(rows_field.status) {
+                        true -> ParsedCountField { status: rows_field.status, value: 0u64 },
+                        false -> charge_rows(section.length, rows_field.value, budget)
+                    }
+                }
+            }
+    }
+
+    machine charge_rows(
+        section_length: u64,
+        row_count: u64,
+        budget: @mutable |lock_budget|::LockTextBudget
+    ) -> ParsedCountField {
+        let max_possible_rows: u64 = section_length / |lock_budget|::MIN_ACCEPTANCE_ROW_TEXT_BYTES;
+        match row_count > max_possible_rows {
+            true -> ParsedCountField { status: LockfileStatus::InvalidFraming, value: 0u64 },
+            false -> {
+                let charge_status: LockfileStatus = budget_charge_status(|lock_budget|::budget_charge_baseline(budget, section_length, row_count));
+                ParsedCountField { status: charge_status, value: row_count }
             }
         }
     }
@@ -874,59 +968,24 @@ machine parse_acceptance_section(
     budget: @mutable |lock_budget|::LockTextBudget
 ) -> AcceptanceSectionSummary {
     mutable cursor: TextCursor = TextCursor { position: 0u64 };
-    let schema_field: ParsedCountField = read_count_field(section, @mutable cursor, "acceptance_schema", 1000000u64);
-    match !is_lockfile_valid(schema_field.status) {
-        true -> AcceptanceSectionSummary { status: schema_field.status, row_count: 0u64 },
-        false ->
-            match schema_field.value != |lock_budget|::CURRENT_ACCEPTANCE_SCHEMA {
-                true -> AcceptanceSectionSummary {
-                        status: LockfileStatus::UnsupportedAcceptanceSchema,
-                        row_count: 0u64
-                    },
-                false -> {
-                    let rows_field: ParsedCountField = read_count_field(section, @mutable cursor, "rows", budget.remaining_policy_elements);
-                    match !is_lockfile_valid(rows_field.status) {
-                        true -> AcceptanceSectionSummary { status: rows_field.status, row_count: 0u64 },
-                        false -> {
-                            let max_possible_rows: u64 = section.length / |lock_budget|::MIN_ACCEPTANCE_ROW_TEXT_BYTES;
-                            match rows_field.value > max_possible_rows {
-                                true -> AcceptanceSectionSummary { status: LockfileStatus::InvalidFraming, row_count: 0u64 },
-                                false -> {
-                                    let charge_status: u64 = |lock_budget|::budget_charge_baseline(budget, section.length, rows_field.value);
-                                    match charge_status != |lock_budget|::TEXT_OK {
-                                        true -> {
-                                            let err_status: LockfileStatus = match charge_status == |lock_budget|::ERR_COUNT_LIMIT_EXCEEDED {
-                                                true -> LockfileStatus::CountLimitExceeded,
-                                                false -> LockfileStatus::AllocationLimitExceeded
-                                            };
-                                            AcceptanceSectionSummary { status: err_status, row_count: 0u64 }
-                                        },
-                                        false -> {
-                                            mutable initial_key: [u8; 32];
-                                            let rows_status: LockfileStatus = parse_acceptance_rows_loop(
-                                                section,
-                                                @mutable cursor,
-                                                rows_field.value,
-                                                false,
-                                                0u64,
-                                                initial_key
-                                            );
-                                            match !is_lockfile_valid(rows_status) {
-                                                true -> AcceptanceSectionSummary { status: rows_status, row_count: 0u64 },
-                                                false ->
-                                                    match expect_exact_line(section, @mutable cursor, "end_acceptance") && cursor.position == section.length {
-                                                        false -> AcceptanceSectionSummary { status: LockfileStatus::InvalidFraming, row_count: 0u64 },
-                                                        true -> AcceptanceSectionSummary { status: LockfileStatus::Valid, row_count: rows_field.value }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
+    let admitted_rows: ParsedCountField = admit_acceptance_row_count(section, @mutable cursor, budget);
+    match !is_lockfile_valid(admitted_rows.status) {
+        true -> AcceptanceSectionSummary { status: admitted_rows.status, row_count: 0u64 },
+        false -> {
+            mutable initial_key: [u8; 32];
+            let rows_status: LockfileStatus = parse_acceptance_rows_loop(section, @mutable cursor, admitted_rows.value, false, 0u64, initial_key);
+            match !is_lockfile_valid(rows_status) {
+                true -> AcceptanceSectionSummary { status: rows_status, row_count: 0u64 },
+                false ->
+                    match expect_exact_line(section, @mutable cursor, "end_acceptance") && cursor.position == section.length {
+                        false -> AcceptanceSectionSummary { status: LockfileStatus::InvalidFraming, row_count: 0u64 },
+                        true -> AcceptanceSectionSummary {
+                                status: LockfileStatus::Valid,
+                                row_count: admitted_rows.value
                             }
-                        }
                     }
-                }
             }
+        }
     }
 }
 
@@ -990,6 +1049,79 @@ machine parse_compilation_permissions_loop(
     }
 }
 
+// Checks one binding from `role` through its permission rows.
+machine check_compilation_binding(
+    section: @[u8],
+    cursor: @mutable TextCursor
+) -> LockfileStatus {
+    let role_field: ParsedCountField = read_count_field(section, cursor, "role", 255u64);
+    match !is_lockfile_valid(role_field.status) {
+        true -> role_field.status,
+        false -> {
+            mutable owner_digest: [u8; 32];
+            let owner_status: LockfileStatus = read_digest_field(section, cursor, "owner", @mutable owner_digest);
+            match !is_lockfile_valid(owner_status) {
+                true -> owner_status,
+                false -> {
+                    let declaration: ParsedSection = read_length_delimited_section(section, cursor, "declaration", section.length);
+                    match !is_lockfile_valid(declaration.status) {
+                        true -> declaration.status,
+                        false -> check_schema_and_plan(section, cursor)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_schema_and_plan(
+        section: @[u8],
+        cursor: @mutable TextCursor
+    ) -> LockfileStatus {
+        mutable schema_digest: [u8; 32];
+        let schema_status: LockfileStatus = read_digest_field(section, cursor, "schema", @mutable schema_digest);
+        match !is_lockfile_valid(schema_status) {
+            true -> schema_status,
+            false -> {
+                let plan_status: LockfileStatus = check_plan_field(section, cursor);
+                match !is_lockfile_valid(plan_status) {
+                    true -> plan_status,
+                    false -> check_permissions(section, cursor)
+                }
+            }
+        }
+    }
+
+    // plan (none | <64hex>)
+    machine check_plan_field(
+        section: @[u8],
+        cursor: @mutable TextCursor
+    ) -> LockfileStatus {
+        let plan_field: ParsedLineField = read_labeled_field(section, cursor, "plan");
+        transition plan_field.valid && plan_field.value_start <= section.length && plan_field.value_length <= section.length - plan_field.value_start {
+            false -> LockfileStatus::InvalidFraming,
+            true -> {
+                let plan_slice: @[u8] = @section[plan_field.value_start..plan_field.value_start + plan_field.value_length];
+                mutable plan_digest: [u8; 32];
+                match |review_render|::bytes_eq(plan_slice, "none") || parse_digest64(plan_slice, @mutable plan_digest) {
+                    false -> LockfileStatus::InvalidHexDigest,
+                    true -> LockfileStatus::Valid
+                }
+            }
+        }
+    }
+
+    machine check_permissions(
+        section: @[u8],
+        cursor: @mutable TextCursor
+    ) -> LockfileStatus {
+        let permissions_field: ParsedCountField = read_count_field(section, cursor, "permissions", section.length);
+        match !is_lockfile_valid(permissions_field.status) {
+            true -> permissions_field.status,
+            false -> parse_compilation_permissions_loop(section, cursor, permissions_field.value)
+        }
+    }
+}
+
 machine parse_compilation_bindings_loop(
     section: @[u8],
     cursor: @mutable TextCursor,
@@ -999,86 +1131,10 @@ machine parse_compilation_bindings_loop(
     transition remaining_bindings == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
-            let role_field: ParsedCountField = read_count_field(section, cursor, "role", 255u64);
-            match !is_lockfile_valid(role_field.status) {
-                true -> role_field.status,
-                false -> {
-                    let owner_field: ParsedLineField = read_labeled_field(section, cursor, "owner");
-                    transition owner_field.valid && owner_field.value_start <= section.length && owner_field.value_length <= section.length - owner_field.value_start {
-                        false -> LockfileStatus::InvalidFraming,
-                        true -> {
-                            mutable owner_digest: [u8; 32];
-                            match !parse_digest64(@section[owner_field.value_start..owner_field.value_start + owner_field.value_length], @mutable owner_digest) {
-                                true -> LockfileStatus::InvalidHexDigest,
-                                false -> {
-                                    let decl_section: ParsedSection = read_length_delimited_section(section, cursor, "declaration", section.length);
-                                    match !is_lockfile_valid(decl_section.status) {
-                                        true -> decl_section.status,
-                                        false -> {
-                                            let schema_field: ParsedLineField = read_labeled_field(section, cursor, "schema");
-                                            transition schema_field.valid && schema_field.value_start <= section.length && schema_field.value_length <= section.length - schema_field.value_start {
-                                                false -> LockfileStatus::InvalidFraming,
-                                                true -> {
-                                                    mutable schema_digest: [u8; 32];
-                                                    match !parse_digest64(
-                                                            @section[schema_field.value_start..schema_field.value_start + schema_field.value_length],
-                                                            @mutable schema_digest
-                                                        ) {
-                                                        true -> LockfileStatus::InvalidHexDigest,
-                                                        false -> {
-                                                            let plan_field: ParsedLineField = read_labeled_field(section, cursor, "plan");
-                                                            transition plan_field.valid && plan_field.value_start <= section.length && plan_field.value_length <= section.length - plan_field.value_start {
-                                                                false -> LockfileStatus::InvalidFraming,
-                                                                true -> {
-                                                                    let plan_slice: @[u8] = @section[plan_field.value_start..plan_field.value_start + plan_field.value_length];
-                                                                    mutable plan_digest: [u8; 32];
-                                                                    let plan_ok: bool8 = |review_render|::bytes_eq(plan_slice, "none") || parse_digest64(
-                                                                        plan_slice,
-                                                                        @mutable plan_digest
-                                                                    );
-                                                                    match !plan_ok {
-                                                                        true -> LockfileStatus::InvalidHexDigest,
-                                                                        false -> {
-                                                                            let perms_field: ParsedCountField = read_count_field(
-                                                                                section,
-                                                                                cursor,
-                                                                                "permissions",
-                                                                                section.length
-                                                                            );
-                                                                            match !is_lockfile_valid(perms_field.status) {
-                                                                                true -> perms_field.status,
-                                                                                false -> {
-                                                                                    let perms_status: LockfileStatus = parse_compilation_permissions_loop(
-                                                                                        section,
-                                                                                        cursor,
-                                                                                        perms_field.value
-                                                                                    );
-                                                                                    match !is_lockfile_valid(perms_status) {
-                                                                                        true -> perms_status,
-                                                                                        false ->
-                                                                                            parse_compilation_bindings_loop(
-                                                                                                section,
-                                                                                                cursor,
-                                                                                                remaining_bindings - 1u64
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let binding_status: LockfileStatus = check_compilation_binding(section, cursor);
+            match !is_lockfile_valid(binding_status) {
+                true -> binding_status,
+                false -> parse_compilation_bindings_loop(section, cursor, remaining_bindings - 1u64)
             }
         }
     }
@@ -1100,6 +1156,97 @@ machine validate_lower_hex_even_loop(
     }
 }
 
+// Checks the nonzero `compiler` digest and the `package` digest.
+machine check_compilation_identity(
+    section: @[u8],
+    cursor: @mutable TextCursor
+) -> LockfileStatus {
+    mutable compiler_digest: [u8; 32];
+    let compiler_status: LockfileStatus = read_digest_field(section, cursor, "compiler", @mutable compiler_digest);
+    match !is_lockfile_valid(compiler_status) {
+        true -> compiler_status,
+        false ->
+            match !digest_bytes_nonzero(@compiler_digest, 0u64) {
+                true -> LockfileStatus::ZeroCompilerIdentity,
+                false -> {
+                    mutable package_digest: [u8; 32];
+                    let package_status: LockfileStatus = read_digest_field(section, cursor, "package", @mutable package_digest);
+                    package_status
+                }
+            }
+    }
+}
+
+// Checks that the section names the occurrence that contains it.
+machine check_compilation_context(
+    section: @[u8],
+    cursor: @mutable TextCursor,
+    expected_purpose: @[u8],
+    expected_target: @[u8],
+    expected_execution: @[u8]
+) -> LockfileStatus {
+    let purpose_field: ParsedLineField = read_labeled_field(section, cursor, "purpose");
+    let target_field: ParsedLineField = read_labeled_field(section, cursor, "target");
+    let execution_field: ParsedLineField = read_labeled_field(section, cursor, "execution");
+    transition purpose_field.valid && target_field.valid && execution_field.valid && purpose_field.value_start <= section.length && purpose_field.value_length <= section.length - purpose_field.value_start
+            && target_field.value_start <= section.length && target_field.value_length <= section.length - target_field.value_start && execution_field.value_start <= section.length
+            && execution_field.value_length <= section.length - execution_field.value_start {
+        false -> LockfileStatus::InvalidFraming,
+        true -> {
+            let purpose: @[u8] = @section[purpose_field.value_start..purpose_field.value_start + purpose_field.value_length];
+            let target: @[u8] = @section[target_field.value_start..target_field.value_start + target_field.value_length];
+            let execution: @[u8] = @section[execution_field.value_start..execution_field.value_start + execution_field.value_length];
+            match |review_render|::bytes_eq(purpose, expected_purpose) && |review_render|::bytes_eq(target, expected_target) && |review_render|::bytes_eq(
+                    execution,
+                    expected_execution
+                ) {
+                false -> LockfileStatus::OccurrenceCoverage,
+                true -> LockfileStatus::Valid
+            }
+        }
+    }
+}
+
+// Reads the optional `native_bindings_v1 <hex>` line, then `end_compilation`
+// as the final line of the section.
+machine check_compilation_tail(
+    section: @[u8],
+    cursor: @mutable TextCursor
+) -> LockfileStatus {
+    let tail_line: SliceSpan = read_line_span(section, cursor);
+    transition tail_line.found && tail_line.start <= section.length && tail_line.length <= section.length - tail_line.start {
+        false -> LockfileStatus::InvalidFraming,
+        true -> {
+            let tail_slice: @[u8] = @section[tail_line.start..tail_line.start + tail_line.length];
+            transition {
+                |review_render|::bytes_eq(tail_slice, "end_compilation") ->
+                    match cursor.position == section.length {
+                        true -> LockfileStatus::Valid,
+                        false -> LockfileStatus::InvalidFraming
+                    },
+                tail_slice.length >= 19u64 && starts_with_bytes(tail_slice, "native_bindings_v1 ") ->
+                    check_native_bindings(section, cursor, @tail_slice[19u64..tail_slice.length]),
+                _ -> LockfileStatus::InvalidFraming
+            }
+        }
+    }
+
+    machine check_native_bindings(
+        section: @[u8],
+        cursor: @mutable TextCursor,
+        hex_payload: @[u8]
+    ) -> LockfileStatus {
+        match hex_payload.length == 0u64 || (hex_payload.length & 1u64) != 0u64 || !validate_lower_hex_even_loop(hex_payload, 0u64) {
+            true -> LockfileStatus::InvalidHexDigest,
+            false ->
+                match expect_exact_line(section, cursor, "end_compilation") && cursor.position == section.length {
+                    true -> LockfileStatus::Valid,
+                    false -> LockfileStatus::InvalidFraming
+                }
+        }
+    }
+}
+
 machine parse_compilation_section(
     section: @[u8],
     expected_purpose: @[u8],
@@ -1111,120 +1258,193 @@ machine parse_compilation_section(
         true -> LockfileStatus::AllocationLimitExceeded,
         false -> {
             mutable cursor: TextCursor = TextCursor { position: 0u64 };
-            let compiler_field: ParsedLineField = read_labeled_field(section, @mutable cursor, "compiler");
-            transition compiler_field.valid && compiler_field.value_start <= section.length && compiler_field.value_length <= section.length - compiler_field.value_start {
-                false -> LockfileStatus::InvalidFraming,
-                true -> {
-                    mutable compiler_digest: [u8; 32];
-                    match !parse_digest64(
-                            @section[compiler_field.value_start..compiler_field.value_start + compiler_field.value_length],
-                            @mutable compiler_digest
-                        ) {
-                        true -> LockfileStatus::InvalidHexDigest,
-                        false ->
-                            match !digest_bytes_nonzero(@compiler_digest, 0u64) {
-                                true -> LockfileStatus::ZeroCompilerIdentity,
-                                false -> {
-                                    let package_field: ParsedLineField = read_labeled_field(section, @mutable cursor, "package");
-                                    transition package_field.valid && package_field.value_start <= section.length && package_field.value_length <= section.length - package_field.value_start {
-                                        false -> LockfileStatus::InvalidFraming,
-                                        true -> {
-                                            mutable package_digest: [u8; 32];
-                                            match !parse_digest64(
-                                                    @section[package_field.value_start..package_field.value_start + package_field.value_length],
-                                                    @mutable package_digest
-                                                ) {
-                                                true -> LockfileStatus::InvalidHexDigest,
-                                                false -> {
-                                                    let purpose_field: ParsedLineField = read_labeled_field(section, @mutable cursor, "purpose");
-                                                    let target_field: ParsedLineField = read_labeled_field(section, @mutable cursor, "target");
-                                                    let execution_field: ParsedLineField = read_labeled_field(section, @mutable cursor, "execution");
-                                                    transition purpose_field.valid && target_field.valid && execution_field.valid && purpose_field.value_start <= section.length
-                                                            && purpose_field.value_length <= section.length - purpose_field.value_start && target_field.value_start <= section.length
-                                                            && target_field.value_length <= section.length - target_field.value_start && execution_field.value_start <= section.length
-                                                            && execution_field.value_length <= section.length - execution_field.value_start {
-                                                        false -> LockfileStatus::InvalidFraming,
-                                                        true -> {
-                                                            let matches_context: bool8 = |review_render|::bytes_eq(
-                                                                @section[purpose_field.value_start..purpose_field.value_start + purpose_field.value_length],
-                                                                expected_purpose
-                                                            ) && |review_render|::bytes_eq(
-                                                                @section[target_field.value_start..target_field.value_start + target_field.value_length],
-                                                                expected_target
-                                                            ) && |review_render|::bytes_eq(
-                                                                @section[execution_field.value_start..execution_field.value_start + execution_field.value_length],
-                                                                expected_execution
-                                                            );
-                                                            match !matches_context {
-                                                                true -> LockfileStatus::OccurrenceCoverage,
-                                                                false -> {
-                                                                    let bindings_field: ParsedCountField = read_count_field(
-                                                                        section,
-                                                                        @mutable cursor,
-                                                                        "bindings",
-                                                                        budget.remaining_policy_elements
-                                                                    );
-                                                                    match !is_lockfile_valid(bindings_field.status) {
-                                                                        true -> bindings_field.status,
-                                                                        false -> {
-                                                                            let bindings_status: LockfileStatus = parse_compilation_bindings_loop(
-                                                                                section,
-                                                                                @mutable cursor,
-                                                                                bindings_field.value
-                                                                            );
-                                                                            match !is_lockfile_valid(bindings_status) {
-                                                                                true -> bindings_status,
-                                                                                false -> {
-                                                                                    let tail_line: SliceSpan = read_line_span(section, @mutable cursor);
-                                                                                    transition tail_line.found && tail_line.start <= section.length
-                                                                                            && tail_line.length <= section.length - tail_line.start {
-                                                                                        false -> LockfileStatus::InvalidFraming,
-                                                                                        true -> {
-                                                                                            let tail_slice: @[u8] = @section[tail_line.start..tail_line.start + tail_line.length];
-                                                                                            transition {
-                                                                                                |review_render|::bytes_eq(tail_slice, "end_compilation") ->
-                                                                                                    match cursor.position == section.length {
-                                                                                                        true -> LockfileStatus::Valid,
-                                                                                                        false -> LockfileStatus::InvalidFraming
-                                                                                                    },
-                                                                                                tail_slice.length >= 19u64 && starts_with_bytes(tail_slice, "native_bindings_v1 ") -> {
-                                                                                                    let hex_payload: @[u8] = @tail_slice[19u64..tail_slice.length];
-                                                                                                    match hex_payload.length == 0u64 || (hex_payload.length & 1u64) != 0u64
-                                                                                                            || !validate_lower_hex_even_loop(hex_payload, 0u64) {
-                                                                                                        true -> LockfileStatus::InvalidHexDigest,
-                                                                                                        false ->
-                                                                                                            match expect_exact_line(
-                                                                                                                    section,
-                                                                                                                    @mutable cursor,
-                                                                                                                    "end_compilation"
-                                                                                                                ) && cursor.position == section.length {
-                                                                                                                true -> LockfileStatus::Valid,
-                                                                                                                false -> LockfileStatus::InvalidFraming
-                                                                                                            }
-                                                                                                    }
-                                                                                                },
-                                                                                                _ -> LockfileStatus::InvalidFraming
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+            let identity_status: LockfileStatus = check_compilation_identity(section, @mutable cursor);
+            match !is_lockfile_valid(identity_status) {
+                true -> identity_status,
+                false -> {
+                    let context_status: LockfileStatus = check_compilation_context(
+                        section,
+                        @mutable cursor,
+                        expected_purpose,
+                        expected_target,
+                        expected_execution
+                    );
+                    match !is_lockfile_valid(context_status) {
+                        true -> context_status,
+                        false -> {
+                            let body_status: LockfileStatus = check_bindings_and_tail(section, @mutable cursor, budget.remaining_policy_elements);
+                            body_status
+                        }
                     }
                 }
             }
         }
+    }
+
+    machine check_bindings_and_tail(
+        section: @[u8],
+        cursor: @mutable TextCursor,
+        maximum_bindings: u64
+    ) -> LockfileStatus {
+        let bindings_field: ParsedCountField = read_count_field(section, cursor, "bindings", maximum_bindings);
+        match !is_lockfile_valid(bindings_field.status) {
+            true -> bindings_field.status,
+            false -> {
+                let bindings_status: LockfileStatus = parse_compilation_bindings_loop(section, cursor, bindings_field.value);
+                match !is_lockfile_valid(bindings_status) {
+                    true -> bindings_status,
+                    false -> check_compilation_tail(section, cursor)
+                }
+            }
+        }
+    }
+}
+
+data SpaceSplit [copy] {
+    found: bool8;
+    field_end: u64;
+    remainder_start: u64;
+}
+
+// Splits `text[start..end]` at its first space. `found` requires a nonempty
+// remainder; otherwise the remainder may be empty.
+machine split_at_space(
+    text: @[u8],
+    start: u64,
+    end: u64
+) -> SpaceSplit
+    requires start <= end && end <= text.length
+    ensures result.field_end >= start
+    ensures result.field_end <= end
+    ensures result.remainder_start >= start
+    ensures result.remainder_start <= end {
+    let space_position: u64 = find_byte_in_range(text, start, end, 32u8);
+    transition space_position >= start && space_position < end && space_position < 18446744073709551615u64 {
+        false -> SpaceSplit { found: false, field_end: end, remainder_start: end },
+        true -> {
+            let remainder_start: u64 = space_position + 1u64;
+            SpaceSplit {
+                found: remainder_start < end,
+                field_end: space_position,
+                remainder_start: remainder_start
+            }
+        }
+    }
+}
+
+data DecisionRow [copy] {
+    status: LockfileStatus;
+    subject_kind: u64;
+    subject_digest: [u8; 32];
+}
+
+machine rejected_decision_row(
+    status: LockfileStatus
+) -> DecisionRow {
+    mutable empty_digest: [u8; 32];
+    DecisionRow {
+        status: status,
+        subject_kind: 0u64,
+        subject_digest: empty_digest
+    }
+}
+
+machine is_decision_disposition(
+    disposition: @[u8]
+) -> bool8 {
+    |review_render|::bytes_eq(disposition, "accept") || |review_render|::bytes_eq(disposition, "reject")
+}
+
+// Reads `decision root-role <disposition>` or
+// `decision (source-replacement | row) <64hex> <disposition>`.
+machine read_decision_row(
+    section: @[u8],
+    cursor: @mutable TextCursor
+) -> DecisionRow {
+    let field: ParsedLineField = read_labeled_field(section, cursor, "decision");
+    transition field.valid && field.value_start <= section.length && field.value_length <= section.length - field.value_start {
+        false -> rejected_decision_row(LockfileStatus::InvalidFraming),
+        true -> read_subject(section, field.value_start, field.value_start + field.value_length)
+    }
+
+    machine read_subject(
+        section: @[u8],
+        row_start: u64,
+        row_end: u64
+    ) -> DecisionRow
+        requires row_start <= row_end && row_end <= section.length {
+        let subject: SpaceSplit = split_at_space(section, row_start, row_end);
+        match subject.found {
+            false -> rejected_decision_row(LockfileStatus::InvalidFraming),
+            true -> {
+                let subject_name: @[u8] = @section[row_start..subject.field_end];
+                transition {
+                    |review_render|::bytes_eq(subject_name, "root-role") -> read_root_role(@section[subject.remainder_start..row_end]),
+                    |review_render|::bytes_eq(subject_name, "source-replacement") ->
+                        read_digest_subject(section, subject.remainder_start, row_end, |lock_decisions|::SUBJ_SOURCE_REPLACEMENT),
+                    |review_render|::bytes_eq(subject_name, "row") -> read_digest_subject(section, subject.remainder_start, row_end, |lock_decisions|::SUBJ_ROW),
+                    _ -> rejected_decision_row(LockfileStatus::InvalidFraming)
+                }
+            }
+        }
+    }
+
+    machine read_root_role(
+        disposition: @[u8]
+    ) -> DecisionRow {
+        match is_decision_disposition(disposition) {
+            false -> rejected_decision_row(LockfileStatus::InvalidFraming),
+            true -> {
+                mutable empty_digest: [u8; 32];
+                DecisionRow {
+                    status: LockfileStatus::Valid,
+                    subject_kind: |lock_decisions|::SUBJ_ROOT_ROLE,
+                    subject_digest: empty_digest
+                }
+            }
+        }
+    }
+
+    machine read_digest_subject(
+        section: @[u8],
+        digest_start: u64,
+        row_end: u64,
+        subject_kind: u64
+    ) -> DecisionRow
+        requires digest_start <= row_end && row_end <= section.length {
+        let digest: SpaceSplit = split_at_space(section, digest_start, row_end);
+        match digest.found && is_decision_disposition(@section[digest.remainder_start..row_end]) {
+            false -> rejected_decision_row(LockfileStatus::InvalidFraming),
+            true -> {
+                mutable subject_digest: [u8; 32];
+                match parse_digest64(@section[digest_start..digest.field_end], @mutable subject_digest) {
+                    false -> rejected_decision_row(LockfileStatus::InvalidHexDigest),
+                    true -> DecisionRow {
+                            status: LockfileStatus::Valid,
+                            subject_kind: subject_kind,
+                            subject_digest: subject_digest
+                        }
+                }
+            }
+        }
+    }
+}
+
+// The root role may only come first; other subjects strictly increase.
+machine decision_row_in_order(
+    row: DecisionRow,
+    has_previous: bool8,
+    previous_subject_kind: u64,
+    previous_digest: [u8; 32]
+) -> bool8 {
+    match {
+        !has_previous -> true,
+        row.subject_kind == |lock_decisions|::SUBJ_ROOT_ROLE -> false,
+        _ ->
+            previous_subject_kind < row.subject_kind || (previous_subject_kind == row.subject_kind && |review_decision|::digest32_cmp(
+                previous_digest,
+                row.subject_digest
+            ) < 0i8)
     }
 }
 
@@ -1240,97 +1460,75 @@ machine parse_decision_rows_loop(
     transition remaining_decisions == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
-            let decision_field: ParsedLineField = read_labeled_field(section, cursor, "decision");
-            transition decision_field.valid && decision_field.value_start <= section.length && decision_field.value_length <= section.length - decision_field.value_start {
-                false -> LockfileStatus::InvalidFraming,
-                true -> {
-                    let row_start: u64 = decision_field.value_start;
-                    let row_end: u64 = row_start + decision_field.value_length;
-                    let first_space: u64 = find_byte_in_range(section, row_start, row_end, 32u8);
-                    transition first_space >= row_start && first_space < row_end && first_space <= section.length && first_space < 18446744073709551615u64
-                            && row_end <= section.length {
+            let row: DecisionRow = read_decision_row(section, cursor);
+            match !is_lockfile_valid(row.status) {
+                true -> row.status,
+                false ->
+                    match decision_row_in_order(row, has_previous, previous_subject_kind, previous_digest) {
                         false -> LockfileStatus::InvalidFraming,
-                        true -> {
-                            let remainder_start: u64 = first_space + 1u64;
-                            transition remainder_start < row_end {
-                                false -> LockfileStatus::InvalidFraming,
-                                true -> {
-                                    mutable subject_digest: [u8; 32];
-                                    transition {
-                                        |review_render|::bytes_eq(@section[row_start..first_space], "root-role") -> {
-                                            let disposition_ok: bool8 = |review_render|::bytes_eq(@section[remainder_start..row_end], "accept")
-                                                || |review_render|::bytes_eq(@section[remainder_start..row_end], "reject");
-                                            match !disposition_ok || has_previous {
-                                                true -> LockfileStatus::InvalidFraming,
-                                                false ->
-                                                    parse_decision_rows_loop(
-                                                        section,
-                                                        cursor,
-                                                        remaining_decisions - 1u64,
-                                                        true,
-                                                        |lock_decisions|::SUBJ_ROOT_ROLE,
-                                                        subject_digest
-                                                    )
-                                            }
-                                        },
-                                        |review_render|::bytes_eq(@section[row_start..first_space], "source-replacement") || |review_render|::bytes_eq(@section[row_start..first_space], "row") -> {
-                                            let subject_kind: u64 = match |review_render|::bytes_eq(@section[row_start..first_space], "source-replacement") {
-                                                true -> |lock_decisions|::SUBJ_SOURCE_REPLACEMENT,
-                                                false -> |lock_decisions|::SUBJ_ROW
-                                            };
-                                            let second_space: u64 = find_byte_in_range(section, remainder_start, row_end, 32u8);
-                                            transition second_space >= remainder_start && second_space < row_end && second_space <= section.length
-                                                    && second_space < 18446744073709551615u64 {
-                                                false -> LockfileStatus::InvalidFraming,
-                                                true -> {
-                                                    let disposition_start: u64 = second_space + 1u64;
-                                                    transition disposition_start < row_end {
-                                                        false -> LockfileStatus::InvalidFraming,
-                                                        true -> {
-                                                            let disposition_ok: bool8 = |review_render|::bytes_eq(
-                                                                @section[disposition_start..row_end],
-                                                                "accept"
-                                                            ) || |review_render|::bytes_eq(@section[disposition_start..row_end], "reject");
-                                                            match !disposition_ok {
-                                                                true -> LockfileStatus::InvalidFraming,
-                                                                false ->
-                                                                    match !parse_digest64(@section[remainder_start..second_space], @mutable subject_digest) {
-                                                                        true -> LockfileStatus::InvalidHexDigest,
-                                                                        false -> {
-                                                                            let order_ok: bool8 = match !has_previous {
-                                                                                true -> true,
-                                                                                false ->
-                                                                                    previous_subject_kind < subject_kind || (previous_subject_kind == subject_kind
-                                                                                        && |review_decision|::digest32_cmp(previous_digest, subject_digest) < 0i8)
-                                                                            };
-                                                                            match !order_ok {
-                                                                                true -> LockfileStatus::InvalidFraming,
-                                                                                false ->
-                                                                                    parse_decision_rows_loop(
-                                                                                        section,
-                                                                                        cursor,
-                                                                                        remaining_decisions - 1u64,
-                                                                                        true,
-                                                                                        subject_kind,
-                                                                                        subject_digest
-                                                                                    )
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        _ -> LockfileStatus::InvalidFraming
-                                    }
-                                }
-                            }
-                        }
+                        true -> parse_decision_rows_loop(section, cursor, remaining_decisions - 1u64, true, row.subject_kind, row.subject_digest)
                     }
+            }
+        }
+    }
+}
+
+// Checks the policy version and the source, baseline and comparison digests.
+machine check_decisions_header(
+    section: @[u8],
+    cursor: @mutable TextCursor
+) -> LockfileStatus {
+    let version_field: ParsedCountField = read_count_field(section, cursor, "omega-policy-decisions", 1000u64);
+    match !is_lockfile_valid(version_field.status) {
+        true -> version_field.status,
+        false ->
+            match version_field.value != |lock_decisions|::POLICY_VERSION_V2 {
+                true -> LockfileStatus::UnsupportedDecisionsVersion,
+                false -> check_subject_digests(section, cursor)
+            }
+    }
+
+    machine check_subject_digests(
+        section: @[u8],
+        cursor: @mutable TextCursor
+    ) -> LockfileStatus {
+        let source_field: ParsedLineField = read_labeled_field(section, cursor, "source");
+        let baseline_field: ParsedLineField = read_labeled_field(section, cursor, "baseline");
+        let comparison_field: ParsedLineField = read_labeled_field(section, cursor, "comparison");
+        transition source_field.valid && baseline_field.valid && comparison_field.valid && source_field.value_start <= section.length && source_field.value_length <= section.length - source_field.value_start
+                && baseline_field.value_start <= section.length && baseline_field.value_length <= section.length - baseline_field.value_start
+                && comparison_field.value_start <= section.length && comparison_field.value_length <= section.length - comparison_field.value_start {
+            false -> LockfileStatus::InvalidFraming,
+            true -> {
+                mutable source_digest: [u8; 32];
+                mutable baseline_digest: [u8; 32];
+                mutable comparison_digest: [u8; 32];
+                let source_slice: @[u8] = @section[source_field.value_start..source_field.value_start + source_field.value_length];
+                let baseline_slice: @[u8] = @section[baseline_field.value_start..baseline_field.value_start + baseline_field.value_length];
+                let comparison_slice: @[u8] = @section[comparison_field.value_start..comparison_field.value_start + comparison_field.value_length];
+                let digests_ok: bool8 = parse_digest64(source_slice, @mutable source_digest) && (|review_render|::bytes_eq(baseline_slice, "none")
+                    || parse_digest64(baseline_slice, @mutable baseline_digest)) && parse_digest64(comparison_slice, @mutable comparison_digest);
+                match digests_ok {
+                    false -> LockfileStatus::InvalidHexDigest,
+                    true -> LockfileStatus::Valid
                 }
             }
+        }
+    }
+}
+
+// Reads the `decisions` count and charges it with the section bytes.
+machine admit_decision_count(
+    section: @[u8],
+    cursor: @mutable TextCursor,
+    budget: @mutable |lock_budget|::LockTextBudget
+) -> ParsedCountField {
+    let count_field: ParsedCountField = read_count_field(section, cursor, "decisions", budget.remaining_decisions);
+    match !is_lockfile_valid(count_field.status) {
+        true -> count_field,
+        false -> {
+            let charge_status: LockfileStatus = budget_charge_status(|lock_budget|::budget_charge_decisions(budget, section.length, count_field.value));
+            ParsedCountField { status: charge_status, value: count_field.value }
         }
     }
 }
@@ -1340,89 +1538,211 @@ machine parse_decisions_section(
     budget: @mutable |lock_budget|::LockTextBudget
 ) -> DecisionsSectionSummary {
     mutable cursor: TextCursor = TextCursor { position: 0u64 };
-    let version_field: ParsedCountField = read_count_field(section, @mutable cursor, "omega-policy-decisions", 1000u64);
-    match !is_lockfile_valid(version_field.status) {
-        true -> DecisionsSectionSummary { status: version_field.status, decision_count: 0u64 },
-        false ->
-            match version_field.value != |lock_decisions|::POLICY_VERSION_V2 {
-                true -> DecisionsSectionSummary {
-                        status: LockfileStatus::UnsupportedDecisionsVersion,
-                        decision_count: 0u64
-                    },
+    let header_status: LockfileStatus = check_decisions_header(section, @mutable cursor);
+    match !is_lockfile_valid(header_status) {
+        true -> DecisionsSectionSummary { status: header_status, decision_count: 0u64 },
+        false -> {
+            let admitted_decisions: ParsedCountField = admit_decision_count(section, @mutable cursor, budget);
+            match !is_lockfile_valid(admitted_decisions.status) {
+                true -> DecisionsSectionSummary { status: admitted_decisions.status, decision_count: 0u64 },
                 false -> {
-                    let source_field: ParsedLineField = read_labeled_field(section, @mutable cursor, "source");
-                    let baseline_field: ParsedLineField = read_labeled_field(section, @mutable cursor, "baseline");
-                    let comparison_field: ParsedLineField = read_labeled_field(section, @mutable cursor, "comparison");
-                    transition source_field.valid && baseline_field.valid && comparison_field.valid && source_field.value_start <= section.length
-                            && source_field.value_length <= section.length - source_field.value_start && baseline_field.value_start <= section.length
-                            && baseline_field.value_length <= section.length - baseline_field.value_start && comparison_field.value_start <= section.length
-                            && comparison_field.value_length <= section.length - comparison_field.value_start {
-                        false -> DecisionsSectionSummary { status: LockfileStatus::InvalidFraming, decision_count: 0u64 },
-                        true -> {
-                            mutable source_digest: [u8; 32];
-                            mutable baseline_digest: [u8; 32];
-                            mutable comparison_digest: [u8; 32];
-                            let baseline_slice: @[u8] = @section[baseline_field.value_start..baseline_field.value_start + baseline_field.value_length];
-                            let digests_ok: bool8 = parse_digest64(
-                                @section[source_field.value_start..source_field.value_start + source_field.value_length],
-                                @mutable source_digest
-                            ) && (|review_render|::bytes_eq(baseline_slice, "none") || parse_digest64(baseline_slice, @mutable baseline_digest))
-                                && parse_digest64(
-                                @section[comparison_field.value_start..comparison_field.value_start + comparison_field.value_length],
-                                @mutable comparison_digest
-                            );
-                            match !digests_ok {
-                                true -> DecisionsSectionSummary {
-                                        status: LockfileStatus::InvalidHexDigest,
-                                        decision_count: 0u64
-                                    },
-                                false -> {
-                                    let decisions_field: ParsedCountField = read_count_field(section, @mutable cursor, "decisions", budget.remaining_decisions);
-                                    match !is_lockfile_valid(decisions_field.status) {
-                                        true -> DecisionsSectionSummary { status: decisions_field.status, decision_count: 0u64 },
-                                        false -> {
-                                            let charge_status: u64 = |lock_budget|::budget_charge_decisions(budget, section.length, decisions_field.value);
-                                            match charge_status != |lock_budget|::TEXT_OK {
-                                                true -> {
-                                                    let err_status: LockfileStatus = match charge_status == |lock_budget|::ERR_COUNT_LIMIT_EXCEEDED {
-                                                        true -> LockfileStatus::CountLimitExceeded,
-                                                        false -> LockfileStatus::AllocationLimitExceeded
-                                                    };
-                                                    DecisionsSectionSummary { status: err_status, decision_count: 0u64 }
-                                                },
-                                                false -> {
-                                                    mutable initial_digest: [u8; 32];
-                                                    let rows_status: LockfileStatus = parse_decision_rows_loop(
-                                                        section,
-                                                        @mutable cursor,
-                                                        decisions_field.value,
-                                                        false,
-                                                        0u64,
-                                                        initial_digest
-                                                    );
-                                                    match !is_lockfile_valid(rows_status) {
-                                                        true -> DecisionsSectionSummary { status: rows_status, decision_count: 0u64 },
-                                                        false ->
-                                                            match expect_exact_line(section, @mutable cursor, "end") && cursor.position == section.length {
-                                                                false ->
-                                                                    DecisionsSectionSummary { status: LockfileStatus::InvalidFraming, decision_count: 0u64 },
-                                                                true ->
-                                                                    DecisionsSectionSummary {
-                                                                        status: LockfileStatus::Valid,
-                                                                        decision_count: decisions_field.value
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                    let body_status: LockfileStatus = check_decision_rows_and_end(section, @mutable cursor, admitted_decisions.value);
+                    match !is_lockfile_valid(body_status) {
+                        true -> DecisionsSectionSummary { status: body_status, decision_count: 0u64 },
+                        false -> DecisionsSectionSummary {
+                                status: LockfileStatus::Valid,
+                                decision_count: admitted_decisions.value
                             }
-                        }
                     }
                 }
             }
+        }
+    }
+
+    machine check_decision_rows_and_end(
+        section: @[u8],
+        cursor: @mutable TextCursor,
+        decision_count: u64
+    ) -> LockfileStatus {
+        mutable initial_digest: [u8; 32];
+        let rows_status: LockfileStatus = parse_decision_rows_loop(section, cursor, decision_count, false, 0u64, initial_digest);
+        match !is_lockfile_valid(rows_status) {
+            true -> rows_status,
+            false ->
+                match expect_exact_line(section, cursor, "end") && cursor.position == section.length {
+                    false -> LockfileStatus::InvalidFraming,
+                    true -> LockfileStatus::Valid
+                }
+        }
+    }
+}
+
+data OccurrenceRow [copy] {
+    status: LockfileStatus;
+    package_index: u64;
+    is_product: bool8;
+    purpose_start: u64;
+    purpose_end: u64;
+    execution_start: u64;
+    execution_end: u64;
+    checked_target_start: u64;
+    checked_target_end: u64;
+}
+
+machine rejected_occurrence_row(
+    status: LockfileStatus
+) -> OccurrenceRow
+    ensures result.purpose_start == 0u64
+    ensures result.purpose_end == 0u64
+    ensures result.execution_start == 0u64
+    ensures result.execution_end == 0u64
+    ensures result.checked_target_start == 0u64
+    ensures result.checked_target_end == 0u64 {
+    OccurrenceRow {
+        status: status,
+        package_index: 0u64,
+        is_product: false,
+        purpose_start: 0u64,
+        purpose_end: 0u64,
+        execution_start: 0u64,
+        execution_end: 0u64,
+        checked_target_start: 0u64,
+        checked_target_end: 0u64
+    }
+}
+
+// Reads `occurrence <package index> <purpose> <execution> <checked target>`.
+machine read_occurrence_row(
+    text: @[u8],
+    cursor: @mutable TextCursor,
+    package_count: u64,
+    target_profile_id: u64
+) -> OccurrenceRow
+    ensures result.purpose_start <= result.purpose_end
+    ensures result.purpose_end <= text.length
+    ensures result.execution_start <= result.execution_end
+    ensures result.execution_end <= text.length
+    ensures result.checked_target_start <= result.checked_target_end
+    ensures result.checked_target_end <= text.length {
+    let field: ParsedLineField = read_labeled_field(text, cursor, "occurrence");
+    transition field.valid && field.value_start <= text.length && field.value_length <= text.length - field.value_start {
+        false -> rejected_occurrence_row(LockfileStatus::InvalidFraming),
+        true -> read_columns(text, field.value_start, field.value_start + field.value_length, package_count, target_profile_id)
+    }
+
+    machine read_columns(
+        text: @[u8],
+        row_start: u64,
+        row_end: u64,
+        package_count: u64,
+        target_profile_id: u64
+    ) -> OccurrenceRow
+        requires row_start <= row_end && row_end <= text.length
+        ensures result.purpose_start <= result.purpose_end
+        ensures result.purpose_end <= text.length
+        ensures result.execution_start <= result.execution_end
+        ensures result.execution_end <= text.length
+        ensures result.checked_target_start <= result.checked_target_end
+        ensures result.checked_target_end <= text.length {
+        let index: SpaceSplit = split_at_space(text, row_start, row_end);
+        let purpose: SpaceSplit = split_at_space(text, index.remainder_start, row_end);
+        let execution: SpaceSplit = split_at_space(text, purpose.remainder_start, row_end);
+        let checked_start: u64 = execution.remainder_start;
+        let extra_space: u64 = find_byte_in_range(text, checked_start, row_end, 32u8);
+        match index.found && purpose.found && execution.found && extra_space >= row_end {
+            false -> rejected_occurrence_row(LockfileStatus::InvalidFraming),
+            true -> {
+                let parsed_index: |lock_hex|::CanonicalU64Result = |lock_hex|::parse_canonical_u64(@text[row_start..index.field_end]);
+                let purpose_name: @[u8] = @text[index.remainder_start..purpose.field_end];
+                let is_product: bool8 = |review_render|::bytes_eq(purpose_name, "product");
+                let is_build: bool8 = |review_render|::bytes_eq(purpose_name, "build");
+                let execution_name: @[u8] = @text[purpose.remainder_start..execution.field_end];
+                let execution_ok: bool8 = |review_render|::bytes_eq(execution_name, "none") || parse_target_profile_id(execution_name) != TARGET_ID_UNKNOWN;
+                let checked_target_id: u64 = parse_target_profile_id(@text[checked_start..row_end]);
+                transition {
+                    !parsed_index.ok || (!is_product && !is_build) -> rejected_occurrence_row(LockfileStatus::InvalidFraming),
+                    (parsed_index.value >= package_count) -> rejected_occurrence_row(LockfileStatus::OccurrenceCoverage),
+                    !execution_ok || checked_target_id == TARGET_ID_UNKNOWN -> rejected_occurrence_row(LockfileStatus::InvalidTargetProfile),
+                    is_product && checked_target_id != target_profile_id -> rejected_occurrence_row(LockfileStatus::TargetMismatch),
+                    _ ->
+                        OccurrenceRow {
+                            status: LockfileStatus::Valid,
+                            package_index: parsed_index.value,
+                            is_product: is_product,
+                            purpose_start: index.remainder_start,
+                            purpose_end: purpose.field_end,
+                            execution_start: purpose.remainder_start,
+                            execution_end: execution.field_end,
+                            checked_target_start: checked_start,
+                            checked_target_end: row_end
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine read_occurrence_acceptance(
+    text: @[u8],
+    cursor: @mutable TextCursor,
+    budget: @mutable |lock_budget|::LockTextBudget
+) -> AcceptanceSectionSummary {
+    let section: ParsedSection = read_length_delimited_section(text, cursor, "acceptance", text.length);
+    match !is_lockfile_valid(section.status) {
+        true -> AcceptanceSectionSummary { status: section.status, row_count: 0u64 },
+        false -> {
+            transition section.start <= text.length && section.length <= text.length - section.start {
+                false -> AcceptanceSectionSummary { status: LockfileStatus::InvalidFraming, row_count: 0u64 },
+                true -> parse_acceptance_section(@text[section.start..section.start + section.length], budget)
+            }
+        }
+    }
+}
+
+machine check_occurrence_compilation(
+    text: @[u8],
+    cursor: @mutable TextCursor,
+    purpose: @[u8],
+    checked_target: @[u8],
+    execution: @[u8],
+    budget: @mutable |lock_budget|::LockTextBudget
+) -> LockfileStatus {
+    let section: ParsedSection = read_length_delimited_section(text, cursor, "compilation", text.length);
+    match !is_lockfile_valid(section.status) {
+        true -> section.status,
+        false -> {
+            transition section.start <= text.length && section.length <= text.length - section.start {
+                false -> LockfileStatus::InvalidFraming,
+                true -> parse_compilation_section(@text[section.start..section.start + section.length], purpose, checked_target, execution, budget)
+            }
+        }
+    }
+}
+
+machine record_occurrence(
+    accumulator: @mutable LockParseAccumulator,
+    package_index: u64,
+    is_product: bool8,
+    added_rows: u64
+) -> LockfileStatus {
+    transition accumulator.occurrence_count >= MAX_TRACKED_OCCURRENCES {
+        true -> LockfileStatus::CountLimitExceeded,
+        false -> {
+            let purpose_tag: u8 = match is_product {
+                true -> |lock_reader|::LOCK_PURPOSE_PRODUCT,
+                false -> |lock_reader|::LOCK_PURPOSE_BUILD
+            };
+            accumulator.occurrences[accumulator.occurrence_count] = |lock_reader|::LockOccurrenceInput { package_index: package_index, purpose: purpose_tag };
+            accumulator.occurrence_count = accumulator.occurrence_count + 1u64;
+            let current_rows: u64 = accumulator.total_acceptance_rows;
+            match added_rows <= 1000000000u64 && current_rows <= 1000000000u64 - added_rows {
+                true -> {
+                    accumulator.total_acceptance_rows = current_rows + added_rows;
+                },
+                false -> {}
+            };
+            LockfileStatus::Valid
+        }
     }
 }
 
@@ -1438,171 +1758,144 @@ machine parse_target_occurrences_loop(
     transition remaining_occurrences == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
-            let row_field: ParsedLineField = read_labeled_field(text, cursor, "occurrence");
-            transition row_field.valid && row_field.value_start <= text.length && row_field.value_length <= text.length - row_field.value_start {
-                false -> LockfileStatus::InvalidFraming,
-                true -> {
-                    let row_start: u64 = row_field.value_start;
-                    let row_end: u64 = row_start + row_field.value_length;
-                    let first_space: u64 = find_byte_in_range(text, row_start, row_end, 32u8);
-                    transition first_space >= row_start && first_space < row_end && first_space <= text.length && first_space < 18446744073709551615u64
-                            && row_end <= text.length {
-                        false -> LockfileStatus::InvalidFraming,
-                        true -> {
-                            let purpose_start: u64 = first_space + 1u64;
-                            transition purpose_start < row_end {
-                                false -> LockfileStatus::InvalidFraming,
-                                true -> {
-                                    let second_space: u64 = find_byte_in_range(text, purpose_start, row_end, 32u8);
-                                    transition second_space >= purpose_start && second_space < row_end && second_space <= text.length && second_space < 18446744073709551615u64 {
-                                        false -> LockfileStatus::InvalidFraming,
-                                        true -> {
-                                            let execution_start: u64 = second_space + 1u64;
-                                            transition execution_start < row_end {
-                                                false -> LockfileStatus::InvalidFraming,
-                                                true -> {
-                                                    let third_space: u64 = find_byte_in_range(text, execution_start, row_end, 32u8);
-                                                    transition third_space >= execution_start && third_space < row_end && third_space <= text.length
-                                                            && third_space < 18446744073709551615u64 {
-                                                        false -> LockfileStatus::InvalidFraming,
-                                                        true -> {
-                                                            let checked_start: u64 = third_space + 1u64;
-                                                            transition checked_start < row_end {
-                                                                false -> LockfileStatus::InvalidFraming,
-                                                                true -> {
-                                                                    let extra_space: u64 = find_byte_in_range(text, checked_start, row_end, 32u8);
-                                                                    match extra_space < row_end {
-                                                                        true -> LockfileStatus::InvalidFraming,
-                                                                        false -> {
-                                                                            let parsed_index: |lock_hex|::CanonicalU64Result = |lock_hex|::parse_canonical_u64(@text[row_start..first_space]);
-                                                                            let is_product: bool8 = |review_render|::bytes_eq(
-                                                                                @text[purpose_start..second_space],
-                                                                                "product"
-                                                                            );
-                                                                            let is_build: bool8 = |review_render|::bytes_eq(
-                                                                                @text[purpose_start..second_space],
-                                                                                "build"
-                                                                            );
-                                                                            let execution_ok: bool8 = |review_render|::bytes_eq(
-                                                                                @text[execution_start..third_space],
-                                                                                "none"
-                                                                            ) || parse_target_profile_id(@text[execution_start..third_space]) != TARGET_ID_UNKNOWN;
-                                                                            let checked_target_id: u64 = parse_target_profile_id(@text[checked_start..row_end]);
-                                                                            transition {
-                                                                                !parsed_index.ok || (!is_product && !is_build) -> LockfileStatus::InvalidFraming,
-                                                                                (parsed_index.value >= package_count) -> LockfileStatus::OccurrenceCoverage,
-                                                                                !execution_ok || checked_target_id == TARGET_ID_UNKNOWN ->
-                                                                                    LockfileStatus::InvalidTargetProfile,
-                                                                                is_product && checked_target_id != target_profile_id ->
-                                                                                    LockfileStatus::TargetMismatch,
-                                                                                _ -> {
-                                                                                    let acceptance_section: ParsedSection = read_length_delimited_section(
-                                                                                        text,
-                                                                                        cursor,
-                                                                                        "acceptance",
-                                                                                        text.length
-                                                                                    );
-                                                                                    match !is_lockfile_valid(acceptance_section.status) {
-                                                                                        true -> acceptance_section.status,
-                                                                                        false -> {
-                                                                                            transition acceptance_section.start <= text.length
-                                                                                                    && acceptance_section.length <= text.length - acceptance_section.start {
-                                                                                                false -> LockfileStatus::InvalidFraming,
-                                                                                                true -> {
-                                                                                                    let acceptance_summary: AcceptanceSectionSummary = parse_acceptance_section(
-                                                                                                        @text[acceptance_section.start..acceptance_section.start + acceptance_section.length],
-                                                                                                        @mutable accumulator.budget
-                                                                                                    );
-                                                                                                    match !is_lockfile_valid(acceptance_summary.status) {
-                                                                                                        true -> acceptance_summary.status,
-                                                                                                        false -> {
-                                                                                                            let compilation_section: ParsedSection = read_length_delimited_section(
-                                                                                                                text,
-                                                                                                                cursor,
-                                                                                                                "compilation",
-                                                                                                                text.length
-                                                                                                            );
-                                                                                                            match !is_lockfile_valid(compilation_section.status) {
-                                                                                                                true -> compilation_section.status,
-                                                                                                                false -> {
-                                                                                                                    transition compilation_section.start <= text.length
-                                                                                                                            && compilation_section.length <= text.length - compilation_section.start {
-                                                                                                                        false -> LockfileStatus::InvalidFraming,
-                                                                                                                        true -> {
-                                                                                                                            let comp_status: LockfileStatus = parse_compilation_section(
-                                                                                                                                @text[compilation_section.start..compilation_section.start + compilation_section.length],
-                                                                                                                                @text[purpose_start..second_space],
-                                                                                                                                @text[checked_start..row_end],
-                                                                                                                                @text[execution_start..third_space],
-                                                                                                                                @mutable accumulator.budget
-                                                                                                                            );
-                                                                                                                            match !is_lockfile_valid(comp_status) {
-                                                                                                                                true -> comp_status,
-                                                                                                                                false -> {
-                                                                                                                                    transition accumulator.occurrence_count >= MAX_TRACKED_OCCURRENCES {
-                                                                                                                                        true ->
-                                                                                                                                            LockfileStatus::CountLimitExceeded,
-                                                                                                                                        false -> {
-                                                                                                                                            let purpose_tag: u8 = match is_product {
-                                                                                                                                                true ->
-                                                                                                                                                    |lock_reader|::LOCK_PURPOSE_PRODUCT,
-                                                                                                                                                false ->
-                                                                                                                                                    |lock_reader|::LOCK_PURPOSE_BUILD
-                                                                                                                                            };
-                                                                                                                                            accumulator.occurrences[accumulator.occurrence_count] = |lock_reader|::LockOccurrenceInput {
-                                                                                                                                                package_index: parsed_index.value,
-                                                                                                                                                purpose: purpose_tag
-                                                                                                                                            };
-                                                                                                                                            accumulator.occurrence_count = accumulator.occurrence_count + 1u64;
-                                                                                                                                            let added_rows: u64 = acceptance_summary.row_count;
-                                                                                                                                            let current_rows: u64 = accumulator.total_acceptance_rows;
-                                                                                                                                            match added_rows <= 1000000000u64
-                                                                                                                                                    && current_rows <= 1000000000u64 - added_rows {
-                                                                                                                                                true -> {
-                                                                                                                                                    accumulator.total_acceptance_rows = current_rows + added_rows;
-                                                                                                                                                },
-                                                                                                                                                false -> {}
-                                                                                                                                            };
-                                                                                                                                            parse_target_occurrences_loop(
-                                                                                                                                                text,
-                                                                                                                                                cursor,
-                                                                                                                                                remaining_occurrences - 1u64,
-                                                                                                                                                package_count,
-                                                                                                                                                target_profile_id,
-                                                                                                                                                accumulator
-                                                                                                                                            )
-                                                                                                                                        }
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+            let occurrence_status: LockfileStatus = parse_occurrence(text, cursor, package_count, target_profile_id, accumulator);
+            match !is_lockfile_valid(occurrence_status) {
+                true -> occurrence_status,
+                false -> parse_target_occurrences_loop(text, cursor, remaining_occurrences - 1u64, package_count, target_profile_id, accumulator)
+            }
+        }
+    }
+
+    machine parse_occurrence(
+        text: @[u8],
+        cursor: @mutable TextCursor,
+        package_count: u64,
+        target_profile_id: u64,
+        accumulator: @mutable LockParseAccumulator
+    ) -> LockfileStatus {
+        let row: OccurrenceRow = read_occurrence_row(text, cursor, package_count, target_profile_id);
+        match !is_lockfile_valid(row.status) {
+            true -> row.status,
+            false -> {
+                let acceptance: AcceptanceSectionSummary = read_occurrence_acceptance(text, cursor, @mutable accumulator.budget);
+                match !is_lockfile_valid(acceptance.status) {
+                    true -> acceptance.status,
+                    false -> {
+                        let compilation_status: LockfileStatus = check_occurrence_compilation(
+                            text,
+                            cursor,
+                            @text[row.purpose_start..row.purpose_end],
+                            @text[row.checked_target_start..row.checked_target_end],
+                            @text[row.execution_start..row.execution_end],
+                            @mutable accumulator.budget
+                        );
+                        match !is_lockfile_valid(compilation_status) {
+                            true -> compilation_status,
+                            false -> record_occurrence(accumulator, row.package_index, row.is_product, acceptance.row_count)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+data TargetIdentityField [copy] {
+    status: LockfileStatus;
+    target_profile_id: u64;
+}
+
+machine read_target_identity(
+    text: @[u8],
+    cursor: @mutable TextCursor
+) -> TargetIdentityField {
+    let field: ParsedLineField = read_labeled_field(text, cursor, "target");
+    transition field.valid && field.value_start <= text.length && field.value_length <= text.length - field.value_start {
+        false -> TargetIdentityField {
+                status: LockfileStatus::InvalidFraming,
+                target_profile_id: TARGET_ID_UNKNOWN
+            },
+        true -> {
+            let target_profile_id: u64 = parse_target_profile_id(@text[field.value_start..field.value_start + field.value_length]);
+            let status: LockfileStatus = match target_profile_id == TARGET_ID_UNKNOWN {
+                true -> LockfileStatus::InvalidTargetProfile,
+                false -> LockfileStatus::Valid
+            };
+            TargetIdentityField { status: status, target_profile_id: target_profile_id }
+        }
+    }
+}
+
+machine rejected_source_section(
+    status: LockfileStatus
+) -> SourceSectionSummary {
+    SourceSectionSummary {
+        status: status,
+        target_profile_id: TARGET_ID_UNKNOWN,
+        package_count: 0u64,
+        edge_count: 0u64,
+        graph_digest: 0u64
+    }
+}
+
+machine read_target_source(
+    text: @[u8],
+    cursor: @mutable TextCursor
+) -> SourceSectionSummary {
+    let section: ParsedSection = read_length_delimited_section(text, cursor, "source", text.length);
+    match !is_lockfile_valid(section.status) {
+        true -> rejected_source_section(section.status),
+        false -> {
+            transition section.start <= text.length && section.length <= text.length - section.start {
+                false -> rejected_source_section(LockfileStatus::InvalidFraming),
+                true -> parse_source_section(@text[section.start..section.start + section.length])
+            }
+        }
+    }
+}
+
+machine read_target_decisions(
+    text: @[u8],
+    cursor: @mutable TextCursor,
+    budget: @mutable |lock_budget|::LockTextBudget
+) -> DecisionsSectionSummary {
+    let section: ParsedSection = read_length_delimited_section(text, cursor, "decisions", text.length);
+    match !is_lockfile_valid(section.status) {
+        true -> DecisionsSectionSummary { status: section.status, decision_count: 0u64 },
+        false -> {
+            transition section.start <= text.length && section.length <= text.length - section.start {
+                false -> DecisionsSectionSummary { status: LockfileStatus::InvalidFraming, decision_count: 0u64 },
+                true -> parse_decisions_section(@text[section.start..section.start + section.length], budget)
+            }
+        }
+    }
+}
+
+machine record_target(
+    accumulator: @mutable LockParseAccumulator,
+    target_profile_id: u64,
+    source: SourceSectionSummary,
+    decision_count: u64,
+    occurrence_start: u64,
+    occurrence_count: u64
+) -> LockfileStatus {
+    transition accumulator.target_count >= MAX_TRACKED_TARGETS {
+        true -> LockfileStatus::CountLimitExceeded,
+        false -> {
+            accumulator.targets[accumulator.target_count] = |lock_reader|::LockTargetSectionInput {
+                target_profile_id: target_profile_id,
+                source_profile_id: source.target_profile_id,
+                source_graph_digest: source.graph_digest,
+                package_count: source.package_count,
+                dependency_request_count: source.edge_count,
+                authored_request_count: 0u64,
+                decision_count: decision_count,
+                occurrence_start: occurrence_start,
+                occurrence_count: occurrence_count
+            };
+            accumulator.target_count = accumulator.target_count + 1u64;
+            accumulator.target_profile_mask = accumulator.target_profile_mask | target_profile_bit(target_profile_id);
+            LockfileStatus::Valid
         }
     }
 }
@@ -1617,112 +1910,81 @@ machine parse_lock_targets_loop(
     transition remaining_targets == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
-            let target_field: ParsedLineField = read_labeled_field(text, cursor, "target");
-            transition target_field.valid && target_field.value_start <= text.length && target_field.value_length <= text.length - target_field.value_start {
-                false -> LockfileStatus::InvalidFraming,
-                true -> {
-                    let target_profile_id: u64 = parse_target_profile_id(@text[target_field.value_start..target_field.value_start + target_field.value_length]);
-                    match target_profile_id == TARGET_ID_UNKNOWN {
-                        true -> LockfileStatus::InvalidTargetProfile,
-                        false -> {
-                            let source_section: ParsedSection = read_length_delimited_section(text, cursor, "source", text.length);
-                            match !is_lockfile_valid(source_section.status) {
-                                true -> source_section.status,
-                                false -> {
-                                    transition source_section.start <= text.length && source_section.length <= text.length - source_section.start {
-                                        false -> LockfileStatus::InvalidFraming,
-                                        true -> {
-                                            let source_summary: SourceSectionSummary = parse_source_section(@text[source_section.start..source_section.start + source_section.length]);
-                                            match !is_lockfile_valid(source_summary.status) {
-                                                true -> source_summary.status,
-                                                false -> {
-                                                    let max_occurrences: u64 = match source_summary.package_count <= 500000000u64 {
-                                                        true -> source_summary.package_count * 2u64,
-                                                        false -> 1000000000u64
-                                                    };
-                                                    let occ_count_field: ParsedCountField = read_count_field(text, cursor, "occurrences", max_occurrences);
-                                                    match !is_lockfile_valid(occ_count_field.status) {
-                                                        true -> occ_count_field.status,
-                                                        false -> {
-                                                            let occurrence_start: u64 = accumulator.occurrence_count;
-                                                            let occ_status: LockfileStatus = parse_target_occurrences_loop(
-                                                                text,
-                                                                cursor,
-                                                                occ_count_field.value,
-                                                                source_summary.package_count,
-                                                                target_profile_id,
-                                                                accumulator
-                                                            );
-                                                            match !is_lockfile_valid(occ_status) {
-                                                                true -> occ_status,
-                                                                false -> {
-                                                                    let decisions_section: ParsedSection = read_length_delimited_section(
-                                                                        text,
-                                                                        cursor,
-                                                                        "decisions",
-                                                                        text.length
-                                                                    );
-                                                                    match !is_lockfile_valid(decisions_section.status) {
-                                                                        true -> decisions_section.status,
-                                                                        false -> {
-                                                                            transition decisions_section.start <= text.length && decisions_section.length <= text.length - decisions_section.start {
-                                                                                false -> LockfileStatus::InvalidFraming,
-                                                                                true -> {
-                                                                                    let decisions_summary: DecisionsSectionSummary = parse_decisions_section(
-                                                                                        @text[decisions_section.start..decisions_section.start + decisions_section.length],
-                                                                                        @mutable accumulator.budget
-                                                                                    );
-                                                                                    match !is_lockfile_valid(decisions_summary.status) {
-                                                                                        true -> decisions_summary.status,
-                                                                                        false ->
-                                                                                            match !expect_exact_line(text, cursor, "end_target") {
-                                                                                                true -> LockfileStatus::InvalidFraming,
-                                                                                                false -> {
-                                                                                                    transition accumulator.target_count >= MAX_TRACKED_TARGETS {
-                                                                                                        true -> LockfileStatus::CountLimitExceeded,
-                                                                                                        false -> {
-                                                                                                            accumulator.targets[accumulator.target_count] = |lock_reader|::LockTargetSectionInput {
-                                                                                                                target_profile_id: target_profile_id,
-                                                                                                                source_profile_id: source_summary.target_profile_id,
-                                                                                                                source_graph_digest: source_summary.graph_digest,
-                                                                                                                package_count: source_summary.package_count,
-                                                                                                                dependency_request_count: source_summary.edge_count,
-                                                                                                                authored_request_count: 0u64,
-                                                                                                                decision_count: decisions_summary.decision_count,
-                                                                                                                occurrence_start: occurrence_start,
-                                                                                                                occurrence_count: occ_count_field.value
-                                                                                                            };
-                                                                                                            accumulator.target_count = accumulator.target_count + 1u64;
-                                                                                                            accumulator.target_profile_mask = accumulator.target_profile_mask | target_profile_bit(target_profile_id);
-                                                                                                            parse_lock_targets_loop(
-                                                                                                                text,
-                                                                                                                cursor,
-                                                                                                                remaining_targets - 1u64,
-                                                                                                                accumulator
-                                                                                                            )
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let target_status: LockfileStatus = parse_target(text, cursor, accumulator);
+            match !is_lockfile_valid(target_status) {
+                true -> target_status,
+                false -> parse_lock_targets_loop(text, cursor, remaining_targets - 1u64, accumulator)
+            }
+        }
+    }
+
+    machine parse_target(
+        text: @[u8],
+        cursor: @mutable TextCursor,
+        accumulator: @mutable LockParseAccumulator
+    ) -> LockfileStatus {
+        let identity: TargetIdentityField = read_target_identity(text, cursor);
+        match !is_lockfile_valid(identity.status) {
+            true -> identity.status,
+            false -> {
+                let source: SourceSectionSummary = read_target_source(text, cursor);
+                match !is_lockfile_valid(source.status) {
+                    true -> source.status,
+                    false -> parse_occurrences(text, cursor, identity.target_profile_id, source, accumulator)
                 }
             }
+        }
+    }
+
+    machine parse_occurrences(
+        text: @[u8],
+        cursor: @mutable TextCursor,
+        target_profile_id: u64,
+        source: SourceSectionSummary,
+        accumulator: @mutable LockParseAccumulator
+    ) -> LockfileStatus {
+        let max_occurrences: u64 = match source.package_count <= 500000000u64 {
+            true -> source.package_count * 2u64,
+            false -> 1000000000u64
+        };
+        let count_field: ParsedCountField = read_count_field(text, cursor, "occurrences", max_occurrences);
+        match !is_lockfile_valid(count_field.status) {
+            true -> count_field.status,
+            false -> {
+                let occurrence_start: u64 = accumulator.occurrence_count;
+                let occurrences_status: LockfileStatus = parse_target_occurrences_loop(
+                    text,
+                    cursor,
+                    count_field.value,
+                    source.package_count,
+                    target_profile_id,
+                    accumulator
+                );
+                match !is_lockfile_valid(occurrences_status) {
+                    true -> occurrences_status,
+                    false -> parse_decisions_and_end(text, cursor, target_profile_id, source, occurrence_start, count_field.value, accumulator)
+                }
+            }
+        }
+    }
+
+    machine parse_decisions_and_end(
+        text: @[u8],
+        cursor: @mutable TextCursor,
+        target_profile_id: u64,
+        source: SourceSectionSummary,
+        occurrence_start: u64,
+        occurrence_count: u64,
+        accumulator: @mutable LockParseAccumulator
+    ) -> LockfileStatus {
+        let decisions: DecisionsSectionSummary = read_target_decisions(text, cursor, @mutable accumulator.budget);
+        match !is_lockfile_valid(decisions.status) {
+            true -> decisions.status,
+            false ->
+                match expect_exact_line(text, cursor, "end_target") {
+                    false -> LockfileStatus::InvalidFraming,
+                    true -> record_target(accumulator, target_profile_id, source, decisions.decision_count, occurrence_start, occurrence_count)
+                }
         }
     }
 }
@@ -1769,75 +2031,102 @@ public machine inspect_lockfile_v4(
         (text.length > limits.maximum_bytes) -> failed_lockfile_summary(LockfileStatus::ByteLimitExceeded),
         contains_carriage_return_loop(text, 0u64) -> failed_lockfile_summary(LockfileStatus::CrlfRejected),
         !starts_with_bytes(text, "omega_lock 4\n") -> failed_lockfile_summary(LockfileStatus::UnsupportedVersion),
-        _ -> {
-            mutable cursor: TextCursor = TextCursor { position: 13u64 };
-            let effective_max_targets: u64 = match limits.maximum_targets <= MAX_TRACKED_TARGETS {
-                true -> limits.maximum_targets,
-                false -> MAX_TRACKED_TARGETS
-            };
-            let targets_field: ParsedCountField = read_count_field(text, @mutable cursor, "targets", effective_max_targets);
-            transition {
-                !is_lockfile_valid(targets_field.status) -> failed_lockfile_summary(targets_field.status),
-                (targets_field.value == 0u64) -> failed_lockfile_summary(LockfileStatus::EmptyTargets),
-                _ -> {
-                    mutable accumulator: LockParseAccumulator;
-                    accumulator.target_count = 0u64;
-                    accumulator.occurrence_count = 0u64;
-                    accumulator.total_acceptance_rows = 0u64;
-                    accumulator.target_profile_mask = 0u64;
-                    accumulator.budget = |lock_budget|::LockTextBudget {
-                        remaining_owned_bytes: limits.maximum_bytes,
-                        remaining_packages: limits.maximum_packages,
-                        remaining_dependency_requests: limits.maximum_dependency_requests,
-                        remaining_policy_elements: limits.maximum_policy_elements,
-                        remaining_decisions: limits.maximum_decisions
-                    };
-                    let parse_status: LockfileStatus = parse_lock_targets_loop(text, @mutable cursor, targets_field.value, @mutable accumulator);
-                    match !is_lockfile_valid(parse_status) {
-                        true -> failed_lockfile_summary(parse_status),
-                        false ->
-                            match !expect_exact_line(text, @mutable cursor, "end") {
-                                true -> failed_lockfile_summary(LockfileStatus::InvalidFraming),
-                                false ->
-                                    match cursor.position != text.length {
-                                        true -> failed_lockfile_summary(LockfileStatus::TrailingBytes),
-                                        false -> {
-                                            transition accumulator.target_count <= MAX_TRACKED_TARGETS && accumulator.occurrence_count <= MAX_TRACKED_OCCURRENCES {
-                                                false -> failed_lockfile_summary(LockfileStatus::CountLimitExceeded),
-                                                true -> {
-                                                    let recovery_limits: |lock_reader|::LockRecoveryLimits = |lock_reader|::LockRecoveryLimits {
-                                                        maximum_targets: effective_max_targets,
-                                                        maximum_packages: limits.maximum_packages,
-                                                        maximum_dependency_requests: limits.maximum_dependency_requests,
-                                                        maximum_decisions: limits.maximum_decisions
-                                                    };
-                                                    let recovered: |lock_reader|::LockRecoveryOutcome = |lock_reader|::recover_lock_targets_and_aggregate_limits(
-                                                        @accumulator.targets[0u64..accumulator.target_count],
-                                                        accumulator.target_count,
-                                                        @accumulator.occurrences[0u64..accumulator.occurrence_count],
-                                                        recovery_limits
-                                                    );
-                                                    let mapped_status: LockfileStatus = map_reader_verdict(recovered.verdict);
-                                                    match !is_lockfile_valid(mapped_status) {
-                                                        true -> failed_lockfile_summary(mapped_status),
-                                                        false ->
-                                                            LockfileInspectionSummary {
-                                                                status: LockfileStatus::Valid,
-                                                                target_count: recovered.targets_validated,
-                                                                total_packages: recovered.total_packages,
-                                                                total_occurrences: accumulator.occurrence_count,
-                                                                total_acceptance_rows: accumulator.total_acceptance_rows,
-                                                                total_decisions: recovered.total_decisions,
-                                                                identity_hash_count: recovered.identity_hash_count,
-                                                                target_profile_mask: accumulator.target_profile_mask
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
+        _ -> inspect_targets(text, limits)
+    }
+
+    machine inspect_targets(
+        text: @[u8],
+        limits: LockfileLimits
+    ) -> LockfileInspectionSummary {
+        mutable cursor: TextCursor = TextCursor { position: 13u64 };
+        let effective_max_targets: u64 = match limits.maximum_targets <= MAX_TRACKED_TARGETS {
+            true -> limits.maximum_targets,
+            false -> MAX_TRACKED_TARGETS
+        };
+        let targets_field: ParsedCountField = read_count_field(text, @mutable cursor, "targets", effective_max_targets);
+        transition {
+            !is_lockfile_valid(targets_field.status) -> failed_lockfile_summary(targets_field.status),
+            (targets_field.value == 0u64) -> failed_lockfile_summary(LockfileStatus::EmptyTargets),
+            _ -> {
+                mutable accumulator: LockParseAccumulator;
+                accumulator.target_count = 0u64;
+                accumulator.occurrence_count = 0u64;
+                accumulator.total_acceptance_rows = 0u64;
+                accumulator.target_profile_mask = 0u64;
+                accumulator.budget = |lock_budget|::LockTextBudget {
+                    remaining_owned_bytes: limits.maximum_bytes,
+                    remaining_packages: limits.maximum_packages,
+                    remaining_dependency_requests: limits.maximum_dependency_requests,
+                    remaining_policy_elements: limits.maximum_policy_elements,
+                    remaining_decisions: limits.maximum_decisions
+                };
+                let parse_status: LockfileStatus = parse_targets_and_end(text, @mutable cursor, targets_field.value, @mutable accumulator);
+                match !is_lockfile_valid(parse_status) {
+                    true -> failed_lockfile_summary(parse_status),
+                    false -> {
+                        let summary: LockfileInspectionSummary = validate_recovered_targets(@accumulator, limits, effective_max_targets);
+                        summary
                     }
+                }
+            }
+        }
+    }
+
+    machine parse_targets_and_end(
+        text: @[u8],
+        cursor: @mutable TextCursor,
+        target_count: u64,
+        accumulator: @mutable LockParseAccumulator
+    ) -> LockfileStatus {
+        let targets_status: LockfileStatus = parse_lock_targets_loop(text, cursor, target_count, accumulator);
+        match !is_lockfile_valid(targets_status) {
+            true -> targets_status,
+            false ->
+                match !expect_exact_line(text, cursor, "end") {
+                    true -> LockfileStatus::InvalidFraming,
+                    false ->
+                        match cursor.position != text.length {
+                            true -> LockfileStatus::TrailingBytes,
+                            false -> LockfileStatus::Valid
+                        }
+                }
+        }
+    }
+
+    machine validate_recovered_targets(
+        accumulator: @LockParseAccumulator,
+        limits: LockfileLimits,
+        effective_max_targets: u64
+    ) -> LockfileInspectionSummary {
+        transition accumulator.target_count <= MAX_TRACKED_TARGETS && accumulator.occurrence_count <= MAX_TRACKED_OCCURRENCES {
+            false -> failed_lockfile_summary(LockfileStatus::CountLimitExceeded),
+            true -> {
+                let recovery_limits: |lock_reader|::LockRecoveryLimits = |lock_reader|::LockRecoveryLimits {
+                    maximum_targets: effective_max_targets,
+                    maximum_packages: limits.maximum_packages,
+                    maximum_dependency_requests: limits.maximum_dependency_requests,
+                    maximum_decisions: limits.maximum_decisions
+                };
+                let recovered: |lock_reader|::LockRecoveryOutcome = |lock_reader|::recover_lock_targets_and_aggregate_limits(
+                    @accumulator.targets[0u64..accumulator.target_count],
+                    accumulator.target_count,
+                    @accumulator.occurrences[0u64..accumulator.occurrence_count],
+                    recovery_limits
+                );
+                let mapped_status: LockfileStatus = map_reader_verdict(recovered.verdict);
+                match !is_lockfile_valid(mapped_status) {
+                    true -> failed_lockfile_summary(mapped_status),
+                    false ->
+                        LockfileInspectionSummary {
+                            status: LockfileStatus::Valid,
+                            target_count: recovered.targets_validated,
+                            total_packages: recovered.total_packages,
+                            total_occurrences: accumulator.occurrence_count,
+                            total_acceptance_rows: accumulator.total_acceptance_rows,
+                            total_decisions: recovered.total_decisions,
+                            identity_hash_count: recovered.identity_hash_count,
+                            target_profile_mask: accumulator.target_profile_mask
+                        }
                 }
             }
         }
