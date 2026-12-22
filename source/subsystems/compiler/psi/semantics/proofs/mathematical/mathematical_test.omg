@@ -6377,6 +6377,48 @@ public machine test_head_instantiation_and_uniform_parameters()
     }
 }
 
+machine check_closed(
+    terms: @mutable [|tw|::TermNode],
+    length: u32,
+    term: u32,
+    expected: u32
+) -> u8 {
+    mutable levels: [|lv|::LevelNode; 128];
+    let decls: [|tw|::SignatureEntry; 0] = [];
+    let empty: [u32; 0] = [];
+    mutable ctx: [u32; 16];
+    mutable frames: [|tc|::JudgmentFrame; 64];
+    mutable apps: [|delta|::Application; 32];
+    mutable visits: [|seq_eq|::PairVisit; 64];
+    mutable slots: [|rm|::RemapSlot; 64];
+    mutable work: [|tw|::RemapFrame; 64];
+    mutable args: [u32; 16];
+    mutable levels_work: [|lv|::LevelVisit; 32];
+    mutable params: [|lv|::NormalParameter; 32];
+    let outcome: |tc|::JudgmentResult = |tc|::drive_judgment(
+        terms,
+        length,
+        @mutable levels[..],
+        0,
+        @decls[..],
+        @empty[..],
+        0,
+        |tc|::Judgment::Check { term: term, expected: expected },
+        |tw|::budget_default(),
+        @mutable ctx[..],
+        @mutable frames[..],
+        @mutable apps[..],
+        @mutable visits[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable args[..],
+        1024,
+        @mutable levels_work[..],
+        @mutable params[..]
+    );
+    outcome.status
+}
+
 public machine test_dependent_elimination_checks_the_whole_rule()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
@@ -6407,73 +6449,84 @@ public machine test_dependent_elimination_checks_the_whole_rule()
     terms[20] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 18, c1: 14, .. };
     terms[21] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 14, c1: 4, .. };
     terms[22] = |tw|::TermNode { tag: |tw|::TERM_BOX_ELIM, c0: 20, c1: 21, c2: 19, .. };
-    require_true(check(@mutable terms[..], 17, 14) == |tc|::TYPE_OK);
-    require_true(check(@mutable terms[..], 22, 14) == |tc|::TYPE_OK);
+    require_true(check_closed(@mutable terms[..], 23, 17, 14) == |tc|::TYPE_OK);
+    require_true(check_closed(@mutable terms[..], 23, 22, 14) == |tc|::TYPE_OK);
     // Squash cannot reveal its witness at an ordinary type.
     terms[17].c0 = 0;
     terms[16].c1 = 4;
-    require_true(check(@mutable terms[..], 17, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    require_true(check_closed(@mutable terms[..], 23, 17, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
     // Box may eliminate into either universe.
     terms[20].c1 = 0;
     terms[21].c1 = 1;
-    require_true(check(@mutable terms[..], 22, 0) == |tc|::TYPE_OK);
+    require_true(check_closed(@mutable terms[..], 23, 22, 0) == |tc|::TYPE_OK);
     terms[22].c2 = 15;
-    require_true(check(@mutable terms[..], 22, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    require_true(check_closed(@mutable terms[..], 23, 22, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
 
-    require_true(check(@mutable terms[..], 8, 0) == |tc|::TYPE_OK);
-    require_true(check(@mutable terms[..], 12, 13) == |tc|::TYPE_OK);
+    require_true(check_closed(@mutable terms[..], 23, 8, 0) == |tc|::TYPE_OK);
+    require_true(check_closed(@mutable terms[..], 23, 12, 13) == |tc|::TYPE_OK);
     // Evaluation sees Zero, but the One branch must also type-check.
     terms[12].c2 = 3;
-    require_true(check(@mutable terms[..], 12, 13) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    require_true(check_closed(@mutable terms[..], 23, 12, 13) == |tc|::TYPE_ERR_TYPE_MISMATCH);
     terms[8].c2 = 2;
-    require_true(check(@mutable terms[..], 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    require_true(check_closed(@mutable terms[..], 23, 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
     terms[8].c2 = 1;
     terms[8].c1 = 3;
-    require_true(check(@mutable terms[..], 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    require_true(check_closed(@mutable terms[..], 23, 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
     terms[8].c1 = 2;
     terms[5].c1 = 2;
-    require_true(check(@mutable terms[..], 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    require_true(check_closed(@mutable terms[..], 23, 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
     terms[8].c0 = 10;
-    require_true(check(@mutable terms[..], 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    require_true(check_closed(@mutable terms[..], 23, 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+}
 
-    machine check(
-        terms: @mutable [|tw|::TermNode],
-        term: u32,
-        expected: u32
-    ) -> u8 {
-        mutable levels: [|lv|::LevelNode; 128];
-        let decls: [|tw|::SignatureEntry; 0] = [];
-        let empty: [u32; 0] = [];
-        mutable ctx: [u32; 16];
-        mutable frames: [|tc|::JudgmentFrame; 64];
-        mutable apps: [|delta|::Application; 32];
-        mutable visits: [|seq_eq|::PairVisit; 64];
-        mutable slots: [|rm|::RemapSlot; 64];
-        mutable work: [|tw|::RemapFrame; 64];
-        mutable args: [u32; 16];
-        mutable levels_work: [|lv|::LevelVisit; 32];
-        mutable params: [|lv|::NormalParameter; 32];
-        let outcome: |tc|::JudgmentResult = |tc|::drive_judgment(
-            terms,
-            23,
-            @mutable levels[..],
-            0,
-            @decls[..],
-            @empty[..],
-            0,
-            |tc|::Judgment::Check { term: term, expected: expected },
-            |tw|::budget_default(),
-            @mutable ctx[..],
-            @mutable frames[..],
-            @mutable apps[..],
-            @mutable visits[..],
-            @mutable slots[..],
-            @mutable work[..],
-            @mutable args[..],
-            1024,
-            @mutable levels_work[..],
-            @mutable params[..]
-        );
-        outcome.status
-    }
+public machine test_lambda_preserves_dependent_pair_expectation()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 512];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_ID, c0: 0, c1: 2, c2: 2, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_SIGMA, c0: 0, c1: 3, .. };
+    terms[5] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0, c1: 4, .. };
+    // λx : (λ_ : Two. Two) Zero. (x, refl x) checks at
+    // Π x : Two. Σ y : Two. Id Two y y.
+    terms[6] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 0, .. };
+    terms[7] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 6, c1: 1, .. };
+    terms[8] = |tw|::TermNode { tag: |tw|::TERM_REFL, c0: 0, c1: 2, .. };
+    terms[9] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 2, c1: 8, .. };
+    terms[10] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 7, c1: 9, .. };
+    require_true(check_closed(@mutable terms[..], 11, 10, 5) == |tc|::TYPE_OK);
+    // The same redex still computes to Two with an ill-typed argument.
+    terms[7].c1 = 0;
+    require_true(check_closed(@mutable terms[..], 11, 10, 5) != |tc|::TYPE_OK);
+    terms[7] = |tw|::TermNode { tag: |tw|::TERM_ID, c0: 0, c1: 1, c2: 1, .. };
+    require_true(check_closed(@mutable terms[..], 11, 10, 5) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+}
+
+public machine test_neutral_case_converts_each_branch()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 512];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 0, .. };
+    terms[5] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 3, .. };
+    terms[6] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 5, c1: 1, .. };
+    terms[7] = |tw|::TermNode { tag: |tw|::TERM_CASE_TWO, c0: 4, c1: 6, c2: 2, c3: 3, .. };
+    terms[8] = |tw|::TermNode { tag: |tw|::TERM_CASE_TWO, c0: 4, c1: 1, c2: 2, c3: 3, .. };
+    terms[9] = |tw|::TermNode { tag: |tw|::TERM_ID, c0: 0, c1: 7, c2: 8, .. };
+    terms[10] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0, c1: 9, .. };
+    terms[11] = |tw|::TermNode { tag: |tw|::TERM_REFL, c0: 0, c1: 8, .. };
+    terms[12] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 11, .. };
+    // Under the binder neither case can select a branch. The first
+    // Zero branch still computes to Zero by beta reduction.
+    require_true(check_closed(@mutable terms[..], 13, 12, 10) == |tc|::TYPE_OK);
+    terms[7].c2 = 1;
+    require_true(check_closed(@mutable terms[..], 13, 12, 10) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    terms[7].c2 = 2;
+    terms[6].c1 = 2;
+    require_true(check_closed(@mutable terms[..], 13, 12, 10) == |tc|::TYPE_ERR_TYPE_MISMATCH);
 }

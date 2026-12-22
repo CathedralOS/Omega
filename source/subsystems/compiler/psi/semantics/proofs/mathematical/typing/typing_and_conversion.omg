@@ -6,6 +6,8 @@
 // inferred_frames.rs, compared.rs, comparison.rs}}` 1:1 with zero heap allocation.
 
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+use {psi_mathematical_term_arena}/builder.omg;
 use typing/elimination.omg as elim;
 use typing/delta_congruence.omg as delta;
 use {psi_mathematical_term_arena}/structural_equality.omg as seq_eq;
@@ -68,6 +70,10 @@ const FRAME_ID_MATCH: u8 = 33;
 const FRAME_CASE_SCRUTINEE: u8 = 34;
 const FRAME_MOTIVE: u8 = 35;
 const FRAME_PREMISE: u8 = 36;
+const FRAME_EXPECTED_DOMAIN: u8 = 37;
+const FRAME_ANNOTATION: u8 = 38;
+const FRAME_CHECK_BODY: u8 = 39;
+const FRAME_COMPARE_INFERRED: u8 = 40;
 
 const VAL_INFERRED: u8 = 0u8;
 const VAL_CHECKED: u8 = 1u8;
@@ -611,6 +617,74 @@ public machine infer_leaf_type(
     }
 }
 
+machine push_continuation(
+    frames: @mutable [JudgmentFrame],
+    cursor: @mutable u64,
+    item: JudgmentFrame
+) -> bool8 {
+    let index: u64 = $cursor;
+    match index < frames.length {
+        true -> {
+            frames[index] = item;
+            $cursor = index + 1;
+            true
+        },
+        false -> false
+    }
+}
+
+// Case comparison is stuck on a neutral scrutinee. Use the motive
+// for the branch types, including when the branches are proofs.
+machine compare_cases(
+    terms: @mutable [|terms_mod|::TermNode],
+    len: u32,
+    level_len: u32,
+    ctx_len: u64,
+    frames: @mutable [JudgmentFrame],
+    top: u64,
+    left: |terms_mod|::TermNode,
+    right: |terms_mod|::TermNode,
+    budget: |terms_mod|::Budget
+) -> DriverStep
+    requires top <= frames.length
+    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
+    mutable arena: |shape|::State = |shape|::State { term_count: len as u64, .. };
+    let two: u32 = |builder|::two(@mutable arena, terms);
+    let branches: |elim|::Cases = |elim|::cases(@mutable arena, terms, left.c0);
+    let count: u64 = arena.term_count;
+    mutable index: u64 = top;
+    let full: bool8 = !push_continuation(frames, @mutable index, compare(left.c2, right.c2, branches.one)) || !push_continuation(
+        frames,
+        @mutable index,
+        compare(left.c1, right.c1, branches.zero)
+    ) || !push_continuation(frames, @mutable index, compare(left.c3, right.c3, two));
+    let next: u64 = index;
+    transition {
+        arena.status != |terms_mod|::KERNEL_OK -> step_error(map_kernel_error(arena.status), len, level_len, ctx_len, top, budget),
+        count > 4294967295u64 -> step_error(TYPE_ERR_ARENA_FULL, len, level_len, ctx_len, top, budget),
+        full || next > frames.length -> step_error(TYPE_ERR_STACK_OVERFLOW, len, level_len, ctx_len, top, budget),
+        _ ->
+            push_frame_and_next(
+                frames,
+                next,
+                JudgmentFrame { kind: FRAME_COMPARE_INFERRED, a: left.c0, b: right.c0, .. },
+                Judgment::Infer { term: left.c0 },
+                count as u32,
+                level_len,
+                ctx_len,
+                budget
+            )
+    }
+
+    machine compare(
+        left: u32,
+        right: u32,
+        ty: u32
+    ) -> JudgmentFrame {
+        JudgmentFrame { kind: FRAME_CONV_AND_THEN, a: left, b: right, c: ty, .. }
+    }
+}
+
 // Non-recursive head-comparison step (structural + Lambda/Pair eta).
 // Mirrors `comparison.rs::enter_heads` 1:1.
 machine enter_heads_once(
@@ -969,6 +1043,7 @@ machine enter_heads_once(
                                         ctx_len,
                                         budget
                                     ),
+                                13u8 -> compare_cases(terms, term_len, level_len, ctx_len, frames, frame_top, left_node, right_node, budget),
                                 14u8 ->
                                     push_frame_and_next(
                                         frames,
@@ -1523,8 +1598,39 @@ machine start_non_strict_once(
     }
 }
 
+machine check_body(
+    ctx: @mutable [u32],
+    ctx_len: u64,
+    frames: @mutable [JudgmentFrame],
+    top: u64,
+    domain: u32,
+    body: u32,
+    codomain: u32,
+    len: u32,
+    level_len: u32,
+    budget: |terms_mod|::Budget
+) -> DriverStep
+    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && top <= frames.length
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    match ctx_len < ctx.length {
+        false -> step_error(TYPE_ERR_STACK_OVERFLOW, len, level_len, ctx_len, top, budget),
+        true -> {
+            ctx[ctx_len] = domain;
+            push_frame_and_next(
+                frames,
+                top,
+                JudgmentFrame { kind: FRAME_CHECK_SCOPE, a: ctx_len as u32, .. },
+                Judgment::Check { term: body, expected: codomain },
+                len,
+                level_len,
+                ctx_len + 1,
+                budget
+            )
+        }
+    }
+}
+
 // Dispatch one judgment and schedule its next continuation.
-// Mirrors `operations.rs::step_operation` 1:1.
 machine step_op_once(
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
@@ -1924,14 +2030,17 @@ machine step_op_once(
             }
         },
         Judgment::Check { term, expected } -> {
-            let term_index: u64 = term as u64;
-            match term_index >= (term_len as u64) || term_index >= terms.length {
-                true -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
+            let index: u64 = term as u64;
+            match {
+                index >= terms.length || term >= term_len -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
-                    let node: |terms_mod|::TermNode = terms[term_index];
-                    match node.tag == |terms_mod|::TERM_PAIR {
+                    let node: |terms_mod|::TermNode = terms[index];
+                    let infer: JudgmentFrame = JudgmentFrame { kind: FRAME_CHECK_ACTUAL, a: expected, .. };
+                    let op: Judgment = Judgment::Infer { term: term };
+                    match node.tag == |terms_mod|::TERM_LAMBDA || node.tag == |terms_mod|::TERM_PAIR {
+                        false -> push_frame_and_next(frames, frame_top, infer, op, term_len, level_len, ctx_len, budget),
                         true -> {
-                            let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                            let head: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                 terms,
                                 term_len,
                                 levels,
@@ -1945,160 +2054,71 @@ machine step_op_once(
                                 reduction_args,
                                 remap_steps
                             );
-                            match whnf_expected.status != |terms_mod|::KERNEL_OK {
-                                true ->
-                                    step_error(
-                                        map_kernel_error(whnf_expected.status),
-                                        whnf_expected.next_len,
-                                        level_len,
-                                        ctx_len,
-                                        frame_top,
-                                        whnf_expected.budget
-                                    ),
+                            let at: u64 = head.handle as u64;
+                            match {
+                                head.status != |terms_mod|::KERNEL_OK ->
+                                    step_error(map_kernel_error(head.status), head.next_len, level_len, ctx_len, frame_top, head.budget),
+                                at >= terms.length || head.handle >= head.next_len ->
+                                    step_error(TYPE_ERR_INVALID_HANDLE, head.next_len, level_len, ctx_len, frame_top, head.budget),
                                 _ -> {
-                                    let head_index: u64 = whnf_expected.handle as u64;
-                                    match head_index < (whnf_expected.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_SIGMA {
-                                        true -> {
-                                            let domain_type: u32 = terms[head_index].c0;
-                                            let codomain_type: u32 = terms[head_index].c1;
+                                    let target: |terms_mod|::TermNode = terms[at];
+                                    match {
+                                        node.tag == |terms_mod|::TERM_PAIR && target.tag == |terms_mod|::TERM_SIGMA ->
                                             push_frame_and_next(
                                                 frames,
                                                 frame_top,
                                                 JudgmentFrame {
                                                     kind: FRAME_CHECK_PAIR_SECOND,
-                                                    flag: 0u8,
                                                     a: node.c0,
                                                     b: node.c1,
-                                                    c: codomain_type,
-                                                    d: 0u32,
-                                                    e: 0u32
+                                                    c: target.c1,
+                                                    ..
                                                 },
-                                                Judgment::Check { term: node.c0, expected: domain_type },
-                                                whnf_expected.next_len,
+                                                Judgment::Check { term: node.c0, expected: target.c0 },
+                                                head.next_len,
                                                 level_len,
                                                 ctx_len,
-                                                whnf_expected.budget
-                                            )
-                                        },
-                                        _ ->
-                                            push_frame_and_next(
-                                                frames,
-                                                frame_top,
-                                                JudgmentFrame {
-                                                    kind: FRAME_CHECK_ACTUAL,
-                                                    flag: 0u8,
-                                                    a: expected,
-                                                    b: 0u32,
-                                                    c: 0u32,
-                                                    d: 0u32,
-                                                    e: 0u32
-                                                },
-                                                Judgment::Infer { term: term },
-                                                whnf_expected.next_len,
-                                                level_len,
-                                                ctx_len,
-                                                whnf_expected.budget
-                                            )
+                                                head.budget
+                                            ),
+                                        node.tag == |terms_mod|::TERM_LAMBDA && target.tag == |terms_mod|::TERM_PI ->
+                                            match node.c0 == target.c0 {
+                                                true ->
+                                                    check_body(
+                                                        ctx,
+                                                        ctx_len,
+                                                        frames,
+                                                        frame_top,
+                                                        node.c0,
+                                                        node.c1,
+                                                        target.c1,
+                                                        head.next_len,
+                                                        level_len,
+                                                        head.budget
+                                                    ),
+                                                false ->
+                                                    push_frame_and_next(
+                                                        frames,
+                                                        frame_top,
+                                                        JudgmentFrame {
+                                                            kind: FRAME_EXPECTED_DOMAIN,
+                                                            a: node.c0,
+                                                            b: node.c1,
+                                                            c: target.c0,
+                                                            d: target.c1,
+                                                            ..
+                                                        },
+                                                        Judgment::Infer { term: target.c0 },
+                                                        head.next_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        head.budget
+                                                    )
+                                            },
+                                        _ -> push_frame_and_next(frames, frame_top, infer, op, head.next_len, level_len, ctx_len, head.budget)
                                     }
                                 }
                             }
-                        },
-                        _ ->
-                            match node.tag == |terms_mod|::TERM_LAMBDA {
-                                true -> {
-                                    let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
-                                        terms,
-                                        term_len,
-                                        levels,
-                                        @mutable level_len,
-                                        level_visits,
-                                        decls,
-                                        expected,
-                                        budget,
-                                        remap_slots,
-                                        remap_frames,
-                                        reduction_args,
-                                        remap_steps
-                                    );
-                                    match whnf_expected.status != |terms_mod|::KERNEL_OK {
-                                        true ->
-                                            step_error(
-                                                map_kernel_error(whnf_expected.status),
-                                                whnf_expected.next_len,
-                                                level_len,
-                                                ctx_len,
-                                                frame_top,
-                                                whnf_expected.budget
-                                            ),
-                                        _ -> {
-                                            let head_index: u64 = whnf_expected.handle as u64;
-                                            match head_index < (whnf_expected.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_PI
-                                                    && terms[head_index].c0 == node.c0 && ctx_len < ctx.length {
-                                                true -> {
-                                                    let codomain_type: u32 = terms[head_index].c1;
-                                                    ctx[ctx_len] = node.c0;
-                                                    push_frame_and_next(
-                                                        frames,
-                                                        frame_top,
-                                                        JudgmentFrame {
-                                                            kind: FRAME_CHECK_SCOPE,
-                                                            flag: 0u8,
-                                                            a: ctx_len as u32,
-                                                            b: 0u32,
-                                                            c: 0u32,
-                                                            d: 0u32,
-                                                            e: 0u32
-                                                        },
-                                                        Judgment::Check { term: node.c1, expected: codomain_type },
-                                                        whnf_expected.next_len,
-                                                        level_len,
-                                                        ctx_len + 1u64,
-                                                        whnf_expected.budget
-                                                    )
-                                                },
-                                                _ ->
-                                                    push_frame_and_next(
-                                                        frames,
-                                                        frame_top,
-                                                        JudgmentFrame {
-                                                            kind: FRAME_CHECK_ACTUAL,
-                                                            flag: 0u8,
-                                                            a: expected,
-                                                            b: 0u32,
-                                                            c: 0u32,
-                                                            d: 0u32,
-                                                            e: 0u32
-                                                        },
-                                                        Judgment::Infer { term: term },
-                                                        whnf_expected.next_len,
-                                                        level_len,
-                                                        ctx_len,
-                                                        whnf_expected.budget
-                                                    )
-                                            }
-                                        }
-                                    }
-                                },
-                                _ ->
-                                    push_frame_and_next(
-                                        frames,
-                                        frame_top,
-                                        JudgmentFrame {
-                                            kind: FRAME_CHECK_ACTUAL,
-                                            flag: 0u8,
-                                            a: expected,
-                                            b: 0u32,
-                                            c: 0u32,
-                                            d: 0u32,
-                                            e: 0u32
-                                        },
-                                        Judgment::Infer { term: term },
-                                        term_len,
-                                        level_len,
-                                        ctx_len,
-                                        budget
-                                    )
-                            }
+                        }
                     }
                 }
             }
@@ -2213,35 +2233,13 @@ machine check_elimination(
     requires top <= frames.length
     ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
     mutable cursor: u64 = top;
-    let full: bool8 = !push(frames, @mutable cursor, JudgmentFrame { kind: FRAME_RETURN_TYPE, a: rule.result_type,.. }) || (rule.has_second && !push(
-        frames,
-        @mutable cursor,
-        premise(rule.second)
-    )) || !push(frames, @mutable cursor, premise(rule.first)) || !push(
-        frames,
-        @mutable cursor,
-        JudgmentFrame { kind: FRAME_CHECK_ACTUAL, a: rule.motive_type, .. }
-    );
+    let full: bool8 = !push_continuation(frames, @mutable cursor, JudgmentFrame { kind: FRAME_RETURN_TYPE, a: rule.result_type,.. }) || (rule.has_second
+        && !push_continuation(frames, @mutable cursor, premise(rule.second))) || !push_continuation(frames, @mutable cursor, premise(rule.first))
+        || !push_continuation(frames, @mutable cursor, JudgmentFrame { kind: FRAME_CHECK_ACTUAL, a: rule.motive_type,.. });
     let next: u64 = cursor;
     transition next <= frames.length && !full {
         false -> step_error(TYPE_ERR_STACK_OVERFLOW, len, level_len, ctx_len, top, budget),
         true -> step_value(actual, len, level_len, ctx_len, next, budget)
-    }
-
-    machine push(
-        frames: @mutable [JudgmentFrame],
-        cursor: @mutable u64,
-        item: JudgmentFrame
-    ) -> bool8 {
-        let index: u64 = $cursor;
-        match index < frames.length {
-            true -> {
-                frames[index] = item;
-                $cursor = index + 1;
-                true
-            },
-            false -> false
-        }
     }
 
     machine premise(
@@ -3117,6 +3115,83 @@ machine resume_inferred_once(
             }
         },
         36u8 -> step_next_operation(Judgment::Check { term: frame.a, expected: frame.b }, term_len, level_len, ctx_len, frame_top, budget),
+        // Check the annotation before comparing it. Reduction alone can
+        // erase an ill-typed argument. Keep the expected body type throughout.
+        37u8 -> {
+            let sort: SortCheckResult = check_inferred_sort(
+                terms,
+                term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                reduction_args,
+                remap_steps
+            );
+            match sort.status == TYPE_OK {
+                false -> step_error(sort.status, sort.next_term_len, level_len, ctx_len, frame_top, sort.budget),
+                true -> {
+                    let shared: PushTermOutcome = push_sort_node(terms, sort.next_term_len, sort.sort_kind, sort.level);
+                    match shared.ok {
+                        false -> step_error(TYPE_ERR_ARENA_FULL, shared.next_len, level_len, ctx_len, frame_top, sort.budget),
+                        true ->
+                            push_frame_and_next(
+                                frames,
+                                frame_top,
+                                JudgmentFrame {
+                                    kind: FRAME_ANNOTATION,
+                                    a: frame.a,
+                                    b: frame.b,
+                                    c: frame.c,
+                                    d: frame.d,
+                                    e: shared.handle,
+                                    ..
+                                },
+                                Judgment::Check { term: frame.a, expected: shared.handle },
+                                shared.next_len,
+                                level_len,
+                                ctx_len,
+                                sort.budget
+                            )
+                    }
+                }
+            }
+        },
+        38u8 ->
+            push_frame_and_next(
+                frames,
+                frame_top,
+                JudgmentFrame {
+                    kind: FRAME_CHECK_BODY,
+                    a: frame.a,
+                    b: frame.b,
+                    d: frame.d,
+                    ..
+                },
+                Judgment::Convert { left: frame.a, right: frame.c, shared_type: frame.e },
+                term_len,
+                level_len,
+                ctx_len,
+                budget
+            ),
+        39u8 ->
+            match value_state.flag {
+                false -> step_error(TYPE_ERR_TYPE_MISMATCH, term_len, level_len, ctx_len, frame_top, budget),
+                true -> check_body(ctx, ctx_len, frames, frame_top, frame.a, frame.b, frame.d, term_len, level_len, budget)
+            },
+        40u8 ->
+            step_next_operation(
+                Judgment::Convert { left: frame.a, right: frame.b, shared_type: value_state.term },
+                term_len,
+                level_len,
+                ctx_len,
+                frame_top,
+                budget
+            ),
         18u8 -> step_value(ValueState { kind: VAL_INFERRED, term: frame.a, flag: false }, term_len, level_len, ctx_len, frame_top, budget),
         19u8 ->
             match value_state.term == frame.a {

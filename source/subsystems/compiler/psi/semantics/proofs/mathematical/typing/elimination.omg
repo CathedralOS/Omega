@@ -160,6 +160,23 @@ machine valid_sort(
     }
 }
 
+public data Cases [copy] {
+    zero: u32;
+    one: u32;
+}
+
+public machine cases(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    motive: u32
+) -> Cases {
+    let zero: u32 = |b|::two_zero(arena, terms);
+    let one: u32 = |b|::two_one(arena, terms);
+    let left: u32 = |b|::apply(arena, terms, motive, zero);
+    let right: u32 = |b|::apply(arena, terms, motive, one);
+    Cases { zero: left, one: right }
+}
+
 // The scrutinee has already been checked at Two.
 machine case_two(
     arena: @mutable |shape|::State,
@@ -169,16 +186,13 @@ machine case_two(
     universe: u32
 ) -> Rule {
     let motive: u32 = |b|::pi(arena, terms, domain, universe);
-    let zero: u32 = |b|::two_zero(arena, terms);
-    let one: u32 = |b|::two_one(arena, terms);
-    let left: u32 = |b|::apply(arena, terms, node.c0, zero);
-    let right: u32 = |b|::apply(arena, terms, node.c0, one);
+    let types: Cases = cases(arena, terms, node.c0);
     let result_ty: u32 = |b|::apply(arena, terms, node.c0, node.c3);
     Rule {
         motive_type: motive,
-        first: Premise { term: node.c1, expected: left },
+        first: Premise { term: node.c1, expected: types.zero },
         has_second: true,
-        second: Premise { term: node.c2, expected: right },
+        second: Premise { term: node.c2, expected: types.one },
         result_type: result_ty
     }
 }
