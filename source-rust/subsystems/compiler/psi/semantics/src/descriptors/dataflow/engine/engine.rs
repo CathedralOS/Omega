@@ -304,6 +304,14 @@ pub(crate) struct DescriptorDataflow<'a> {
     /// workers, indexed by `MachineId::get()`.
     pub(crate) precomputed_graphs:
         Option<&'a [std::sync::OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>]>,
+    /// Shared transitive empty-interface body status across parallel
+    /// `derive_write_frames` workers, indexed by `MachineId::get()`
+    /// (`0 = unknown, 1 = clean, 2 = invalidates/fails`).
+    pub(crate) precomputed_empty_interface: Option<&'a [std::sync::atomic::AtomicU8]>,
+    /// Shared transitive typed-storage status across parallel
+    /// `derive_write_frames` workers, indexed by `MachineId::get()`
+    /// (`0 = unknown, 1 = typed_ok, 2 = not_typed`).
+    pub(crate) precomputed_typed_storage: Option<&'a [std::sync::atomic::AtomicU8]>,
     pub(crate) snapshots: MachineTable<PreparedStateCache>, // Caches `Preparing` / `Ready` / `Failed` per machine to break recursive cycles cleanly.
     permission_states: Option<&'a PermissionStates<'a>>,
     /// Local validated graph postorder table when neither `shared` nor
@@ -495,6 +503,8 @@ impl<'a> DescriptorDataflow<'a> {
             summaries: MachineTable::new(),
             precomputed: None,
             precomputed_graphs: None,
+            precomputed_empty_interface: None,
+            precomputed_typed_storage: None,
             snapshots: MachineTable::new(),
             permission_states: None,
             validated_graphs: std::sync::Mutex::new(Vec::new()),
@@ -523,6 +533,8 @@ impl<'a> DescriptorDataflow<'a> {
             summaries: MachineTable::new(),
             precomputed: None,
             precomputed_graphs: None,
+            precomputed_empty_interface: None,
+            precomputed_typed_storage: None,
             snapshots: MachineTable::new(),
             permission_states: None,
             validated_graphs: std::sync::Mutex::new(Vec::new()),

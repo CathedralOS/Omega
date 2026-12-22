@@ -1049,12 +1049,8 @@ pub(super) fn validate_successor(
             .ok_or(Error::malformed(
                 "structural successor argument has no actual source declaration",
             ))?;
-        if !crate::successor_argument_carrier_matches(
-            types.types(),
-            tail,
-            source,
-            argument,
-            parameter,
+        if !crate::references::reference_views::successor_argument_carrier_matches_indexed(
+            types, tail, source, argument, parameter,
         ) {
             return Err(Error::malformed(
                 "structural successor argument differs from its parameter type",

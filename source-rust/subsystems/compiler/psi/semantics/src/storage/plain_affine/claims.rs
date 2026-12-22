@@ -858,7 +858,10 @@ enum CatalogueLedger<'shared, 'types> {
         shared: &'shared SharedClaimCatalogue,
         declarations: &'types [StructuralTypeDeclaration],
     },
-    Owned(Catalogues<'types>),
+    Owned {
+        catalogues: Catalogues<'types>,
+        declarations: &'types [StructuralTypeDeclaration],
+    },
 }
 
 impl<'shared, 'types> CatalogueLedger<'shared, 'types> {
@@ -868,7 +871,7 @@ impl<'shared, 'types> CatalogueLedger<'shared, 'types> {
                 shared,
                 declarations,
             } => shared.paths(declarations, root),
-            Self::Owned(owned) => owned.paths(root),
+            Self::Owned { catalogues, .. } => catalogues.paths(root),
         }
     }
 
@@ -878,12 +881,27 @@ impl<'shared, 'types> CatalogueLedger<'shared, 'types> {
                 shared,
                 declarations,
             } => shared.zero_establishes_linear_claim(declarations, root),
-            Self::Owned(owned) => {
-                crate::owned_structure::zero_establishes_linear_claim(&owned.types, root)
+            Self::Owned { catalogues, .. } => {
+                crate::owned_structure::zero_establishes_linear_claim(&catalogues.types, root)
                     .map_err(Error::malformed)
             }
         }
     }
+
+    fn declarations(&self) -> &'types [StructuralTypeDeclaration] {
+        match self {
+            Self::Shared { declarations, .. } => declarations,
+            Self::Owned { declarations, .. } => declarations,
+        }
+    }
+}
+
+#[inline]
+fn is_disposable_type_parameter(declaration: &StructuralTypeDeclaration) -> bool {
+    matches!(
+        declaration.shape,
+        terminal_psi::StructuralTypeShape::TypeParameter
+    ) && declaration.multiplicity != terminal_psi::StructuralMultiplicity::Linear
 }
 /// The storage an access names: itself, or for a path through a reference,
 /// the reference's exact backing when the caller resolved one.
@@ -972,7 +990,10 @@ pub fn publish_contract_claims(
     contract: &mut MachineContract,
     types: &[StructuralTypeDeclaration],
 ) -> Result<(), Error> {
-    let mut catalogue = CatalogueLedger::Owned(Catalogues::new(types)?);
+    let mut catalogue = CatalogueLedger::Owned {
+        catalogues: Catalogues::new(types)?,
+        declarations: types,
+    };
     publish_claims(contract, &mut catalogue)
 }
 
@@ -985,7 +1006,10 @@ pub fn publish_callable_claims(
     if contracts.is_empty() {
         return Ok(());
     }
-    let mut catalogue = CatalogueLedger::Owned(Catalogues::new(types)?);
+    let mut catalogue = CatalogueLedger::Owned {
+        catalogues: Catalogues::new(types)?,
+        declarations: types,
+    };
     for contract in contracts {
         publish_claims(&mut contract.proof, &mut catalogue)?;
         let mut entries = Vec::new();
@@ -1173,7 +1197,6 @@ pub(super) struct Flow<'shared, 'types> {
     /// Verification: the completion rows of runtime-indexed stable transfers.
     indexed_published: Vec<terminal_psi::LoanCompletion>,
     disposable_type_parameters: Vec<PlaceId>,
-    disposable_type_parameter_types: Vec<StructuralTypeId>,
     pub plan: ClaimsPlan,
 }
 const CLAIM_SET_MAX_DENSE_WORDS: usize = 1024;
@@ -1291,7 +1314,10 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 shared,
                 declarations: types.types(),
             },
-            None => CatalogueLedger::Owned(Catalogues::new(types.types())?),
+            None => CatalogueLedger::Owned {
+                catalogues: Catalogues::new(types.types())?,
+                declarations: types.types(),
+            },
         };
         if mode == Mode::Publish {
             publish_claims(&mut contract, &mut catalogue)?;
@@ -1587,45 +1613,33 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 return Err(Error::malformed("claim returns repeat an edge"));
             }
         }
-        let mut disposable_type_parameter_types = types
-            .types()
-            .iter()
-            .filter(|decl| {
-                matches!(decl.shape, terminal_psi::StructuralTypeShape::TypeParameter)
-                    && decl.multiplicity != terminal_psi::StructuralMultiplicity::Linear
-            })
-            .map(|decl| decl.id)
-            .collect::<Vec<_>>();
-        sort_dedup_if_needed(&mut disposable_type_parameter_types);
         let mut disposable_type_parameters = Vec::new();
-        if !disposable_type_parameter_types.is_empty() {
-            let is_disposable_param =
-                |ty: StructuralTypeId| disposable_type_parameter_types.binary_search(&ty).is_ok();
-            for formal in &contract.structural_parameters {
+        let is_disposable_param =
+            |ty: StructuralTypeId| types.find(ty).is_some_and(is_disposable_type_parameter);
+        for formal in &contract.structural_parameters {
+            if formal.access == StructuralAccess::Owned
+                && is_disposable_param(formal.structural_type)
+            {
+                disposable_type_parameters.push(formal.place);
+            }
+        }
+        for block in &machine.blocks {
+            for formal in &block.structural_parameters {
                 if formal.access == StructuralAccess::Owned
                     && is_disposable_param(formal.structural_type)
                 {
                     disposable_type_parameters.push(formal.place);
                 }
             }
-            for block in &machine.blocks {
-                for formal in &block.structural_parameters {
-                    if formal.access == StructuralAccess::Owned
-                        && is_disposable_param(formal.structural_type)
-                    {
-                        disposable_type_parameters.push(formal.place);
-                    }
-                }
-            }
-            for operation in machine.operations() {
-                if let Some(result) = operation.result.as_structural()
-                    && is_disposable_param(result.structural_type)
-                {
-                    disposable_type_parameters.push(result.place);
-                }
-            }
-            sort_dedup_if_needed(&mut disposable_type_parameters);
         }
+        for operation in machine.operations() {
+            if let Some(result) = operation.result.as_structural()
+                && is_disposable_param(result.structural_type)
+            {
+                disposable_type_parameters.push(result.place);
+            }
+        }
+        sort_dedup_if_needed(&mut disposable_type_parameters);
         Ok((
             Self {
                 resident_claim_words: Box::default(),
@@ -1635,7 +1649,6 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 indexed_reserved,
                 indexed_published,
                 disposable_type_parameters,
-                disposable_type_parameter_types,
                 plan: ClaimsPlan {
                     loan_completions,
                     entry_claims: contract.entry_claims,
@@ -2685,10 +2698,11 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 continue;
             }
             if let TerminalAffineCleanupAction::DiscardResidual(discard) = action {
-                if self
-                    .disposable_type_parameter_types
-                    .binary_search(&discard.structural_type)
-                    .is_ok()
+                if terminal_psi::find_structural_type(
+                    self.catalogues.declarations(),
+                    discard.structural_type,
+                )
+                .is_some_and(is_disposable_type_parameter)
                 {
                     let _ = state.take_at(discard.place, |claim| claim.path == discard.path);
                 }

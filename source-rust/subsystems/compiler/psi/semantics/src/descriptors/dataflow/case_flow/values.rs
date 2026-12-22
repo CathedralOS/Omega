@@ -760,13 +760,38 @@ impl Storage {
             callees.dedup();
         }
         let shared = dataflow.shared;
+        let precomputed_status = dataflow.precomputed_typed_storage;
+        let load_status = |id: MachineId| -> Option<bool> {
+            if let Some(shared) = shared {
+                return shared.typed_storage_status(id);
+            }
+            let table = precomputed_status?;
+            let slot = table.get(usize::try_from(id.get()).ok()?)?;
+            match slot.load(std::sync::atomic::Ordering::Relaxed) {
+                1 => Some(true),
+                2 => Some(false),
+                _ => None,
+            }
+        };
+        let store_status = |id: MachineId, typed_ok: bool| {
+            if let Some(shared) = shared {
+                shared.record_typed_storage_status(id, typed_ok);
+            } else if let Some(table) = precomputed_status
+                && let Ok(index) = usize::try_from(id.get())
+                && let Some(slot) = table.get(index)
+            {
+                slot.store(
+                    if typed_ok { 1 } else { 2 },
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+        };
+        let track_status = shared.is_some() || precomputed_status.is_some();
         let mut pending = Vec::new();
         let mut seen = SeenMachineSet::default();
         let mut visited_ids = Vec::new();
         callees.retain(|&callee| {
-            if let Some(shared) = shared
-                && let Some(status) = shared.typed_storage_status(callee)
-            {
+            if let Some(status) = load_status(callee) {
                 return status;
             }
             pending.clear();
@@ -778,16 +803,14 @@ impl Storage {
                 if !seen.insert_unique(next) {
                     continue;
                 }
-                if let Some(shared) = shared
-                    && let Some(status) = shared.typed_storage_status(next)
-                {
+                if let Some(status) = load_status(next) {
                     if status {
                         continue;
                     }
                     is_typed_ok = false;
                     break;
                 }
-                if shared.is_some() {
+                if track_status {
                     visited_ids.push(next);
                 }
                 let Some(body) = dataflow.machine(next) else {
@@ -819,15 +842,15 @@ impl Storage {
                     break;
                 }
             }
-            if let Some(shared) = shared {
+            if track_status {
                 if is_typed_ok {
                     // Every node reachable from a transitively typed-safe callee is
                     // itself transitively typed-safe.
                     for visited in &visited_ids {
-                        shared.record_typed_storage_status(*visited, true);
+                        store_status(*visited, true);
                     }
                 } else {
-                    shared.record_typed_storage_status(callee, false);
+                    store_status(callee, false);
                 }
             }
             is_typed_ok

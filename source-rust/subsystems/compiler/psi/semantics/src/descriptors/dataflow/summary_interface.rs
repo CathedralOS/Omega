@@ -139,9 +139,37 @@ impl DescriptorDataflow<'_> {
                 && !self.follows_current_returns
                 && self.precomputed.is_none()
         });
-        if let Some(shared) = shared
-            && let Some(clean) = shared.empty_interface_body_status(machine.id)
-        {
+        let precomputed_status = self.precomputed_empty_interface.filter(|_| {
+            self.slot_kind == DescriptorSlotKind::BorrowedStorage && !self.follows_current_returns
+        });
+        let load_status = |id: MachineId| -> Option<bool> {
+            if let Some(shared) = shared {
+                return shared.empty_interface_body_status(id);
+            }
+            let table = precomputed_status?;
+            let slot = table.get(usize::try_from(id.get()).ok()?)?;
+            match slot.load(std::sync::atomic::Ordering::Relaxed) {
+                1 => Some(true),
+                2 => Some(false),
+                _ => None,
+            }
+        };
+        let store_status = |id: MachineId, clean: bool| {
+            if let Some(shared) = shared {
+                shared.record_empty_interface_body_status(id, clean);
+            } else if let Some(table) = precomputed_status
+                && let Ok(index) = usize::try_from(id.get())
+                && let Some(slot) = table.get(index)
+            {
+                slot.store(
+                    if clean { 1 } else { 2 },
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+        };
+        let track_status = shared.is_some() || precomputed_status.is_some();
+
+        if let Some(clean) = load_status(machine.id) {
             if !clean {
                 return None;
             }
@@ -164,12 +192,10 @@ impl DescriptorDataflow<'_> {
             .check_empty_interface_body(machine, &mut callees)
             .is_none()
         {
-            if let Some(shared) = shared {
-                shared.record_empty_interface_body_status(machine.id, false);
-            }
+            store_status(machine.id, false);
             return None;
         }
-        if shared.is_some() {
+        if track_status {
             visited_bodies.push(machine.id);
         }
         while let Some(identity) = callees.pop() {
@@ -190,42 +216,34 @@ impl DescriptorDataflow<'_> {
                 });
             if let Some(summary) = known {
                 if summary.invalidates_contents {
-                    if let Some(shared) = shared {
-                        shared.record_empty_interface_body_status(machine.id, false);
-                    }
+                    store_status(machine.id, false);
                     return None;
                 }
-            } else if let Some(shared) = shared
-                && let Some(clean) = shared.empty_interface_body_status(identity)
-            {
+            } else if let Some(clean) = load_status(identity) {
                 if !clean {
-                    shared.record_empty_interface_body_status(machine.id, false);
+                    store_status(machine.id, false);
                     return None;
                 }
             } else {
                 let Some(body) = self.machine(identity) else {
-                    if let Some(shared) = shared {
-                        shared.record_empty_interface_body_status(machine.id, false);
-                    }
+                    store_status(machine.id, false);
                     return None;
                 };
                 if self
                     .check_empty_interface_body(body, &mut callees)
                     .is_none()
                 {
-                    if let Some(shared) = shared {
-                        shared.record_empty_interface_body_status(machine.id, false);
-                    }
+                    store_status(machine.id, false);
                     return None;
                 }
-                if shared.is_some() {
+                if track_status {
                     visited_bodies.push(identity);
                 }
             }
         }
-        if let Some(shared) = shared {
+        if track_status {
             for visited in visited_bodies {
-                shared.record_empty_interface_body_status(visited, true);
+                store_status(visited, true);
             }
         }
         Some(Summary {
