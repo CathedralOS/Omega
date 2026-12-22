@@ -44,7 +44,7 @@ public data LevelAllocResult [copy] {
 }
 
 public data LevelArityResult [copy] {
-    ok: bool8;
+    status: u8;
     arity: u32;
 }
 
@@ -181,92 +181,104 @@ public machine level_maximum(
     }
 }
 
-/// Caller-owned slice variant of `level_parameter_arity` supporting unbounded
-/// work stacks and caller-specified step budgets. Fails closed (`ok == false, arity == U32_MAX`)
-/// on empty/overflowed `pending`, exhausted `step_budget`, or invalid node handle/tag.
-public machine level_parameter_arity_into(
+// One row per input handle. An unfinished row with a dispatched child
+// is on the current path. A finished row can be shared by any parent.
+public data LevelVisit [copy] {
+    parent: u32;
+    dispatched: u8;
+    done: bool8;
+}
+
+public machine level_parameter_arity(
     nodes: @[LevelNode],
     len: u32,
     root: u32,
-    pending: @mutable [u32],
-    step_budget: u64
+    visits: @mutable [LevelVisit]
 ) -> LevelArityResult {
-    match pending.length == 0u64 {
-        true -> LevelArityResult { ok: false, arity: U32_MAX },
+    let count: u64 = len as u64;
+    transition {
+        root >= len || count > nodes.length -> LevelArityResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
+        count > visits.length -> LevelArityResult { status: LEVEL_ERR_STACK_OVERFLOW, .. },
         _ -> {
-            pending[0u64] = root;
-            walk(nodes, len, pending, 1u64, 0u32, step_budget)
+            clear(@mutable visits[..count], 0);
+            // Each node dispatches at most two children and finishes once.
+            walk(@nodes[..count], @mutable visits[..count], root, root, 0, count * 3)
+        }
+    }
+
+    machine clear(
+        visits: @mutable [LevelVisit],
+        i: u64
+    )
+        requires i <= visits.length
+        terminates by visits.length - i {
+        transition i < visits.length {
+            false -> {},
+            true -> {
+                visits[i] = LevelVisit { .. };
+                clear(visits, i + 1)
+            }
         }
     }
 
     machine walk(
         nodes: @[LevelNode],
-        len: u32,
-        pending: @mutable [u32],
-        sp: u64,
+        visits: @mutable [LevelVisit],
+        root: u32,
+        current: u32,
         arity: u32,
-        remaining_steps: u64
+        remaining: u64
     ) -> LevelArityResult
-        requires sp <= pending.length
-        terminates by remaining_steps {
-        transition sp == 0u64 {
-            true -> LevelArityResult { ok: true, arity: arity },
+        requires nodes.length == visits.length
+        terminates by remaining {
+        let i: u64 = current as u64;
+        transition {
+            remaining == 0 || i >= nodes.length -> LevelArityResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
             _ -> {
-                transition remaining_steps == 0u64 {
-                    true -> LevelArityResult { ok: false, arity: U32_MAX },
+                let node: LevelNode = nodes[i];
+                let row: LevelVisit = visits[i];
+                let children: u8 = match node.tag == LEVEL_MAXIMUM {
+                    true -> 2,
+                    false ->
+                        match node.tag == LEVEL_SUCCESSOR {
+                            true -> 1,
+                            false -> 0
+                        }
+                };
+                transition {
+                    node.tag > LEVEL_MAXIMUM -> LevelArityResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
+                    row.dispatched < children -> {
+                        let child: u32 = match row.dispatched == 0 {
+                            true -> node.left,
+                            false -> node.right
+                        };
+                        let index: u64 = child as u64;
+                        visits[i].dispatched = row.dispatched + 1;
+                        transition {
+                            index >= visits.length -> LevelArityResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
+                            visits[index].done -> walk(nodes, visits, root, current, arity, remaining - 1),
+                            visits[index].dispatched != 0 -> LevelArityResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
+                            _ -> {
+                                visits[index].parent = current;
+                                walk(nodes, visits, root, child, arity, remaining - 1)
+                            }
+                        }
+                    },
                     _ -> {
-                        let next_sp: u64 = sp - 1u64;
-                        let cur: u32 = pending[next_sp];
-                        let idx: u64 = cur as u64;
-                        match cur < len && idx < nodes.length {
-                            true -> {
-                                let n: LevelNode = nodes[idx];
-                                match n.tag {
-                                    0u8 -> walk(nodes, len, pending, next_sp, arity, remaining_steps - 1u64),
-                                    1u8 -> {
-                                        let req: u32 = match n.payload == U32_MAX {
-                                            true -> U32_MAX,
-                                            _ -> n.payload + 1u32
-                                        };
-                                        let next_arity: u32 = match req > arity {
-                                            true -> req,
-                                            _ -> arity
-                                        };
-                                        walk(nodes, len, pending, next_sp, next_arity, remaining_steps - 1u64)
-                                    },
-                                    2u8 -> {
-                                        pending[next_sp] = n.left;
-                                        walk(nodes, len, pending, sp, arity, remaining_steps - 1u64)
-                                    },
-                                    3u8 ->
-                                        match sp < pending.length {
-                                            true -> {
-                                                pending[next_sp] = n.right;
-                                                pending[sp] = n.left;
-                                                walk(nodes, len, pending, sp + 1u64, arity, remaining_steps - 1u64)
-                                            },
-                                            _ -> LevelArityResult { ok: false, arity: U32_MAX }
-                                        },
-                                    _ -> LevelArityResult { ok: false, arity: U32_MAX }
-                                }
-                            },
-                            _ -> LevelArityResult { ok: false, arity: U32_MAX }
+                        let needed: u32 = match node.tag == LEVEL_PARAMETER && node.payload >= arity {
+                            true -> node.payload +| 1u32,
+                            false -> arity
+                        };
+                        visits[i].done = true;
+                        transition current == root {
+                            true -> LevelArityResult { status: LEVEL_OK, arity: needed },
+                            false -> walk(nodes, visits, root, row.parent, needed, remaining - 1)
                         }
                     }
                 }
             }
         }
     }
-}
-
-public machine level_parameter_arity(
-    nodes: @[LevelNode],
-    len: u32,
-    root: u32
-) -> u32 {
-    mutable pending: [u32; 64] = zero_value::<[u32; 64]>();
-    let res: LevelArityResult = level_parameter_arity_into(nodes, len, root, @mutable pending[..], DEFAULT_LEVEL_STEPS);
-    res.arity
 }
 
 machine normal_params_strictly_sorted(

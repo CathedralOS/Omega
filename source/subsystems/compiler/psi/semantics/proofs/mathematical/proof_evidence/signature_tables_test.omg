@@ -552,6 +552,7 @@ machine fill_fst_chain_300(
 public machine test_evidence_context_and_signature_prefix_storage()
     satisfies SignatureTablesTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 128];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
 
@@ -617,7 +618,8 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     assert_check(ok_ev.status == |spe|::PROOF_EVIDENCE_OK && ok_ev.failed_stage == |spe|::STAGE_NONE);
 
@@ -642,7 +644,8 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     assert_check(small_ctx_ev.status == |tc|::TYPE_ERR_STACK_OVERFLOW && small_ctx_ev.failed_stage == |spe|::STAGE_CONTEXT && small_ctx_ev.failed_index == 33u64);
 
@@ -667,7 +670,8 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     assert_check(bad_var_ev.status != |spe|::PROOF_EVIDENCE_OK && bad_var_ev.failed_stage == |spe|::STAGE_TERM);
 

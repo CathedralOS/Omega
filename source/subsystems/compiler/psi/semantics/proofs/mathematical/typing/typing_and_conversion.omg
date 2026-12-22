@@ -362,7 +362,8 @@ public machine infer_leaf_type(
     budget: |terms_mod|::Budget,
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
-    remap_steps: u64
+    remap_steps: u64,
+    level_visits: @mutable [|levels_mod|::LevelVisit]
 ) -> JudgmentResult
     requires ctx_len <= ctx.length {
     let term_index: u64 = term as u64;
@@ -408,9 +409,12 @@ public machine infer_leaf_type(
                     match node.payload > 1u32 {
                         true -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
                         _ -> {
-                            let param_arity: u32 = |levels_mod|::level_parameter_arity(@levels[..], level_len, node.c0);
-                            match param_arity > level_arity {
-                                true -> error_judgment(TYPE_ERR_UNBOUND_LEVEL, term_len, level_len, budget),
+                            let required: |levels_mod|::LevelArityResult = |levels_mod|::level_parameter_arity(@levels[..], level_len, node.c0, level_visits);
+                            transition {
+                                required.status == |levels_mod|::LEVEL_ERR_STACK_OVERFLOW ->
+                                    error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
+                                required.status != |levels_mod|::LEVEL_OK -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
+                                required.arity > level_arity -> error_judgment(TYPE_ERR_UNBOUND_LEVEL, term_len, level_len, budget),
                                 _ -> {
                                     let succ_level: |levels_mod|::LevelAllocResult = |levels_mod|::level_successor(levels, level_len, node.c0);
                                     match succ_level.status != |levels_mod|::LEVEL_OK {
@@ -1422,7 +1426,8 @@ machine step_op_once(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
-    remap_steps: u64
+    remap_steps: u64,
+    level_visits: @mutable [|levels_mod|::LevelVisit]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -1714,7 +1719,8 @@ machine step_op_once(
                                 budget,
                                 remap_slots,
                                 remap_frames,
-                                remap_steps
+                                remap_steps,
+                                level_visits
                             );
                             match leaf.status == TYPE_OK {
                                 true ->
@@ -2981,7 +2987,8 @@ public machine drive_judgment(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
-    remap_steps: u64
+    remap_steps: u64,
+    level_visits: @mutable [|levels_mod|::LevelVisit]
 ) -> JudgmentResult {
     match init_ctx.length > ctx.length || ctx.length > 4294967295u64 {
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
@@ -3004,7 +3011,8 @@ public machine drive_judgment(
                 visits,
                 remap_slots,
                 remap_frames,
-                remap_steps
+                remap_steps,
+                level_visits
             )
         }
     }
@@ -3042,7 +3050,8 @@ public machine drive_judgment(
         visits: @mutable [|seq_eq|::PairVisit],
         remap_slots: @mutable [|rm|::RemapSlot],
         remap_frames: @mutable [|terms_mod|::RemapFrame],
-        remap_steps: u64
+        remap_steps: u64,
+        level_visits: @mutable [|levels_mod|::LevelVisit]
     ) -> JudgmentResult
         requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
         terminates by remaining_steps {
@@ -3070,7 +3079,8 @@ public machine drive_judgment(
                             visits,
                             remap_slots,
                             remap_frames,
-                            remap_steps
+                            remap_steps,
+                            level_visits
                         ),
                     Pending::Resume { value } ->
                         match frame_top > 0 {
@@ -3156,7 +3166,8 @@ public machine drive_judgment(
                                     visits,
                                     remap_slots,
                                     remap_frames,
-                                    remap_steps
+                                    remap_steps,
+                                    level_visits
                                 )
                         }
                     }
