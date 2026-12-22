@@ -18,6 +18,7 @@ separate bundle flag. Complete macOS GUI application output requires a bundle:
 | macOS GUI | One `.app` containing the executable. |
 | Linux GUI | Flat ELF. |
 | macOS console | Flat Mach-O. |
+| iOS (`ios_arm64`, `ios_arm64_simulator`) | One flat `.app` bundle (see [iOS application publication](ios_application.md)). |
 
 Never publish a redundant flat copy beside the bundle. Terminal-only and
 retained-native outputs stop before packaging. An unused macOS entry imposes no

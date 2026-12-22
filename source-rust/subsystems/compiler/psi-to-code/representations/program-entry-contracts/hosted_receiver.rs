@@ -10,7 +10,13 @@ struct PhysicalContractRow {
     result_type_identity: &'static str,
 }
 
-fn physical_contract_row(target: target::NativeTarget) -> Option<PhysicalContractRow> {
+fn physical_contract_row(
+    profile: target::TargetProfile,
+    target: target::NativeTarget,
+) -> Option<PhysicalContractRow> {
+    if profile.native_target() != target {
+        return None;
+    }
     use target::entry_contract::{
         LINUX_ARM64_I32_TYPE_IDENTITY, LINUX_ARM64_U64_TYPE_IDENTITY,
         LINUX_RISCV64_I32_TYPE_IDENTITY, LINUX_RISCV64_U64_TYPE_IDENTITY,
@@ -20,9 +26,11 @@ fn physical_contract_row(target: target::NativeTarget) -> Option<PhysicalContrac
         UNIT_RESULT_TYPE_IDENTITY, WASM32_WASI_P2_I32_TYPE_IDENTITY,
         WINDOWS_ARM64_U32_TYPE_IDENTITY, WINDOWS_X86_64_U32_TYPE_IDENTITY,
     };
-    Some(if target == target::NativeTarget::macos_arm64() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::MacosArm64,
+    Some(match profile {
+        target::TargetProfile::MacosArm64
+        | target::TargetProfile::IosArm64
+        | target::TargetProfile::IosArm64Simulator => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[
                 MACOS_ARM64_I32_TYPE_IDENTITY,
                 MACOS_ARM64_ADDRESS_TYPE_IDENTITY,
@@ -30,10 +38,9 @@ fn physical_contract_row(target: target::NativeTarget) -> Option<PhysicalContrac
                 MACOS_ARM64_ADDRESS_TYPE_IDENTITY,
             ],
             result_type_identity: MACOS_ARM64_I32_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::macos_x64() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::MacosX64,
+        },
+        target::TargetProfile::MacosX64 => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[
                 MACOS_X86_64_I32_TYPE_IDENTITY,
                 MACOS_X86_64_ADDRESS_TYPE_IDENTITY,
@@ -41,75 +48,65 @@ fn physical_contract_row(target: target::NativeTarget) -> Option<PhysicalContrac
                 MACOS_X86_64_ADDRESS_TYPE_IDENTITY,
             ],
             result_type_identity: MACOS_X86_64_I32_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::linux_x64() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::LinuxX64,
+        },
+        target::TargetProfile::LinuxX64 => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[LINUX_X86_64_ADDRESS_TYPE_IDENTITY],
             result_type_identity: LINUX_X86_64_I32_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::linux_riscv64() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::LinuxRiscv64,
+        },
+        target::TargetProfile::LinuxRiscv64 => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[LINUX_RISCV64_U64_TYPE_IDENTITY],
             result_type_identity: LINUX_RISCV64_I32_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::linux_arm64() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::LinuxArm64,
+        },
+        target::TargetProfile::LinuxArm64 => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[LINUX_ARM64_U64_TYPE_IDENTITY],
             result_type_identity: LINUX_ARM64_I32_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::windows_x64() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::WindowsX64,
+        },
+        target::TargetProfile::WindowsX64 => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[],
             result_type_identity: WINDOWS_X86_64_U32_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::windows_arm64() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::WindowsArm64,
+        },
+        target::TargetProfile::WindowsArm64 => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[],
             result_type_identity: WINDOWS_ARM64_U32_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::wasm32_wasi() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::Wasm32Wasi,
+        },
+        target::TargetProfile::Wasm32Wasi => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[],
             result_type_identity: UNIT_RESULT_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::wasm32_freestanding() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::Wasm32Freestanding,
+        },
+        target::TargetProfile::Wasm32Freestanding => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[],
             result_type_identity: UNIT_RESULT_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::wasm32_wasi_p2() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::Wasm32WasiP2,
+        },
+        target::TargetProfile::Wasm32WasiP2 => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[],
             result_type_identity: WASM32_WASI_P2_I32_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::wasm64_wasi() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::Wasm64Wasi,
+        },
+        target::TargetProfile::Wasm64Wasi => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[],
             result_type_identity: UNIT_RESULT_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::alpha_bootstrap() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::AlphaBootstrap,
+        },
+        target::TargetProfile::AlphaBootstrap => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[],
             result_type_identity: UNIT_RESULT_TYPE_IDENTITY,
-        }
-    } else if target == target::NativeTarget::wasm64_freestanding() {
-        PhysicalContractRow {
-            profile: target::TargetProfile::Wasm64Freestanding,
+        },
+        target::TargetProfile::Wasm64Freestanding => PhysicalContractRow {
+            profile,
             parameter_type_identities: &[],
             result_type_identity: UNIT_RESULT_TYPE_IDENTITY,
-        }
-    } else {
-        return None;
+        },
+        target::TargetProfile::UefiX64
+        | target::TargetProfile::CrossPlatformCli
+        | target::TargetProfile::LocalUnchecked => return None,
     })
 }
 
@@ -117,10 +114,10 @@ pub fn physical_contract_matches(
     physical: &ProgramEntryPhysicalContractPlan,
     target: target::NativeTarget,
 ) -> bool {
-    let Some(row) = physical_contract_row(target) else {
+    let slot = physical.target_slot();
+    let Some(row) = physical_contract_row(slot.owner, target) else {
         return false;
     };
-    let slot = physical.target_slot();
     if !row.profile.recognizes_entry_slot(slot) {
         return false;
     }
@@ -163,6 +160,8 @@ pub const fn supports_hosted_receiver_profile(profile: target::TargetProfile) ->
         target::TargetProfile::LinuxX64
             | target::TargetProfile::LinuxArm64
             | target::TargetProfile::MacosArm64
+            | target::TargetProfile::IosArm64
+            | target::TargetProfile::IosArm64Simulator
             | target::TargetProfile::WindowsX64
             | target::TargetProfile::WindowsArm64
     )

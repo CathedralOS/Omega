@@ -205,6 +205,8 @@ fn is_target_namespace_entry_descriptor(first: Option<&str>, len: usize) -> bool
             | "linux_riscv64"
             | "macos_arm64"
             | "macos_x86_64"
+            | "ios_arm64"
+            | "ios_arm64_simulator"
             | "windows_x86_64"
             | "windows_arm64"
             | "wasm32_wasi"

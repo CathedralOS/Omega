@@ -781,3 +781,94 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
         .is_err()
     );
 }
+
+#[test]
+fn emit_macho_program_for_ios_and_simulator_writes_exact_build_version_platform() {
+    for (platform, expected_platform_id) in [
+        (target::MachoPlatform::Macos, 1u32),
+        (target::MachoPlatform::Ios, 2u32),
+        (target::MachoPlatform::IosSimulator, 7u32),
+    ] {
+        let output = super::emit_macho_program_for_platform(
+            storage_image(0, 0, 8),
+            Some("org.omega.ios-smoke"),
+            0,
+            platform,
+        )
+        .expect("Mach-O emission for platform should succeed");
+        let bytes = output.bytes.as_slice();
+        let cmd_count = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+        let mut cursor = 32usize;
+        let mut found_platform = None;
+        for _ in 0..cmd_count {
+            let cmd = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap());
+            let size =
+                u32::from_le_bytes(bytes[cursor + 4..cursor + 8].try_into().unwrap()) as usize;
+            if cmd == 0x32 {
+                found_platform = Some(u32::from_le_bytes(
+                    bytes[cursor + 8..cursor + 12].try_into().unwrap(),
+                ));
+                break;
+            }
+            cursor += size;
+        }
+        assert_eq!(found_platform, Some(expected_platform_id));
+    }
+}
+
+#[test]
+fn emit_macho_uuid_is_deterministic_and_unique_per_platform() {
+    fn extract_uuid(bytes: &[u8]) -> [u8; 16] {
+        let cmd_count = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+        let mut cursor = 32usize;
+        for _ in 0..cmd_count {
+            let cmd = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap());
+            let size =
+                u32::from_le_bytes(bytes[cursor + 4..cursor + 8].try_into().unwrap()) as usize;
+            if cmd == 0x1b {
+                return bytes[cursor + 8..cursor + 24].try_into().unwrap();
+            }
+            cursor += size;
+        }
+        panic!("LC_UUID command not found");
+    }
+
+    let ios_first = super::emit_macho_program_for_platform(
+        storage_image(16, 32, 8),
+        Some("org.omega.ios-uuid"),
+        0,
+        target::MachoPlatform::Ios,
+    )
+    .expect("first iOS emission should succeed");
+    let ios_second = super::emit_macho_program_for_platform(
+        storage_image(16, 32, 8),
+        Some("org.omega.ios-uuid"),
+        0,
+        target::MachoPlatform::Ios,
+    )
+    .expect("second iOS emission should succeed");
+    let sim_output = super::emit_macho_program_for_platform(
+        storage_image(16, 32, 8),
+        Some("org.omega.ios-uuid"),
+        0,
+        target::MachoPlatform::IosSimulator,
+    )
+    .expect("iOS simulator emission should succeed");
+
+    let ios_uuid_first = extract_uuid(ios_first.bytes.as_slice());
+    let ios_uuid_second = extract_uuid(ios_second.bytes.as_slice());
+    let sim_uuid = extract_uuid(sim_output.bytes.as_slice());
+
+    assert_eq!(
+        ios_uuid_first, ios_uuid_second,
+        "UUID must be deterministic"
+    );
+    assert_ne!(
+        ios_uuid_first, sim_uuid,
+        "distinct platforms must emit distinct UUIDs"
+    );
+    assert_eq!(ios_uuid_first[6] & 0xf0, 0x50, "RFC 4122 version 5");
+    assert_eq!(ios_uuid_first[8] & 0xc0, 0x80, "RFC 4122 variant 1");
+    assert_eq!(sim_uuid[6] & 0xf0, 0x50, "RFC 4122 version 5");
+    assert_eq!(sim_uuid[8] & 0xc0, 0x80, "RFC 4122 variant 1");
+}

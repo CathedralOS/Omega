@@ -49,4 +49,26 @@ machine configure(
             }
         }
     );
+    Build::select_provider::<|random|::Random, |darwin_random|::DarwinArm64Random>(builder, ios_arm64);
+    Build::bind_native::<|darwin_random|::DarwinArm64Io::getentropy>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getentropy"
+            }
+        }
+    );
+    Build::select_provider::<|random|::Random, |darwin_random|::DarwinArm64Random>(builder, ios_arm64_simulator);
+    Build::bind_native::<|darwin_random|::DarwinArm64Io::getentropy>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getentropy"
+            }
+        }
+    );
 }

@@ -3,7 +3,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 
-// ProductTarget canonical codes (0..=16).
+// ProductTarget canonical codes (0..=18).
 public const TARGET_LINUX_ARM64: u8 = 0u8;
 public const TARGET_LINUX_X86_64: u8 = 1u8;
 public const TARGET_MACOS_ARM64: u8 = 2u8;
@@ -21,7 +21,9 @@ public const TARGET_WASM32_WASI_P2: u8 = 13u8;
 public const TARGET_WASM64_WASI: u8 = 14u8;
 public const TARGET_WASM64_FREESTANDING: u8 = 15u8;
 public const TARGET_LINUX_RISCV64: u8 = 16u8;
-public const TARGET_COUNT: u8 = 17u8;
+public const TARGET_IOS_ARM64: u8 = 17u8;
+public const TARGET_IOS_ARM64_SIMULATOR: u8 = 18u8;
+public const TARGET_COUNT: u8 = 19u8;
 public const TARGET_NONE: u8 = 255u8;
 
 // CompositionMode.
@@ -41,8 +43,8 @@ public const WIRE_FACT_NONE: u8 = 255u8;
 public const SEL_PURPOSE_BUILD: u8 = 0u8;
 public const SEL_PURPOSE_PRODUCT: u8 = 1u8;
 
-const TARGET_NAME_POOL: [u8; 230] = "linux_arm64linux_x86_64macos_arm64macos_x86_64windows_x86_64uefi_x86_64cross_platform_clilocal_uncheckedalpha_bootstrapwindows_arm64interpreterwasm32_wasiwasm32_freestandingwasm32_wasi_p2wasm64_wasiwasm64_freestandinglinux_riscv64";
-const TARGET_NAME_START: [u64; 17] = [
+const TARGET_NAME_POOL: [u8; 258] = "linux_arm64linux_x86_64macos_arm64macos_x86_64windows_x86_64uefi_x86_64cross_platform_clilocal_uncheckedalpha_bootstrapwindows_arm64interpreterwasm32_wasiwasm32_freestandingwasm32_wasi_p2wasm64_wasiwasm64_freestandinglinux_riscv64ios_arm64ios_arm64_simulator";
+const TARGET_NAME_START: [u64; 19] = [
     0u64,
     11u64,
     23u64,
@@ -59,9 +61,11 @@ const TARGET_NAME_START: [u64; 17] = [
     173u64,
     187u64,
     198u64,
-    217u64
+    217u64,
+    230u64,
+    239u64
 ];
-const TARGET_NAME_LEN: [u64; 17] = [
+const TARGET_NAME_LEN: [u64; 19] = [
     11u64,
     12u64,
     11u64,
@@ -78,11 +82,13 @@ const TARGET_NAME_LEN: [u64; 17] = [
     14u64,
     11u64,
     19u64,
-    13u64
+    13u64,
+    9u64,
+    19u64
 ];
 
-const TARGET_CASE_POOL: [u8; 212] = "LinuxArm64LinuxX86_64MacosArm64MacosX86_64WindowsX86_64UefiX86_64CrossPlatformCliLocalUncheckedAlphaBootstrapWindowsArm64InterpreterWasm32WasiWasm32FreestandingWasm32WasiP2Wasm64WasiWasm64FreestandingLinuxRiscv64";
-const TARGET_CASE_START: [u64; 17] = [
+const TARGET_CASE_POOL: [u8; 237] = "LinuxArm64LinuxX86_64MacosArm64MacosX86_64WindowsX86_64UefiX86_64CrossPlatformCliLocalUncheckedAlphaBootstrapWindowsArm64InterpreterWasm32WasiWasm32FreestandingWasm32WasiP2Wasm64WasiWasm64FreestandingLinuxRiscv64IosArm64IosArm64Simulator";
+const TARGET_CASE_START: [u64; 19] = [
     0u64,
     10u64,
     21u64,
@@ -99,9 +105,11 @@ const TARGET_CASE_START: [u64; 17] = [
     160u64,
     172u64,
     182u64,
-    200u64
+    200u64,
+    212u64,
+    220u64
 ];
-const TARGET_CASE_LEN: [u64; 17] = [
+const TARGET_CASE_LEN: [u64; 19] = [
     10u64,
     11u64,
     10u64,
@@ -118,7 +126,9 @@ const TARGET_CASE_LEN: [u64; 17] = [
     12u64,
     10u64,
     18u64,
-    12u64
+    12u64,
+    8u64,
+    17u64
 ];
 
 const WF_READABLE: [u8; 8] = "Readable";

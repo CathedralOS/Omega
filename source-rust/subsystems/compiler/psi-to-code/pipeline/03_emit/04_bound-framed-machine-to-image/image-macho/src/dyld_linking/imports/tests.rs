@@ -13,7 +13,9 @@ use image::{
     FinalImageLayout, FinalImageRelocation, FinalImageSymbol,
 };
 use native_object::SymbolKind;
-use target::{ForeignLocatorCandidate, NativeTarget, TargetProfile, normalize_foreign_locator};
+use target::{
+    ForeignLocatorCandidate, MachoPlatform, NativeTarget, TargetProfile, normalize_foreign_locator,
+};
 
 const TEST_LAYOUT: FinalImageLayout = FinalImageLayout {
     text_address: 0x1000,
@@ -105,13 +107,15 @@ fn patch_test_thunks(image: &mut FinalImage, thunks: &[super::MachoImportThunk])
 fn image_writer_requires_the_closed_import_program() {
     let mut image = image_with_referenced_import();
     image.import_program.imports.clear();
-    let error = install_import_thunks(&mut image, MachoIsa::Aarch64).unwrap_err();
+    let error =
+        install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos).unwrap_err();
     assert!(error.message.contains("closed encoded program"));
     assert!(image.memory.text.is_empty());
 
     let mut image = image_with_referenced_import();
     image.import_program.imports[0].body.operands[0].offset = 4;
-    let error = install_import_thunks(&mut image, MachoIsa::Aarch64).unwrap_err();
+    let error =
+        install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos).unwrap_err();
     assert!(error.message.contains("operand contract"));
     assert!(image.memory.text.is_empty());
 }
@@ -120,8 +124,8 @@ fn image_writer_requires_the_closed_import_program() {
 fn installed_import_thunks_enter_the_executable_region_inventory() {
     let mut image = image_with_referenced_import();
 
-    let imports =
-        install_import_thunks(&mut image, MachoIsa::Aarch64).expect("valid libSystem import");
+    let imports = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
+        .expect("valid libSystem import");
     patch_test_thunks(&mut image, &imports.thunks);
     validate_import_thunk_footprints(&image, &imports.thunks)
         .expect("patched Mach-O thunk bytes should validate");
@@ -148,8 +152,8 @@ fn installed_import_thunks_enter_the_executable_region_inventory() {
 #[test]
 fn mutated_import_thunk_opcode_rejects_final_validation() {
     let mut image = image_with_referenced_import();
-    let imports =
-        install_import_thunks(&mut image, MachoIsa::Aarch64).expect("valid libSystem import");
+    let imports = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
+        .expect("valid libSystem import");
     patch_test_thunks(&mut image, &imports.thunks);
     image.memory.text[9] = 0;
 
@@ -163,8 +167,8 @@ fn x86_64_import_thunks_emit_and_validate_the_closed_jmp_rip_form() {
     let mut image = crate::test_support::image(NativeTarget::macos_x64(), Default::default());
     insert_write_import(&mut image);
 
-    let imports =
-        install_import_thunks(&mut image, MachoIsa::X86_64).expect("valid x86-64 libSystem import");
+    let imports = install_import_thunks(&mut image, MachoIsa::X86_64, MachoPlatform::Macos)
+        .expect("valid x86-64 libSystem import");
     assert_eq!(imports.thunks.len(), 1);
     assert_eq!(image.executable_regions[0].byte_count, 6);
     assert_eq!(image.memory.text.len(), 6);
@@ -192,8 +196,8 @@ fn x86_64_import_thunks_emit_and_validate_the_closed_jmp_rip_form() {
 fn x86_64_mutated_import_thunk_rejects_final_validation() {
     let mut image = crate::test_support::image(NativeTarget::macos_x64(), Default::default());
     insert_write_import(&mut image);
-    let imports =
-        install_import_thunks(&mut image, MachoIsa::X86_64).expect("valid x86-64 libSystem import");
+    let imports = install_import_thunks(&mut image, MachoIsa::X86_64, MachoPlatform::Macos)
+        .expect("valid x86-64 libSystem import");
     patch_import_thunks(&mut image, &TEST_LAYOUT, &imports.thunks).expect("patch");
     image.memory.text[0] = 0xff;
     image.memory.text[1] = 0x24;
@@ -211,8 +215,8 @@ fn normalized_macho_locator_emits_exact_raw_load_and_bind_bytes() {
         "unrelated diagnostic label",
     );
 
-    let imports =
-        install_import_thunks(&mut image, MachoIsa::Aarch64).expect("normalized Mach-O import");
+    let imports = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
+        .expect("normalized Mach-O import");
 
     assert_eq!(imports.thunks.len(), 1);
     assert_eq!(imports.thunks[0].symbol, "unrelated diagnostic label");
@@ -268,8 +272,8 @@ fn normalized_macho_imports_deduplicate_raw_install_names_and_share_ordinal() {
             ..FinalImageRelocation::default()
         });
 
-    let imports =
-        install_import_thunks(&mut image, MachoIsa::Aarch64).expect("two normalized imports");
+    let imports = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
+        .expect("two normalized imports");
 
     assert_eq!(imports.dylibs.len(), 2);
     assert_eq!(imports.dylibs[1].path.as_ref(), install_name);
@@ -299,7 +303,7 @@ fn wrong_normalized_locator_case_rejects_without_image_mutation() {
         FinalImageImportPlan::Normalized((locator).into());
     let before = image.clone();
 
-    let diagnostic = install_import_thunks(&mut image, MachoIsa::Aarch64)
+    let diagnostic = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
         .expect_err("non-Mach-O normalized locator must reject");
 
     assert!(diagnostic.message.contains("non-Mach-O"));
@@ -313,7 +317,7 @@ fn duplicate_import_row_rejects_without_image_mutation() {
     image.symbol_table.imports.insert(duplicate);
     let before = image.clone();
 
-    let diagnostic = install_import_thunks(&mut image, MachoIsa::Aarch64)
+    let diagnostic = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
         .expect_err("duplicate import row must reject");
 
     assert!(diagnostic.message.contains("duplicate import rows"));
@@ -346,7 +350,7 @@ fn repeated_normalized_identity_rejects_without_image_mutation() {
     image::test_support::install_imports(&mut image);
     let before = image.clone();
 
-    let diagnostic = install_import_thunks(&mut image, MachoIsa::Aarch64)
+    let diagnostic = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
         .expect_err("one normalized identity cannot name two import symbols");
 
     assert!(diagnostic.message.contains("same exact locator"));
@@ -385,7 +389,7 @@ fn excessive_dylib_ordinals_reject_before_image_mutation() {
     }
     let before = image.clone();
 
-    let diagnostic = install_import_thunks(&mut image, MachoIsa::Aarch64)
+    let diagnostic = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
         .expect_err("sixteen image-local dylib ordinals exceed IMM encoding");
 
     assert!(diagnostic.message.contains("supports at most 15"));

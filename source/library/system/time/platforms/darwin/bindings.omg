@@ -10,10 +10,26 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|clock|::Clock, |darwin_clock|::MacosArm64Clock>(builder, macos_arm64);
+    Build::select_provider::<|clock|::Clock, |darwin_clock|::MacosArm64Clock>(builder, ios_arm64);
+    Build::select_provider::<|clock|::Clock, |darwin_clock|::MacosArm64Clock>(builder, ios_arm64_simulator);
     Build::select_provider::<|clock|::Clock, |darwin_clock|::MacosArm64Clock>(builder, macos_x86_64);
     Build::bind_native::<|darwin_wait|::DarwinClockWait::poll>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
+        }
+    );
+    Build::bind_native::<|darwin_wait|::DarwinClockWait::poll>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
+        }
+    );
+    Build::bind_native::<|darwin_wait|::DarwinClockWait::poll>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
         }
@@ -26,6 +42,8 @@ machine configure(
         }
     );
     Build::select_provider::<|time_host|::TimeHost, |darwin_time_host|::DarwinTimeHost>(builder, macos_arm64);
+    Build::select_provider::<|time_host|::TimeHost, |darwin_time_host|::DarwinTimeHost>(builder, ios_arm64);
+    Build::select_provider::<|time_host|::TimeHost, |darwin_time_host|::DarwinTimeHost>(builder, ios_arm64_simulator);
     Build::select_provider::<|time_host|::TimeHost, |darwin_time_host|::DarwinTimeHost>(builder, macos_x86_64);
     Build::bind_native::<|darwin_time_read|::DarwinTimeRead::clock_nanoseconds>(
         builder,
@@ -37,9 +55,43 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|darwin_time_read|::DarwinTimeRead::clock_nanoseconds>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_clock_gettime_nsec_np"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_time_read|::DarwinTimeRead::clock_nanoseconds>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_clock_gettime_nsec_np"
+            }
+        }
+    );
     Build::bind_native::<|darwin_time_read|::DarwinTimeRead::poll>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
+        }
+    );
+    Build::bind_native::<|darwin_time_read|::DarwinTimeRead::poll>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
+        }
+    );
+    Build::bind_native::<|darwin_time_read|::DarwinTimeRead::poll>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
         }

@@ -116,6 +116,10 @@ pub(crate) fn encode_representation_target(
             PackageReviewRepresentationTargetProfile::LinuxRiscv64 => {
                 encoder.tag("linux_riscv64", 15)
             }
+            PackageReviewRepresentationTargetProfile::IosArm64 => encoder.tag("ios_arm64", 16),
+            PackageReviewRepresentationTargetProfile::IosArm64Simulator => {
+                encoder.tag("ios_arm64_simulator", 17)
+            }
         };
         Ok(())
     });

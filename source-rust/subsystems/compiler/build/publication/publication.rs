@@ -42,7 +42,7 @@ pub use native_artifact::{
 use native_artifact::{
     DynamicElfPublicationReceipt, NativeComponentProduct, NativeComponentPublicationReceipt,
     PreparedDynamicElfPublication, PreparedExecutablePublication, WasmPublicationReceipt,
-    publish_macos_application_package,
+    publish_apple_application_package,
 };
 pub use output::{
     CompileOutputKind, CompletedProduct, LoadedPsiProgram, RetainedNativeProgram,
@@ -109,24 +109,40 @@ fn publish_executable(
         )
     })?;
 
-    let package = artifact.target().object_format == target::ObjectFormat::MachO
-        && matches!(intent, Some(target::HostedApplicationIntent::Gui));
+    let macho_platform = artifact
+        .object()
+        .profile()
+        .and_then(target::TargetProfile::macho_platform);
+    let package_platform = match macho_platform {
+        Some(target::MachoPlatform::Macos)
+            if matches!(intent, Some(target::HostedApplicationIntent::Gui)) =>
+        {
+            Some(target::MachoPlatform::Macos)
+        }
+        Some(platform @ (target::MachoPlatform::Ios | target::MachoPlatform::IosSimulator))
+            if intent.is_some() && output.format != "macho-dylib" =>
+        {
+            Some(platform)
+        }
+        _ => None,
+    };
     let container_digest = publication.container_digest();
-    if package && !components.is_empty() {
-        return Err("macOS app v1 output only allows its executable and plist; companion components require a separate package".into());
+    if package_platform.is_some() && !components.is_empty() {
+        return Err("Apple app v1 output only allows its executable and plist; companion components require a separate package".into());
     }
     let mut component_receipts = Vec::new();
     let mut package_publication = None;
-    let output_path = if package {
+    let output_path = if let Some(package_platform) = package_platform {
         let application_name = name.ok_or_else(|| {
-            "macOS GUI package publication requires the retained authored application name"
+            "Apple application package publication requires the retained authored application name"
                 .to_owned()
         })?;
         let application_identifier = identifier.ok_or_else(|| {
-            "macOS GUI package publication requires the retained authored application identifier"
+            "Apple application package publication requires the retained authored application identifier"
                 .to_owned()
         })?;
-        let receipt = publish_macos_application_package(
+        let receipt = publish_apple_application_package(
+            package_platform,
             build_dir,
             application_name,
             application_identifier,
@@ -134,7 +150,7 @@ fn publish_executable(
             container_digest,
         )?;
         let output_path = receipt.inner_executable_path().ok_or_else(|| {
-            "macOS package publication produced no inner executable component".to_owned()
+            "Apple package publication produced no inner executable component".to_owned()
         })?;
         package_publication = Some(receipt);
         output_path

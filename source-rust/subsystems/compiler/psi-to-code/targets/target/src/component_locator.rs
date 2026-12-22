@@ -22,6 +22,8 @@ impl NormalizedComponentLocator {
                 | TargetProfile::LinuxArm64
                 | TargetProfile::MacosX64
                 | TargetProfile::MacosArm64
+                | TargetProfile::IosArm64
+                | TargetProfile::IosArm64Simulator
                 | TargetProfile::WindowsX64
                 | TargetProfile::WindowsArm64
         ) {

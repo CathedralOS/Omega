@@ -90,7 +90,7 @@ pub use object::component_object::{ComponentFunctionImage, prepare_component_fun
 pub use object::component_shared_image::{
     ComponentSharedContainer, ComponentSharedImage, ComponentSharedImageEmissionError,
     ForeignSharedLibraryContainer, emit_component_shared_image,
-    emit_foreign_shared_library_container,
+    emit_foreign_shared_library_container, emit_foreign_shared_library_container_for_platform,
 };
 mod order {
     pub(crate) fn strictly_increasing<T, K: Ord>(rows: &[T], key: impl Fn(&T) -> K) -> bool {

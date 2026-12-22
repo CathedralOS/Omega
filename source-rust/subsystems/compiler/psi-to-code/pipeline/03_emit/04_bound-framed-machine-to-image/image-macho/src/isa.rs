@@ -38,10 +38,14 @@ impl MachoIsa {
         }
     }
 
-    pub(crate) fn target_profile(self) -> target::TargetProfile {
-        match self {
-            Self::Aarch64 => target::TargetProfile::MacosArm64,
-            Self::X86_64 => target::TargetProfile::MacosX64,
+    pub(crate) fn target_profile(self, platform: target::MachoPlatform) -> target::TargetProfile {
+        match (self, platform) {
+            (Self::Aarch64, target::MachoPlatform::Macos) => target::TargetProfile::MacosArm64,
+            (Self::Aarch64, target::MachoPlatform::Ios) => target::TargetProfile::IosArm64,
+            (Self::Aarch64, target::MachoPlatform::IosSimulator) => {
+                target::TargetProfile::IosArm64Simulator
+            }
+            (Self::X86_64, _) => target::TargetProfile::MacosX64,
         }
     }
 

@@ -213,6 +213,8 @@ pub(in crate::encoding::recovery) fn target(
             13 => PackageReviewRepresentationTargetProfile::Wasm64Freestanding,
             14 => PackageReviewRepresentationTargetProfile::AlphaBootstrap,
             15 => PackageReviewRepresentationTargetProfile::LinuxRiscv64,
+            16 => PackageReviewRepresentationTargetProfile::IosArm64,
+            17 => PackageReviewRepresentationTargetProfile::IosArm64Simulator,
         }),
         architecture: super::tag!(reader => {
             0 => PackageReviewRepresentationArchitecture::Aarch64,

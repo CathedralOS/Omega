@@ -73,7 +73,8 @@ pub(crate) use native_artifact::{
     NativeSelectedProviderPlanDigest,
 };
 pub use package_publication::{
-    NativePackagePublicationReceipt, PackagePublicationComponent, publish_macos_application_package,
+    NativePackagePublicationReceipt, PackagePublicationComponent,
+    publish_apple_application_package, publish_macos_application_package,
 };
 pub use runtime_provisions::{
     AdmittedRuntimeProgram, TerminalCallableRuntimeProvisions, TerminalRuntimeHostProvision,

@@ -126,7 +126,10 @@ impl TopologyOperation {
         let locator = binding.foreign_import_locator()?;
         let target = locator.target();
         match target {
-            TargetProfile::MacosArm64 | TargetProfile::MacosX64 => {
+            TargetProfile::MacosArm64
+            | TargetProfile::MacosX64
+            | TargetProfile::IosArm64
+            | TargetProfile::IosArm64Simulator => {
                 let ForeignLocatorCandidate::MachODylibSymbol {
                     install_name,
                     symbol,
@@ -161,7 +164,9 @@ impl TopologyOperation {
                     | TargetProfile::Wasm32WasiP2
                     | TargetProfile::Wasm64Wasi
                     | TargetProfile::Wasm64Freestanding
-                    | TargetProfile::LinuxRiscv64 => unreachable!(),
+                    | TargetProfile::LinuxRiscv64
+                    | TargetProfile::IosArm64
+                    | TargetProfile::IosArm64Simulator => unreachable!(),
                 };
                 let expected_open2_version: &[u8] = match target {
                     TargetProfile::LinuxX64 => b"GLIBC_2.7",
@@ -179,7 +184,9 @@ impl TopologyOperation {
                     | TargetProfile::Wasm32WasiP2
                     | TargetProfile::Wasm64Wasi
                     | TargetProfile::Wasm64Freestanding
-                    | TargetProfile::LinuxRiscv64 => unreachable!(),
+                    | TargetProfile::LinuxRiscv64
+                    | TargetProfile::IosArm64
+                    | TargetProfile::IosArm64Simulator => unreachable!(),
                 };
                 let ForeignLocatorCandidate::ElfVersioned {
                     object,

@@ -234,7 +234,7 @@ pub const fn physical_arrival(package: Package) -> &'static PhysicalArrival {
         Package::WindowsX64 => 0,
         Package::WindowsArm64 => 1,
         Package::MacosX64 => 2,
-        Package::MacosArm64 => 3,
+        Package::MacosArm64 | Package::IosArm64 | Package::IosArm64Simulator => 3,
         Package::LinuxX86_64 => 4,
         Package::LinuxArm64 => 5,
         Package::UefiX64 => 6,

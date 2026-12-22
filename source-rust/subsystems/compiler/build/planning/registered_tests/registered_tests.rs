@@ -952,6 +952,7 @@ fn standard_input(inputs: &TestInvocationInputs, target: TargetProfile) -> Optio
             target.platform_family(),
             target::TargetPlatformFamily::Linux
                 | target::TargetPlatformFamily::Macos
+                | target::TargetPlatformFamily::Ios
                 | target::TargetPlatformFamily::Windows
         ) && target::NativeTarget::hosted_targets().contains(&target.native_target());
         (hosted || wasm::supports_private_filesystem(target)).then_some(&[])

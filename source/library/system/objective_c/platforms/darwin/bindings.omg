@@ -15,9 +15,49 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|macos_gui|::ObjectiveC::get_class>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_getClass"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::get_class>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_getClass"
+            }
+        }
+    );
     Build::bind_native::<|macos_gui|::ObjectiveC::register_selector>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_sel_registerName"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::register_selector>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_sel_registerName"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::register_selector>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libobjc.A.dylib",
@@ -35,9 +75,49 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_string>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_string>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
     Build::bind_native::<|macos_gui|::ObjectiveC::send_byte_string>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_byte_string>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_byte_string>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libobjc.A.dylib",
@@ -55,9 +135,49 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
     Build::bind_native::<|macos_gui|::ObjectiveC::send_scalar>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_scalar>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_scalar>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libobjc.A.dylib",
@@ -75,9 +195,49 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_delayed>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_delayed>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
     Build::bind_native::<|macos_gui|::ObjectiveC::send_rect>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_rect>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_rect>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libobjc.A.dylib",
@@ -95,9 +255,49 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_image_size>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_image_size>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
     Build::bind_native::<|macos_gui|::ObjectiveC::send_scalar4>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_scalar4>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::send_scalar4>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libobjc.A.dylib",
@@ -115,9 +315,49 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|macos_gui|::ObjectiveC::pool_push>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_autoreleasePoolPush"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::pool_push>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_autoreleasePoolPush"
+            }
+        }
+    );
     Build::bind_native::<|macos_gui|::ObjectiveC::pool_pop>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_autoreleasePoolPop"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::pool_pop>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_autoreleasePoolPop"
+            }
+        }
+    );
+    Build::bind_native::<|macos_gui|::ObjectiveC::pool_pop>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libobjc.A.dylib",

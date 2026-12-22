@@ -47,6 +47,8 @@ pub enum ProductTarget {
     Wasm64Wasi,
     Wasm64Freestanding,
     LinuxRiscv64,
+    IosArm64,
+    IosArm64Simulator,
 }
 
 impl ProductTarget {
@@ -54,7 +56,7 @@ impl ProductTarget {
     // stay in lockstep with `code()`, `from_canonical_name()`, and `tests.rs`;
     // append new targets at the end only.
     /// A target's code is its position here, so new targets append.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::LinuxArm64,
         Self::LinuxX86_64,
         Self::MacosArm64,
@@ -72,6 +74,8 @@ impl ProductTarget {
         Self::Wasm64Wasi,
         Self::Wasm64Freestanding,
         Self::LinuxRiscv64,
+        Self::IosArm64,
+        Self::IosArm64Simulator,
     ];
 
     pub fn from_code(code: u64) -> Option<Self> {
@@ -100,6 +104,8 @@ impl ProductTarget {
             "wasm64_wasi" => Self::Wasm64Wasi,
             "wasm64_freestanding" => Self::Wasm64Freestanding,
             "linux_riscv64" => Self::LinuxRiscv64,
+            "ios_arm64" => Self::IosArm64,
+            "ios_arm64_simulator" => Self::IosArm64Simulator,
             _ => return None,
         })
     }
@@ -123,6 +129,8 @@ impl ProductTarget {
             Self::Wasm64Wasi => 14,
             Self::Wasm64Freestanding => 15,
             Self::LinuxRiscv64 => 16,
+            Self::IosArm64 => 17,
+            Self::IosArm64Simulator => 18,
         }
     }
 
@@ -145,6 +153,8 @@ impl ProductTarget {
             Self::Wasm64Wasi => "wasm64_wasi",
             Self::Wasm64Freestanding => "wasm64_freestanding",
             Self::LinuxRiscv64 => "linux_riscv64",
+            Self::IosArm64 => "ios_arm64",
+            Self::IosArm64Simulator => "ios_arm64_simulator",
         }
     }
 
@@ -167,6 +177,8 @@ impl ProductTarget {
             Self::Wasm64Wasi => "Wasm64Wasi",
             Self::Wasm64Freestanding => "Wasm64Freestanding",
             Self::LinuxRiscv64 => "LinuxRiscv64",
+            Self::IosArm64 => "IosArm64",
+            Self::IosArm64Simulator => "IosArm64Simulator",
         }
     }
 }

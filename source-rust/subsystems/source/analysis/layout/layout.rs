@@ -66,6 +66,7 @@ impl<'module> Layouts<'module> {
             target.platform_family(),
             TargetPlatformFamily::Linux
                 | TargetPlatformFamily::Macos
+                | TargetPlatformFamily::Ios
                 | TargetPlatformFamily::Windows
         ) {
             return Err(format!(

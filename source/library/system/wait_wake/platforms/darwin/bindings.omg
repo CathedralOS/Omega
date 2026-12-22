@@ -7,12 +7,36 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|core_wait|::WaitWake, |macos_wait_wake_impl|::DarwinWaitWake>(builder, macos_arm64);
+    Build::select_provider::<|core_wait|::WaitWake, |macos_wait_wake_impl|::DarwinWaitWake>(builder, ios_arm64);
+    Build::select_provider::<|core_wait|::WaitWake, |macos_wait_wake_impl|::DarwinWaitWake>(builder, ios_arm64_simulator);
     Build::select_provider::<|core_wait|::WaitWake, |macos_wait_wake_impl|::DarwinWaitWake>(builder, macos_x86_64);
     Build::select_provider::<|system_wait|::AtomicWaitWake, |macos_wait_wake_impl|::DarwinAtomicWaitWake>(builder, macos_arm64);
+    Build::select_provider::<|system_wait|::AtomicWaitWake, |macos_wait_wake_impl|::DarwinAtomicWaitWake>(builder, ios_arm64);
+    Build::select_provider::<|system_wait|::AtomicWaitWake, |macos_wait_wake_impl|::DarwinAtomicWaitWake>(builder, ios_arm64_simulator);
     Build::select_provider::<|system_wait|::AtomicWaitWake, |macos_wait_wake_impl|::DarwinAtomicWaitWake>(builder, macos_x86_64);
     Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::ulock_wait>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ulock_wait"
+            }
+        }
+    );
+    Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::ulock_wait>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ulock_wait"
+            }
+        }
+    );
+    Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::ulock_wait>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -33,6 +57,26 @@ machine configure(
     Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::ulock_wake>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ulock_wake"
+            }
+        }
+    );
+    Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::ulock_wake>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ulock_wake"
+            }
+        }
+    );
+    Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::ulock_wake>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -53,6 +97,26 @@ machine configure(
     Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::atomic_ulock_wait>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ulock_wait"
+            }
+        }
+    );
+    Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::atomic_ulock_wait>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ulock_wait"
+            }
+        }
+    );
+    Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::atomic_ulock_wait>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -73,6 +137,26 @@ machine configure(
     Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::atomic_ulock_wake>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ulock_wake"
+            }
+        }
+    );
+    Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::atomic_ulock_wake>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ulock_wake"
+            }
+        }
+    );
+    Build::bind_native::<|macos_wait_wake_impl|::DarwinUlockIo::atomic_ulock_wake>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",

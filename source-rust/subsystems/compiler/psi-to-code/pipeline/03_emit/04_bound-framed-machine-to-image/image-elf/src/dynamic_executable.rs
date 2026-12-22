@@ -182,6 +182,8 @@ fn emit_dynamic_bytes(
         TargetProfile::LinuxArm64 => (EM_AARCH64, "elf64-aarch64-dynamic-executable"),
         TargetProfile::MacosArm64
         | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
         | TargetProfile::WindowsX64
         | TargetProfile::WindowsArm64
         | TargetProfile::UefiX64

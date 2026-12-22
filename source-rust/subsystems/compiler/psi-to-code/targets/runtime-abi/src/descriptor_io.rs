@@ -38,6 +38,8 @@ pub fn descriptor_import_identity(
 struct CachedDescriptorDigests {
     macos_arm64: [ForeignLocatorIdentityDigest; 2],
     macos_x64: [ForeignLocatorIdentityDigest; 2],
+    ios_arm64: [ForeignLocatorIdentityDigest; 2],
+    ios_arm64_simulator: [ForeignLocatorIdentityDigest; 2],
     windows_x64: [ForeignLocatorIdentityDigest; 2],
     windows_arm64: [ForeignLocatorIdentityDigest; 2],
     linux_x64: [ForeignLocatorIdentityDigest; 2],
@@ -126,6 +128,8 @@ fn cached_descriptor_digests() -> &'static CachedDescriptorDigests {
         CachedDescriptorDigests {
             macos_arm64: darwin_pair(TargetProfile::MacosArm64),
             macos_x64: darwin_pair(TargetProfile::MacosX64),
+            ios_arm64: darwin_pair(TargetProfile::IosArm64),
+            ios_arm64_simulator: darwin_pair(TargetProfile::IosArm64Simulator),
             windows_x64: windows_pair(TargetProfile::WindowsX64),
             windows_arm64: windows_pair(TargetProfile::WindowsArm64),
             // Pin each Linux architecture to its baseline glibc symbol version so
@@ -150,6 +154,14 @@ pub fn descriptor_import_by_digest(
         TargetProfile::MacosX64 => (
             DescriptorAbi::DarwinLibSystem,
             cached_descriptor_digests().macos_x64,
+        ),
+        TargetProfile::IosArm64 => (
+            DescriptorAbi::DarwinLibSystem,
+            cached_descriptor_digests().ios_arm64,
+        ),
+        TargetProfile::IosArm64Simulator => (
+            DescriptorAbi::DarwinLibSystem,
+            cached_descriptor_digests().ios_arm64_simulator,
         ),
         TargetProfile::WindowsX64 => (
             DescriptorAbi::WindowsCrt,
@@ -202,6 +214,8 @@ pub fn descriptor_mode_import_by_digest(
         | TargetProfile::LinuxX64
         | TargetProfile::MacosArm64
         | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
         | TargetProfile::UefiX64
         | TargetProfile::CrossPlatformCli
         | TargetProfile::LocalUnchecked

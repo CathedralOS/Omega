@@ -154,11 +154,37 @@ machine configure(
         }
     );
     Build::select_provider::<|poll|::Readiness, |posix|::SocketPoll>(builder, macos_arm64);
+    Build::select_provider::<|poll|::Readiness, |posix|::SocketPoll>(builder, ios_arm64);
+    Build::select_provider::<|poll|::Readiness, |posix|::SocketPoll>(builder, ios_arm64_simulator);
     Build::select_provider::<|poll|::PollHost, |darwin_poll|::Arm64Poll>(builder, macos_arm64);
+    Build::select_provider::<|poll|::PollHost, |darwin_poll|::Arm64Poll>(builder, ios_arm64);
+    Build::select_provider::<|poll|::PollHost, |darwin_poll|::Arm64Poll>(builder, ios_arm64_simulator);
     Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, macos_arm64);
+    Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, ios_arm64);
+    Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, ios_arm64_simulator);
     Build::bind_native::<|darwin_poll|::Arm64Io::socket_error>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getsockopt"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::Arm64Io::socket_error>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getsockopt"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::Arm64Io::socket_error>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -176,9 +202,49 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|darwin_poll|::Arm64Io::no_delay>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_setsockopt"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::Arm64Io::no_delay>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_setsockopt"
+            }
+        }
+    );
     Build::bind_native::<|darwin_poll|::Arm64Io::shutdown>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_shutdown"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::Arm64Io::shutdown>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_shutdown"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::Arm64Io::shutdown>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -196,9 +262,43 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|darwin_poll|::Arm64Io::ioctl>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ioctl"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::Arm64Io::ioctl>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ioctl"
+            }
+        }
+    );
     Build::bind_native::<|darwin_poll|::Arm64Io::poll>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::Arm64Io::poll>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::Arm64Io::poll>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
         }

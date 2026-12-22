@@ -321,7 +321,10 @@ fn export_locator_matches_target(
             ProductTarget::LinuxX86_64 | ProductTarget::LinuxArm64,
         ) | (
             ForeignExportCandidate::MachOSymbol { .. },
-            ProductTarget::MacosArm64 | ProductTarget::MacosX86_64,
+            ProductTarget::MacosArm64
+                | ProductTarget::MacosX86_64
+                | ProductTarget::IosArm64
+                | ProductTarget::IosArm64Simulator,
         ) | (
             ForeignExportCandidate::WasmExport { .. },
             ProductTarget::Wasm32Wasi

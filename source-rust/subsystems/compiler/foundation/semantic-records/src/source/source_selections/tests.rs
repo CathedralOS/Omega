@@ -22,6 +22,8 @@ fn saved_product_target_codes_keep_their_published_meanings() {
         (14, "wasm64_wasi"),
         (15, "wasm64_freestanding"),
         (16, "linux_riscv64"),
+        (17, "ios_arm64"),
+        (18, "ios_arm64_simulator"),
     ] {
         let target = ProductTarget::from_code(code).unwrap();
         assert_eq!(target.canonical_name(), name);

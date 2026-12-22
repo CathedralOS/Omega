@@ -24,7 +24,8 @@ pub(crate) use dynamic_linking::{
     write_macho_load_dylib_command, write_macho_load_dylinker_command, write_macho_main_command,
 };
 pub(crate) use header::{
-    write_macho_dylib_header, write_macho_executable_header, write_macho_uuid_command,
+    derive_macho_uuid, write_macho_dylib_header, write_macho_executable_header,
+    write_macho_uuid_command,
 };
 pub(crate) use linkedit::{
     write_macho_code_signature_command, write_macho_dyld_info_command,

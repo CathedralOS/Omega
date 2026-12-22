@@ -153,7 +153,9 @@ fn is_integer(ty: &ScalarType, sign: Option<IntegerSign>, widths: &[u16]) -> boo
 
 const fn darwin_abi(target: TargetProfile) -> Option<CallingPolicy> {
     match target {
-        TargetProfile::MacosArm64 => Some(CallingPolicy::DarwinAapcs64),
+        TargetProfile::MacosArm64 | TargetProfile::IosArm64 | TargetProfile::IosArm64Simulator => {
+            Some(CallingPolicy::DarwinAapcs64)
+        }
         TargetProfile::MacosX64 => Some(CallingPolicy::SystemVAMD64),
         TargetProfile::LinuxArm64
         | TargetProfile::LinuxX64
@@ -180,6 +182,8 @@ const fn windows_abi(target: TargetProfile) -> Option<CallingPolicy> {
         | TargetProfile::LinuxX64
         | TargetProfile::MacosArm64
         | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
         | TargetProfile::UefiX64
         | TargetProfile::CrossPlatformCli
         | TargetProfile::LocalUnchecked
@@ -277,7 +281,10 @@ fn release_kind(mechanism: TerminalMechanismIdentity) -> Option<ReleaseKind> {
                 return None;
             }
             match raw.target() {
-                target @ (TargetProfile::MacosArm64 | TargetProfile::MacosX64) => {
+                target @ (TargetProfile::MacosArm64
+                | TargetProfile::MacosX64
+                | TargetProfile::IosArm64
+                | TargetProfile::IosArm64Simulator) => {
                     if HostImport::new(target, raw.locator_identity()).file_handle_effect()
                         == Some(FileHandleEffect::Release)
                     {

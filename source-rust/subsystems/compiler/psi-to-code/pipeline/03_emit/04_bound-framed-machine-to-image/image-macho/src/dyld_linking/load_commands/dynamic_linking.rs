@@ -18,13 +18,6 @@ const LOAD_DYLINKER_COMMAND: [u8; MACHO_LOAD_DYLINKER_COMMAND_SIZE] = [
     b'/', b'l', b'i', b'b', b'/', b'd', b'y', b'l', b'd', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
-// Pre-encoded `LC_BUILD_VERSION` (`0x32`, size 32, `PLATFORM_MACOS` = 1,
-// minos 13.0.0, sdk 13.0.0, 1 tool entry: `TOOL_LD` = 3, version 0).
-const BUILD_VERSION_COMMAND: [u8; MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE] = [
-    0x32, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x00,
-    0x00, 0x00, 0x0d, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-];
-
 pub(crate) fn write_macho_load_dylinker_command(output: &mut OutputBuffer) {
     output.write_bytes(&LOAD_DYLINKER_COMMAND);
 }
@@ -45,8 +38,19 @@ pub(crate) fn write_macho_main_command(
     Ok(())
 }
 
-pub(crate) fn write_macho_executable_build_version_command(output: &mut OutputBuffer) {
-    output.write_bytes(&BUILD_VERSION_COMMAND);
+pub(crate) fn write_macho_executable_build_version_command(
+    output: &mut OutputBuffer,
+    platform: target::MachoPlatform,
+) {
+    // `LC_BUILD_VERSION` (`0x32`, size 32, 1 tool entry: `TOOL_LD` = 3, version 0).
+    output.write_u32_le(0x32);
+    output.write_u32_le(MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE as u32);
+    output.write_u32_le(platform.build_version_platform_id());
+    output.write_u32_le(platform.minos_version());
+    output.write_u32_le(platform.sdk_version());
+    output.write_u32_le(1); // ntools
+    output.write_u32_le(3); // TOOL_LD
+    output.write_u32_le(0); // version
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

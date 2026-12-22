@@ -124,6 +124,8 @@ fn callback_image(target: TargetProfile) -> FinalImage {
         }
         TargetProfile::MacosArm64
         | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
         | TargetProfile::WindowsX64
         | TargetProfile::WindowsArm64
         | TargetProfile::UefiX64
@@ -184,6 +186,8 @@ fn materialized_callback_address(target: TargetProfile, text: &[u8], text_addres
         }
         TargetProfile::MacosArm64
         | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
         | TargetProfile::WindowsX64
         | TargetProfile::WindowsArm64
         | TargetProfile::UefiX64
@@ -305,6 +309,8 @@ fn both_linux_targets_emit_deterministic_elf64_headers_sections_and_dynamic_tags
                 TargetProfile::LinuxArm64 => 183,
                 TargetProfile::MacosArm64
                 | TargetProfile::MacosX64
+                | TargetProfile::IosArm64
+                | TargetProfile::IosArm64Simulator
                 | TargetProfile::WindowsX64
                 | TargetProfile::WindowsArm64
                 | TargetProfile::UefiX64

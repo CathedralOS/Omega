@@ -193,7 +193,9 @@ pub fn validate_macho_object_fixups(
     for handle in referenced_import_handles {
         let import = find_unique_normalized_import(normalized_imports, &locator_index, handle)
             .ok_or_else(invalid)?;
-        if import.locator.target() != isa.target_profile() {
+        if import.locator.target().native_target() != isa.native_target()
+            || import.locator.target().macho_platform().is_none()
+        {
             return Err(invalid());
         }
         let (install_name, bind_symbol) = match &import.locator {
@@ -298,6 +300,10 @@ impl<'image> Stream<'image> {
     fn finish(mut self, has_operations: bool) -> Result<(), Diagnostic> {
         if has_operations {
             self.require(0)?;
+            if self.remaining.len() >= 8 || self.remaining.iter().any(|byte| *byte != 0) {
+                return Err(invalid());
+            }
+            return Ok(());
         }
         if !self.remaining.is_empty() {
             return Err(invalid());

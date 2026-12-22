@@ -267,6 +267,14 @@ pub fn emit_macho_shared_component(
     image: FinalImage,
     exports: Vec<MachoComponentExport>,
 ) -> Result<MachoSharedComponentImage, Box<MachoSharedComponentEmissionError>> {
+    emit_macho_shared_component_for_platform(image, exports, target::MachoPlatform::Macos)
+}
+
+pub fn emit_macho_shared_component_for_platform(
+    image: FinalImage,
+    exports: Vec<MachoComponentExport>,
+    platform: target::MachoPlatform,
+) -> Result<MachoSharedComponentImage, Box<MachoSharedComponentEmissionError>> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let result = (|| {
         if exports.is_empty() {
@@ -279,7 +287,7 @@ pub fn emit_macho_shared_component(
             return Err(invalid("image target differs from its Mach-O ABI"));
         }
         let mut identity = DomainDigestEncoder::new(b"omega.macho-component-install-name.v1");
-        identity.bytes(isa.target_profile().target_name().as_bytes());
+        identity.bytes(isa.target_profile(platform).target_name().as_bytes());
         if exports.is_sorted_by(|first, second| first.name <= second.name) {
             for export in &exports {
                 identity.bytes(&export.name);
@@ -310,6 +318,7 @@ pub fn emit_macho_shared_component(
             image.clone(),
             label,
             isa,
+            platform,
             crate::Container::Dylib(&install_name),
             &shared_exports,
         )
@@ -335,6 +344,20 @@ pub fn emit_macho_foreign_shared_library(
     install_name: Vec<u8>,
     exports: Vec<SharedLibraryExport>,
 ) -> Result<MachoForeignSharedLibraryImage, Box<MachoForeignSharedLibraryEmissionError>> {
+    emit_macho_foreign_shared_library_for_platform(
+        image,
+        install_name,
+        exports,
+        target::MachoPlatform::Macos,
+    )
+}
+
+pub fn emit_macho_foreign_shared_library_for_platform(
+    image: FinalImage,
+    install_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+    platform: target::MachoPlatform,
+) -> Result<MachoForeignSharedLibraryImage, Box<MachoForeignSharedLibraryEmissionError>> {
     let result = (|| {
         if install_name.is_empty() || install_name.contains(&0) {
             return Err(invalid("install name must be non-empty and NUL-free"));
@@ -351,6 +374,7 @@ pub fn emit_macho_foreign_shared_library(
             image.clone(),
             &code_signature_id,
             isa,
+            platform,
             crate::Container::Dylib(&identity),
             &exports,
         )

@@ -60,10 +60,34 @@ machine configure(
         }
     );
     Build::select_provider::<|terminal|::TerminalInfo, |tty|::ConsoleTerminal>(builder, macos_arm64);
+    Build::select_provider::<|terminal|::TerminalInfo, |tty|::ConsoleTerminal>(builder, ios_arm64);
+    Build::select_provider::<|terminal|::TerminalInfo, |tty|::ConsoleTerminal>(builder, ios_arm64_simulator);
     Build::select_provider::<|terminal|::NativeMode, |tty|::ConsoleMode>(builder, macos_arm64);
+    Build::select_provider::<|terminal|::NativeMode, |tty|::ConsoleMode>(builder, ios_arm64);
+    Build::select_provider::<|terminal|::NativeMode, |tty|::ConsoleMode>(builder, ios_arm64_simulator);
     Build::bind_native::<|tty|::Io::input_mode>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcgetattr"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::input_mode>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcgetattr"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::input_mode>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -81,9 +105,49 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|tty|::Io::output_mode>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcgetattr"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::output_mode>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcgetattr"
+            }
+        }
+    );
     Build::bind_native::<|tty|::Io::dimensions>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ioctl"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::dimensions>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ioctl"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::dimensions>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -101,6 +165,26 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|tty|::Io::set_input>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcsetattr"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::set_input>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcsetattr"
+            }
+        }
+    );
     Build::bind_native::<|tty|::Io::raw>(
         builder,
         macos_arm64,
@@ -111,11 +195,47 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|tty|::Io::raw>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_cfmakeraw"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::raw>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_cfmakeraw"
+            }
+        }
+    );
 
     Build::select_provider::<|console|::Console, |console|::DarwinArm64Console>(builder, macos_arm64);
+    Build::select_provider::<|console|::Console, |console|::DarwinArm64Console>(builder, ios_arm64);
+    Build::select_provider::<|console|::Console, |console|::DarwinArm64Console>(builder, ios_arm64_simulator);
     Build::bind_native::<|console|::DarwinArm64ConsoleIo::read>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::read>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::read>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
         }
@@ -127,6 +247,20 @@ machine configure(
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
         }
     );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::write>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::write>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
     Build::bind_native::<|console|::DarwinArm64ConsoleIo::read_slice>(
         builder,
         macos_arm64,
@@ -134,9 +268,37 @@ machine configure(
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
         }
     );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::read_slice>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::read_slice>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
     Build::bind_native::<|console|::DarwinArm64ConsoleIo::write_slice>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::write_slice>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::write_slice>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
         }
@@ -171,7 +333,30 @@ machine configure(
         }
     );
     Build::select_provider::<|stderr|::ErrorConsole, |stderr|::DarwinArm64ErrorConsole>(builder, macos_arm64);
+    Build::select_provider::<|stderr|::ErrorConsole, |stderr|::DarwinArm64ErrorConsole>(builder, ios_arm64);
+    Build::select_provider::<|stderr|::ErrorConsole, |stderr|::DarwinArm64ErrorConsole>(builder, ios_arm64_simulator);
     Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write_slice>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -180,7 +365,14 @@ machine configure(
     );
     Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write_slice>(
         builder,
-        macos_arm64,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write_slice>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
         }

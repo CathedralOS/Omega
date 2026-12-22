@@ -46,7 +46,7 @@ fn plans_macho_data_bss_and_linkedit_layout() {
     assert_eq!(plan.bss_address, plan.data_address + 8);
     assert_eq!(plan.data_vm_size, PAGE_SIZE as u64);
     assert_eq!(plan.bind_offset, PAGE_SIZE * 2);
-    assert_eq!(plan.code_signature_offset, PAGE_SIZE * 3);
+    assert_eq!(plan.code_signature_offset, PAGE_SIZE * 2 + 16);
     assert_eq!(plan.linkedit_vmaddr, plan.data_address + plan.data_vm_size);
     assert!(plan.linkedit_filesize >= plan.code_signature_size);
 }
@@ -81,7 +81,7 @@ fn rebase_only_image_keeps_distinct_linkedit_offsets() {
     assert_eq!(plan.rebase_offset, PAGE_SIZE * 2);
     assert_eq!(plan.bind_offset, plan.rebase_offset + 8);
     assert_eq!(plan.linkedit_offset, plan.rebase_offset);
-    assert_eq!(plan.code_signature_offset, PAGE_SIZE * 3);
+    assert_eq!(plan.code_signature_offset, PAGE_SIZE * 2 + 16);
 }
 
 #[test]

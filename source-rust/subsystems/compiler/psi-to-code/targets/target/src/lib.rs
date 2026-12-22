@@ -82,7 +82,7 @@ pub use simd_features::{
 };
 pub use target_profile::{
     Architecture, CASE_TAG_BYTE_ALIGNMENT, CASE_TAG_BYTE_SIZE, HostedIntrinsicBundle,
-    LOADER_STACK_HEADROOM_BYTES, NativeTarget, ObjectFormat, ProgramEntryArgument,
+    LOADER_STACK_HEADROOM_BYTES, MachoPlatform, NativeTarget, ObjectFormat, ProgramEntryArgument,
     ProgramEntryCallingConvention, ProgramEntryPhysicalContractPackage, ProgramEntrySchema,
     ProgramEntrySlotDeclaration, ProgramEntrySlots, ProgramStorageEntryRootRole,
     TargetPlatformFamily, TargetProfile, TargetWireIdentityError, WASM_SHADOW_STACK_RESERVE_BYTES,
@@ -121,6 +121,8 @@ impl TargetProfile {
             | Self::LinuxX64
             | Self::MacosArm64
             | Self::MacosX64
+            | Self::IosArm64
+            | Self::IosArm64Simulator
             | Self::WindowsX64
             | Self::WindowsArm64
             | Self::CrossPlatformCli

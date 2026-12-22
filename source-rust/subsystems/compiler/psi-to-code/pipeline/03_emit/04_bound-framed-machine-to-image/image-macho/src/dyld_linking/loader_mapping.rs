@@ -106,6 +106,7 @@ pub fn validate_macho_loader_mapping(
         bss_bytes,
         crate::isa::macho_isa_for(target)?,
         crate::Container::Executable { stack_size },
+        None,
     )
 }
 
@@ -117,6 +118,7 @@ pub(crate) fn validate_macho_container_mapping(
     bss_bytes: usize,
     isa: MachoIsa,
     container: crate::Container<'_>,
+    expected_platform: Option<target::MachoPlatform>,
 ) -> Result<(), Diagnostic> {
     let identity = container.identity();
     let page_size = isa.page_size();
@@ -217,6 +219,16 @@ pub(crate) fn validate_macho_container_mapping(
                     return Err(invalid());
                 }
                 singletons |= 1 << bit;
+                if kind == 0x32 {
+                    let platform_id = word(command, 8)?;
+                    let allowed = match expected_platform {
+                        Some(platform) => platform_id == platform.build_version_platform_id(),
+                        None => matches!(platform_id, 1 | 2 | 7),
+                    };
+                    if !allowed {
+                        return Err(invalid());
+                    }
+                }
                 if kind == 0xe
                     && (word(command, 8)? != 12 || region(command, 12, 14)? != b"/usr/lib/dyld\0")
                 {

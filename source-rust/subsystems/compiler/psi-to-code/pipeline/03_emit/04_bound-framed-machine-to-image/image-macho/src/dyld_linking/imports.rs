@@ -72,6 +72,7 @@ fn plan_dylibs(imports: &[PreparedMachoImport]) -> Result<Vec<MachoDylib>, Diagn
 pub(crate) fn install_import_thunks(
     image: &mut FinalImage,
     isa: MachoIsa,
+    platform: target::MachoPlatform,
 ) -> Result<InstalledMachoImports, Diagnostic> {
     if image.symbol_table.imports.is_empty() {
         for (_, relocation) in image.relocation_table.relocations.iter() {
@@ -159,7 +160,7 @@ pub(crate) fn install_import_thunks(
                         component.export_symbol().into_bytes(),
                     ),
                 };
-                if locator.target() != isa.target_profile()
+                if locator.target() != isa.target_profile(platform)
                     || locator.target().native_target() != image.target
                 {
                     return Err(Diagnostic::error(format!(

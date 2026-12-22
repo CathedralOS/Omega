@@ -16,11 +16,14 @@ pub const fn target_profile_baseline_features(
         | TargetProfile::UefiX64 => Some(TargetBaselineFeatures::X86_64(
             X86FeatureSet::BASELINE_X86_64,
         )),
-        // Apple Silicon guarantees a wider baseline (e.g. DotProd, Pmull) than
+        // Apple Silicon (macOS ARM64, iOS 17+ A12+, and Apple Silicon iOS
+        // Simulator) guarantees a wider baseline (e.g. DotProd, Pmull) than
         // generic Linux/Windows AArch64 targets.
-        TargetProfile::MacosArm64 => Some(TargetBaselineFeatures::Aarch64(
-            Aarch64FeatureSet::BASELINE_MACOS_ARM64,
-        )),
+        TargetProfile::MacosArm64 | TargetProfile::IosArm64 | TargetProfile::IosArm64Simulator => {
+            Some(TargetBaselineFeatures::Aarch64(
+                Aarch64FeatureSet::BASELINE_MACOS_ARM64,
+            ))
+        }
         TargetProfile::LinuxArm64 | TargetProfile::WindowsArm64 => Some(
             TargetBaselineFeatures::Aarch64(Aarch64FeatureSet::BASELINE_AARCH64),
         ),

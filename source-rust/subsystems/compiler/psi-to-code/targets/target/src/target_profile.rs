@@ -25,17 +25,66 @@ pub enum TargetProfile {
     Wasm64Wasi,
     Wasm64Freestanding,
     LinuxRiscv64,
+    IosArm64,
+    IosArm64Simulator,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TargetPlatformFamily {
     Linux,
     Macos,
+    Ios,
     Windows,
     Uefi,
     Wasm,
     Alpha,
     CompilerAbstract,
+}
+
+/// Apple Mach-O `LC_BUILD_VERSION` platform discriminator for Darwin targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MachoPlatform {
+    #[default]
+    Macos,
+    Ios,
+    IosSimulator,
+}
+
+impl MachoPlatform {
+    /// Mach-O `PLATFORM_*` constant written into `LC_BUILD_VERSION`.
+    pub const fn build_version_platform_id(self) -> u32 {
+        match self {
+            Self::Macos => 1,        // PLATFORM_MACOS
+            Self::Ios => 2,          // PLATFORM_IOS
+            Self::IosSimulator => 7, // PLATFORM_IOSSIMULATOR
+        }
+    }
+
+    /// Packed `XXXX.YY.ZZ` (`major << 16 | minor << 8 | patch`) minimum OS version.
+    pub const fn minos_version(self) -> u32 {
+        match self {
+            Self::Macos => 13 << 16,
+            Self::Ios | Self::IosSimulator => 17 << 16,
+        }
+    }
+
+    /// Packed `XXXX.YY.ZZ` SDK version written into `LC_BUILD_VERSION`.
+    pub const fn sdk_version(self) -> u32 {
+        self.minos_version()
+    }
+
+    /// `CFBundleSupportedPlatforms` entry for iOS bundles (`None` for macOS).
+    pub const fn ios_supported_platform_name(self) -> Option<&'static str> {
+        match self {
+            Self::Macos => None,
+            Self::Ios => Some("iPhoneOS"),
+            Self::IosSimulator => Some("iPhoneSimulator"),
+        }
+    }
+
+    pub const fn is_ios(self) -> bool {
+        matches!(self, Self::Ios | Self::IosSimulator)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +127,8 @@ pub enum ProgramEntryPhysicalContractPackage {
     Wasm64Freestanding,
     AlphaBootstrap,
     LinuxRiscv64,
+    IosArm64,
+    IosArm64Simulator,
 }
 
 impl ProgramEntryPhysicalContractPackage {
@@ -86,6 +137,10 @@ impl ProgramEntryPhysicalContractPackage {
             Self::AlphaBootstrap => "omega::language::system::targets::alpha_bootstrap::entry",
             Self::UefiX64 => "omega::language::system::targets::uefi_x86_64::entry",
             Self::MacosArm64 => "omega::language::system::targets::macos_arm64::entry",
+            Self::IosArm64 => "omega::language::system::targets::ios_arm64::entry",
+            Self::IosArm64Simulator => {
+                "omega::language::system::targets::ios_arm64_simulator::entry"
+            }
             Self::MacosX64 => "omega::language::system::targets::macos_x86_64::entry",
             Self::LinuxX86_64 => "omega::language::system::targets::linux_x86_64::entry",
             Self::LinuxArm64 => "omega::language::system::targets::linux_arm64::entry",
@@ -126,6 +181,10 @@ impl ProgramEntryPhysicalContractPackage {
             Self::AlphaBootstrap => source!("entry/platforms/alpha_bootstrap/entry.omg"),
             Self::UefiX64 => source!("entry/platforms/uefi/x86_64/entry.omg"),
             Self::MacosArm64 => source!("entry/platforms/darwin/arm64/entry.omg"),
+            Self::IosArm64 => source!("entry/platforms/darwin/ios_arm64/entry.omg"),
+            Self::IosArm64Simulator => {
+                source!("entry/platforms/darwin/ios_arm64_simulator/entry.omg")
+            }
             Self::MacosX64 => source!("entry/platforms/darwin/x86_64/entry.omg"),
             Self::LinuxX86_64 => source!("entry/platforms/linux/x86_64/entry.omg"),
             Self::LinuxArm64 => source!("entry/platforms/linux/arm64/entry.omg"),
@@ -149,6 +208,8 @@ impl ProgramEntryPhysicalContractPackage {
             Self::AlphaBootstrap => "Alpha bootstrap",
             Self::UefiX64 => "UEFI",
             Self::MacosArm64 => "macOS ARM64",
+            Self::IosArm64 => "iOS ARM64",
+            Self::IosArm64Simulator => "iOS ARM64 Simulator",
             Self::MacosX64 => "macOS x86-64",
             Self::LinuxX86_64 => "Linux x86-64",
             Self::LinuxArm64 => "Linux ARM64",
@@ -342,6 +403,8 @@ impl TargetProfile {
             | Self::LinuxX64
             | Self::MacosArm64
             | Self::MacosX64
+            | Self::IosArm64
+            | Self::IosArm64Simulator
             | Self::WindowsX64
             | Self::WindowsArm64
             | Self::UefiX64
@@ -353,7 +416,7 @@ impl TargetProfile {
         }
     }
 
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::LinuxArm64,
         Self::LinuxX64,
         Self::MacosArm64,
@@ -370,12 +433,15 @@ impl TargetProfile {
         Self::Wasm64Wasi,
         Self::Wasm64Freestanding,
         Self::LinuxRiscv64,
+        Self::IosArm64,
+        Self::IosArm64Simulator,
     ];
 
     pub const fn platform_family(self) -> TargetPlatformFamily {
         match self {
             Self::LinuxArm64 | Self::LinuxRiscv64 | Self::LinuxX64 => TargetPlatformFamily::Linux,
             Self::MacosArm64 | Self::MacosX64 => TargetPlatformFamily::Macos,
+            Self::IosArm64 | Self::IosArm64Simulator => TargetPlatformFamily::Ios,
             Self::WindowsX64 | Self::WindowsArm64 => TargetPlatformFamily::Windows,
             Self::UefiX64 => TargetPlatformFamily::Uefi,
             Self::Wasm32Wasi
@@ -386,6 +452,32 @@ impl TargetProfile {
             Self::AlphaBootstrap => TargetPlatformFamily::Alpha,
             Self::CrossPlatformCli | Self::LocalUnchecked => TargetPlatformFamily::CompilerAbstract,
         }
+    }
+
+    pub const fn macho_platform(self) -> Option<MachoPlatform> {
+        match self {
+            Self::MacosArm64 | Self::MacosX64 => Some(MachoPlatform::Macos),
+            Self::IosArm64 => Some(MachoPlatform::Ios),
+            Self::IosArm64Simulator => Some(MachoPlatform::IosSimulator),
+            Self::LinuxArm64
+            | Self::LinuxRiscv64
+            | Self::LinuxX64
+            | Self::WindowsX64
+            | Self::WindowsArm64
+            | Self::UefiX64
+            | Self::CrossPlatformCli
+            | Self::LocalUnchecked
+            | Self::AlphaBootstrap
+            | Self::Wasm32Wasi
+            | Self::Wasm32Freestanding
+            | Self::Wasm32WasiP2
+            | Self::Wasm64Wasi
+            | Self::Wasm64Freestanding => None,
+        }
+    }
+
+    pub const fn is_ios(self) -> bool {
+        matches!(self.platform_family(), TargetPlatformFamily::Ios)
     }
 
     pub const fn is_wasm(self) -> bool {
@@ -415,6 +507,8 @@ impl TargetProfile {
             Self::Wasm64Wasi => 14,
             Self::Wasm64Freestanding => 15,
             Self::LinuxRiscv64 => 16,
+            Self::IosArm64 => 17,
+            Self::IosArm64Simulator => 18,
         }
     }
 
@@ -425,6 +519,8 @@ impl TargetProfile {
             Self::LinuxX64 => "omega.target-profile.v1:linux_x86_64",
             Self::MacosArm64 => "omega.target-profile.v1:macos_arm64",
             Self::MacosX64 => "omega.target-profile.v1:macos_x86_64",
+            Self::IosArm64 => "omega.target-profile.v1:ios_arm64",
+            Self::IosArm64Simulator => "omega.target-profile.v1:ios_arm64_simulator",
             Self::WindowsX64 => "omega.target-profile.v1:windows_x86_64",
             Self::WindowsArm64 => "omega.target-profile.v1:windows_arm64",
             Self::UefiX64 => "omega.target-profile.v1:uefi_x86_64",
@@ -467,7 +563,7 @@ impl TargetProfile {
         };
         Self::from_canonical_target_name(target_name).map_err(|_| {
             Diagnostic::error(format!(
-                "unknown target profile `{target_name}`; expected linux_arm64, linux_riscv64, linux_x86_64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, alpha_bootstrap, wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2, wasm64_wasi, or wasm64_freestanding"
+                "unknown target profile `{target_name}`; expected linux_arm64, linux_riscv64, linux_x86_64, macos_arm64, macos_x86_64, ios_arm64, ios_arm64_simulator, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, alpha_bootstrap, wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2, wasm64_wasi, or wasm64_freestanding"
             )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)
         })
     }
@@ -479,6 +575,8 @@ impl TargetProfile {
             "linux_x86_64" => Ok(Self::LinuxX64),
             "macos_arm64" => Ok(Self::MacosArm64),
             "macos_x86_64" => Ok(Self::MacosX64),
+            "ios_arm64" => Ok(Self::IosArm64),
+            "ios_arm64_simulator" => Ok(Self::IosArm64Simulator),
             "windows_x86_64" => Ok(Self::WindowsX64),
             "windows_arm64" => Ok(Self::WindowsArm64),
             "uefi_x86_64" => Ok(Self::UefiX64),
@@ -511,6 +609,8 @@ impl TargetProfile {
             Self::LinuxX64 => "linux_x86_64",
             Self::MacosArm64 => "macos_arm64",
             Self::MacosX64 => "macos_x86_64",
+            Self::IosArm64 => "ios_arm64",
+            Self::IosArm64Simulator => "ios_arm64_simulator",
             Self::WindowsX64 => "windows_x86_64",
             Self::WindowsArm64 => "windows_arm64",
             Self::UefiX64 => "uefi_x86_64",
@@ -532,6 +632,8 @@ impl TargetProfile {
             Self::LinuxX64 => "LinuxX86_64",
             Self::MacosArm64 => "MacosArm64",
             Self::MacosX64 => "MacosX86_64",
+            Self::IosArm64 => "IosArm64",
+            Self::IosArm64Simulator => "IosArm64Simulator",
             Self::WindowsX64 => "WindowsX86_64",
             Self::WindowsArm64 => "WindowsArm64",
             Self::UefiX64 => "UefiX86_64",
@@ -553,6 +655,8 @@ impl TargetProfile {
             "LinuxX86_64" => Some(Self::LinuxX64),
             "MacosArm64" => Some(Self::MacosArm64),
             "MacosX86_64" => Some(Self::MacosX64),
+            "IosArm64" => Some(Self::IosArm64),
+            "IosArm64Simulator" => Some(Self::IosArm64Simulator),
             "WindowsX86_64" => Some(Self::WindowsX64),
             "WindowsArm64" => Some(Self::WindowsArm64),
             "UefiX86_64" => Some(Self::UefiX64),
@@ -575,6 +679,8 @@ impl TargetProfile {
             Self::LinuxX64 => "linux_x86_64",
             Self::MacosArm64 => "macos_arm64",
             Self::MacosX64 => "macos_x86_64",
+            Self::IosArm64 => "ios_arm64",
+            Self::IosArm64Simulator => "ios_arm64_simulator",
             Self::WindowsX64 => "windows_x86_64",
             Self::WindowsArm64 => "windows_arm64",
             Self::UefiX64 => "uefi_x86_64",
@@ -618,6 +724,8 @@ impl TargetProfile {
             Self::LinuxX64 => NativeTarget::linux_x64(),
             Self::MacosArm64 => NativeTarget::macos_arm64(),
             Self::MacosX64 => NativeTarget::macos_x64(),
+            Self::IosArm64 => NativeTarget::ios_arm64(),
+            Self::IosArm64Simulator => NativeTarget::ios_arm64_simulator(),
             Self::WindowsX64 => NativeTarget::windows_x64(),
             Self::WindowsArm64 => NativeTarget::windows_arm64(),
             Self::UefiX64 => NativeTarget::uefi_x64(),
@@ -667,6 +775,24 @@ impl TargetProfile {
                 Some("targets::macos_arm64::MacosApplication"),
                 Some("targets::macos_arm64::MacosArm64PhysicalEntry::enter"),
                 Some(ProgramEntryPhysicalContractPackage::MacosArm64),
+                Some(ProgramEntryCallingConvention::Aapcs64),
+                Some(ProgramEntryCallingConvention::Aapcs64),
+            ),
+            Self::IosArm64 => (
+                ProgramEntrySchema::HostedApplication,
+                NO_ARGUMENTS,
+                Some("targets::ios_arm64::IosArm64Application"),
+                Some("targets::ios_arm64::IosArm64PhysicalEntry::enter"),
+                Some(ProgramEntryPhysicalContractPackage::IosArm64),
+                Some(ProgramEntryCallingConvention::Aapcs64),
+                Some(ProgramEntryCallingConvention::Aapcs64),
+            ),
+            Self::IosArm64Simulator => (
+                ProgramEntrySchema::HostedApplication,
+                NO_ARGUMENTS,
+                Some("targets::ios_arm64_simulator::IosArm64SimulatorApplication"),
+                Some("targets::ios_arm64_simulator::IosArm64SimulatorPhysicalEntry::enter"),
+                Some(ProgramEntryPhysicalContractPackage::IosArm64Simulator),
                 Some(ProgramEntryCallingConvention::Aapcs64),
                 Some(ProgramEntryCallingConvention::Aapcs64),
             ),
@@ -856,6 +982,8 @@ impl TargetProfile {
             }),
             Self::MacosArm64
             | Self::MacosX64
+            | Self::IosArm64
+            | Self::IosArm64Simulator
             | Self::WindowsX64
             | Self::WindowsArm64
             | Self::CrossPlatformCli
@@ -937,8 +1065,11 @@ pub const WINDOWS_LOADER_STACK_RESERVE_BYTES: u64 = 0x10_0000;
 /// The minimum shadow stack reserve for WebAssembly linear-memory targets (1 MiB = 16 pages).
 pub const WASM_SHADOW_STACK_RESERVE_BYTES: u64 = 0x10_0000;
 
-/// The default initial-thread stack limit on Linux and macOS.
+/// The default initial-thread stack limit on Linux and macOS (8 MiB).
 pub const POSIX_LOADER_STACK_LIMIT_BYTES: u64 = 8 * 0x10_0000;
+
+/// The default initial-thread stack limit on iOS (1 MiB per Apple's Threading Programming Guide).
+pub const IOS_LOADER_STACK_LIMIT_BYTES: u64 = 0x10_0000;
 
 /// Bytes of a loader stack kept for the loader's own frames, the entry
 /// adapter, guard pages and host imports' frames, none of which the checked
@@ -1037,17 +1168,32 @@ impl NativeTarget {
             .map(|bytes| bytes.max(minimum))
     }
 
-    /// LC_MAIN uses zero to retain the native main-thread default.
+    /// LC_MAIN uses zero to retain the native main-thread default (8 MiB on macOS, 1 MiB on iOS).
     pub fn macho_stack_size(&self, frame_bytes: u64) -> Option<u64> {
+        self.macho_stack_size_for_platform(frame_bytes, MachoPlatform::Macos)
+    }
+
+    /// LC_MAIN stack size for a specific Darwin platform. On iOS, the OS main-thread
+    /// default is 1 MiB (`IOS_LOADER_STACK_LIMIT_BYTES`), so programs needing more than
+    /// 1 MiB (including headroom) must declare an explicit `LC_MAIN.stacksize`.
+    pub fn macho_stack_size_for_platform(
+        &self,
+        frame_bytes: u64,
+        platform: MachoPlatform,
+    ) -> Option<u64> {
         if self.object_format != ObjectFormat::MachO {
             return None;
         }
-        let supply = self.loader_stack_supply_bytes(frame_bytes)?;
-        (supply <= i64::MAX as u64).then_some(if supply == POSIX_LOADER_STACK_LIMIT_BYTES {
-            0
+        let default_limit = if platform.is_ios() {
+            IOS_LOADER_STACK_LIMIT_BYTES
         } else {
-            supply
-        })
+            POSIX_LOADER_STACK_LIMIT_BYTES
+        };
+        let supply = frame_bytes
+            .checked_add(LOADER_STACK_HEADROOM_BYTES)?
+            .checked_next_multiple_of(LOADER_STACK_HEADROOM_BYTES)?
+            .max(default_limit);
+        (supply <= i64::MAX as u64).then_some(if supply == default_limit { 0 } else { supply })
     }
 
     pub fn identity_bytes(&self) -> [u8; 18] {
@@ -1223,6 +1369,24 @@ impl NativeTarget {
     pub const fn macos_x64() -> Self {
         Self {
             architecture: Architecture::X86_64,
+            object_format: ObjectFormat::MachO,
+            pointer_size: 8,
+            pointer_alignment: 8,
+        }
+    }
+
+    pub const fn ios_arm64() -> Self {
+        Self {
+            architecture: Architecture::Aarch64,
+            object_format: ObjectFormat::MachO,
+            pointer_size: 8,
+            pointer_alignment: 8,
+        }
+    }
+
+    pub const fn ios_arm64_simulator() -> Self {
+        Self {
+            architecture: Architecture::Aarch64,
             object_format: ObjectFormat::MachO,
             pointer_size: 8,
             pointer_alignment: 8,
@@ -1575,7 +1739,9 @@ mod tests {
                 | TargetProfile::Wasm32WasiP2
                 | TargetProfile::Wasm64Wasi
                 | TargetProfile::Wasm64Freestanding
-                | TargetProfile::LinuxRiscv64 => None,
+                | TargetProfile::LinuxRiscv64
+                | TargetProfile::IosArm64
+                | TargetProfile::IosArm64Simulator => None,
             };
             if let Some(name) = alternate {
                 let entry = profile.alternate_entry_slot().unwrap();
