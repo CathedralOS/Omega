@@ -3524,82 +3524,42 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let route_script_outcome: |byte_buffer|::BufferGrowOutcome = resolve_bootstrap_tool_path(
-                "OMEGA_BOOTSTRAP_ROUTE_BIN",
-                repo_root,
-                "build/bootstrap-tools/bootstrap_route/omega-program"
+            mutable ready: bool8 = true;
+            let route_script_buffer: |byte_buffer|::ByteBuffer = take_argument(
+                resolve_bootstrap_tool_path(
+                    "OMEGA_BOOTSTRAP_ROUTE_BIN",
+                    repo_root,
+                    "build/bootstrap-tools/bootstrap_route/omega-program"
+                ),
+                @mutable ready
             );
-            let src_path_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "customer.epsilon", open_zero_buffer());
-            let stdin_path_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "input.bin", open_zero_buffer());
-            let result_dir_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "route", open_zero_buffer());
-            let timeout_str_res: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_u64_decimal(open_zero_buffer(), timeout_seconds);
-            transition route_script_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_one_buffer } -> {
-                    |byte_buffer|::buffer_close(move kept_one_buffer);
-                    close_three_failed(move src_path_res, move stdin_path_res, move result_dir_res, move timeout_str_res)
-                },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as route_script_buffer } ->
-                    match src_path_res {
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_two_buffer } -> {
-                            |byte_buffer|::buffer_close(move route_script_buffer);
-                            |byte_buffer|::buffer_close(move kept_two_buffer);
-                            close_two_failed(move stdin_path_res, move result_dir_res, move timeout_str_res)
-                        },
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as source_path_buffer } ->
-                            match stdin_path_res {
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_three_buffer } -> {
-                                    |byte_buffer|::buffer_close(move route_script_buffer);
-                                    |byte_buffer|::buffer_close(move source_path_buffer);
-                                    |byte_buffer|::buffer_close(move kept_three_buffer);
-                                    close_one_failed(move result_dir_res, move timeout_str_res)
-                                },
-                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdin_path_buffer } ->
-                                    match result_dir_res {
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_four_buffer } -> {
-                                            |byte_buffer|::buffer_close(move route_script_buffer);
-                                            |byte_buffer|::buffer_close(move source_path_buffer);
-                                            |byte_buffer|::buffer_close(move stdin_path_buffer);
-                                            |byte_buffer|::buffer_close(move kept_four_buffer);
-                                            close_zero_failed(move timeout_str_res)
-                                        },
-                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as result_dir_buffer } ->
-                                            match timeout_str_res {
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_five_buffer } -> {
-                                                    |byte_buffer|::buffer_close(move route_script_buffer);
-                                                    |byte_buffer|::buffer_close(move source_path_buffer);
-                                                    |byte_buffer|::buffer_close(move stdin_path_buffer);
-                                                    |byte_buffer|::buffer_close(move result_dir_buffer);
-                                                    |byte_buffer|::buffer_close(move kept_five_buffer);
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                                },
-                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as seconds_text_buffer } -> {
-                                                    let out: |byte_buffer|::BufferGrowOutcome = blocks? run_route_buffers(
-                                                        repo_root,
-                                                        work_dir,
-                                                        @route_script_buffer,
-                                                        @source_path_buffer,
-                                                        @stdin_path_buffer,
-                                                        @result_dir_buffer,
-                                                        @seconds_text_buffer,
-                                                        cust_slice,
-                                                        stdin_slice,
-                                                        timeout_seconds
-                                                    );
-                                                    |byte_buffer|::buffer_close(move route_script_buffer);
-                                                    |byte_buffer|::buffer_close(move source_path_buffer);
-                                                    |byte_buffer|::buffer_close(move stdin_path_buffer);
-                                                    |byte_buffer|::buffer_close(move result_dir_buffer);
-                                                    |byte_buffer|::buffer_close(move seconds_text_buffer);
-                                                    out
-                                                }
-                                            }
-                                    }
-                            }
-                    }
-            }
+            let source_path_buffer: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "customer.epsilon", open_zero_buffer()), @mutable ready);
+            let stdin_path_buffer: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "input.bin", open_zero_buffer()), @mutable ready);
+            let result_dir_buffer: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "route", open_zero_buffer()), @mutable ready);
+            let seconds_text_buffer: |byte_buffer|::ByteBuffer = take_argument(|byte_buffer|::buffer_push_u64_decimal(open_zero_buffer(), timeout_seconds), @mutable ready);
+            let out: |byte_buffer|::BufferGrowOutcome = blocks? run_route_buffers(
+                ready,
+                repo_root,
+                work_dir,
+                @route_script_buffer,
+                @source_path_buffer,
+                @stdin_path_buffer,
+                @result_dir_buffer,
+                @seconds_text_buffer,
+                cust_slice,
+                stdin_slice,
+                timeout_seconds
+            );
+            |byte_buffer|::buffer_close(move route_script_buffer);
+            |byte_buffer|::buffer_close(move source_path_buffer);
+            |byte_buffer|::buffer_close(move stdin_path_buffer);
+            |byte_buffer|::buffer_close(move result_dir_buffer);
+            |byte_buffer|::buffer_close(move seconds_text_buffer);
+            out
         }
 
         machine run_route_buffers(
+            ready: bool8,
             repo_root: @[u8],
             work_dir: @[u8],
             route_script_buffer: @|byte_buffer|::ByteBuffer,
@@ -3621,7 +3581,7 @@ machine run_gate(
             let stdin_path_raw: @[u8] = |pages|::as_slice::<u8>(@stdin_path_buffer.run);
             let res_raw: @[u8] = |pages|::as_slice::<u8>(@result_dir_buffer.run);
             let sec_raw: @[u8] = |pages|::as_slice::<u8>(@seconds_text_buffer.run);
-            transition route_script_buffer.length <= route_path_raw.length && source_path_buffer.length <= source_path_raw.length && stdin_path_buffer.length <= stdin_path_raw.length
+            transition ready && route_script_buffer.length <= route_path_raw.length && source_path_buffer.length <= source_path_raw.length && stdin_path_buffer.length <= stdin_path_raw.length
                     && result_dir_buffer.length <= res_raw.length && seconds_text_buffer.length <= sec_raw.length {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
                 true ->
@@ -3962,62 +3922,21 @@ machine run_gate(
             }
         }
 
-        machine close_zero_failed(
-            first_outcome: |byte_buffer|::BufferGrowOutcome
-        ) -> |byte_buffer|::BufferGrowOutcome
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            match first_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> |byte_buffer|::buffer_close(move buffer),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> |byte_buffer|::buffer_close(move buffer)
-            };
-            |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-        }
+    }
 
-        machine close_one_failed(
-            first_outcome: |byte_buffer|::BufferGrowOutcome,
-            second_outcome: |byte_buffer|::BufferGrowOutcome
-        ) -> |byte_buffer|::BufferGrowOutcome
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            match first_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> |byte_buffer|::buffer_close(move buffer),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> |byte_buffer|::buffer_close(move buffer)
-            };
-            close_zero_failed(move second_outcome)
-        }
-
-        machine close_two_failed(
-            first_outcome: |byte_buffer|::BufferGrowOutcome,
-            second_outcome: |byte_buffer|::BufferGrowOutcome,
-            third_outcome: |byte_buffer|::BufferGrowOutcome
-        ) -> |byte_buffer|::BufferGrowOutcome
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            match first_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> |byte_buffer|::buffer_close(move buffer),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> |byte_buffer|::buffer_close(move buffer)
-            };
-            close_one_failed(move second_outcome, move third_outcome)
-        }
-
-        machine close_three_failed(
-            first_outcome: |byte_buffer|::BufferGrowOutcome,
-            second_outcome: |byte_buffer|::BufferGrowOutcome,
-            third_outcome: |byte_buffer|::BufferGrowOutcome,
-            fourth_outcome: |byte_buffer|::BufferGrowOutcome
-        ) -> |byte_buffer|::BufferGrowOutcome
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            match first_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> |byte_buffer|::buffer_close(move buffer),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> |byte_buffer|::buffer_close(move buffer)
-            };
-            close_two_failed(move second_outcome, move third_outcome, move fourth_outcome)
+    // Both outcomes own a buffer. Keep every allocation in the same cleanup
+    // path and only run the command if all its arguments were constructed.
+    machine take_argument(
+        outcome: |byte_buffer|::BufferGrowOutcome,
+        ready: @mutable bool8
+    ) -> |byte_buffer|::ByteBuffer
+        reaches none {
+        match move outcome {
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> {
+                $ready = false;
+                move buffer
+            }
         }
     }
 
@@ -4143,136 +4062,53 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let boot_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(repo_root, "tests/bootstrap/linux_x86_64/bootstrap", open_zero_buffer());
-            let cold_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "cold", open_zero_buffer());
-            let img_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "image", open_zero_buffer());
-            let eval_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "evaluator", open_zero_buffer());
-            let rec_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "receipt.gamma", open_zero_buffer());
-            let dep_script1: |byte_buffer|::BufferGrowOutcome = resolve_bootstrap_tool_path(
-                "OMEGA_LINUX_IMAGE_COMPILER_BIN",
-                repo_root,
-                "build/bootstrap-tools/linux_image_compiler/omega-program"
+            mutable ready: bool8 = true;
+            let bootstrap_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(repo_root, "tests/bootstrap/linux_x86_64/bootstrap", open_zero_buffer()), @mutable ready);
+            let cold_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "cold", open_zero_buffer()), @mutable ready);
+            let image_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "image", open_zero_buffer()), @mutable ready);
+            let evaluator_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "evaluator", open_zero_buffer()), @mutable ready);
+            let receipt_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "receipt.gamma", open_zero_buffer()), @mutable ready);
+            let image_script_path: |byte_buffer|::ByteBuffer = take_argument(
+                resolve_bootstrap_tool_path(
+                    "OMEGA_LINUX_IMAGE_COMPILER_BIN",
+                    repo_root,
+                    "build/bootstrap-tools/linux_image_compiler/omega-program"
+                ),
+                @mutable ready
             );
-            let dep_script2: |byte_buffer|::BufferGrowOutcome = resolve_bootstrap_tool_path(
-                "OMEGA_DEPLOYMENT_COMPILER_BIN",
-                repo_root,
-                "build/bootstrap-tools/deployment_compiler/omega-program"
+            let deployment_script_path: |byte_buffer|::ByteBuffer = take_argument(
+                resolve_bootstrap_tool_path(
+                    "OMEGA_DEPLOYMENT_COMPILER_BIN",
+                    repo_root,
+                    "build/bootstrap-tools/deployment_compiler/omega-program"
+                ),
+                @mutable ready
             );
-            match boot_res {
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as bootstrap_path } ->
-                    match cold_res {
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as cold_path } ->
-                            match img_res {
-                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as image_path } ->
-                                    match eval_res {
-                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as evaluator_path } ->
-                                            match rec_res {
-                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as receipt_path } ->
-                                                    match dep_script1 {
-                                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as image_script_path } ->
-                                                            match dep_script2 {
-                                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as deployment_script_path } -> {
-                                                                    let out: |byte_buffer|::BufferGrowOutcome = blocks? run_pipeline_paths(
-                                                                        repo_root,
-                                                                        payload_slice,
-                                                                        timeout_seconds,
-                                                                        @bootstrap_path,
-                                                                        @cold_path,
-                                                                        @image_path,
-                                                                        @evaluator_path,
-                                                                        @receipt_path,
-                                                                        @image_script_path,
-                                                                        @deployment_script_path
-                                                                    );
-                                                                    |byte_buffer|::buffer_close(move bootstrap_path);
-                                                                    |byte_buffer|::buffer_close(move cold_path);
-                                                                    |byte_buffer|::buffer_close(move image_path);
-                                                                    |byte_buffer|::buffer_close(move evaluator_path);
-                                                                    |byte_buffer|::buffer_close(move receipt_path);
-                                                                    |byte_buffer|::buffer_close(move image_script_path);
-                                                                    |byte_buffer|::buffer_close(move deployment_script_path);
-                                                                    out
-                                                                },
-                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_seven } -> {
-                                                                    |byte_buffer|::buffer_close(move bootstrap_path);
-                                                                    |byte_buffer|::buffer_close(move cold_path);
-                                                                    |byte_buffer|::buffer_close(move image_path);
-                                                                    |byte_buffer|::buffer_close(move evaluator_path);
-                                                                    |byte_buffer|::buffer_close(move receipt_path);
-                                                                    |byte_buffer|::buffer_close(move image_script_path);
-                                                                    |byte_buffer|::buffer_close(move kept_seven);
-                                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                                                }
-                                                            },
-                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_six } -> {
-                                                            |byte_buffer|::buffer_close(move bootstrap_path);
-                                                            |byte_buffer|::buffer_close(move cold_path);
-                                                            |byte_buffer|::buffer_close(move image_path);
-                                                            |byte_buffer|::buffer_close(move evaluator_path);
-                                                            |byte_buffer|::buffer_close(move receipt_path);
-                                                            |byte_buffer|::buffer_close(move kept_six);
-                                                            _ = close_discard(move dep_script2);
-                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                                        }
-                                                    },
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_five } -> {
-                                                    |byte_buffer|::buffer_close(move bootstrap_path);
-                                                    |byte_buffer|::buffer_close(move cold_path);
-                                                    |byte_buffer|::buffer_close(move image_path);
-                                                    |byte_buffer|::buffer_close(move evaluator_path);
-                                                    |byte_buffer|::buffer_close(move kept_five);
-                                                    _ = close_discard(move dep_script1);
-                                                    _ = close_discard(move dep_script2);
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                                }
-                                            },
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_four } -> {
-                                            |byte_buffer|::buffer_close(move bootstrap_path);
-                                            |byte_buffer|::buffer_close(move cold_path);
-                                            |byte_buffer|::buffer_close(move image_path);
-                                            |byte_buffer|::buffer_close(move kept_four);
-                                            _ = close_discard(move rec_res);
-                                            _ = close_discard(move dep_script1);
-                                            _ = close_discard(move dep_script2);
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                        }
-                                    },
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_three } -> {
-                                    |byte_buffer|::buffer_close(move bootstrap_path);
-                                    |byte_buffer|::buffer_close(move cold_path);
-                                    |byte_buffer|::buffer_close(move kept_three);
-                                    _ = close_discard(move eval_res);
-                                    _ = close_discard(move rec_res);
-                                    _ = close_discard(move dep_script1);
-                                    _ = close_discard(move dep_script2);
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                }
-                            },
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_two } -> {
-                            |byte_buffer|::buffer_close(move bootstrap_path);
-                            |byte_buffer|::buffer_close(move kept_two);
-                            _ = close_discard(move img_res);
-                            _ = close_discard(move eval_res);
-                            _ = close_discard(move rec_res);
-                            _ = close_discard(move dep_script1);
-                            _ = close_discard(move dep_script2);
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                        }
-                    },
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_one } -> {
-                    |byte_buffer|::buffer_close(move kept_one);
-                    _ = close_discard(move cold_res);
-                    _ = close_discard(move img_res);
-                    _ = close_discard(move eval_res);
-                    _ = close_discard(move rec_res);
-                    _ = close_discard(move dep_script1);
-                    _ = close_discard(move dep_script2);
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                }
-            }
+            let out: |byte_buffer|::BufferGrowOutcome = blocks? run_pipeline_paths(
+                ready,
+                repo_root,
+                payload_slice,
+                timeout_seconds,
+                @bootstrap_path,
+                @cold_path,
+                @image_path,
+                @evaluator_path,
+                @receipt_path,
+                @image_script_path,
+                @deployment_script_path
+            );
+            |byte_buffer|::buffer_close(move bootstrap_path);
+            |byte_buffer|::buffer_close(move cold_path);
+            |byte_buffer|::buffer_close(move image_path);
+            |byte_buffer|::buffer_close(move evaluator_path);
+            |byte_buffer|::buffer_close(move receipt_path);
+            |byte_buffer|::buffer_close(move image_script_path);
+            |byte_buffer|::buffer_close(move deployment_script_path);
+            out
         }
 
         machine run_pipeline_paths(
+            ready: bool8,
             repo_root: @[u8],
             payload_slice: @[u8],
             timeout_seconds: u64,
@@ -4296,7 +4132,7 @@ machine run_gate(
             let receipt_raw: @[u8] = |pages|::as_slice::<u8>(@receipt_path.run);
             let script_one_raw: @[u8] = |pages|::as_slice::<u8>(@image_script_path.run);
             let script_two_raw: @[u8] = |pages|::as_slice::<u8>(@deployment_script_path.run);
-            transition bootstrap_path.length <= bootstrap_raw.length && cold_path.length <= cold_raw.length && image_path.length <= image_raw.length
+            transition ready && bootstrap_path.length <= bootstrap_raw.length && cold_path.length <= cold_raw.length && image_path.length <= image_raw.length
                     && evaluator_path.length <= evaluator_raw.length && receipt_path.length <= receipt_raw.length && image_script_path.length <= script_one_raw.length
                     && deployment_script_path.length <= script_two_raw.length {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },

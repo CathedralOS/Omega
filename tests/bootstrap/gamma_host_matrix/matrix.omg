@@ -2,7 +2,6 @@ use {compiled_bootstrap}/process.omg as compiled_process;
 use {compiled_bootstrap}/requests.omg as compiled_requests;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_files;
-use {vectors}/byte_arena.omg as vector_arena;
 use {vectors}/case_table.omg as vector_cases;
 use {vectors}/epsilon.omg as epsilon_vectors;
 use {vectors}/epsilon_syntax.omg as epsilon_syntax_vectors;

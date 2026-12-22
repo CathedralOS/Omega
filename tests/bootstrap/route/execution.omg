@@ -5,7 +5,6 @@ use {compiler_cases}/alpha_stamp.omg as stamp_lib;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_files;
 use {compiler_cases}/wire.omg as packet_wire;
-use {vectors}/byte_arena.omg as vector_arena;
 use {vectors}/case_table.omg as vector_cases;
 use {vectors}/epsilon.omg as epsilon_vectors;
 use {delta_interpreter}/lib.omg as delta_interp_lib;
