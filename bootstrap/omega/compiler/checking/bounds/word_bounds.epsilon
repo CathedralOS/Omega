@@ -2036,6 +2036,40 @@ machine omega_signed_safe_half(carrier: i32) -> i32 {
 // A signed (i8/i16/i32/i64) addition, subtraction, multiplication, division, or
 // remainder cannot overflow or trap when its operands satisfy the carrier's safe
 // range or divisor/minimum exclusion contracts.
+// True when `expr` (carrier i64) is proved in [0, 4294967295]: either
+// `prove_signed_range` proves [0, 2147483647], or `expr` is a widening cast
+// from an unsigned carrier of at most 32 bits (u8/u16/u32 -> i64).
+machine OmegaScalarCompiler::is_small_nonneg_i64(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    expr: i32, guard: i32, truth: i32
+) -> i32 {
+    transition self.prove_signed_range(source, state_index, before, expr, 1, 0, 1, 2147483647, guard, truth) {
+        1 -> 1
+        _ -> check_cast(self.immutable_value_source(expr))
+    }
+    machine check_cast(src: i32) {
+        transition (src >= 0) && (self.cell_types[294912 + src] == 65) {
+            true -> check_cast_kind(src)
+            _ -> 0
+        }
+    }
+    machine check_cast_kind(src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::RepresentationCast -> check_inner(self.value_payloads[src])
+            _ -> 0
+        }
+    }
+    machine check_inner(inner: i32) {
+        transition inner >= 0 {
+            true -> check_width(omega_unsigned_width(self.cell_types[294912 + inner]))
+            _ -> 0
+        }
+    }
+    machine check_width(w: i32) {
+        return (w > 0) && (w <= 32);
+    }
+}
+
 machine OmegaScalarCompiler::prove_signed_binary_fits(
     @mutable self, source: @[u8], state_index: i32, before: i32, row: OmegaBinaryExpressionSyntax, carrier: i32
 ) -> i32 {
@@ -2140,7 +2174,15 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
              ((self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, 0, guard, truth) == 1) &&
                 (self.signed_i64_binary_guard(state_index, before, 1, row.left, row.right, guard, truth) == 1)) ||
              ((self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, 0, guard, truth) == 1) &&
-                (self.signed_i64_binary_guard(state_index, before, 1, row.right, row.left, guard, truth) == 1))) {
+                (self.signed_i64_binary_guard(state_index, before, 1, row.right, row.left, guard, truth) == 1)) ||
+             ((self.is_small_nonneg_i64(source, state_index, before, row.right, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, 2147483647, guard, truth) == 1)) ||
+             ((self.is_small_nonneg_i64(source, state_index, before, row.left, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, 2147483647, guard, truth) == 1)) ||
+             ((self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 1, 0, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647, 0, 0, guard, truth) == 1)) ||
+             ((self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647, 1, 0, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 0, 0, guard, truth) == 1))) {
             true -> 1
             _ -> add_sign_split(guard, truth)
         }
@@ -2191,7 +2233,11 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
              ((self.prove_signed_range(source, state_index, before, row.right, 1, 0, 0, 0, guard, truth) == 1) &&
                 (self.signed_i64_binary_guard(state_index, before, 2, row.left, row.right, guard, truth) == 1)) ||
              ((self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, 0, guard, truth) == 1) &&
-                (self.signed_i64_binary_guard(state_index, before, 3, row.left, row.right, guard, truth) == 1))) {
+                (self.signed_i64_binary_guard(state_index, before, 3, row.left, row.right, guard, truth) == 1)) ||
+             ((self.is_small_nonneg_i64(source, state_index, before, row.right, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647, 0, 0, guard, truth) == 1)) ||
+             ((self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 1, 0, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, 2147483647, guard, truth) == 1))) {
             true -> 1
             _ -> sub_neg(guard, truth)
         }
