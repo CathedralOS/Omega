@@ -143,8 +143,6 @@ public data AlgebraWorkspace {
     scratch_term_count: u64;
     scratch_syms: [u32; 512];
     scratch_sym_count: u64;
-    factor_terms: [AlgebraTerm; 64];
-    factor_syms: [u32; 256];
 }
 
 // =========================================================================
@@ -1583,33 +1581,227 @@ machine leaf_symbol_bounds(
     }
 }
 
-machine term_syms_are_leaves_loop(
+// Monomials are sorted at construction. Intersect their multisets in
+// place, retaining only common factors (including repeated occurrences).
+// This list is bounded by the degree of one admitted monomial.
+machine lower_bound(
+    ids: @[u32],
+    start: u64,
+    symbol: u32
+) -> u64
+    requires start <= ids.length
+    ensures result <= ids.length
+    terminates by ids.length - start {
+    transition {
+        start >= ids.length -> start,
+        ids[start] >= symbol -> start,
+        _ -> lower_bound(ids, start + 1, symbol)
+    }
+}
+
+machine intersect_factors(
+    common: @mutable [u32],
+    ids: @[u32],
+    read: u64,
+    write: u64,
+    start: u64
+) -> u64
+    requires write <= read && read <= common.length && start <= ids.length
+    terminates by common.length - read {
+    transition read < common.length {
+        false -> write,
+        true -> {
+            let symbol: u32 = common[read];
+            let pos: u64 = lower_bound(ids, start, symbol);
+            transition {
+                pos >= ids.length -> write,
+                ids[pos] != symbol -> intersect_factors(common, ids, read + 1, write, pos),
+                _ -> {
+                    common[write] = symbol;
+                    intersect_factors(common, ids, read + 1, write + 1, pos + 1)
+                }
+            }
+        }
+    }
+}
+
+data FactorCount [copy] {
+    valid: bool8;
+    count: u64;
+}
+
+machine common_factors(
+    terms: @[AlgebraTerm],
+    syms: @[u32],
+    common: @mutable [u32],
+    i: u64
+) -> FactorCount
+    requires i <= terms.length
+    terminates by terms.length - i {
+    transition {
+        terms.length <= 1 -> FactorCount { valid: true, count: 0 },
+        i >= terms.length || common.length == 0 -> FactorCount { valid: true, count: common.length },
+        _ -> {
+            let term: AlgebraTerm = terms[i];
+            let start: u64 = term.symbol_start as u64;
+            let end: u64 = start + (term.symbol_len as u64);
+            transition {
+                end > syms.length || (term.symbol_len as u64) > ALG_BUDGET_MAX_MONOMIAL_FACTORS -> FactorCount { .. },
+                _ -> {
+                    let ids: @[u32] = @syms[start..end];
+                    let n: u64 = match i == 0 {
+                        true -> {
+                            copy_u32_range(ids, 0, common, 0, ids.length, 0);
+                            ids.length
+                        },
+                        false -> intersect_factors(common, ids, 0, 0, 0)
+                    };
+                    match n <= common.length {
+                        false -> FactorCount { .. },
+                        true -> common_factors(terms, syms, @mutable common[..n], i + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The same polynomial evaluator serves full bounds, input/mask limits
+// and explicit-mask proofs. Only the admitted symbol evidence differs.
+machine factor_bounds(
     ws: @AlgebraWorkspace,
-    sym_start: u64,
-    sym_len: u64,
+    ranges: @[Interval128],
+    allow_inputs: bool8,
+    index: u64
+) -> Interval128 {
+    transition {
+        index >= ws.symbol_count || index >= ALG_MAX_SYMBOLS -> interval128_none(),
+        index < ranges.length -> ranges[index],
+        allow_inputs && ws.symbols[index].kind == SYM_KIND_INPUT -> find_input_range_loop(ws, ws.symbols[index].register_id, 0),
+        _ -> mask_bounds(ws, index)
+    }
+}
+
+machine product_bounds(
+    ws: @AlgebraWorkspace,
+    ranges: @[Interval128],
+    allow_inputs: bool8,
+    ids: @[u32],
+    common: @[u32],
     offset: u64,
-    allow_inputs: bool8
-) -> bool8
-    requires offset <= sym_len
-    terminates by sym_len - offset {
-    transition offset >= sym_len {
-        true -> true,
-        false -> {
-            let pos: u64 = sym_start +% offset;
-            match pos >= ws.term_sym_count || pos >= ALG_MAX_TERM_SYMS {
-                true -> false,
-                false -> {
-                    let sym_id: u64 = ws.term_syms[pos] as u64;
-                    match sym_id >= ws.symbol_count || sym_id >= ALG_MAX_SYMBOLS {
-                        true -> false,
-                        false -> {
-                            let sym: AlgebraSymbol = ws.symbols[sym_id];
-                            let is_leaf: bool8 = (allow_inputs && sym.kind == SYM_KIND_INPUT) || (sym.kind == SYM_KIND_UNARY && sym.op_kind == UNARY_OP_MASK
-                                && sym.amount > 0u8 && sym.amount < 64u8);
-                            transition !is_leaf {
-                                true -> false,
-                                false -> term_syms_are_leaves_loop(ws, sym_start, sym_len, offset + 1u64, allow_inputs)
-                            }
+    skipped: u64,
+    acc: Interval128
+) -> Interval128
+    requires offset <= ids.length
+    terminates by ids.length - offset {
+    transition {
+        !acc.valid -> interval128_none(),
+        offset == ids.length ->
+            match skipped == common.length {
+                true -> acc,
+                false -> interval128_none()
+            },
+        skipped < common.length && ids[offset] == common[skipped] -> product_bounds(ws, ranges, allow_inputs, ids, common, offset + 1, skipped + 1, acc),
+        _ -> {
+            let factor: Interval128 = factor_bounds(ws, ranges, allow_inputs, ids[offset] as u64);
+            product_bounds(ws, ranges, allow_inputs, ids, common, offset + 1, skipped, interval128_product(acc, factor))
+        }
+    }
+}
+
+machine sum_bounds(
+    ws: @AlgebraWorkspace,
+    ranges: @[Interval128],
+    allow_inputs: bool8,
+    terms: @[AlgebraTerm],
+    syms: @[u32],
+    common: @[u32],
+    i: u64,
+    low: Signed128,
+    high: Signed128
+) -> Interval128
+    requires i <= terms.length
+    terminates by terms.length - i {
+    transition i < terms.length {
+        false -> Interval128 { valid: true, low: low, high: high },
+        true -> {
+            let term: AlgebraTerm = terms[i];
+            let start: u64 = term.symbol_start as u64;
+            let end: u64 = start + (term.symbol_len as u64);
+            transition {
+                end > syms.length || (term.symbol_len as u64) > ALG_BUDGET_MAX_MONOMIAL_FACTORS -> interval128_none(),
+                _ -> {
+                    let coeff: Signed128 = s128_from_i64_bits(term.coefficient);
+                    let body: Interval128 = product_bounds(
+                        ws,
+                        ranges,
+                        allow_inputs,
+                        @syms[start..end],
+                        common,
+                        0,
+                        0,
+                        Interval128 { valid: true, low: coeff, high: coeff }
+                    );
+                    let lo: Signed128Result = s128_checked_add(low, body.low);
+                    let hi: Signed128Result = s128_checked_add(high, body.high);
+                    match body.valid && lo.ok && hi.ok {
+                        false -> interval128_none(),
+                        true -> sum_bounds(ws, ranges, allow_inputs, terms, syms, common, i + 1, lo.value, hi.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Rust peels factors from the front and multiplies on the way back
+// out. Preserve that association for checked signed products.
+machine restore_factors(
+    ws: @AlgebraWorkspace,
+    ranges: @[Interval128],
+    allow_inputs: bool8,
+    common: @[u32],
+    n: u64,
+    body: Interval128
+) -> Interval128
+    requires n <= common.length
+    terminates by n {
+    transition n > 0 && body.valid {
+        false -> body,
+        true -> {
+            let factor: Interval128 = factor_bounds(ws, ranges, allow_inputs, common[n - 1] as u64);
+            restore_factors(ws, ranges, allow_inputs, common, n - 1, interval128_product(factor, body))
+        }
+    }
+}
+
+machine polynomial_bounds(
+    ws: @AlgebraWorkspace,
+    ranges: @[Interval128],
+    allow_inputs: bool8,
+    value_id: u32
+) -> Interval128 {
+    let index: u64 = value_id as u64;
+    transition {
+        index >= ws.value_count || index >= ALG_MAX_VALUES -> interval128_none(),
+        _ -> {
+            let span: AlgebraValueSpan = ws.values[index];
+            let start: u64 = span.terms_start as u64;
+            let end: u64 = start + (span.terms_len as u64);
+            let used: u64 = ws.term_sym_count;
+            transition {
+                end > ws.term_count || end > ALG_MAX_TERMS || (span.terms_len as u64) > ALG_BUDGET_MAX_TERMS || used > ALG_MAX_TERM_SYMS -> interval128_none(),
+                _ -> {
+                    let terms: @[AlgebraTerm] = @ws.terms[start..end];
+                    let syms: @[u32] = @ws.term_syms[..used];
+                    mutable factors: [u32; ALG_BUDGET_MAX_MONOMIAL_FACTORS];
+                    let shared: FactorCount = common_factors(terms, syms, @mutable factors[..], 0);
+                    let n: u64 = shared.count;
+                    match shared.valid && n <= factors.length {
+                        false -> interval128_none(),
+                        true -> {
+                            let body: Interval128 = sum_bounds(ws, ranges, allow_inputs, terms, syms, @factors[..n], 0, s128_zero(), s128_zero());
+                            restore_factors(ws, ranges, allow_inputs, @factors[..n], n, body)
                         }
                     }
                 }
@@ -1618,393 +1810,117 @@ machine term_syms_are_leaves_loop(
     }
 }
 
-machine value_all_symbols_are_leaves_loop(
+machine mask_bounds(
     ws: @AlgebraWorkspace,
-    terms_start: u64,
-    terms_len: u64,
-    offset: u64,
-    allow_inputs: bool8
-) -> bool8
-    requires offset <= terms_len
-    terminates by terms_len - offset {
-    transition offset >= terms_len {
-        true -> true,
-        false -> {
-            let t_idx: u64 = terms_start +% offset;
-            match t_idx >= ws.term_count || t_idx >= ALG_MAX_TERMS {
-                true -> false,
-                false -> {
-                    let term: AlgebraTerm = ws.terms[t_idx];
-                    transition !term_syms_are_leaves_loop(ws, term.symbol_start as u64, term.symbol_len as u64, 0u64, allow_inputs) {
-                        true -> false,
-                        false -> value_all_symbols_are_leaves_loop(ws, terms_start, terms_len, offset + 1u64, allow_inputs)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Only explicit masks and constants may justify an erased operation.
-// An entry range in the same workspace must not provide that proof.
-public machine algebra_masked_bounds(
-    ws: @mutable AlgebraWorkspace,
-    value_id: u32
+    index: u64
 ) -> Interval128 {
-    let index: u64 = value_id as u64;
-    match index >= ws.value_count || index >= ALG_MAX_VALUES {
-        true -> interval128_none(),
-        false -> {
-            let span: AlgebraValueSpan = ws.values[index];
-            match value_all_symbols_are_leaves_loop(ws, span.terms_start as u64, span.terms_len as u64, 0u64, false) {
-                true -> algebra_bounds(ws, value_id),
+    transition {
+        index >= ws.symbol_count || index >= ALG_MAX_SYMBOLS -> interval128_none(),
+        _ -> {
+            let sym: AlgebraSymbol = ws.symbols[index];
+            match sym.kind == SYM_KIND_UNARY && sym.op_kind == UNARY_OP_MASK && sym.amount > 0 && sym.amount < 64 {
+                true -> leaf_symbol_bounds(ws, sym),
                 false -> interval128_none()
             }
         }
     }
 }
 
-// Helper: does `syms[start..start+len)` contain `target`?
-machine u32_range_contains_loop(
-    syms: @[u32],
-    start: u64,
-    len: u64,
-    target: u32,
-    offset: u64
-) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    transition offset >= len {
-        true -> false,
-        false -> {
-            let idx: u64 = start +% offset;
-            match idx >= syms.length {
-                true -> false,
-                false -> {
-                    transition syms[idx] == target {
-                        true -> true,
-                        false -> u32_range_contains_loop(syms, start, len, target, offset + 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Check if `target` occurs in every term of `factor_terms[0..term_count)`.
-machine all_factor_terms_contain_loop(
+// An entry range cannot justify an erased operation.
+public machine algebra_masked_bounds(
     ws: @AlgebraWorkspace,
-    term_count: u64,
-    target: u32,
-    term_idx: u64
-) -> bool8
-    requires term_idx <= term_count
-    terminates by term_count - term_idx {
-    transition term_idx >= term_count {
-        true -> true,
-        false ->
-            match term_idx >= ALG_BUDGET_MAX_TERMS {
-                true -> false,
-                false -> {
-                    let term: AlgebraTerm = ws.factor_terms[term_idx];
-                    let has: bool8 = u32_range_contains_loop(@ws.factor_syms[..], term.symbol_start as u64, term.symbol_len as u64, target, 0u64);
-                    transition !has {
-                        true -> false,
-                        false -> all_factor_terms_contain_loop(ws, term_count, target, term_idx + 1u64)
-                    }
-                }
-            }
-    }
+    value_id: u32
+) -> Interval128 {
+    let ranges: [Interval128; 0] = [];
+    polynomial_bounds(ws, @ranges[..], false, value_id)
 }
 
-// Find the first symbol in `factor_terms[0]` present in all `factor_terms[0..term_count)`.
-machine find_common_factor_symbol_loop(
-    ws: @AlgebraWorkspace,
-    term_count: u64,
-    first_start: u64,
-    first_len: u64,
-    offset: u64
-) -> u64
-    requires term_count >= 1u64
-    requires offset <= first_len
-    terminates by first_len - offset {
-    transition offset >= first_len {
-        true -> ALG_MAX_SYMBOLS,
-        false -> {
-            let idx: u64 = first_start +% offset;
-            match idx >= 256u64 {
-                true -> ALG_MAX_SYMBOLS,
-                false -> {
-                    let cand: u32 = ws.factor_syms[idx];
-                    transition all_factor_terms_contain_loop(ws, term_count, cand, 1u64) {
-                        true -> cand as u64,
-                        false -> find_common_factor_symbol_loop(ws, term_count, first_start, first_len, offset + 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Remove one occurrence of `target` from `factor_syms[start..start+len)` in place.
-machine remove_one_symbol_shift_loop(
-    syms: @mutable [u32],
-    start: u64,
-    end: u64,
-    cursor: u64
-)
-    requires cursor <= end
-    terminates by end - cursor {
-    transition end - cursor > 1u64 {
-        true -> {
-            match cursor < syms.length && cursor + 1u64 < syms.length {
-                true -> {
-                    syms[cursor] = syms[cursor + 1u64];
-                },
-                false -> {}
-            };
-            remove_one_symbol_shift_loop(syms, start, end, cursor + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine find_first_u32_pos_loop(
-    syms: @[u32],
-    start: u64,
-    len: u64,
-    target: u32,
-    offset: u64
-) -> u64
-    requires offset <= len
-    terminates by len - offset {
-    transition offset >= len {
-        true -> len,
-        false -> {
-            let idx: u64 = start +% offset;
-            match idx >= syms.length {
-                true -> len,
-                false -> {
-                    transition syms[idx] == target {
-                        true -> offset,
-                        false -> find_first_u32_pos_loop(syms, start, len, target, offset + 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine peel_common_symbol_from_terms_loop(
-    ws: @mutable AlgebraWorkspace,
-    term_count: u64,
-    target: u32,
-    term_idx: u64
-)
-    requires term_idx <= term_count
-    terminates by term_count - term_idx {
-    transition term_idx < term_count {
-        true -> {
-            match term_idx < ALG_BUDGET_MAX_TERMS {
-                true -> {
-                    let term: AlgebraTerm = ws.factor_terms[term_idx];
-                    let start: u64 = term.symbol_start as u64;
-                    let len: u64 = term.symbol_len as u64;
-                    let pos: u64 = find_first_u32_pos_loop(@ws.factor_syms[..], start, len, target, 0u64);
-                    match pos < len {
-                        true -> {
-                            remove_one_symbol_shift_loop(@mutable ws.factor_syms[..], start, start + len, start + pos);
-                            ws.factor_terms[term_idx].symbol_len = (len - 1u64) as u32;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            peel_common_symbol_from_terms_loop(ws, term_count, target, term_idx + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine copy_value_to_factor_buf_loop(
-    ws: @mutable AlgebraWorkspace,
-    terms_start: u64,
-    terms_len: u64,
-    offset: u64,
-    sym_cursor: @mutable u64,
-    ok_flag: @mutable bool8
-)
-    requires offset <= terms_len
-    terminates by terms_len - offset {
-    transition offset < terms_len && $ok_flag {
-        true -> {
-            let src_idx: u64 = terms_start +% offset;
-            match src_idx >= ALG_MAX_TERMS || offset >= ALG_BUDGET_MAX_TERMS {
-                true -> {
-                    $ok_flag = false;
-                },
-                false -> {
-                    let term: AlgebraTerm = ws.terms[src_idx];
-                    let len: u64 = term.symbol_len as u64;
-                    match $sym_cursor > 256u64 || len > 256u64 - $sym_cursor {
-                        true -> {
-                            $ok_flag = false;
-                        },
-                        false -> {
-                            let dst: u64 = $sym_cursor;
-                            copy_u32_range(@ws.term_syms[..], term.symbol_start as u64, @mutable ws.factor_syms[..], dst, len, 0u64);
-                            ws.factor_terms[offset] = AlgebraTerm {
-                                symbol_start: dst as u32,
-                                symbol_len: term.symbol_len,
-                                coefficient: term.coefficient
-                            };
-                            $sym_cursor = dst + len;
-                        }
-                    };
-                }
-            };
-            copy_value_to_factor_buf_loop(ws, terms_start, terms_len, offset + 1u64, sym_cursor, ok_flag)
-        },
-        false -> {}
-    }
-}
-
-// Leaf-only bounds evaluator (never invokes `unsigned_limit` -> strictly acyclic!).
-machine eval_leaf_term_product_loop(
-    ws: @AlgebraWorkspace,
-    sym_start: u64,
-    sym_len: u64,
-    offset: u64,
-    acc: Interval128
-) -> Interval128
-    requires offset <= sym_len
-    terminates by sym_len - offset {
-    transition offset >= sym_len || !acc.valid {
-        true -> acc,
-        false -> {
-            let idx: u64 = sym_start +% offset;
-            match idx >= 256u64 {
-                true -> interval128_none(),
-                false -> {
-                    let sym_id: u64 = ws.factor_syms[idx] as u64;
-                    match sym_id >= ws.symbol_count || sym_id >= ALG_MAX_SYMBOLS {
-                        true -> interval128_none(),
-                        false -> {
-                            let sym_iv: Interval128 = leaf_symbol_bounds(ws, ws.symbols[sym_id]);
-                            let next_acc: Interval128 = interval128_product(acc, sym_iv);
-                            eval_leaf_term_product_loop(ws, sym_start, sym_len, offset + 1u64, next_acc)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine eval_leaf_factor_sum_loop(
-    ws: @AlgebraWorkspace,
-    term_count: u64,
-    term_idx: u64,
-    acc_low: Signed128,
-    acc_high: Signed128
-) -> Interval128
-    requires term_idx <= term_count
-    terminates by term_count - term_idx {
-    transition term_idx >= term_count {
-        true -> Interval128 { valid: true, low: acc_low, high: acc_high },
-        false ->
-            match term_idx >= ALG_BUDGET_MAX_TERMS {
-                true -> interval128_none(),
-                false -> {
-                    let term: AlgebraTerm = ws.factor_terms[term_idx];
-                    let coeff: Signed128 = s128_from_i64_bits(term.coefficient);
-                    let term_iv: Interval128 = eval_leaf_term_product_loop(
-                        ws,
-                        term.symbol_start as u64,
-                        term.symbol_len as u64,
-                        0u64,
-                        Interval128 { valid: true, low: coeff, high: coeff }
-                    );
-                    match !term_iv.valid {
-                        true -> interval128_none(),
-                        false -> {
-                            let lo_sum: Signed128Result = s128_checked_add(acc_low, term_iv.low);
-                            let hi_sum: Signed128Result = s128_checked_add(acc_high, term_iv.high);
-                            match !lo_sum.ok || !hi_sum.ok {
-                                true -> interval128_none(),
-                                false -> eval_leaf_factor_sum_loop(ws, term_count, term_idx + 1u64, lo_sum.value, hi_sum.value)
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-machine peel_and_bound_leaf_loop(
-    ws: @mutable AlgebraWorkspace,
-    term_count: u64,
-    factor_acc: Interval128,
-    steps_left: u64
-) -> Interval128
-    terminates by steps_left {
-    transition steps_left == 0u64 || term_count <= 1u64 || !factor_acc.valid {
-        true -> {
-            let body_iv: Interval128 = eval_leaf_factor_sum_loop(ws, term_count, 0u64, s128_zero(), s128_zero());
-            interval128_product(factor_acc, body_iv)
-        },
-        false -> {
-            let first: AlgebraTerm = ws.factor_terms[0u64];
-            let common: u64 = find_common_factor_symbol_loop(ws, term_count, first.symbol_start as u64, first.symbol_len as u64, 0u64);
-            transition common >= ALG_MAX_SYMBOLS || common >= ws.symbol_count {
-                true -> {
-                    let body_iv: Interval128 = eval_leaf_factor_sum_loop(ws, term_count, 0u64, s128_zero(), s128_zero());
-                    interval128_product(factor_acc, body_iv)
-                },
-                false -> {
-                    peel_common_symbol_from_terms_loop(ws, term_count, common as u32, 0u64);
-                    let sym_iv: Interval128 = leaf_symbol_bounds(ws, ws.symbols[common]);
-                    let next_acc: Interval128 = interval128_product(factor_acc, sym_iv);
-                    peel_and_bound_leaf_loop(ws, term_count, next_acc, steps_left - 1u64)
-                }
-            }
-        }
-    }
-}
-
-// Non-negative upper bound for values whose symbols are solely `Input` or `mask`.
 public machine algebra_unsigned_limit(
-    ws: @mutable AlgebraWorkspace,
+    ws: @AlgebraWorkspace,
     value_id: u32
 ) -> u64 {
-    let value_index: u64 = value_id as u64;
-    match value_index >= ws.value_count || value_index >= ALG_MAX_VALUES {
-        true -> 0xFFFFFFFFFFFFFFFFu64,
-        false -> {
-            let span: AlgebraValueSpan = ws.values[value_index];
-            let terms_start: u64 = span.terms_start as u64;
-            let terms_len: u64 = span.terms_len as u64;
-            match !value_all_symbols_are_leaves_loop(ws, terms_start, terms_len, 0u64, true) {
-                true -> 0xFFFFFFFFFFFFFFFFu64,
-                false -> {
-                    mutable sym_cursor: u64 = 0u64;
-                    mutable ok_flag: bool8 = true;
-                    copy_value_to_factor_buf_loop(ws, terms_start, terms_len, 0u64, @mutable sym_cursor, @mutable ok_flag);
-                    match !ok_flag {
-                        true -> 0xFFFFFFFFFFFFFFFFu64,
-                        false -> {
-                            let one: Signed128 = s128_from_u64(1u64);
-                            let iv: Interval128 = peel_and_bound_leaf_loop(
-                                ws,
-                                terms_len,
-                                Interval128 { valid: true, low: one, high: one },
-                                ALG_BUDGET_MAX_MONOMIAL_FACTORS
-                            );
-                            match iv.valid && !s128_is_neg(iv.low) && iv.high.high == 0u64 {
-                                true -> iv.high.low,
-                                false -> 0xFFFFFFFFFFFFFFFFu64
-                            }
+    let ranges: [Interval128; 0] = [];
+    let iv: Interval128 = polynomial_bounds(ws, @ranges[..], true, value_id);
+    match iv.valid && !s128_is_neg(iv.low) && iv.high.high == 0 {
+        true -> iv.high.low,
+        false -> 0xFFFFFFFFFFFFFFFFu64
+    }
+}
+
+// A full symbol can itself require an unsigned limit. Resolve each
+// referenced symbol once before evaluating the polynomial. Nested limit
+// queries read only inputs and masks and never enter this pass.
+public machine algebra_bounds(
+    ws: @AlgebraWorkspace,
+    value_id: u32
+) -> Interval128 {
+    let index: u64 = value_id as u64;
+    transition {
+        index >= ws.value_count || index >= ALG_MAX_VALUES -> interval128_none(),
+        _ -> {
+            let span: AlgebraValueSpan = ws.values[index];
+            let start: u64 = span.terms_start as u64;
+            let end: u64 = start + (span.terms_len as u64);
+            transition {
+                end > ws.term_count || end > ALG_MAX_TERMS || (span.terms_len as u64) > ALG_BUDGET_MAX_TERMS -> interval128_none(),
+                _ -> {
+                    mutable ranges: [Interval128; ALG_MAX_SYMBOLS];
+                    match resolve_terms(ws, @ws.terms[start..end], @mutable ranges[..], 0) {
+                        true -> polynomial_bounds(ws, @ranges[..], true, value_id),
+                        false -> interval128_none()
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_terms(
+        ws: @AlgebraWorkspace,
+        terms: @[AlgebraTerm],
+        ranges: @mutable [Interval128],
+        i: u64
+    ) -> bool8
+        requires i <= terms.length
+        terminates by terms.length - i {
+        transition i < terms.length {
+            false -> true,
+            true -> {
+                let term: AlgebraTerm = terms[i];
+                let start: u64 = term.symbol_start as u64;
+                let end: u64 = start + (term.symbol_len as u64);
+                transition {
+                    end > ws.term_sym_count || end > ALG_MAX_TERM_SYMS || (term.symbol_len as u64) > ALG_BUDGET_MAX_MONOMIAL_FACTORS -> false,
+                    !resolve_symbols(ws, @ws.term_syms[start..end], ranges, 0) -> false,
+                    _ -> resolve_terms(ws, terms, ranges, i + 1)
+                }
+            }
+        }
+    }
+
+    machine resolve_symbols(
+        ws: @AlgebraWorkspace,
+        ids: @[u32],
+        ranges: @mutable [Interval128],
+        i: u64
+    ) -> bool8
+        requires i <= ids.length
+        terminates by ids.length - i {
+        transition i < ids.length {
+            false -> true,
+            true -> {
+                let index: u64 = ids[i] as u64;
+                transition {
+                    index >= ranges.length -> false,
+                    _ -> {
+                        match !ranges[index].valid {
+                            true -> {
+                                ranges[index] = algebra_symbol_bounds(ws, index);
+                            },
+                            false -> {}
+                        };
+                        match ranges[index].valid {
+                            false -> false,
+                            true -> resolve_symbols(ws, ids, ranges, i + 1)
                         }
                     }
                 }
@@ -2015,7 +1931,7 @@ public machine algebra_unsigned_limit(
 
 // Full symbol bounds (may call `algebra_unsigned_limit`, which only inspects leaves).
 public machine algebra_symbol_bounds(
-    ws: @mutable AlgebraWorkspace,
+    ws: @AlgebraWorkspace,
     symbol_index: u64
 ) -> Interval128 {
     match symbol_index >= ws.symbol_count || symbol_index >= ALG_MAX_SYMBOLS {
@@ -2142,297 +2058,6 @@ public machine algebra_symbol_bounds(
             }
         }
     }
-}
-
-// Note: full `bounds` cannot let `algebra_unsigned_limit` clobber `factor_terms`/`factor_syms`
-// mid-evaluation! So we evaluate full `bounds` directly on a local `[AlgebraTerm; 64]` +
-// `[u32; 256]` copy OR pass the factor slice separately. Let's use a local copy in
-// `algebra_bounds` so `algebra_symbol_bounds` -> `algebra_unsigned_limit` can freely use
-// `ws.factor_terms` / `ws.factor_syms` without any aliasing!
-
-machine copy_value_to_local_factor_loop(
-    ws: @AlgebraWorkspace,
-    terms_start: u64,
-    terms_len: u64,
-    offset: u64,
-    dst_terms: @mutable [AlgebraTerm],
-    dst_syms: @mutable [u32],
-    sym_cursor: @mutable u64,
-    ok_flag: @mutable bool8
-)
-    requires offset <= terms_len
-    terminates by terms_len - offset {
-    transition offset < terms_len && $ok_flag {
-        true -> {
-            let src_idx: u64 = terms_start +% offset;
-            match src_idx >= ALG_MAX_TERMS || offset >= dst_terms.length {
-                true -> {
-                    $ok_flag = false;
-                },
-                false -> {
-                    let term: AlgebraTerm = ws.terms[src_idx];
-                    let len: u64 = term.symbol_len as u64;
-                    match $sym_cursor > dst_syms.length || $sym_cursor > 4294967295u64 || len > dst_syms.length - $sym_cursor {
-                        true -> {
-                            $ok_flag = false;
-                        },
-                        false -> {
-                            let dst: u64 = $sym_cursor;
-                            copy_u32_range(@ws.term_syms[..], term.symbol_start as u64, dst_syms, dst, len, 0u64);
-                            dst_terms[offset] = AlgebraTerm {
-                                symbol_start: dst as u32,
-                                symbol_len: term.symbol_len,
-                                coefficient: term.coefficient
-                            };
-                            $sym_cursor = dst + len;
-                        }
-                    };
-                }
-            };
-            copy_value_to_local_factor_loop(ws, terms_start, terms_len, offset + 1u64, dst_terms, dst_syms, sym_cursor, ok_flag)
-        },
-        false -> {}
-    }
-}
-
-machine all_local_terms_contain_loop(
-    terms: @[AlgebraTerm],
-    syms: @[u32],
-    term_count: u64,
-    target: u32,
-    term_idx: u64
-) -> bool8
-    requires term_idx <= term_count
-    terminates by term_count - term_idx {
-    transition term_idx >= term_count {
-        true -> true,
-        false ->
-            match term_idx >= terms.length {
-                true -> false,
-                false -> {
-                    let term: AlgebraTerm = terms[term_idx];
-                    let has: bool8 = u32_range_contains_loop(syms, term.symbol_start as u64, term.symbol_len as u64, target, 0u64);
-                    transition !has {
-                        true -> false,
-                        false -> all_local_terms_contain_loop(terms, syms, term_count, target, term_idx + 1u64)
-                    }
-                }
-            }
-    }
-}
-
-machine find_common_in_local_terms_loop(
-    terms: @[AlgebraTerm],
-    syms: @[u32],
-    term_count: u64,
-    first_start: u64,
-    first_len: u64,
-    offset: u64
-) -> u64
-    requires term_count >= 1u64
-    requires offset <= first_len
-    terminates by first_len - offset {
-    transition offset >= first_len {
-        true -> ALG_MAX_SYMBOLS,
-        false -> {
-            let idx: u64 = first_start +% offset;
-            match idx >= syms.length {
-                true -> ALG_MAX_SYMBOLS,
-                false -> {
-                    let cand: u32 = syms[idx];
-                    transition all_local_terms_contain_loop(terms, syms, term_count, cand, 1u64) {
-                        true -> cand as u64,
-                        false -> find_common_in_local_terms_loop(terms, syms, term_count, first_start, first_len, offset + 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine peel_common_from_local_terms_loop(
-    terms: @mutable [AlgebraTerm],
-    syms: @mutable [u32],
-    term_count: u64,
-    target: u32,
-    term_idx: u64
-)
-    requires term_idx <= term_count
-    terminates by term_count - term_idx {
-    transition term_idx < term_count {
-        true -> {
-            match term_idx < terms.length {
-                true -> {
-                    let term: AlgebraTerm = terms[term_idx];
-                    let start: u64 = term.symbol_start as u64;
-                    let len: u64 = term.symbol_len as u64;
-                    let pos: u64 = find_first_u32_pos_loop(syms, start, len, target, 0u64);
-                    match pos < len {
-                        true -> {
-                            remove_one_symbol_shift_loop(syms, start, start + len, start + pos);
-                            terms[term_idx].symbol_len = (len - 1u64) as u32;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            peel_common_from_local_terms_loop(terms, syms, term_count, target, term_idx + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine eval_full_term_product_loop(
-    ws: @mutable AlgebraWorkspace,
-    syms: @[u32],
-    sym_start: u64,
-    sym_len: u64,
-    offset: u64,
-    acc: Interval128
-) -> Interval128
-    requires offset <= sym_len
-    terminates by sym_len - offset {
-    transition offset >= sym_len || !acc.valid {
-        true -> acc,
-        false -> {
-            let idx: u64 = sym_start +% offset;
-            match idx >= syms.length {
-                true -> interval128_none(),
-                false -> {
-                    let sym_id: u64 = syms[idx] as u64;
-                    let sym_iv: Interval128 = algebra_symbol_bounds(ws, sym_id);
-                    let next_acc: Interval128 = interval128_product(acc, sym_iv);
-                    eval_full_term_product_loop(ws, syms, sym_start, sym_len, offset + 1u64, next_acc)
-                }
-            }
-        }
-    }
-}
-
-machine eval_full_local_sum_loop(
-    ws: @mutable AlgebraWorkspace,
-    terms: @[AlgebraTerm],
-    syms: @[u32],
-    term_count: u64,
-    term_idx: u64,
-    acc_low: Signed128,
-    acc_high: Signed128
-) -> Interval128
-    requires term_idx <= term_count
-    terminates by term_count - term_idx {
-    transition term_idx >= term_count {
-        true -> Interval128 { valid: true, low: acc_low, high: acc_high },
-        false ->
-            match term_idx >= terms.length {
-                true -> interval128_none(),
-                false -> {
-                    let term: AlgebraTerm = terms[term_idx];
-                    let coeff: Signed128 = s128_from_i64_bits(term.coefficient);
-                    let term_iv: Interval128 = eval_full_term_product_loop(
-                        ws,
-                        syms,
-                        term.symbol_start as u64,
-                        term.symbol_len as u64,
-                        0u64,
-                        Interval128 { valid: true, low: coeff, high: coeff }
-                    );
-                    match !term_iv.valid {
-                        true -> interval128_none(),
-                        false -> {
-                            let lo_sum: Signed128Result = s128_checked_add(acc_low, term_iv.low);
-                            let hi_sum: Signed128Result = s128_checked_add(acc_high, term_iv.high);
-                            match !lo_sum.ok || !hi_sum.ok {
-                                true -> interval128_none(),
-                                false -> eval_full_local_sum_loop(ws, terms, syms, term_count, term_idx + 1u64, lo_sum.value, hi_sum.value)
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-machine peel_and_bound_full_loop(
-    ws: @mutable AlgebraWorkspace,
-    terms: @mutable [AlgebraTerm],
-    syms: @mutable [u32],
-    term_count: u64,
-    factor_acc: Interval128,
-    steps_left: u64
-) -> Interval128
-    terminates by steps_left {
-    transition steps_left == 0u64 || term_count <= 1u64 || !factor_acc.valid {
-        true -> {
-            let body_iv: Interval128 = eval_full_local_sum_loop(ws, terms, syms, term_count, 0u64, s128_zero(), s128_zero());
-            interval128_product(factor_acc, body_iv)
-        },
-        false ->
-            match terms.length == 0u64 {
-                true -> interval128_none(),
-                false -> {
-                    let first: AlgebraTerm = terms[0u64];
-                    let common: u64 = find_common_in_local_terms_loop(terms, syms, term_count, first.symbol_start as u64, first.symbol_len as u64, 0u64);
-                    transition common >= ALG_MAX_SYMBOLS || common >= ws.symbol_count {
-                        true -> {
-                            let body_iv: Interval128 = eval_full_local_sum_loop(ws, terms, syms, term_count, 0u64, s128_zero(), s128_zero());
-                            interval128_product(factor_acc, body_iv)
-                        },
-                        false -> {
-                            peel_common_from_local_terms_loop(terms, syms, term_count, common as u32, 0u64);
-                            let sym_iv: Interval128 = algebra_symbol_bounds(ws, common);
-                            let next_acc: Interval128 = interval128_product(factor_acc, sym_iv);
-                            peel_and_bound_full_loop(ws, terms, syms, term_count, next_acc, steps_left - 1u64)
-                        }
-                    }
-                }
-            }
-    }
-}
-
-// Unbounded slice-backed `algebra_bounds` allowing caller-sized factor scratch
-// beyond the legacy 64-term / 256-symbol stack limits.
-public machine algebra_bounds_slice(
-    ws: @mutable AlgebraWorkspace,
-    value_id: u32,
-    local_terms: @mutable [AlgebraTerm],
-    local_syms: @mutable [u32]
-) -> Interval128 {
-    let value_index: u64 = value_id as u64;
-    match value_index >= ws.value_count || value_index >= ALG_MAX_VALUES {
-        true -> interval128_none(),
-        false -> {
-            let span: AlgebraValueSpan = ws.values[value_index];
-            let terms_start: u64 = span.terms_start as u64;
-            let terms_len: u64 = span.terms_len as u64;
-            mutable sym_cursor: u64 = 0u64;
-            mutable ok_flag: bool8 = true;
-            copy_value_to_local_factor_loop(ws, terms_start, terms_len, 0u64, local_terms, local_syms, @mutable sym_cursor, @mutable ok_flag);
-            match !ok_flag {
-                true -> interval128_none(),
-                false -> {
-                    let one: Signed128 = s128_from_u64(1u64);
-                    peel_and_bound_full_loop(
-                        ws,
-                        local_terms,
-                        local_syms,
-                        terms_len,
-                        Interval128 { valid: true, low: one, high: one },
-                        ALG_BUDGET_MAX_MONOMIAL_FACTORS
-                    )
-                }
-            }
-        }
-    }
-}
-
-public machine algebra_bounds(
-    ws: @mutable AlgebraWorkspace,
-    value_id: u32
-) -> Interval128 {
-    mutable local_terms: [AlgebraTerm; 64];
-    mutable local_syms: [u32; 256];
-    algebra_bounds_slice(ws, value_id, @mutable local_terms[..], @mutable local_syms[..])
 }
 
 // =========================================================================
