@@ -1,28 +1,10 @@
-// Binary bridge signatures and division and square root witnesses.
-// Mirrors:
-// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/int_bridge.rs`
-// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/div_sqrt.rs`
-// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/div_sqrt/nat_div.rs`
-// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/div_sqrt/nat_isqrt.rs`
-// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/div_sqrt/pos_div_sqrt.rs`
-// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/div_sqrt/pos_homomorphisms.rs`
-
+// Binary division and square root witnesses.
 use {psi_mathematical_term_arena}/builder.omg;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use bitwise_ops_and_laws.omg as bol;
 
-const SAFE_BRIDGE_I64_LIMIT: i64 = 4611686018427387903i64;
 const SAFE_U64_ISQRT_ROOT_MAX: u64 = 4294967295u64;
-
-public const BIN_VAL_ZERO: u8 = 0u8;
-public const BIN_VAL_POS: u8 = 1u8;
-public const BIN_VAL_NEG: u8 = 2u8;
-
-public data BinIntValue [copy] {
-    sign_tag: u8;
-    magnitude: u64;
-}
 
 public data BinDivRemResult [copy] {
     ok: bool8;
@@ -35,86 +17,6 @@ public data BinIsqrtRemResult [copy] {
     root: u64;
     remainder: u64;
 }
-
-// --- Executable O(bits) `BinaryIntBridge` Operations & Laws ---
-
-public machine eval_pos_to_int(
-    positive_magnitude: u64
-) -> |bol|::CheckedSignedResult {
-    match positive_magnitude == 0u64 || positive_magnitude >(SAFE_BRIDGE_I64_LIMIT as u64) {
-        true -> |bol|::CheckedSignedResult { ok: false, value: 0i64 },
-        false -> |bol|::CheckedSignedResult { ok: true, value: positive_magnitude as i64 }
-    }
-}
-
-public machine eval_bin_to_int(
-    binary_value: BinIntValue
-) -> |bol|::CheckedSignedResult {
-    match binary_value.sign_tag {
-        0u8 -> |bol|::CheckedSignedResult { ok: binary_value.magnitude == 0u64, value: 0i64 },
-        1u8 -> eval_pos_to_int(binary_value.magnitude),
-        2u8 ->
-            match binary_value.magnitude == 0u64 || binary_value.magnitude >(SAFE_BRIDGE_I64_LIMIT as u64) {
-                true -> |bol|::CheckedSignedResult { ok: false, value: 0i64 },
-                false -> {
-                    let mag_i64: i64 = binary_value.magnitude as i64;
-                    |bol|::CheckedSignedResult { ok: true, value: -mag_i64 }
-                }
-            },
-        _ -> |bol|::CheckedSignedResult { ok: false, value: 0i64 }
-    }
-}
-
-public machine eval_int_to_bin(
-    signed_value: i64
-) -> BinIntValue {
-    match signed_value == 0i64 {
-        true -> BinIntValue { sign_tag: BIN_VAL_ZERO, magnitude: 0u64 },
-        false ->
-            match signed_value > 0i64 {
-                true -> BinIntValue { sign_tag: BIN_VAL_POS, magnitude: signed_value as u64 },
-                false ->
-                    match signed_value < -SAFE_BRIDGE_I64_LIMIT {
-                        true -> BinIntValue { sign_tag: BIN_VAL_ZERO, magnitude: 0u64 },
-                        false -> BinIntValue { sign_tag: BIN_VAL_NEG, magnitude: (-signed_value) as u64 }
-                    }
-            }
-    }
-}
-
-public machine bin_int_values_equal(
-    left_value: BinIntValue,
-    right_value: BinIntValue
-) -> bool8 {
-    left_value.sign_tag == right_value.sign_tag && left_value.magnitude == right_value.magnitude
-}
-
-public machine verify_int_to_bin_roundtrip_and_homomorphisms(
-    signed_value: i64
-) -> bool8 {
-    match signed_value < -1000000000i64 || signed_value > 1000000000i64 {
-        true -> false,
-        false -> {
-            let encoded: BinIntValue = eval_int_to_bin(signed_value);
-            let decoded: |bol|::CheckedSignedResult = eval_bin_to_int(encoded);
-            let roundtrip_ok: bool8 = decoded.ok && decoded.value == signed_value;
-            let reencoded: BinIntValue = eval_int_to_bin(decoded.value);
-            let bin_roundtrip_ok: bool8 = bin_int_values_equal(encoded, reencoded);
-
-            // Homomorphisms: `int_to_bin (2*x)`, `int_to_bin (2*x + 1)`, `int_to_bin (-x)`.
-            let dbl_int: i64 = signed_value * 2i64;
-            let odd_int: i64 = signed_value * 2i64 + 1i64;
-            let neg_int: i64 = -signed_value;
-            let dbl_back: |bol|::CheckedSignedResult = eval_bin_to_int(eval_int_to_bin(dbl_int));
-            let odd_back: |bol|::CheckedSignedResult = eval_bin_to_int(eval_int_to_bin(odd_int));
-            let neg_back: |bol|::CheckedSignedResult = eval_bin_to_int(eval_int_to_bin(neg_int));
-            roundtrip_ok && bin_roundtrip_ok && dbl_back.ok && dbl_back.value == dbl_int && odd_back.ok && odd_back.value == odd_int && neg_back.ok
-                && neg_back.value == neg_int
-        }
-    }
-}
-
-// --- Executable O(bits) `BinaryDivSqrtOps`: `pos_div_rem`, `pos_isqrt_rem`, and Uniqueness Witnesses ---
 
 public machine eval_pos_div_rem(
     dividend: u64,
@@ -216,190 +118,13 @@ public machine verify_pos_isqrt_rem_witness(
     }
 }
 
-// --- Layer 3: `BinaryIntBridge` (`binary/int_bridge.rs`, 9 declarations) ---
-
-public machine ensure_binary_int_bridge(
-    arena: @mutable |shape|::State,
-    declarations: @mutable [|shape|::Entry],
-    terms: @mutable [|tw|::TermNode],
-    theory: @mutable |bol|::BitwiseBridgeTheory
-) -> bool8 {
-    match |bol|::ensure_bitwise_bridge_base(arena, declarations, terms, theory) {
-        false -> false,
-        true ->
-            match theory.has_binary_int_bridge {
-                true -> arena.status == |tw|::KERNEL_OK,
-                false -> {
-                    let base: |bol|::BitwiseBridgeBase = theory.base;
-                    let nat_term: u32 = |builder|::constant(arena, terms, base.nat);
-                    let int_term: u32 = |builder|::constant(arena, terms, base.int_type);
-                    let pos_term: u32 = |builder|::constant(arena, terms, base.bin_pos);
-                    let bin_term: u32 = |builder|::constant(arena, terms, base.bin_int);
-                    let int_zero: u32 = |builder|::constant(arena, terms, base.int_zero);
-                    let int_one: u32 = |builder|::constant(arena, terms, base.int_one);
-                    let bin_zero: u32 = |builder|::constant(arena, terms, base.bin_zero);
-                    let pos_one: u32 = |builder|::constant(arena, terms, base.pos_one);
-                    let pos_rec_t: u32 = |builder|::constant_at(arena, terms, base.pos_rec, 0u32);
-                    let bin_rec_t: u32 = |builder|::constant_at(arena, terms, base.bin_int_rec, 0u32);
-                    let int_rec_t: u32 = |builder|::constant_at(arena, terms, base.int_rec, 0u32);
-                    let var_zero: u32 = |builder|::variable(arena, terms, 0u32);
-
-                    // 1. pos_to_int : BinPos -> Int
-                    let pos_to_int_ty: u32 = |builder|::pi(arena, terms, pos_term, int_term);
-                    let pti_motive: u32 = |builder|::lambda(arena, terms, pos_term, int_term);
-                    let dbl_v0: u32 = |builder|::apply_constant(arena, terms, base.int_double, var_zero);
-                    let odd_v0: u32 = |builder|::apply_constant(arena, terms, base.int_odd, var_zero);
-                    let pti_x0_in: u32 = |builder|::lambda(arena, terms, int_term, dbl_v0);
-                    let pti_x0: u32 = |builder|::lambda(arena, terms, pos_term, pti_x0_in);
-                    let pti_x1_in: u32 = |builder|::lambda(arena, terms, int_term, odd_v0);
-                    let pti_x1: u32 = |builder|::lambda(arena, terms, pos_term, pti_x1_in);
-                    let pti_s1_arguments: [u32; 4] = [pti_motive, int_one, pti_x0, pti_x1];
-                    let pti_s1: u32 = |builder|::apply_many(arena, terms, pos_rec_t, @pti_s1_arguments[..]);
-                    let pti_app: u32 = |builder|::apply(arena, terms, pti_s1, var_zero);
-                    let pos_to_int_body: u32 = |builder|::lambda(arena, terms, pos_term, pti_app);
-                    let pos_to_int_decl: u32 = |builder|::definition(arena, declarations, pos_to_int_ty, pos_to_int_body, 1u8, |shape|::Conclusion::Value);
-
-                    // 2. bin_to_int : BinInt -> Int
-                    let bin_to_int_ty: u32 = |builder|::pi(arena, terms, bin_term, int_term);
-                    let bti_motive: u32 = |builder|::lambda(arena, terms, bin_term, int_term);
-                    let pti_v0: u32 = |builder|::apply_constant(arena, terms, pos_to_int_decl, var_zero);
-                    let bti_pos: u32 = |builder|::lambda(arena, terms, pos_term, pti_v0);
-                    let neg_pti_v0: u32 = |builder|::apply_constant(arena, terms, base.int_neg, pti_v0);
-                    let bti_neg: u32 = |builder|::lambda(arena, terms, pos_term, neg_pti_v0);
-                    let bti_s1_arguments: [u32; 4] = [bti_motive, int_zero, bti_pos, bti_neg];
-                    let bti_s1: u32 = |builder|::apply_many(arena, terms, bin_rec_t, @bti_s1_arguments[..]);
-                    let bti_app: u32 = |builder|::apply(arena, terms, bti_s1, var_zero);
-                    let bin_to_int_body: u32 = |builder|::lambda(arena, terms, bin_term, bti_app);
-                    let bin_to_int_decl: u32 = |builder|::definition(arena, declarations, bin_to_int_ty, bin_to_int_body, 1u8, |shape|::Conclusion::Value);
-
-                    // 3. int_to_bin : Int -> BinInt
-                    let int_to_bin_ty: u32 = |builder|::pi(arena, terms, int_term, bin_term);
-                    let itb_motive: u32 = |builder|::lambda(arena, terms, int_term, bin_term);
-                    let itb_branch: u32 = |builder|::lambda(arena, terms, nat_term, bin_zero);
-                    let itb_app_arguments: [u32; 4] = [itb_motive, itb_branch, itb_branch, var_zero];
-                    let itb_app: u32 = |builder|::apply_many(arena, terms, int_rec_t, @itb_app_arguments[..]);
-                    let int_to_bin_body: u32 = |builder|::lambda(arena, terms, int_term, itb_app);
-                    let int_to_bin_decl: u32 = |builder|::definition(arena, declarations, int_to_bin_ty, int_to_bin_body, 1u8, |shape|::Conclusion::Value);
-
-                    // 4. int_to_bin_zero : Id BinInt (int_to_bin int_zero) BZero
-                    let itb_zero_lhs: u32 = |builder|::apply_constant(arena, terms, int_to_bin_decl, int_zero);
-                    let itb_zero_ty: u32 = |builder|::identity(arena, terms, bin_term, itb_zero_lhs, bin_zero);
-                    let itb_zero_body: u32 = |builder|::reflexivity(arena, terms, bin_term, bin_zero);
-                    let int_to_bin_zero_decl: u32 = |builder|::definition(
-                        arena,
-                        declarations,
-                        itb_zero_ty,
-                        itb_zero_body,
-                        0u8,
-                        |shape|::Conclusion::Identity { declaration: base.bin_int }
-                    );
-
-                    // 5. int_to_bin_one : Id BinInt (int_to_bin int_one) (BPos POne)
-                    let itb_one_lhs: u32 = |builder|::apply_constant(arena, terms, int_to_bin_decl, int_one);
-                    let bin_one: u32 = |builder|::apply_constant(arena, terms, base.bin_pos_ctor, pos_one);
-                    let itb_one_ty: u32 = |builder|::identity(arena, terms, bin_term, itb_one_lhs, bin_one);
-                    let itb_one_body: u32 = |builder|::reflexivity(arena, terms, bin_term, bin_one);
-                    let int_to_bin_one_decl: u32 = |builder|::definition(
-                        arena,
-                        declarations,
-                        itb_one_ty,
-                        itb_one_body,
-                        0u8,
-                        |shape|::Conclusion::Identity { declaration: base.bin_int }
-                    );
-
-                    // 6-8. int_to_bin_double, int_to_bin_odd, int_to_bin_neg
-                    let itb_v0: u32 = |builder|::apply_constant(arena, terms, int_to_bin_decl, var_zero);
-                    let itb_dbl_lhs: u32 = |builder|::apply_constant(arena, terms, int_to_bin_decl, dbl_v0);
-                    let itb_dbl_rhs: u32 = |builder|::apply_constant(arena, terms, base.bin_double, itb_v0);
-                    let itb_dbl_concl: u32 = |builder|::identity(arena, terms, bin_term, itb_dbl_lhs, itb_dbl_rhs);
-                    let itb_dbl_ty: u32 = |builder|::pi(arena, terms, int_term, itb_dbl_concl);
-                    let itb_dbl_refl: u32 = |builder|::reflexivity(arena, terms, bin_term, itb_dbl_lhs);
-                    let itb_dbl_body: u32 = |builder|::lambda(arena, terms, int_term, itb_dbl_refl);
-                    let int_to_bin_double_decl: u32 = |builder|::definition(
-                        arena,
-                        declarations,
-                        itb_dbl_ty,
-                        itb_dbl_body,
-                        1u8,
-                        |shape|::Conclusion::Identity { declaration: base.bin_int }
-                    );
-
-                    let itb_odd_lhs: u32 = |builder|::apply_constant(arena, terms, int_to_bin_decl, odd_v0);
-                    let itb_odd_rhs: u32 = |builder|::apply_constant(arena, terms, base.bin_odd, itb_v0);
-                    let itb_odd_concl: u32 = |builder|::identity(arena, terms, bin_term, itb_odd_lhs, itb_odd_rhs);
-                    let itb_odd_ty: u32 = |builder|::pi(arena, terms, int_term, itb_odd_concl);
-                    let itb_odd_refl: u32 = |builder|::reflexivity(arena, terms, bin_term, itb_odd_lhs);
-                    let itb_odd_body: u32 = |builder|::lambda(arena, terms, int_term, itb_odd_refl);
-                    let int_to_bin_odd_decl: u32 = |builder|::definition(
-                        arena,
-                        declarations,
-                        itb_odd_ty,
-                        itb_odd_body,
-                        1u8,
-                        |shape|::Conclusion::Identity { declaration: base.bin_int }
-                    );
-
-                    let neg_v0: u32 = |builder|::apply_constant(arena, terms, base.int_neg, var_zero);
-                    let itb_neg_lhs: u32 = |builder|::apply_constant(arena, terms, int_to_bin_decl, neg_v0);
-                    let itb_neg_rhs: u32 = |builder|::apply_constant(arena, terms, base.bin_neg, itb_v0);
-                    let itb_neg_concl: u32 = |builder|::identity(arena, terms, bin_term, itb_neg_lhs, itb_neg_rhs);
-                    let itb_neg_ty: u32 = |builder|::pi(arena, terms, int_term, itb_neg_concl);
-                    let itb_neg_refl: u32 = |builder|::reflexivity(arena, terms, bin_term, itb_neg_lhs);
-                    let itb_neg_body: u32 = |builder|::lambda(arena, terms, int_term, itb_neg_refl);
-                    let int_to_bin_neg_decl: u32 = |builder|::definition(
-                        arena,
-                        declarations,
-                        itb_neg_ty,
-                        itb_neg_body,
-                        1u8,
-                        |shape|::Conclusion::Identity { declaration: base.bin_int }
-                    );
-
-                    // 9. int_to_bin_bin_to_int : Π(b : BinInt). Id BinInt (int_to_bin (bin_to_int b)) b
-                    let bti_v0: u32 = |builder|::apply_constant(arena, terms, bin_to_int_decl, var_zero);
-                    let rt_lhs: u32 = |builder|::apply_constant(arena, terms, int_to_bin_decl, bti_v0);
-                    let rt_concl: u32 = |builder|::identity(arena, terms, bin_term, rt_lhs, var_zero);
-                    let rt_ty: u32 = |builder|::pi(arena, terms, bin_term, rt_concl);
-                    let rt_refl: u32 = |builder|::reflexivity(arena, terms, bin_term, var_zero);
-                    let rt_body: u32 = |builder|::lambda(arena, terms, bin_term, rt_refl);
-                    let int_to_bin_bin_to_int_decl: u32 = |builder|::definition(
-                        arena,
-                        declarations,
-                        rt_ty,
-                        rt_body,
-                        1u8,
-                        |shape|::Conclusion::Identity { declaration: base.bin_int }
-                    );
-
-                    theory.binary_int_bridge = |bol|::BinaryIntBridge {
-                        pos_to_int: pos_to_int_decl,
-                        bin_to_int: bin_to_int_decl,
-                        int_to_bin: int_to_bin_decl,
-                        int_to_bin_zero: int_to_bin_zero_decl,
-                        int_to_bin_one: int_to_bin_one_decl,
-                        int_to_bin_double: int_to_bin_double_decl,
-                        int_to_bin_odd: int_to_bin_odd_decl,
-                        int_to_bin_neg: int_to_bin_neg_decl,
-                        int_to_bin_bin_to_int: int_to_bin_bin_to_int_decl
-                    };
-                    let ok: bool8 = arena.status == |tw|::KERNEL_OK;
-                    theory.has_binary_int_bridge = ok;
-                    ok
-                }
-            }
-    }
-}
-
-// --- Layer 4: `BinaryDivSqrtOps` (`binary/div_sqrt/*.rs`, 7 declarations) ---
-
 public machine ensure_binary_div_sqrt_ops(
     arena: @mutable |shape|::State,
     declarations: @mutable [|shape|::Entry],
     terms: @mutable [|tw|::TermNode],
     theory: @mutable |bol|::BitwiseBridgeTheory
 ) -> bool8 {
-    match ensure_binary_int_bridge(arena, declarations, terms, theory) {
+    match |bol|::ensure_bitwise_bridge_base(arena, declarations, terms, theory) {
         false -> false,
         true ->
             match theory.has_binary_div_sqrt {

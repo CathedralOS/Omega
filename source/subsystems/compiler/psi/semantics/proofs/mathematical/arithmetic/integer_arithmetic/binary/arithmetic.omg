@@ -466,6 +466,7 @@ public machine emit(
         bin_add: bin_add_decl,
         bin_sub: bin_sub_decl,
         bin_mul: bin_mul_decl,
+        pos_pred_double_succ: pos_pred_double_succ_decl,
         pos_sub_add_cancel: pos_sub_add_cancel_decl
     }
 }

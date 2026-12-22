@@ -121,19 +121,6 @@ public data IntegerBitwiseLaws [copy] {
     int_add_oo: u32;
 }
 
-// Declaration handles mirroring `binary.rs::BinaryIntBridge` (9 declarations).
-public data BinaryIntBridge [copy] {
-    pos_to_int: u32;
-    bin_to_int: u32;
-    int_to_bin: u32;
-    int_to_bin_zero: u32;
-    int_to_bin_one: u32;
-    int_to_bin_double: u32;
-    int_to_bin_odd: u32;
-    int_to_bin_neg: u32;
-    int_to_bin_bin_to_int: u32;
-}
-
 // Declaration handles mirroring `binary.rs::BinaryDivSqrtOps` (7 declarations).
 public data BinaryDivSqrtOps [copy] {
     bin_div_rem_ty: u32;
@@ -152,8 +139,6 @@ public data BitwiseBridgeTheory [copy] {
     bitwise_ops: IntegerBitwiseOps;
     has_bitwise_laws: bool8;
     bitwise_laws: IntegerBitwiseLaws;
-    has_binary_int_bridge: bool8;
-    binary_int_bridge: BinaryIntBridge;
     has_binary_div_sqrt: bool8;
     binary_div_sqrt: BinaryDivSqrtOps;
 }
@@ -169,7 +154,6 @@ public machine bridge_theory_reset(
     theory.has_base = false;
     theory.has_bitwise_ops = false;
     theory.has_bitwise_laws = false;
-    theory.has_binary_int_bridge = false;
     theory.has_binary_div_sqrt = false;
 }
 
