@@ -281,9 +281,13 @@ impl BoundaryNamespace {
                 {
                     // `Each::merge` / `EachQuantity::merge_quantity` / `SparseEach::sparse_merge`
                     // conservatively retain the union of all lenders carried by both inputs.
+                    let type_index =
+                        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                            &module.types.structural_types,
+                        );
                     let leaves = |root, multiplicity| {
                         terminal_semantics::borrowed_result_leaves(
-                            module.types.structural_types.iter(),
+                            &type_index,
                             root,
                             multiplicity,
                             4096,
@@ -317,9 +321,13 @@ impl BoundaryNamespace {
                     // The written lifetime relation ties each borrowed result
                     // leaf to the inputs carrying that lifetime, so the caller
                     // keeps their loans live while the result is used.
+                    let type_index =
+                        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                            &module.types.structural_types,
+                        );
                     let leaves = |root, multiplicity| {
                         terminal_semantics::borrowed_result_leaves(
-                            module.types.structural_types.iter(),
+                            &type_index,
                             root,
                             multiplicity,
                             4096,
@@ -554,8 +562,9 @@ fn elided_boundary_result_lifetimes(
     parameters: &[terminal_psi::StructuralParameterDeclaration],
     output: &BoundaryStructuralResultDeclaration,
 ) -> Result<Vec<terminal_psi::DeclaredResultLifetime>, &'static str> {
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(types);
     let results = terminal_semantics::borrowed_result_leaves(
-        types.iter(),
+        &type_index,
         output.structural_type,
         output.multiplicity,
         4096,
@@ -596,7 +605,7 @@ fn elided_boundary_result_lifetimes(
                 }
             } else {
                 let leaves = terminal_semantics::borrowed_result_leaves(
-                    types.iter(),
+                    &type_index,
                     parameter.structural_type,
                     parameter.multiplicity,
                     4096,

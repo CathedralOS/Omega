@@ -135,9 +135,10 @@ pub(crate) fn machine_with_read_only_qualifications(
     outcomes: &IdTable<MachineId, Outcome>,
     records: &Records<'_>,
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
-    prepared_type_defaults: Option<
-        &terminal_semantics::structural_qualifications::PreparedTypeDefaults,
+    structural_type_index: Option<
+        &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     >,
+    type_tree_has_requires: &[bool],
     callables: &crate::callables::CallableNamespace,
     boundaries: &crate::declare::boundaries::BoundaryNamespace,
     requirement: bool,
@@ -169,6 +170,7 @@ pub(crate) fn machine_with_read_only_qualifications(
         &body.slots,
         qualifications,
         structural_types,
+        structural_type_index,
     )?;
     lowering.tables.realized_guarantees = realized_guarantees.to_vec();
     lowering.frame_types = Some(frame_types);
@@ -197,7 +199,8 @@ pub(crate) fn machine_with_read_only_qualifications(
         result,
         contract,
         structural_types,
-        prepared_type_defaults,
+        structural_type_index,
+        type_tree_has_requires,
     )?;
     terminal_check_tables::bindings::compact_projection_storage(&mut lowered.tables.places);
     Ok(lowered)
@@ -266,6 +269,7 @@ fn callable_header(
         &signature.parameters,
         qualifications,
         &[],
+        None,
     )?;
     let routes = match &signature.crashes {
         crate::body::CrashCeiling::DeclaredNone => Vec::new(),
@@ -307,6 +311,9 @@ fn begin<'a>(
     slots: &'a [ValueType],
     qualifications: &'a crate::qualifications::Qualifications,
     structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
+    structural_type_index: Option<
+        &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+    >,
 ) -> Checked<(Lowering<'a>, BlockId, Formals, TerminalMachineResult)> {
     let mut lowering = Lowering::new(
         id,
@@ -320,6 +327,7 @@ fn begin<'a>(
         qualifications,
     );
     lowering.structural_types = structural_types;
+    lowering.structural_type_index = structural_type_index;
     let entry = lowering.block(SourceOrigin::Unpositioned(Unpositioned::MachineEntry));
     let (formals, result) = lowering.formals()?;
     lowering.machine_structural_parameters = formals.records.clone();
@@ -426,6 +434,7 @@ impl<'a> Lowering<'a> {
             outcomes,
             records,
             structural_types: &[],
+            structural_type_index: None,
             callables,
             boundaries,
             roots: IdTable::default(),
@@ -826,6 +835,8 @@ struct Lowering<'a> {
     outcomes: &'a IdTable<MachineId, Outcome>,
     records: &'a Records<'a>,
     structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
+    structural_type_index:
+        Option<&'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>>,
     callables: &'a crate::callables::CallableNamespace,
     boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
     qualifications: &'a crate::qualifications::Qualifications,
@@ -1703,9 +1714,10 @@ impl<'a> Lowering<'a> {
         result: TerminalMachineResult,
         contract_id: ContractId,
         structural_types: &[terminal_psi::StructuralTypeDeclaration],
-        prepared_type_defaults: Option<
-            &terminal_semantics::structural_qualifications::PreparedTypeDefaults,
+        structural_type_index: Option<
+            &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
         >,
+        type_tree_has_requires: &[bool],
     ) -> Checked<Lowered> {
         self.forwarded_result_inputs()?;
         self.arrivals()?;
@@ -1789,7 +1801,12 @@ impl<'a> Lowering<'a> {
         };
         self.publish_rankings(&mut machine)?;
         self.name_clause_structural_reads(&machine)?;
-        self.name_default_contents(&machine, structural_types, prepared_type_defaults)?;
+        self.name_default_contents(
+            &machine,
+            structural_types,
+            structural_type_index,
+            type_tree_has_requires,
+        )?;
         self.name_storage_contents(&machine)?;
         // Purely scalar machines leave place tables and write logs empty.
         Ok(Lowered {

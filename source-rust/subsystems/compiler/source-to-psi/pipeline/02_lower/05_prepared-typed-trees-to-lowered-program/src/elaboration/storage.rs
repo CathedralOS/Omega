@@ -298,51 +298,44 @@ fn finish_storage_inner(
         &dirty,
         parallel,
     )?;
-    // Reuse prebuilt indices for write-frame inference on small modules; on
-    // large parallel modules overlap dropping `ReusableModuleAnalyses` with
-    // write-frame inference, suspension crossings, and behavior inventory.
-    let (write_frame_carried, background_drop) = if parallel && module.machines.len() >= 32 {
-        (None, carried)
-    } else {
-        (carried, None)
-    };
-    let mut finish_publications =
-        |write_frame_carried: Option<terminal_semantics::ReusableModuleAnalyses>| -> Checked<()> {
-            let retained_analyses = lower::publish_write_frames(
-                module,
-                tables,
-                &elaboration.static_reach_parameters,
-                &mut elaboration.generic_callable_declarations,
-                write_frame_carried,
-                &dirty,
-            )?;
-            drop(retained_analyses);
-            lower::suspension::publish_crossings(module).map_err(|detail| Refusal {
-                reason: RefusalReason::Unsupported,
-                site: terminal_check_tables::RefusalSite::Machine(diagnostic, Construct::Machine),
-                source_span: None,
-                detail: detail.to_owned(),
-                obligation: None,
-            })?;
-            let capture = terminal_psi::UnoptimizedMachineBehavior::capture;
-            module.execution.unoptimized_behavior = if parallel && module.machines.len() >= 32 {
-                use worker_budget::prelude::*;
-                module.machines.par_iter().map(capture).collect()
-            } else {
-                module.machines.iter().map(capture).collect()
-            };
-            Ok(())
+    // Reuse already-built module analyses for write-frame inference, then
+    // overlap dropping the retained analyses with suspension crossings and
+    // unoptimized behavior capture on large parallel modules.
+    let retained_analyses = lower::publish_write_frames(
+        module,
+        tables,
+        &elaboration.static_reach_parameters,
+        &mut elaboration.generic_callable_declarations,
+        carried,
+        &dirty,
+    )?;
+    let finish_tail = |module: &mut terminal_psi::TerminalModule| -> Checked<()> {
+        lower::suspension::publish_crossings(module).map_err(|detail| Refusal {
+            reason: RefusalReason::Unsupported,
+            site: terminal_check_tables::RefusalSite::Machine(diagnostic, Construct::Machine),
+            source_span: None,
+            detail: detail.to_owned(),
+            obligation: None,
+        })?;
+        let capture = terminal_psi::UnoptimizedMachineBehavior::capture;
+        module.execution.unoptimized_behavior = if parallel && module.machines.len() >= 32 {
+            use worker_budget::prelude::*;
+            module.machines.par_iter().map(capture).collect()
+        } else {
+            module.machines.iter().map(capture).collect()
         };
-    if parallel && background_drop.is_some() {
+        Ok(())
+    };
+    if parallel && retained_analyses.is_some() {
         std::thread::scope(|scope| -> Checked<()> {
-            if let Some(reusable) = background_drop {
+            if let Some(reusable) = retained_analyses {
                 scope.spawn(move || drop(reusable));
             }
-            finish_publications(write_frame_carried)
+            finish_tail(module)
         })?;
     } else {
-        drop(background_drop);
-        finish_publications(write_frame_carried)?;
+        drop(retained_analyses);
+        finish_tail(module)?;
     }
     Ok(())
 }
@@ -609,6 +602,9 @@ fn expand_displaced_stores(
     // slot (`ReplaceDiscardable`) is static. Filter each machine's stores up
     // front so machines whose stores are all discardable or local never run an
     // ownership walk here.
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
     let mut candidate_machines: Vec<(usize, Vec<Displacement>)> = Vec::new();
     for (machine_index, machine) in module.machines.iter().enumerate() {
         let mut candidates = Vec::new();
@@ -636,7 +632,7 @@ fn expand_displaced_stores(
             let borrowed_window = is_mutable_borrow_param || crosses_referent;
             if terminal_semantics::structural_store_value_admitted(
                 machine,
-                module.types.structural_types.iter(),
+                &type_index,
                 StructuralStoreDisposition::ReplaceDiscardable,
                 value.place,
             ) {

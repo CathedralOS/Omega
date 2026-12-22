@@ -11,34 +11,23 @@ use terminal_check_tables::program::MachineSources;
 use terminal_check_tables::{CheckTables, Checked, Construct, ProgramPoint};
 use terminal_psi::TerminalModule;
 use terminal_semantics::ModuleAnalyses;
+use terminal_semantics::descriptor_lifetimes::StructuralTypeIndex;
 use terminal_semantics::descriptor_results::DescriptorSlotKind;
-use terminal_semantics::structural_qualifications::{DefaultRequirements, PreparedTypeDefaults};
+use terminal_semantics::structural_qualifications::DefaultRequirements;
 
 fn build_defaults<'a>(
     module: &'a TerminalModule,
     machine: &'a terminal_psi::TerminalMachine,
-    prepared: Option<&'a PreparedTypeDefaults>,
+    type_index: &'a StructuralTypeIndex<'a>,
 ) -> Checked<DefaultRequirements<'a>> {
-    let built = match prepared {
-        Some(prepared) => DefaultRequirements::with_prepared_defaults(
-            &module.types.structural_types,
-            &module.types.structural_domains,
-            machine,
-            prepared,
-        ),
-        None => DefaultRequirements::new(
-            &module.types.structural_types,
-            &module.types.structural_domains,
-            machine,
-        ),
-    };
-    built.map_err(|error| {
-        refuse(
-            machine.id,
-            Construct::Machine,
-            Unserved::Machine(error.detail),
-        )
-    })
+    DefaultRequirements::with_type_index(type_index, &module.types.structural_domains, machine)
+        .map_err(|error| {
+            refuse(
+                machine.id,
+                Construct::Machine,
+                Unserved::Machine(error.detail),
+            )
+        })
 }
 
 pub(crate) fn install(
@@ -54,7 +43,7 @@ pub(crate) fn install(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     Vec<(MachineId, semantic_vocabulary::OperationId, u32, u32)>,
 )> {
-    let prepared_defaults = PreparedTypeDefaults::new(&module.types.structural_types).ok();
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
     let defaults = if parallel && module.machines.len() >= 2 {
         use worker_budget::prelude::*;
         module
@@ -62,7 +51,7 @@ pub(crate) fn install(
             .par_iter()
             .with_max_len(1)
             .map(|machine| {
-                let required = build_defaults(module, machine, prepared_defaults.as_ref())?;
+                let required = build_defaults(module, machine, &type_index)?;
                 let needs_borrowed = required.needs_borrowed_storage();
                 let has_borrowed_read = required.has_borrowed_read_source();
                 Ok((required, needs_borrowed, has_borrowed_read))
@@ -73,7 +62,7 @@ pub(crate) fn install(
             .machines
             .iter()
             .map(|machine| {
-                let required = build_defaults(module, machine, prepared_defaults.as_ref())?;
+                let required = build_defaults(module, machine, &type_index)?;
                 let needs_borrowed = required.needs_borrowed_storage();
                 let has_borrowed_read = required.has_borrowed_read_source();
                 Ok((required, needs_borrowed, has_borrowed_read))

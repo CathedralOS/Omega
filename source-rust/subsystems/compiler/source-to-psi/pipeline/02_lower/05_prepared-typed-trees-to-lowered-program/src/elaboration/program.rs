@@ -585,11 +585,12 @@ pub(super) fn lower_program_with_parallel(
     let mut static_reach_applications = Vec::new();
     let mut installed_interrupt_sites = Vec::new();
     let decl_contracts_len = module.execution.declaration_contracts.len();
-    let prepared_type_defaults =
-        terminal_semantics::structural_qualifications::PreparedTypeDefaults::new(
-            &module.types.structural_types,
-        )
-        .ok();
+    let structural_type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let type_tree_has_requires = crate::lower::places::contents::compute_type_tree_has_requires(
+        &module.types.structural_types,
+    );
     let lower_one = |position: usize| -> Checked<lower::Lowered> {
         let id = MachineId::new(position as u64)
             .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
@@ -621,7 +622,8 @@ pub(super) fn lower_program_with_parallel(
                 &outcomes,
                 &declared.records,
                 &module.types.structural_types,
-                prepared_type_defaults.as_ref(),
+                Some(&structural_type_index),
+                &type_tree_has_requires,
                 callables,
                 boundaries,
                 is_requirement,
@@ -662,6 +664,7 @@ pub(super) fn lower_program_with_parallel(
         (1..=bodies.len()).map(lower_one).collect()
     };
     drop(loop_rows);
+    drop(structural_type_index);
     if let Some((_, schemas)) = packages {
         module.execution.packages.schemas.extend_from_slice(schemas);
         if module.execution.packages.schemas.len() > 1

@@ -192,8 +192,20 @@ impl<'a> Lowering<'a> {
     }
 
     /// The root and segments that reach `place`, root first.
-    pub(super) fn lineage(&self, mut place: ExactPlaceId) -> Checked<(PlaceId, Vec<Segment>)> {
+    pub(super) fn lineage(&self, place: ExactPlaceId) -> Checked<(PlaceId, Vec<Segment>)> {
         let mut segments = Vec::new();
+        let root = self.lineage_into(place, &mut segments)?;
+        Ok((root, segments))
+    }
+
+    /// Writes the root-first segment path of `place` into `segments`, reusing
+    /// its allocation, and returns the root `PlaceId`.
+    pub(super) fn lineage_into(
+        &self,
+        mut place: ExactPlaceId,
+        segments: &mut Vec<Segment>,
+    ) -> Checked<PlaceId> {
+        segments.clear();
         loop {
             let row = self
                 .tables
@@ -203,7 +215,7 @@ impl<'a> Lowering<'a> {
             match row.origin {
                 PlaceOrigin::Root(root) => {
                     segments.reverse();
-                    return Ok((root, segments));
+                    return Ok(root);
                 }
                 PlaceOrigin::Projection { parent, segment } => {
                     segments.push(segment);
@@ -214,7 +226,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// The root storage place of `place`, without allocating a path vector.
-    fn root_of(&self, mut place: ExactPlaceId) -> Checked<PlaceId> {
+    pub(super) fn root_of(&self, mut place: ExactPlaceId) -> Checked<PlaceId> {
         loop {
             let row = self
                 .tables

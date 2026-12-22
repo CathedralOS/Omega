@@ -792,15 +792,26 @@ impl<'a> Lowering<'a> {
                 projected_qualifications,
                 additional_input,
             )) = self.root_store_memberships(root)
-            && let Some(restriction) = terminal_semantics::primitive_store_restriction(
-                self.structural_types.iter(),
-                self.qualifications.structural.iter(),
-                destination_type,
-                qualifications,
-                projected_qualifications,
-                additional_input,
-                storage,
-            )
+            && let Some(restriction) = (match self.structural_type_index {
+                Some(type_index) => terminal_semantics::primitive_store_restriction(
+                    type_index,
+                    self.qualifications.structural.iter(),
+                    destination_type,
+                    qualifications,
+                    projected_qualifications,
+                    additional_input,
+                    storage,
+                ),
+                None => terminal_semantics::primitive_store_restriction(
+                    self.structural_types.iter(),
+                    self.qualifications.structural.iter(),
+                    destination_type,
+                    qualifications,
+                    projected_qualifications,
+                    additional_input,
+                    storage,
+                ),
+            })
         {
             return Ok(restriction.is_some());
         }
