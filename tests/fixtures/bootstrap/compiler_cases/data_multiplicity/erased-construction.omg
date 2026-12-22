@@ -1,0 +1,2 @@
+data Token [copy, erased] {}
+machine main() -> u8 { let p: Token = Token {}; 42 }

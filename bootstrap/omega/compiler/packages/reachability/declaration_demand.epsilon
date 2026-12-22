@@ -1045,11 +1045,18 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
             _ -> 0
         }
     }
-    // Even an empty erased declaration can carry proof obligations.
-    // Keep it out of runtime layout until those obligations are checked.
+    // A marker still participates in name and parameter checking. An erased
+    // body needs proof checking before we can follow its members or predicates.
     machine data_relevance(row: OmegaDataSyntax, index: i32) {
         transition row.is_erased {
             0 -> data_fields(index, row, 0)
+            _ -> marker(row)
+        }
+    }
+    machine marker(row: OmegaDataSyntax) {
+        transition (row.is_opaque == 0) && (row.member_count == 0) &&
+            (row.requirement_count == 0) && (row.lifetime_count == 0) {
+            true -> pop()
             _ -> unsupported_data(row.name.start)
         }
     }

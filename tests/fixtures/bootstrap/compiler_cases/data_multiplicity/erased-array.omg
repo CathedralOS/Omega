@@ -1,0 +1,3 @@
+data Token [copy, erased] {}
+machine inspect(tokens: @[Token; 2]) -> u8 { 42 }
+machine main() -> u8 { 42 }

@@ -1,0 +1,2 @@
+data Proof<n: Missing> [erased] {}
+machine main() -> u8 { 42 }

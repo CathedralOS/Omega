@@ -1,0 +1,2 @@
+data Proof [erased] { value: u8; }
+machine main() -> u8 { 42 }

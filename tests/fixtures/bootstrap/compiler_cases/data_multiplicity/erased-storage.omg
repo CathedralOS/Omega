@@ -1,0 +1,3 @@
+data Token [linear, erased] {}
+data Outer { token: Token; }
+machine main() -> u8 { 42 }
