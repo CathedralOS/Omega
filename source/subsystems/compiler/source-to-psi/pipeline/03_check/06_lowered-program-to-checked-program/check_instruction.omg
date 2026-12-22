@@ -1855,16 +1855,7 @@ machine check_instruction(
                                                         workspace,
                                                         verdict
                                                     );
-                                                    |call_progress|::record(
-                                                        @mutable workspace.calls,
-                                                        program,
-                                                        facts,
-                                                        machine_idx,
-                                                        stored_id,
-                                                        block_idx,
-                                                        inst_id,
-                                                        verdict
-                                                    );
+                                                    |call_progress|::record(workspace, program, facts, machine_idx, stored_id, block_idx, inst_id, verdict);
                                                     match |cverdict|::is_ok(verdict) && stored_id > 0 && (stored_id as u64) <= program.result_ranges.length {
                                                         true ->
                                                             match program.result_ranges[(stored_id - 1) as u64] {
@@ -1944,7 +1935,7 @@ machine check_instruction(
                                         },
                                         false -> {}
                                     };
-                                    |call_progress|::record(@mutable workspace.calls, program, facts, machine_idx, callee_id, block_idx, inst_id, verdict);
+                                    |call_progress|::record(workspace, program, facts, machine_idx, callee_id, block_idx, inst_id, verdict);
                                     // These are conditional facts on normal continuation. The module
                                     // verdict also checks the selected callee, including recursive exits.
                                     let callee_slot: u64 = (callee_id - 1u32) as u64;

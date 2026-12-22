@@ -11,6 +11,7 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {stage06_effects}/ceilings.omg;
 use call_preconditions.omg;
+use check_workspace.omg;
 use scalar_facts.omg;
 use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/record_limits.omg;
@@ -58,7 +59,7 @@ data Rank [copy] {
     upper_is_length: bool8;
     bounded_distance: bool8;
     fixed_limit: u64;
-    positive_at_entry: bool8;
+    positive_distance: bool8;
     scale: u64;
     offset: u64;
 }
@@ -208,7 +209,7 @@ machine rank(
                                         upper_is_length: prog.rank_upper_is_length,
                                         bounded_distance: prog.bounded_distance,
                                         fixed_limit: 0,
-                                        positive_at_entry: prog.bounded_distance && |call_preconditions|::inherited_comparison(
+                                        positive_distance: prog.bounded_distance && |call_preconditions|::inherited_comparison(
                                             program,
                                             (slot + 1) as u32,
                                             ty,
@@ -509,7 +510,7 @@ machine compare_affine_difference(
                     let value: |ir|::LoweredInst = program.insts[cursor_slot];
                     transition {
                         !upper_matches ->
-                            match !fixed && source.positive_at_entry && source.offset >= target.offset && reads_rank(value, source) && is_midpoint_of_rank(
+                            match !fixed && source.positive_distance && source.offset >= target.offset && reads_rank(value, source) && is_midpoint_of_rank(
                                     graph,
                                     program,
                                     verdict,
@@ -533,7 +534,7 @@ machine compare_affine_difference(
                             let right_prod: u64 = immutable_producer(graph, program, right);
                             let left_is_rank: bool8 = left_prod > 0 && left_prod <= program.insts.length && reads_rank(program.insts[left_prod - 1], source);
                             let right_is_rank: bool8 = right_prod > 0 && right_prod <= program.insts.length && reads_rank(program.insts[right_prod - 1], source);
-                            let left_is_mid: bool8 = !left_is_rank && source.positive_at_entry && is_midpoint_of_rank(
+                            let left_is_mid: bool8 = !left_is_rank && source.positive_distance && is_midpoint_of_rank(
                                 graph,
                                 program,
                                 verdict,
@@ -541,7 +542,7 @@ machine compare_affine_difference(
                                 left_prod,
                                 fixed
                             );
-                            let right_is_mid: bool8 = !right_is_rank && !left_is_mid && source.positive_at_entry && is_midpoint_of_rank(
+                            let right_is_mid: bool8 = !right_is_rank && !left_is_mid && source.positive_distance && is_midpoint_of_rank(
                                 graph,
                                 program,
                                 verdict,
@@ -558,7 +559,7 @@ machine compare_affine_difference(
                                 true -> left,
                                 false -> right
                             };
-                            let positive: bool8 = source.positive_at_entry || (fixed && base > 0 && base <= verdict.ranges.length && verdict.ranges[base - 1].known
+                            let positive: bool8 = source.positive_distance || (fixed && base > 0 && base <= verdict.ranges.length && verdict.ranges[base - 1].known
                                 && verdict.ranges[base - 1].minimum >= 0 && verdict.ranges[base - 1].minimum <= verdict.ranges[base - 1].maximum
                                 && verdict.ranges[base - 1].maximum < source.fixed_limit as i128);
                             let step_min: u64 = match {
@@ -755,8 +756,40 @@ machine record_site(
     }
 }
 
+// The distance may be zero on entry and positive only on a particular
+// branch. Keep that evidence local to the edge being compared.
+machine rank_at_call(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    caller: u64,
+    block: u64
+) -> Rank
+    requires caller < |ir|::MAX_LOWERED_MACHINES {
+    mutable source: Rank = rank(program, facts, caller);
+    let owner: |ir|::LoweredMachine = program.machines[caller];
+    let start: u64 = owner.block_start as u64;
+    let slot: u64 = block -| start;
+    match source.bounded_distance && !source.positive_distance && source.upper_local != 0 && block >= start && slot < owner.block_count as u64
+            && slot < workspace.dominators.length {
+        true -> {
+            let guard: |check_workspace|::Dominators = workspace.dominators[slot];
+            let order: |branch_bounds|::Order = |branch_bounds|::relative(
+                @workspace.branches[..],
+                @guard.positive,
+                @guard.negative,
+                |branch_bounds|::Operand { local: source.local, .. },
+                |branch_bounds|::Operand { local: source.upper_local, .. }
+            );
+            source.positive_distance = order.less && !order.equal && !order.greater;
+        },
+        false -> {}
+    };
+    source
+}
+
 public machine record(
-    graph: @mutable CallGraph,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     caller: u32,
@@ -781,12 +814,15 @@ public machine record(
             let body: |ir|::LoweredBlock = program.blocks[owner - 1];
             let tail: bool8 = body.terminator_kind == |ir|::TERM_RETURN && value == (body.inst_start as u64) + (body.inst_count as u64) && (body.term_val_a == instruction
                 || (body.term_val_a == 0 && program.machines[caller_slot].return_type == |types|::TYPE_UNIT));
-            record_site(graph, caller_slot, callee_slot, owner - 1, value - 1, tail);
+            record_site(@mutable workspace.calls, caller_slot, callee_slot, owner - 1, value - 1, tail);
             let kind: u8 = match tail && program.progress[caller_slot].may_diverge {
                 true -> EDGE_STRICT,
                 false -> {
                     let order: Comparison = match tail {
-                        true -> compare(graph, program, verdict, rank(program, facts, caller_slot), rank(program, facts, callee_slot), program.insts[value - 1]),
+                        true -> {
+                            let source: Rank = rank_at_call(program, facts, workspace, caller_slot, owner - 1);
+                            compare(@mutable workspace.calls, program, verdict, source, rank(program, facts, callee_slot), program.insts[value - 1])
+                        },
                         false -> Comparison::Unknown
                     };
                     match order {
@@ -796,20 +832,20 @@ public machine record(
                     }
                 }
             };
-            add_csr_edge(graph, @mutable verdict.calls, caller_slot, callee_slot, kind);
+            add_csr_edge(@mutable workspace.calls, @mutable verdict.calls, caller_slot, callee_slot, kind);
             // A divergence opt-out is represented as strict in the graph,
             // but cannot supply an ordinary progress proof to a consumer.
             match kind != EDGE_UNPROVED && !program.progress[caller_slot].may_diverge {
                 true -> {
                     transition value > verdict.progress_calls.length || caller > |ir|::MAX_LOWERED_MACHINES || callee > |ir|::MAX_LOWERED_MACHINES {
                         true -> {
-                            graph.overflowed = true;
+                            workspace.calls.overflowed = true;
                         },
                         false -> {
                             verdict.progress_calls[value - 1] = |checked|::ProgressCall { caller: caller as u32, callee: callee as u32, .. };
-                            match graph.compared_limit < value {
+                            match workspace.calls.compared_limit < value {
                                 true -> {
-                                    graph.compared_limit = value;
+                                    workspace.calls.compared_limit = value;
                                 },
                                 false -> {}
                             }

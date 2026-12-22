@@ -223,11 +223,11 @@ public machine progress(
                                     first_local,
                                     expression.right,
                                     expression.left,
-                                    expression.policy == |numeric|::ARITH_SATURATING && is_integer_literal(tables, expression.left),
+                                    expression.policy == |numeric|::ARITH_SATURATING,
                                     scl.scale_val,
                                     off.offset_val
                                 );
-                                // Literal bounds retain the distinction between an exact
+                                // Keep the distinction between an exact
                                 // subtraction and a distance clamped to zero.
                                 match {
                                     distance.rank_upper_field_symbol != 0 && (scl.inner_id != root_id || expression.policy != |numeric|::ARITH_EXACT) ->
@@ -299,6 +299,23 @@ public machine progress(
                 },
             false -> |lpir|::MachineProgress { .. }
         }
+    }
+}
+
+// A dynamic upper bound must name a parameter or its built-in length.
+// distance_progress binds the names and Stage 06 verifies their carriers.
+machine clamped_upper(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> bool8 {
+    let id: u64 = handle.arena_index as u64;
+    transition {
+        id == 0 || id > tables.expressions.nodes.length -> false,
+        tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Name -> true,
+        tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Member ->
+            id <= typed.member_fields.length && typed.member_fields[id - 1] == 0 && id <= typed.expr_types.length && typed.expr_types[id - 1] == |tside|::TYPE_U64,
+        _ -> is_integer_literal(tables, handle)
     }
 }
 
@@ -679,9 +696,9 @@ machine inspect(
                                 _ -> false
                             };
                             transition {
-                                // Only a whole literal distance has a clamped ranking
+                                // Only a whole distance has a clamped ranking
                                 // representation. Its operands still use ordinary checks.
-                                expression.policy != |numeric|::ARITH_EXACT && !(role in InputRole::Subject && expression.policy == |numeric|::ARITH_SATURATING && expression.operator in |exprs|::BinaryOperator::Subtract && is_integer_literal(tables, expression.left) && catalog_natural(@typed.pool, ty)) ->
+                                expression.policy != |numeric|::ARITH_EXACT && !(role in InputRole::Subject && expression.policy == |numeric|::ARITH_SATURATING && expression.operator in |exprs|::BinaryOperator::Subtract && clamped_upper(tables, typed, expression.left) && catalog_natural(@typed.pool, ty)) ->
                                     unsupported,
                                 // Anonymous calculations land as a whole. Their
                                 // intermediates need not fit the destination.
