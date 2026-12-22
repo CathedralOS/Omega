@@ -83,6 +83,7 @@ pub fn spill_selected_runtime_value_with_crossing_status(
             budget,
             pressure_block: None,
             excluded_slots: &[],
+            ranges: None,
         },
     )
 }

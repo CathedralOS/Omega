@@ -280,6 +280,7 @@ pub(crate) struct RuntimeSpillOptions<'a> {
     pub(crate) budget: optimization_core::OptimizationWorkBudget,
     pub(crate) pressure_block: Option<selected_instructions::SelectedBlockId>,
     pub(crate) excluded_slots: &'a [selected_instructions::LocalStorageSlotId],
+    pub(crate) ranges: Option<&'a selected_instructions::FunctionLiveRanges>,
 }
 
 pub(crate) fn derive_runtime_spill<'env>(
@@ -302,6 +303,7 @@ pub(crate) fn derive_runtime_spill<'env>(
             budget,
             pressure_block: None,
             excluded_slots: &[],
+            ranges: None,
         },
     )
 }
@@ -319,6 +321,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         budget,
         excluded_slots,
         pressure_block,
+        ranges,
     } = options;
     let (plan, function) =
         crate::allocation::rewrites::plan_function(source, function_index, environment, || {
@@ -408,8 +411,14 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
     let first_instruction =
         next_instruction_id(function).ok_or(RuntimeSpillError::IdentityOverflow)?;
     let first_register = next_register_id(function).ok_or(RuntimeSpillError::IdentityOverflow)?;
-    let spans =
-        reload_spans::plan_reload_spans(function, environment, span_policy, &checked, &scanned);
+    let spans = reload_spans::plan_reload_spans(
+        function,
+        environment,
+        span_policy,
+        &checked,
+        &scanned,
+        ranges,
+    );
     structural_uses::resolve_structural_uses(
         function,
         register,
