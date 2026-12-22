@@ -18137,8 +18137,8 @@ machine OmegaScalarCompiler::wide128_shift_ok(@mutable self, rhs: i32) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::wide128_u_bits(
-    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, depth: i32
+machine OmegaScalarCompiler::wide128_u_bits_expr(
+    @mutable self, expr: i32, depth: i32
 ) -> i32 {
     transition depth < 8 {
         true -> inspect(self.immutable_value_source(expr))
@@ -18167,8 +18167,8 @@ machine OmegaScalarCompiler::wide128_u_bits(
         transition skind == 1 { true -> 1 _ -> 128 }
     }
     machine bin_bits(row: OmegaBinaryExpressionSyntax) {
-        let lb: i32 = self.wide128_u_bits(source, state_index, before, row.left, depth + 1);
-        let rb: i32 = self.wide128_u_bits(source, state_index, before, row.right, depth + 1);
+        let lb: i32 = self.wide128_u_bits_expr(row.left, depth + 1);
+        let rb: i32 = self.wide128_u_bits_expr(row.right, depth + 1);
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> add_bits(lb, rb)
             OmegaBinaryOperatorKind::Multiply -> omega_min_i32(lb + rb, 128)
@@ -18182,6 +18182,12 @@ machine OmegaScalarCompiler::wide128_u_bits(
         let mx: i32 = omega_max_i32(lb, rb);
         transition mx < 128 { true -> mx + 1 _ -> 128 }
     }
+}
+
+machine OmegaScalarCompiler::wide128_u_bits(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, depth: i32
+) -> i32 {
+    return self.wide128_u_bits_expr(expr, depth);
 }
 
 machine OmegaScalarCompiler::wide128_s_bits(
