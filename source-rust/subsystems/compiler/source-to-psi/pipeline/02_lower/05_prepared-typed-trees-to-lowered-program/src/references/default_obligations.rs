@@ -61,22 +61,30 @@ pub(crate) fn install(
             .machines
             .par_iter()
             .with_max_len(1)
-            .map(|machine| build_defaults(module, machine, prepared_defaults.as_ref()))
+            .map(|machine| {
+                let required = build_defaults(module, machine, prepared_defaults.as_ref())?;
+                let needs_borrowed = required.needs_borrowed_storage();
+                let has_borrowed_read = required.has_borrowed_read_source();
+                Ok((required, needs_borrowed, has_borrowed_read))
+            })
             .collect::<Checked<Vec<_>>>()?
     } else {
         module
             .machines
             .iter()
-            .map(|machine| build_defaults(module, machine, prepared_defaults.as_ref()))
+            .map(|machine| {
+                let required = build_defaults(module, machine, prepared_defaults.as_ref())?;
+                let needs_borrowed = required.needs_borrowed_storage();
+                let has_borrowed_read = required.has_borrowed_read_source();
+                Ok((required, needs_borrowed, has_borrowed_read))
+            })
             .collect::<Checked<Vec<_>>>()?
     };
     let roots = module
         .machines
         .iter()
         .zip(&defaults)
-        .filter(|(_, required)| {
-            required.needs_borrowed_storage() || required.has_borrowed_read_source()
-        })
+        .filter(|(_, (_, needs_borrowed, has_borrowed_read))| *needs_borrowed || *has_borrowed_read)
         .map(|(machine, _)| machine.id);
     let no_graph = |error: terminal_semantics::descriptor_results::DescriptorGraphError| {
         if matches!(
@@ -116,6 +124,7 @@ pub(crate) fn install(
     let install_machine =
         |machine: &terminal_psi::TerminalMachine,
          required: DefaultRequirements,
+         resolve_reads: bool,
          machine_tables: &mut terminal_check_tables::MachineTables,
          source: &mut MachineSources,
          references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>|
@@ -124,7 +133,6 @@ pub(crate) fn install(
                 append_resolved_storage_contents, interned_place, structural_path_to_segments,
             };
             let types = &module.types.structural_types;
-            let resolve_reads = required.has_borrowed_read_source();
             let mut extra_demands = Vec::new();
             let mut extra_clauses = Vec::new();
             let mut remapped_origins = Vec::new();
@@ -293,12 +301,20 @@ pub(crate) fn install(
         let results: Vec<Checked<(MachineId, Vec<(semantic_vocabulary::OperationId, u32, u32)>)>> =
             work.into_par_iter()
                 .with_max_len(1)
-                .map(|((machine, required), (machine_tables, source))| {
-                    let mut references =
-                        analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-                    install_machine(machine, required, machine_tables, source, &mut references)
+                .map_init(
+                    || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+                    |references, ((machine, (required, _, has_borrowed_read)), (machine_tables, source))| {
+                        install_machine(
+                            machine,
+                            required,
+                            has_borrowed_read,
+                            machine_tables,
+                            source,
+                            references,
+                        )
                         .map(|origins| (machine.id, origins))
-                })
+                    },
+                )
                 .collect();
         for result in results {
             let (machine_id, origins) = result?;
@@ -308,7 +324,7 @@ pub(crate) fn install(
         }
     } else {
         let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-        for (machine, required) in module.machines.iter().zip(defaults) {
+        for (machine, (required, _, has_borrowed_read)) in module.machines.iter().zip(defaults) {
             let machine_tables = tables
                 .machines
                 .get_mut(machine.id)
@@ -316,9 +332,14 @@ pub(crate) fn install(
             let source = sources
                 .get_mut(machine.id)
                 .ok_or_else(|| identity(machine.id, "default restoration lost its source owner"))?;
-            for (operation_id, clause, authored) in
-                install_machine(machine, required, machine_tables, source, &mut references)?
-            {
+            for (operation_id, clause, authored) in install_machine(
+                machine,
+                required,
+                has_borrowed_read,
+                machine_tables,
+                source,
+                &mut references,
+            )? {
                 data_requires_origins.push((machine.id, operation_id, clause, authored));
             }
         }
@@ -443,7 +464,16 @@ mod tests {
             .push(super::super::empty_machine(machine_id));
         let mut tables = CheckTables::default();
         let mut sources = IdTable::default();
-        let err = match install(&module, &[], &[], &mut tables, &mut sources, None, &[], false) {
+        let err = match install(
+            &module,
+            &[],
+            &[],
+            &mut tables,
+            &mut sources,
+            None,
+            &[],
+            false,
+        ) {
             Ok(_) => panic!("missing machine tables must be refused"),
             Err(err) => err,
         };

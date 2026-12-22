@@ -344,7 +344,7 @@ pub(crate) fn publish(
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty: &[usize],
     parallel: bool,
-) -> Checked<()> {
+) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let type_flags = type_needs_claims(&module.types.structural_types);
     // Complete every public header before deriving call rows. The body and a
     // selected requirement can expose different contracts; neither borrows the
@@ -430,13 +430,24 @@ pub(crate) fn publish(
                         )
                 })
                 .collect();
-            module
-                .machines
-                .iter()
-                .map(|machine| {
-                    machine_needs_claim_walk(machine, flags, ordinals, &callee_has_claims)
-                })
-                .collect()
+            if parallel && module.machines.len() >= 32 {
+                use worker_budget::prelude::*;
+                module
+                    .machines
+                    .par_iter()
+                    .map(|machine| {
+                        machine_needs_claim_walk(machine, flags, ordinals, &callee_has_claims)
+                    })
+                    .collect()
+            } else {
+                module
+                    .machines
+                    .iter()
+                    .map(|machine| {
+                        machine_needs_claim_walk(machine, flags, ordinals, &callee_has_claims)
+                    })
+                    .collect()
+            }
         }
         _ => vec![true; module.machines.len()],
     };
@@ -449,22 +460,28 @@ pub(crate) fn publish(
         .enumerate()
         .filter_map(|(slot, &needed)| needed.then_some(slot))
         .collect();
+    let mut carried_out = carried;
     if !active.is_empty() {
-        let plans: Vec<_> = {
+        let (plans, returned_carried): (
+            Vec<_>,
+            Option<terminal_semantics::ReusableModuleAnalyses>,
+        ) = {
             let walks = crate::lower::machine_order::ModuleWalks::from_reusable(
                 module,
                 nominal_calls,
-                carried,
+                carried_out.take(),
                 dirty,
             );
             let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
-            if parallel && active.len() >= 2 {
+            let out = if parallel && active.len() >= 2 {
                 use worker_budget::prelude::*;
                 active.par_iter().with_max_len(1).map(plan).collect()
             } else {
                 active.iter().map(plan).collect()
-            }
+            };
+            (out, walks.into_reusable())
         };
+        carried_out = returned_carried;
         for (slot, planned) in active.into_iter().zip(plans) {
             let machine = &mut module.machines[slot];
             let machine_id = machine.id;
@@ -482,7 +499,7 @@ pub(crate) fn publish(
     if !terminal_semantics::content_transformations::boundary_calls::has_declared_conservation(
         module,
     ) {
-        return Ok(());
+        return Ok(carried_out);
     }
     for ordinal in 0..module.machines.len() {
         let caller = &module.machines[ordinal];
@@ -520,7 +537,7 @@ pub(crate) fn publish(
             .content_partition_compositions
             .extend(rows);
     }
-    Ok(())
+    Ok(carried_out)
 }
 
 #[cfg(test)]

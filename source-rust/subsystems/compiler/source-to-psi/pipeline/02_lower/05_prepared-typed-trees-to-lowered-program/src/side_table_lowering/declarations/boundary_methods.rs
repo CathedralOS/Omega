@@ -816,6 +816,40 @@ pub(super) fn register_specialized_generic_boundary_methods(
         return;
     }
 
+    let mut generic_method_by_symbol: arena::FlatFnvMap<u32, usize> =
+        arena::FlatFnvMap::with_capacity(generic_methods.len());
+    for (index, &(_, _, _, sig_handle, _)) in generic_methods.iter().enumerate() {
+        if let Some(member) = context.resolved.boundary_member(sig_handle) {
+            generic_method_by_symbol.insert(member.raw(), index);
+        }
+    }
+    if generic_method_by_symbol.is_empty() {
+        return;
+    }
+    let call_targets_generic_method =
+        |slot: u32, call_handle: syntax_trees::expression::ExpressionHandle| -> Option<usize> {
+            let syntax_trees::expression::ExpressionNode::Call(call) =
+                context.syntax.expressions.expression(call_handle)
+            else {
+                return None;
+            };
+            let member = context
+                .typed
+                .call_target_for_expression(slot)
+                .and_then(SymbolId::new)
+                .or_else(|| {
+                    context
+                        .resolved
+                        .expression_symbol(context.dense_index, call_handle)
+                })
+                .or_else(|| {
+                    context
+                        .resolved
+                        .expression_symbol(context.dense_index, call.callee)
+                })?;
+            generic_method_by_symbol.get(member.raw()).copied()
+        };
+
     // Stage 04 records calls in the caller's local expression coordinates.
     // Index only live applications, in source order and then specialization
     // order, so distinct callers cannot lend each other type arguments.
@@ -829,6 +863,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
         for (handle, node) in context.syntax.expressions.iter_expressions() {
             if matches!(node, syntax_trees::expression::ExpressionNode::Call(_))
                 && let Some(slot) = context.dense_index.expression_slot(handle)
+                && call_targets_generic_method(slot, handle).is_some()
             {
                 callers.push((
                     slot,
@@ -853,6 +888,8 @@ pub(super) fn register_specialized_generic_boundary_methods(
                 && let Some(slot) = caller
                     .body_expression_base
                     .checked_add(site.local_expression_index)
+                && let Some(handle) = context.dense_index.expressions.handle_at(slot as usize)
+                && call_targets_generic_method(slot, handle).is_some()
             {
                 callers.push((
                     slot,
@@ -861,6 +898,11 @@ pub(super) fn register_specialized_generic_boundary_methods(
             }
         }
     }
+    // Deduplicate AST scans by `MachineSource`: thousands of specializations
+    // share the same generic machine AST, and only calls targeting a generic
+    // boundary method need to be recorded.
+    let mut matching_slots_by_source: arena::FlatFnvMap<MachineSource, Vec<u32>> =
+        arena::FlatFnvMap::new();
     for plan in &context.machine_plans {
         if plan.state_index != 0 {
             continue;
@@ -872,24 +914,36 @@ pub(super) fn register_specialized_generic_boundary_methods(
         } else {
             super::super::context::BoundaryCallSiteScope::Unspecialized
         };
-        let Some(machine_decl) = context.machine_decl(plan.source) else {
-            continue;
+        let slots = if let Some(cached) = matching_slots_by_source.get(plan.source) {
+            cached.as_slice()
+        } else {
+            let mut found = Vec::new();
+            if let Some(machine_decl) = context.machine_decl(plan.source) {
+                syntax_trees::visit::visit_machine_expressions(
+                    context.syntax,
+                    machine_decl,
+                    None,
+                    &|_| None,
+                    &mut |expr_handle| {
+                        if matches!(
+                            context.syntax.expressions.expression(expr_handle),
+                            syntax_trees::expression::ExpressionNode::Call(_)
+                        ) && let Some(slot) = context.dense_index.expression_slot(expr_handle)
+                            && call_targets_generic_method(slot, expr_handle).is_some()
+                        {
+                            found.push(slot);
+                        }
+                    },
+                );
+            }
+            matching_slots_by_source.insert(plan.source, found);
+            matching_slots_by_source
+                .get(plan.source)
+                .map_or(&[][..], Vec::as_slice)
         };
-        syntax_trees::visit::visit_machine_expressions(
-            context.syntax,
-            machine_decl,
-            None,
-            &|_| None,
-            &mut |expr_handle| {
-                if matches!(
-                    context.syntax.expressions.expression(expr_handle),
-                    syntax_trees::expression::ExpressionNode::Call(_)
-                ) && let Some(slot) = context.dense_index.expression_slot(expr_handle)
-                {
-                    callers.push((slot, scope));
-                }
-            },
-        );
+        for &slot in slots {
+            callers.push((slot, scope));
+        }
     }
     callers.sort_unstable_by_key(|&(slot, scope)| (slot, scope.sort_key()));
     callers.dedup();
@@ -954,13 +1008,11 @@ pub(super) fn register_specialized_generic_boundary_methods(
         else {
             continue;
         };
-        let Some(&(owner, ref trait_name, ref method_name, sig_handle, total_params)) =
-            generic_methods.iter().find(|(_, _, _, signature, _)| {
-                context.resolved.boundary_member(*signature) == Some(member)
-            })
-        else {
+        let Some(&method_index) = generic_method_by_symbol.get(member.raw()) else {
             continue;
         };
+        let &(owner, ref trait_name, ref method_name, sig_handle, total_params) =
+            &generic_methods[method_index];
         let call = call.clone();
         let arg_handles: Vec<syntax_trees::expression::ExpressionHandle> = context
             .syntax

@@ -4815,6 +4815,11 @@ fn lower_from_side_tables_internal(
         }
     }
 
+    let mut root_item_set: arena::FlatFnvMap<(u32, u32), ()> =
+        arena::FlatFnvMap::with_capacity(context.syntax.root_item_handles().len());
+    for &handle in context.syntax.root_item_handles() {
+        root_item_set.insert((handle.arena_index(), handle.generation()), ());
+    }
     let mut declarations = Vec::with_capacity(signatures.len());
     for plan in &context.machine_plans {
         let machine = context.machine_decl(plan.source).ok_or_else(|| {
@@ -4884,7 +4889,7 @@ fn lower_from_side_tables_internal(
                 || machine.states.len() != 1
                 || !machine.service_reaches.is_empty()
                 || !machine.invokes.is_empty()
-                || !context.syntax.root_item_handles().contains(&item)
+                || !root_item_set.contains_key((item.arena_index(), item.generation()))
             {
                 return None;
             }
@@ -6403,7 +6408,14 @@ fn lower_from_side_tables_internal(
             Vec<(semantic_vocabulary::ValueId, Vec<u32>)>,
         )> = Vec::new();
         for machine in &elaboration.module.machines {
-            if !inferred_callable_parameters.contains(machine.id) {
+            if !inferred_callable_parameters.contains(machine.id)
+                || !machine.contract.parameters.iter().any(|parameter| {
+                    matches!(
+                        parameter.scalar_type,
+                        semantic_vocabulary::ScalarType::Callable(_)
+                    )
+                })
+            {
                 continue;
             }
             let scalar_coords: Vec<u32> = if machine.contract.parameter_order.is_empty() {
@@ -6422,7 +6434,12 @@ fn lower_from_side_tables_internal(
             };
             let mut origins: Vec<(semantic_vocabulary::ValueId, Vec<u32>)> = Vec::new();
             for (param, &coord) in machine.contract.parameters.iter().zip(scalar_coords.iter()) {
-                origins.push((param.id, vec![coord]));
+                if matches!(
+                    param.scalar_type,
+                    semantic_vocabulary::ScalarType::Callable(_)
+                ) {
+                    origins.push((param.id, vec![coord]));
+                }
             }
             let mut flow_changed = true;
             while flow_changed {
@@ -6447,11 +6464,7 @@ fn lower_from_side_tables_internal(
                         _ => {}
                     }
                     for (target_id, edge_args) in succs {
-                        let Some(target_block) = machine
-                            .blocks
-                            .iter()
-                            .find(|candidate| candidate.id == target_id)
-                        else {
+                        let Some(target_block) = machine.block(&target_id) else {
                             continue;
                         };
                         for (&arg_val, target_param) in
@@ -7123,27 +7136,9 @@ fn lower_from_side_tables_internal(
     }
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes.into_values();
     publish_boundary_declaration_contracts(&mut elaboration.module)?;
-    if updated_boundary_reach {
-        for machine in &mut elaboration.module.machines {
-            machine.contract.published_writes = None;
-        }
-        crate::lower::publish_write_frames(
-            &mut elaboration.module,
-            &elaboration.tables,
-            &[],
-            &mut [],
-        )?;
-    }
-    if elaboration
-        .module
-        .execution
-        .suspension_call_sites
-        .is_empty()
-    {
-        crate::lower::suspension::publish_crossings(&mut elaboration.module)
-            .map_err(|detail| refuse(entry, Construct::Machine, Unserved::Machine(detail)))?;
-    }
-
+    // Write frames and suspension crossings are published unconditionally
+    // inside `attach_prepared_providers` -> `finish_side_table_storage` once
+    // storage planning and claim publication complete.
     let extra_root_machines: Vec<(u32, MachineId)> = extra_root_symbols
         .iter()
         .copied()
@@ -7518,6 +7513,10 @@ fn lower_from_side_tables_internal(
         }
     }
 
+    let mut conformance_member_machines = arena::IdSet::new();
+    for member in &conformance_members {
+        conformance_member_machines.insert(member.machine_id);
+    }
     let mut roots = SideTableLoweredRoots {
         service_aliases: context.service_aliases.clone(),
         private_helpers: context
@@ -7531,9 +7530,7 @@ fn lower_from_side_tables_internal(
                 (!declaration.is_public
                     && !declaration.boundary
                     && !declaration.bodyless
-                    && !conformance_members
-                        .iter()
-                        .any(|member| member.machine_id == plan.machine_id))
+                    && !conformance_member_machines.contains(plan.machine_id))
                 .then_some(plan.machine_id)
             })
             .collect(),

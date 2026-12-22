@@ -108,6 +108,39 @@ pub(super) fn plan_specialized_provider_conformance_members(
         return Ok(());
     }
     let specialized_boundaries = context.specialized_boundary_methods.clone();
+    let mut conformance_members_by_item: arena::FlatFnvMap<(u32, u32), Vec<(u32, MachineSource)>> =
+        arena::FlatFnvMap::new();
+    for &(symbol, candidate) in machine_sources {
+        if let MachineSource::ConformanceMember {
+            conformance_item, ..
+        } = candidate
+        {
+            let key = (
+                conformance_item.arena_index(),
+                conformance_item.generation(),
+            );
+            if let Some(entries) = conformance_members_by_item.get_mut(key) {
+                entries.push((symbol, candidate));
+            } else {
+                conformance_members_by_item.insert(key, vec![(symbol, candidate)]);
+            }
+        }
+    }
+    let mut planned_by_source: arena::FlatFnvMap<
+        MachineSource,
+        Vec<semantic_vocabulary::BoundaryMachineId>,
+    > = arena::FlatFnvMap::new();
+    for plan in &context.machine_plans {
+        if let Some(idx) = plan.synthetic_spec
+            && let Some(boundary_id) = context.synthetic_conformance_specs[idx].boundary_id
+        {
+            if let Some(entries) = planned_by_source.get_mut(plan.source) {
+                entries.push(boundary_id);
+            } else {
+                planned_by_source.insert(plan.source, vec![boundary_id]);
+            }
+        }
+    }
     for &(conformance_symbol, _) in provider_conformance_symbols {
         let Some(conformance_item) = context.item_for_symbol(conformance_symbol) else {
             continue;
@@ -137,17 +170,16 @@ pub(super) fn plan_specialized_provider_conformance_members(
             if boundary_spec.requirement.owner != owner {
                 continue;
             }
-            let matching_member = machine_sources
-                .iter()
+            let matching_member = conformance_members_by_item
+                .get((
+                    conformance_item.arena_index(),
+                    conformance_item.generation(),
+                ))
+                .into_iter()
+                .flatten()
                 .copied()
                 .find(|&(_, candidate)| {
-                    matches!(
-                        candidate,
-                        MachineSource::ConformanceMember {
-                            conformance_item: item,
-                            ..
-                        } if item == conformance_item
-                    ) && context.machine_decl(candidate).is_some_and(|decl| {
+                    context.machine_decl(candidate).is_some_and(|decl| {
                         let resolved_req = match candidate {
                             MachineSource::ConformanceMember { member_index, .. } => context
                                 .boundary_requirement_for_member(
@@ -194,13 +226,9 @@ pub(super) fn plan_specialized_provider_conformance_members(
             let Some((member_symbol, member_source)) = matching_member else {
                 continue;
             };
-            let already_planned = context.machine_plans.iter().any(|plan| {
-                plan.source == member_source
-                    && plan.synthetic_spec.is_some_and(|idx| {
-                        context.synthetic_conformance_specs[idx].boundary_id
-                            == Some(boundary_spec.boundary_id)
-                    })
-            });
+            let already_planned = planned_by_source
+                .get(member_source)
+                .is_some_and(|boundaries| boundaries.contains(&boundary_spec.boundary_id));
             if already_planned {
                 continue;
             }
@@ -452,6 +480,11 @@ pub(super) fn plan_specialized_provider_conformance_members(
                     symbolic_const_params: Vec::new(),
                 },
             );
+            if let Some(entries) = planned_by_source.get_mut(member_source) {
+                entries.push(boundary_spec.boundary_id);
+            } else {
+                planned_by_source.insert(member_source, vec![boundary_spec.boundary_id]);
+            }
             if !has_valid_arg_refs
                 && let Some(existing_plan) = matching_spec_id.and_then(|spec_id| {
                     context.machine_plans.iter_mut().find(|plan| {
