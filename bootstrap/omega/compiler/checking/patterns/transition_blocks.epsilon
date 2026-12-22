@@ -91,7 +91,10 @@ machine OmegaScalarCompiler::arm_value_expected(@mutable self, source: @[u8], st
         }
     }
     machine local_type(kind: i32) {
-        transition (kind > 0) && (kind != 2) && (self.type_copy(source, kind) == 1) && (self.type_size(source, kind) > 0) {
+        transition (kind > 0) && (kind != 2) &&
+            ((self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1) ||
+             (self.affine_discardable_sum(kind) == 1)) &&
+            (self.type_size(source, kind) > 0) {
             true -> kind
             _ -> -1
         }
