@@ -13,6 +13,7 @@ use {syntax_trees_text}/storage/owner.omg;
 use {syntax_trees_text}/storage/string_pool.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -100,6 +101,11 @@ public data Block {
     // Standalone callers can still supply independent parser destinations.
     file: |custody|::SourceFile;
     parsed: |syntax|::ParsedText;
+    // Declaration-heavy imports need two pages of roots, fields and types per
+    // block. Even pages reuse the parser rows, odd pages use the overflow.
+    extra_roots: [|parser|::Root; |parser|::ROOT_ITEM_CAPACITY];
+    extra_members: [|declarations|::DataMember; |trees|::DATA_MEMBER_CAPACITY];
+    extra_types: [|types|::TypeReferenceNode; |types|::TYPE_NODE_CAPACITY];
     packed_count: u64;
     entries: [DirectoryEntry; FILES_PER_BLOCK];
 }
@@ -229,8 +235,8 @@ machine describe(
     }
 }
 
-// A column has the same width as its parser destination. Each live
-// prefix therefore occupies at most two consecutive blocks.
+// Split at the parser page width. A file occupies at most two consecutive
+// pages, including when both pages live in one directory block.
 data Split [copy] {
     block: u64;
     slot: u64;
@@ -271,6 +277,66 @@ machine split(
     }
 }
 
+machine write_roots(
+    block: @mutable Block,
+    page: u64
+) -> @mutable [|parser|::Root] {
+    match page % 2 == 0 {
+        true -> @mutable block.parsed.roots.items[..],
+        false -> @mutable block.extra_roots[..]
+    }
+}
+
+machine read_roots(
+    block: @Block,
+    page: u64
+) -> @[|parser|::Root] {
+    match page % 2 == 0 {
+        true -> @block.parsed.roots.items[..],
+        false -> @block.extra_roots[..]
+    }
+}
+
+machine write_members(
+    block: @mutable Block,
+    page: u64
+) -> @mutable [|declarations|::DataMember] {
+    match page % 2 == 0 {
+        true -> @mutable block.parsed.roots.tables.data_members[..],
+        false -> @mutable block.extra_members[..]
+    }
+}
+
+machine read_members(
+    block: @Block,
+    page: u64
+) -> @[|declarations|::DataMember] {
+    match page % 2 == 0 {
+        true -> @block.parsed.roots.tables.data_members[..],
+        false -> @block.extra_members[..]
+    }
+}
+
+machine write_types(
+    block: @mutable Block,
+    page: u64
+) -> @mutable [|types|::TypeReferenceNode] {
+    match page % 2 == 0 {
+        true -> @mutable block.parsed.roots.tables.type_references.nodes[..],
+        false -> @mutable block.extra_types[..]
+    }
+}
+
+machine read_types(
+    block: @Block,
+    page: u64
+) -> @[|types|::TypeReferenceNode] {
+    match page % 2 == 0 {
+        true -> @block.parsed.roots.tables.type_references.nodes[..],
+        false -> @block.extra_types[..]
+    }
+}
+
 machine store_tokens_decoded_bytes_through_roots_conformances_items(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
@@ -300,10 +366,10 @@ machine store_tokens_decoded_bytes_through_roots_conformances_items(
             false,
         tokens_decoded_bytes.second > 0 && (tokens_decoded_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.tokens.decoded_bytes[..], @mutable blocks[tokens_decoded_bytes.block + 1].parsed.tokens.decoded_bytes[..], tokens_decoded_bytes.first, 0, tokens_decoded_bytes.second)) ->
             false,
-        !roots_items.valid || roots_items.block >= blocks.length -> false,
-        !|slice|::copy_range::<|parser|::Root>(@page.roots.items[..], @mutable blocks[roots_items.block].parsed.roots.items[..], 0, roots_items.slot, roots_items.first) ->
+        !roots_items.valid || roots_items.block / 2 >= blocks.length -> false,
+        !|slice|::copy_range::<|parser|::Root>(@page.roots.items[..], write_roots(@mutable blocks[roots_items.block / 2], roots_items.block), 0, roots_items.slot, roots_items.first) ->
             false,
-        roots_items.second > 0 && (roots_items.block + 1 >= blocks.length || !|slice|::copy_range::<|parser|::Root>(@page.roots.items[..], @mutable blocks[roots_items.block + 1].parsed.roots.items[..], roots_items.first, 0, roots_items.second)) ->
+        roots_items.second > 0 && ((roots_items.block +| 1) / 2 >= blocks.length || !|slice|::copy_range::<|parser|::Root>(@page.roots.items[..], write_roots(@mutable blocks[(roots_items.block +| 1) / 2], roots_items.block +| 1), roots_items.first, 0, roots_items.second)) ->
             false,
         !roots_members.valid || roots_members.block >= blocks.length -> false,
         !|slice|::copy_range::<|ids|::Identifier>(@page.roots.members[..], @mutable blocks[roots_members.block].parsed.roots.members[..], 0, roots_members.slot, roots_members.first) ->
@@ -459,10 +525,10 @@ machine store_trees_mathematics_parameters_through_trees_capability_members(
             false,
         trees_mathematics_parameters.second > 0 && (trees_mathematics_parameters.block + 1 >= blocks.length || !|slice|::copy_range::<|math|::Parameter>(@page.roots.tables.mathematics.parameters[..], @mutable blocks[trees_mathematics_parameters.block + 1].parsed.roots.tables.mathematics.parameters[..], trees_mathematics_parameters.first, 0, trees_mathematics_parameters.second)) ->
             false,
-        !trees_data_members.valid || trees_data_members.block >= blocks.length -> false,
-        !|slice|::copy_range::<|declarations|::DataMember>(@page.roots.tables.data_members[..], @mutable blocks[trees_data_members.block].parsed.roots.tables.data_members[..], 0, trees_data_members.slot, trees_data_members.first) ->
+        !trees_data_members.valid || trees_data_members.block / 2 >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::DataMember>(@page.roots.tables.data_members[..], write_members(@mutable blocks[trees_data_members.block / 2], trees_data_members.block), 0, trees_data_members.slot, trees_data_members.first) ->
             false,
-        trees_data_members.second > 0 && (trees_data_members.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::DataMember>(@page.roots.tables.data_members[..], @mutable blocks[trees_data_members.block + 1].parsed.roots.tables.data_members[..], trees_data_members.first, 0, trees_data_members.second)) ->
+        trees_data_members.second > 0 && ((trees_data_members.block +| 1) / 2 >= blocks.length || !|slice|::copy_range::<|declarations|::DataMember>(@page.roots.tables.data_members[..], write_members(@mutable blocks[(trees_data_members.block +| 1) / 2], trees_data_members.block +| 1), trees_data_members.first, 0, trees_data_members.second)) ->
             false,
         !trees_inline_data_defs.valid || trees_inline_data_defs.block >= blocks.length -> false,
         !|slice|::copy_range::<|declarations|::DataDefinition>(@page.roots.tables.inline_data_defs[..], @mutable blocks[trees_inline_data_defs.block].parsed.roots.tables.inline_data_defs[..], 0, trees_inline_data_defs.slot, trees_inline_data_defs.first) ->
@@ -792,10 +858,10 @@ machine store_flow_targets_through_refs_names(
             false,
         refs_generated_names_owned_bytes.second > 0 && (refs_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.roots.tables.type_references.generated_names.owned_bytes[..], @mutable blocks[refs_generated_names_owned_bytes.block + 1].parsed.roots.tables.type_references.generated_names.owned_bytes[..], refs_generated_names_owned_bytes.first, 0, refs_generated_names_owned_bytes.second)) ->
             false,
-        !refs_nodes.valid || refs_nodes.block >= blocks.length -> false,
-        !|slice|::copy_range::<|types|::TypeReferenceNode>(@page.roots.tables.type_references.nodes[..], @mutable blocks[refs_nodes.block].parsed.roots.tables.type_references.nodes[..], 0, refs_nodes.slot, refs_nodes.first) ->
+        !refs_nodes.valid || refs_nodes.block / 2 >= blocks.length -> false,
+        !|slice|::copy_range::<|types|::TypeReferenceNode>(@page.roots.tables.type_references.nodes[..], write_types(@mutable blocks[refs_nodes.block / 2], refs_nodes.block), 0, refs_nodes.slot, refs_nodes.first) ->
             false,
-        refs_nodes.second > 0 && (refs_nodes.block + 1 >= blocks.length || !|slice|::copy_range::<|types|::TypeReferenceNode>(@page.roots.tables.type_references.nodes[..], @mutable blocks[refs_nodes.block + 1].parsed.roots.tables.type_references.nodes[..], refs_nodes.first, 0, refs_nodes.second)) ->
+        refs_nodes.second > 0 && ((refs_nodes.block +| 1) / 2 >= blocks.length || !|slice|::copy_range::<|types|::TypeReferenceNode>(@page.roots.tables.type_references.nodes[..], write_types(@mutable blocks[(refs_nodes.block +| 1) / 2], refs_nodes.block +| 1), refs_nodes.first, 0, refs_nodes.second)) ->
             false,
         !refs_names.valid || refs_names.block >= blocks.length -> false,
         !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.type_references.names[..], @mutable blocks[refs_names.block].parsed.roots.tables.type_references.names[..], 0, refs_names.slot, refs_names.first) ->
@@ -877,10 +943,10 @@ machine load_tokens_decoded_bytes_through_roots_conformances_items(
             false,
         tokens_decoded_bytes.second > 0 && (tokens_decoded_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[tokens_decoded_bytes.block + 1].parsed.tokens.decoded_bytes[..], @mutable page.tokens.decoded_bytes[..], 0, tokens_decoded_bytes.first, tokens_decoded_bytes.second)) ->
             false,
-        !roots_items.valid || roots_items.block >= blocks.length -> false,
-        !|slice|::copy_range::<|parser|::Root>(@blocks[roots_items.block].parsed.roots.items[..], @mutable page.roots.items[..], roots_items.slot, 0, roots_items.first) ->
+        !roots_items.valid || roots_items.block / 2 >= blocks.length -> false,
+        !|slice|::copy_range::<|parser|::Root>(read_roots(@blocks[roots_items.block / 2], roots_items.block), @mutable page.roots.items[..], roots_items.slot, 0, roots_items.first) ->
             false,
-        roots_items.second > 0 && (roots_items.block + 1 >= blocks.length || !|slice|::copy_range::<|parser|::Root>(@blocks[roots_items.block + 1].parsed.roots.items[..], @mutable page.roots.items[..], 0, roots_items.first, roots_items.second)) ->
+        roots_items.second > 0 && ((roots_items.block +| 1) / 2 >= blocks.length || !|slice|::copy_range::<|parser|::Root>(read_roots(@blocks[(roots_items.block +| 1) / 2], roots_items.block +| 1), @mutable page.roots.items[..], 0, roots_items.first, roots_items.second)) ->
             false,
         !roots_members.valid || roots_members.block >= blocks.length -> false,
         !|slice|::copy_range::<|ids|::Identifier>(@blocks[roots_members.block].parsed.roots.members[..], @mutable page.roots.members[..], roots_members.slot, 0, roots_members.first) ->
@@ -1036,10 +1102,10 @@ machine load_trees_mathematics_parameters_through_trees_capability_members(
             false,
         trees_mathematics_parameters.second > 0 && (trees_mathematics_parameters.block + 1 >= blocks.length || !|slice|::copy_range::<|math|::Parameter>(@blocks[trees_mathematics_parameters.block + 1].parsed.roots.tables.mathematics.parameters[..], @mutable page.roots.tables.mathematics.parameters[..], 0, trees_mathematics_parameters.first, trees_mathematics_parameters.second)) ->
             false,
-        !trees_data_members.valid || trees_data_members.block >= blocks.length -> false,
-        !|slice|::copy_range::<|declarations|::DataMember>(@blocks[trees_data_members.block].parsed.roots.tables.data_members[..], @mutable page.roots.tables.data_members[..], trees_data_members.slot, 0, trees_data_members.first) ->
+        !trees_data_members.valid || trees_data_members.block / 2 >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::DataMember>(read_members(@blocks[trees_data_members.block / 2], trees_data_members.block), @mutable page.roots.tables.data_members[..], trees_data_members.slot, 0, trees_data_members.first) ->
             false,
-        trees_data_members.second > 0 && (trees_data_members.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::DataMember>(@blocks[trees_data_members.block + 1].parsed.roots.tables.data_members[..], @mutable page.roots.tables.data_members[..], 0, trees_data_members.first, trees_data_members.second)) ->
+        trees_data_members.second > 0 && ((trees_data_members.block +| 1) / 2 >= blocks.length || !|slice|::copy_range::<|declarations|::DataMember>(read_members(@blocks[(trees_data_members.block +| 1) / 2], trees_data_members.block +| 1), @mutable page.roots.tables.data_members[..], 0, trees_data_members.first, trees_data_members.second)) ->
             false,
         !trees_inline_data_defs.valid || trees_inline_data_defs.block >= blocks.length -> false,
         !|slice|::copy_range::<|declarations|::DataDefinition>(@blocks[trees_inline_data_defs.block].parsed.roots.tables.inline_data_defs[..], @mutable page.roots.tables.inline_data_defs[..], trees_inline_data_defs.slot, 0, trees_inline_data_defs.first) ->
@@ -1369,10 +1435,10 @@ machine load_flow_targets_through_refs_names(
             false,
         refs_generated_names_owned_bytes.second > 0 && (refs_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[refs_generated_names_owned_bytes.block + 1].parsed.roots.tables.type_references.generated_names.owned_bytes[..], @mutable page.roots.tables.type_references.generated_names.owned_bytes[..], 0, refs_generated_names_owned_bytes.first, refs_generated_names_owned_bytes.second)) ->
             false,
-        !refs_nodes.valid || refs_nodes.block >= blocks.length -> false,
-        !|slice|::copy_range::<|types|::TypeReferenceNode>(@blocks[refs_nodes.block].parsed.roots.tables.type_references.nodes[..], @mutable page.roots.tables.type_references.nodes[..], refs_nodes.slot, 0, refs_nodes.first) ->
+        !refs_nodes.valid || refs_nodes.block / 2 >= blocks.length -> false,
+        !|slice|::copy_range::<|types|::TypeReferenceNode>(read_types(@blocks[refs_nodes.block / 2], refs_nodes.block), @mutable page.roots.tables.type_references.nodes[..], refs_nodes.slot, 0, refs_nodes.first) ->
             false,
-        refs_nodes.second > 0 && (refs_nodes.block + 1 >= blocks.length || !|slice|::copy_range::<|types|::TypeReferenceNode>(@blocks[refs_nodes.block + 1].parsed.roots.tables.type_references.nodes[..], @mutable page.roots.tables.type_references.nodes[..], 0, refs_nodes.first, refs_nodes.second)) ->
+        refs_nodes.second > 0 && ((refs_nodes.block +| 1) / 2 >= blocks.length || !|slice|::copy_range::<|types|::TypeReferenceNode>(read_types(@blocks[(refs_nodes.block +| 1) / 2], refs_nodes.block +| 1), @mutable page.roots.tables.type_references.nodes[..], 0, refs_nodes.first, refs_nodes.second)) ->
             false,
         !refs_names.valid || refs_names.block >= blocks.length -> false,
         !|slice|::copy_range::<|ids|::Identifier>(@blocks[refs_names.block].parsed.roots.tables.type_references.names[..], @mutable page.roots.tables.type_references.names[..], refs_names.slot, 0, refs_names.first) ->

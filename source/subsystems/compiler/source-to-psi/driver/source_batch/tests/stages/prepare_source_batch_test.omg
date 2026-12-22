@@ -1318,5 +1318,11 @@ public machine test_retained_storage_budget()
     let typing_bytes: u64 = |batch|::block_count(files) *| size_of::<|type_batch|::TypedPage>();
     let preparation_bytes: u64 = |batch|::block_count(files) *| size_of::<|prepare|::PreparedPage>();
     check(syntax_bytes > 0 && resolution_bytes > 0 && typing_bytes > 0 && preparation_bytes > 0);
-    check(syntax_bytes +| resolution_bytes +| typing_bytes +| preparation_bytes < 2000000000u64);
+    // Alpha's with_pages and with_publication use separate native frames.
+    // Keep each below the signed displacement limit. Both remain live, so
+    // also bound the total, including the retained token spelling pools.
+    let pages: u64 = syntax_bytes +| resolution_bytes;
+    let publication: u64 = typing_bytes +| preparation_bytes;
+    check(pages < 2000000000u64 && publication < 2000000000u64);
+    check(pages +| publication < 2400000000u64);
 }
