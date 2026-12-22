@@ -1,41 +1,46 @@
 use integer_core_and_order.omg as ico;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 
 public machine emit_clamp(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     laws: @mutable |ico|::IntegerClampLaws
 ) {
-    laws.int_clamp_nonneg = prove_int_clamp_nonneg(arena, terms, decls, core);
+    laws.int_clamp_nonneg = prove_int_clamp_nonneg(arena, terms, memo, work, decls, core);
     laws.int_clamp_nonneg_nonneg = prove_int_clamp_nonneg_nonneg(arena, terms, decls, core, order, laws);
-    laws.int_clamp_nonneg_of_nonneg = prove_int_clamp_nonneg_of_nonneg(arena, terms, decls, core, order, laws);
+    laws.int_clamp_nonneg_of_nonneg = prove_int_clamp_nonneg_of_nonneg(arena, terms, memo, work, decls, core, order, laws);
     laws.int_le_clamp_nonneg = prove_int_le_clamp_nonneg(arena, terms, decls, core, order, laws);
-    laws.int_clamp_nonneg_le_of_le = prove_int_clamp_nonneg_le_of_le(arena, terms, decls, core, laws);
-    laws.int_clamp_nonneg_lt_of_lt = prove_int_clamp_nonneg_lt_of_lt(arena, terms, decls, core, laws);
-    laws.int_sub_lt_monotone_antitone_left = prove_int_sub_lt_monotone_antitone_left(arena, terms, decls, core, order);
-    laws.int_sub_lt_monotone_antitone_right = prove_int_sub_lt_monotone_antitone_right(arena, terms, decls, core, order);
-    laws.int_lt_to_sub_pos = prove_int_lt_to_sub_pos(arena, terms, decls, core, order, laws);
-    laws.int_clamp_nonneg_of_le_zero = prove_int_clamp_nonneg_of_le_zero(arena, terms, decls, core, order, laws);
-    laws.int_clamp_nonneg_mono = prove_int_clamp_nonneg_mono(arena, terms, decls, core, order, laws);
-    laws.int_clamp_range = prove_int_clamp_range(arena, terms, decls, core, laws);
+    laws.int_clamp_nonneg_le_of_le = prove_int_clamp_nonneg_le_of_le(arena, terms, memo, work, decls, core, laws);
+    laws.int_clamp_nonneg_lt_of_lt = prove_int_clamp_nonneg_lt_of_lt(arena, terms, memo, work, decls, core, laws);
+    laws.int_sub_lt_monotone_antitone_left = prove_int_sub_lt_monotone_antitone_left(arena, terms, memo, work, decls, core, order);
+    laws.int_sub_lt_monotone_antitone_right = prove_int_sub_lt_monotone_antitone_right(arena, terms, memo, work, decls, core, order);
+    laws.int_lt_to_sub_pos = prove_int_lt_to_sub_pos(arena, terms, memo, work, decls, core, order, laws);
+    laws.int_clamp_nonneg_of_le_zero = prove_int_clamp_nonneg_of_le_zero(arena, terms, memo, work, decls, core, order, laws);
+    laws.int_clamp_nonneg_mono = prove_int_clamp_nonneg_mono(arena, terms, memo, work, decls, core, order, laws);
+    laws.int_clamp_range = prove_int_clamp_range(arena, terms, memo, work, decls, core, laws);
     laws.int_clamp_range_def_eq = prove_int_clamp_range_def_eq(arena, terms, decls, core, laws);
-    laws.int_clamp_range_mono = prove_int_clamp_range_mono(arena, terms, decls, core, order, laws);
+    laws.int_clamp_range_mono = prove_int_clamp_range_mono(arena, terms, memo, work, decls, core, order, laws);
     laws.int_sub_def_eq = prove_int_sub_def_eq(arena, terms, decls, core);
-    laws.int_clamp_range_id = prove_int_clamp_range_id(arena, terms, decls, core, order, laws);
+    laws.int_clamp_range_id = prove_int_clamp_range_id(arena, terms, memo, work, decls, core, order, laws);
 }
 
 // int_clamp_nonneg : Int -> Int
 machine prove_int_clamp_nonneg(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let statement: u32 = |ico|::term_arrow(arena, terms, integer, integer);
+    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, integer, integer);
 
     let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
     let irec: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ZERO);
@@ -86,6 +91,8 @@ machine prove_int_clamp_nonneg_nonneg(
 machine prove_int_clamp_nonneg_of_nonneg(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
@@ -97,7 +104,7 @@ machine prove_int_clamp_nonneg_of_nonneg(
     let h_ty: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, bound_0);
     let cx: u32 = |ico|::term_apply1(arena, terms, prior.int_clamp_nonneg, bound_0);
     let identity: u32 = |ico|::term_id(arena, terms, integer, cx, bound_0);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, h_ty, identity);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h_ty, identity);
     let statement: u32 = |ico|::term_pi(arena, terms, integer, arrow);
 
     let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
@@ -119,8 +126,8 @@ machine prove_int_clamp_nonneg_of_nonneg(
     let nd: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, d);
     let z_plus_nd: u32 = |ico|::term_apply2(arena, terms, core.int_add, z, nd);
     let z_eq: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, nd);
-    let nd_eq_z: u32 = |ico|::proof_sym(arena, terms, integer, z_plus_nd, nd, z_eq);
-    let nd_eq_nk: u32 = |ico|::proof_trans(arena, terms, integer, nd, z_plus_nd, nk_4, nd_eq_z, e);
+    let nd_eq_z: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, z_plus_nd, nd, z_eq);
+    let nd_eq_nk: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, nd, z_plus_nd, nk_4, nd_eq_z, e);
     let empty_type: u32 = |ico|::term_empty(arena, terms);
     let box_empty: u32 = |ico|::term_box(arena, terms, empty_type);
     let sort_type: u32 = |ico|::term_sort_type(arena, terms, 0);
@@ -188,6 +195,8 @@ machine prove_int_le_clamp_nonneg(
 machine prove_int_clamp_nonneg_le_of_le(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerClampLaws
@@ -200,8 +209,8 @@ machine prove_int_clamp_nonneg_le_of_le(
     let h2: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, bound_0);
     let ca: u32 = |ico|::term_apply1(arena, terms, prior.int_clamp_nonneg, bound_1);
     let concl: u32 = |ico|::term_apply2(arena, terms, core.int_le, ca, bound_0);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, h2, concl);
-    let arrow_2: u32 = |ico|::term_arrow(arena, terms, h1, arrow);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, concl);
+    let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, h1, arrow);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow_2);
     let statement: u32 = |ico|::term_pi(arena, terms, integer, binder);
 
@@ -211,8 +220,8 @@ machine prove_int_clamp_nonneg_le_of_le(
     let h2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, bound_1);
     let cx: u32 = |ico|::term_apply1(arena, terms, prior.int_clamp_nonneg, bound_0);
     let concl_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, cx, bound_1);
-    let arrow_3: u32 = |ico|::term_arrow(arena, terms, h2_2, concl_2);
-    let arrow_4: u32 = |ico|::term_arrow(arena, terms, h1_2, arrow_3);
+    let arrow_3: u32 = |ico|::term_arrow(arena, terms, memo, work, h2_2, concl_2);
+    let arrow_4: u32 = |ico|::term_arrow(arena, terms, memo, work, h1_2, arrow_3);
     let motive: u32 = |ico|::term_lambda(arena, terms, integer, arrow_4);
     let nk: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, bound_0);
     let h1_ty: u32 = |ico|::term_apply2(arena, terms, core.int_le, nk, bound_1);
@@ -236,6 +245,8 @@ machine prove_int_clamp_nonneg_le_of_le(
 machine prove_int_clamp_nonneg_lt_of_lt(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerClampLaws
@@ -248,8 +259,8 @@ machine prove_int_clamp_nonneg_lt_of_lt(
     let h2: u32 = |ico|::term_apply2(arena, terms, core.int_lt, z, bound_0);
     let ca: u32 = |ico|::term_apply1(arena, terms, prior.int_clamp_nonneg, bound_1);
     let concl: u32 = |ico|::term_apply2(arena, terms, core.int_lt, ca, bound_0);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, h2, concl);
-    let arrow_2: u32 = |ico|::term_arrow(arena, terms, h1, arrow);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, concl);
+    let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, h1, arrow);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow_2);
     let statement: u32 = |ico|::term_pi(arena, terms, integer, binder);
 
@@ -259,8 +270,8 @@ machine prove_int_clamp_nonneg_lt_of_lt(
     let h2_2: u32 = |ico|::term_apply2(arena, terms, core.int_lt, z, bound_1);
     let cx: u32 = |ico|::term_apply1(arena, terms, prior.int_clamp_nonneg, bound_0);
     let concl_2: u32 = |ico|::term_apply2(arena, terms, core.int_lt, cx, bound_1);
-    let arrow_3: u32 = |ico|::term_arrow(arena, terms, h2_2, concl_2);
-    let arrow_4: u32 = |ico|::term_arrow(arena, terms, h1_2, arrow_3);
+    let arrow_3: u32 = |ico|::term_arrow(arena, terms, memo, work, h2_2, concl_2);
+    let arrow_4: u32 = |ico|::term_arrow(arena, terms, memo, work, h1_2, arrow_3);
     let motive: u32 = |ico|::term_lambda(arena, terms, integer, arrow_4);
     let nk: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, bound_0);
     let h1_ty: u32 = |ico|::term_apply2(arena, terms, core.int_lt, nk, bound_1);
@@ -284,6 +295,8 @@ machine prove_int_clamp_nonneg_lt_of_lt(
 machine prove_int_sub_lt_monotone_antitone_left(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws
@@ -298,8 +311,8 @@ machine prove_int_sub_lt_monotone_antitone_left(
     let lhs: u32 = |ico|::term_apply2(arena, terms, core.int_sub, bound_3, bound_1);
     let rhs: u32 = |ico|::term_apply2(arena, terms, core.int_sub, bound_2, bound_0);
     let concl: u32 = |ico|::term_apply2(arena, terms, core.int_lt, lhs, rhs);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, h2, concl);
-    let arrow_2: u32 = |ico|::term_arrow(arena, terms, h1, arrow);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, concl);
+    let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, h1, arrow);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow_2);
     let binder_2: u32 = |ico|::term_pi(arena, terms, integer, binder);
     let binder_3: u32 = |ico|::term_pi(arena, terms, integer, binder_2);
@@ -339,12 +352,12 @@ machine prove_int_sub_lt_monotone_antitone_left(
     let constant_zero_4: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_comm);
     let applied_10: u32 = |ico|::term_apply(arena, terms, constant_zero_4, one);
     let applied_11: u32 = |ico|::term_apply(arena, terms, applied_10, nb1);
-    let p2: u32 = |ico|::proof_cong(arena, terms, integer, integer, add_m1, apply2, apply2_2, applied_11);
+    let p2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_m1, apply2, apply2_2, applied_11);
     let applied_12: u32 = |ico|::term_apply(arena, terms, applied_8, nb1);
     let applied_13: u32 = |ico|::term_apply(arena, terms, applied_12, one);
-    let p3: u32 = |ico|::proof_sym(arena, terms, integer, target, mid2, applied_13);
-    let p12: u32 = |ico|::proof_trans(arena, terms, integer, lhs_2, mid1, mid2, p1, p2);
-    let equality: u32 = |ico|::proof_trans(arena, terms, integer, lhs_2, mid2, target, p12, p3);
+    let p3: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, target, mid2, applied_13);
+    let p12: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs_2, mid1, mid2, p1, p2);
+    let equality: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs_2, mid2, target, p12, p3);
     let rhs_2: u32 = |ico|::term_apply2(arena, terms, core.int_sub, bound_4, bound_2);
     let constant_zero_5: u32 = |ico|::term_constant_zero(arena, terms, order.int_le_subst_left);
     let applied_14: u32 = |ico|::term_apply(arena, terms, constant_zero_5, lhs_2);
@@ -369,6 +382,8 @@ machine prove_int_sub_lt_monotone_antitone_left(
 machine prove_int_sub_lt_monotone_antitone_right(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws
@@ -383,8 +398,8 @@ machine prove_int_sub_lt_monotone_antitone_right(
     let lhs: u32 = |ico|::term_apply2(arena, terms, core.int_sub, bound_3, bound_1);
     let rhs: u32 = |ico|::term_apply2(arena, terms, core.int_sub, bound_2, bound_0);
     let concl: u32 = |ico|::term_apply2(arena, terms, core.int_lt, lhs, rhs);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, h2, concl);
-    let arrow_2: u32 = |ico|::term_arrow(arena, terms, h1, arrow);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, concl);
+    let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, h1, arrow);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow_2);
     let binder_2: u32 = |ico|::term_pi(arena, terms, integer, binder);
     let binder_3: u32 = |ico|::term_pi(arena, terms, integer, binder_2);
@@ -425,6 +440,8 @@ machine prove_int_sub_lt_monotone_antitone_right(
 machine prove_int_lt_to_sub_pos(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
@@ -437,7 +454,7 @@ machine prove_int_lt_to_sub_pos(
     let h: u32 = |ico|::term_apply2(arena, terms, core.int_lt, bound_1, bound_0);
     let diff: u32 = |ico|::term_apply2(arena, terms, core.int_sub, bound_0, bound_1);
     let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_lt, z, diff);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, h, apply2);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h, apply2);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow);
     let statement: u32 = |ico|::term_pi(arena, terms, integer, binder);
 
@@ -469,6 +486,8 @@ machine prove_int_lt_to_sub_pos(
 machine prove_int_clamp_nonneg_of_le_zero(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
@@ -480,7 +499,7 @@ machine prove_int_clamp_nonneg_of_le_zero(
     let cx: u32 = |ico|::term_apply1(arena, terms, prior.int_clamp_nonneg, bound_0);
     let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, bound_0, z);
     let identity: u32 = |ico|::term_id(arena, terms, integer, cx, z);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, apply2, identity);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, apply2, identity);
     let statement: u32 = |ico|::term_pi(arena, terms, integer, arrow);
 
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
@@ -500,6 +519,8 @@ machine prove_int_clamp_nonneg_of_le_zero(
 machine prove_int_clamp_nonneg_mono(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
@@ -512,7 +533,7 @@ machine prove_int_clamp_nonneg_mono(
     let cy: u32 = |ico|::term_apply1(arena, terms, prior.int_clamp_nonneg, bound_0);
     let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, bound_1, bound_0);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, cx, cy);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, apply2, apply2_2);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, apply2, apply2_2);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow);
     let statement: u32 = |ico|::term_pi(arena, terms, integer, binder);
 
@@ -537,14 +558,16 @@ machine prove_int_clamp_nonneg_mono(
 machine prove_int_clamp_range(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerClampLaws
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, integer, integer);
-    let arrow_2: u32 = |ico|::term_arrow(arena, terms, integer, arrow);
-    let statement: u32 = |ico|::term_arrow(arena, terms, integer, arrow_2);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, integer, integer);
+    let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, integer, arrow);
+    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, integer, arrow_2);
 
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
@@ -599,6 +622,8 @@ machine prove_int_clamp_range_def_eq(
 machine prove_int_clamp_range_mono(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
@@ -616,7 +641,7 @@ machine prove_int_clamp_range_mono(
     let cy: u32 = |ico|::term_apply(arena, terms, applied_2, bound_0);
     let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, bound_1, bound_0);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, cx, cy);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, apply2, apply2_2);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, apply2, apply2_2);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow);
     let binder_2: u32 = |ico|::term_pi(arena, terms, integer, binder);
     let binder_3: u32 = |ico|::term_pi(arena, terms, integer, binder_2);
@@ -701,6 +726,8 @@ machine prove_int_sub_def_eq(
 machine prove_int_clamp_range_id(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [|ico|::ProofDeclaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
@@ -717,8 +744,8 @@ machine prove_int_clamp_range_id(
     let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, bound_2, bound_0);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, bound_0, bound_1);
     let identity: u32 = |ico|::term_id(arena, terms, integer, clamped, bound_0);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, apply2_2, identity);
-    let arrow_2: u32 = |ico|::term_arrow(arena, terms, apply2, arrow);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, apply2_2, identity);
+    let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, apply2, arrow);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow_2);
     let binder_2: u32 = |ico|::term_pi(arena, terms, integer, binder);
     let statement: u32 = |ico|::term_pi(arena, terms, integer, binder_2);
@@ -752,15 +779,15 @@ machine prove_int_clamp_range_id(
     let lo_plus_xlo: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_4, x_sub_lo);
     let xlo_plus_lo: u32 = |ico|::term_apply2(arena, terms, core.int_add, x_sub_lo, bound_4);
     let add_lo: u32 = |ico|::term_apply1(arena, terms, core.int_add, bound_4);
-    let e_lo_1: u32 = |ico|::proof_cong(arena, terms, integer, integer, add_lo, cx_lo, x_sub_lo, c1);
+    let e_lo_1: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_lo, cx_lo, x_sub_lo, c1);
     let constant_zero_5: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_comm);
     let applied_13: u32 = |ico|::term_apply(arena, terms, constant_zero_5, bound_4);
     let e_lo_2: u32 = |ico|::term_apply(arena, terms, applied_13, x_sub_lo);
     let constant_zero_6: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_cancel_sub);
     let applied_14: u32 = |ico|::term_apply(arena, terms, constant_zero_6, bound_2);
     let e_lo_3: u32 = |ico|::term_apply(arena, terms, applied_14, bound_4);
-    let trans: u32 = |ico|::proof_trans(arena, terms, integer, lo_plus_cx, lo_plus_xlo, xlo_plus_lo, e_lo_1, e_lo_2);
-    let e_lo: u32 = |ico|::proof_trans(arena, terms, integer, lo_plus_cx, xlo_plus_lo, bound_2, trans, e_lo_3);
+    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lo_plus_cx, lo_plus_xlo, xlo_plus_lo, e_lo_1, e_lo_2);
+    let e_lo: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lo_plus_cx, xlo_plus_lo, bound_2, trans, e_lo_3);
     let applied_15: u32 = |ico|::term_apply(arena, terms, constant_zero, bound_4);
     let applied_16: u32 = |ico|::term_apply(arena, terms, applied_15, bound_3);
     let full_lhs: u32 = |ico|::term_apply(arena, terms, applied_16, bound_2);
@@ -778,7 +805,7 @@ machine prove_int_clamp_range_id(
     let inner: u32 = |ico|::term_apply1(arena, terms, prior.int_clamp_nonneg, apply2_4);
     let apply2_5: u32 = |ico|::term_apply2(arena, terms, core.int_sub, bound_4, inner);
     let outer_fn: u32 = |ico|::term_lambda(arena, terms, integer, apply2_5);
-    let e_outer_1: u32 = |ico|::proof_cong(arena, terms, integer, integer, outer_fn, lo_plus_cx, bound_2, e_lo);
+    let e_outer_1: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, outer_fn, lo_plus_cx, bound_2, e_lo);
     let x_refl: u32 = |ico|::term_apply1(arena, terms, order.int_le_refl, bound_2);
     let x_sub_x: u32 = |ico|::term_apply2(arena, terms, core.int_sub, bound_2, bound_2);
     let applied_19: u32 = |ico|::term_apply(arena, terms, constant_zero_2, bound_2);
@@ -797,7 +824,7 @@ machine prove_int_clamp_range_id(
     let c2: u32 = |ico|::term_apply(arena, terms, applied_28, z_le_hi_x);
     let mid2: u32 = |ico|::term_apply2(arena, terms, core.int_sub, bound_3, hi_sub_x);
     let sub_hi: u32 = |ico|::term_apply1(arena, terms, core.int_sub, bound_3);
-    let e_outer_2: u32 = |ico|::proof_cong(arena, terms, integer, integer, sub_hi, c_hi_x, hi_sub_x, c2);
+    let e_outer_2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, sub_hi, c_hi_x, hi_sub_x, c2);
     let neg_x: u32 = |ico|::term_apply1(arena, terms, core.int_neg, bound_2);
     let neg_hi: u32 = |ico|::term_apply1(arena, terms, core.int_neg, bound_3);
     let neg_neg_x: u32 = |ico|::term_apply1(arena, terms, core.int_neg, neg_x);
@@ -810,30 +837,30 @@ machine prove_int_clamp_range_id(
     let n1: u32 = |ico|::term_apply(arena, terms, applied_29, neg_x);
     let add_neg_hi: u32 = |ico|::term_apply1(arena, terms, core.int_add, neg_hi);
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, order.int_neg_neg, bound_2);
-    let n2: u32 = |ico|::proof_cong(arena, terms, integer, integer, add_neg_hi, neg_neg_x, bound_2, apply1_2);
-    let n12: u32 = |ico|::proof_trans(arena, terms, integer, neg_hi_sub_x, neg_hi_plus_nnx, neg_hi_plus_x, n1, n2);
+    let n2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_neg_hi, neg_neg_x, bound_2, apply1_2);
+    let n12: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, neg_hi_sub_x, neg_hi_plus_nnx, neg_hi_plus_x, n1, n2);
     let s2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_3, neg_hi_plus_x);
     let apply2_6: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_3, neg_hi);
     let s3: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply2_6, bound_2);
     let s4: u32 = |ico|::term_apply2(arena, terms, core.int_add, zero_term, bound_2);
     let add_hi: u32 = |ico|::term_apply1(arena, terms, core.int_add, bound_3);
-    let p1: u32 = |ico|::proof_cong(arena, terms, integer, integer, add_hi, neg_hi_sub_x, neg_hi_plus_x, n12);
+    let p1: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_hi, neg_hi_sub_x, neg_hi_plus_x, n12);
     let constant_zero_9: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_assoc);
     let applied_30: u32 = |ico|::term_apply(arena, terms, constant_zero_9, bound_3);
     let applied_31: u32 = |ico|::term_apply(arena, terms, applied_30, neg_hi);
     let assoc: u32 = |ico|::term_apply(arena, terms, applied_31, bound_2);
-    let p2: u32 = |ico|::proof_sym(arena, terms, integer, s3, s2, assoc);
+    let p2: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, s3, s2, assoc);
     let apply2_7: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_0, bound_3);
     let add_x_right: u32 = |ico|::term_lambda(arena, terms, integer, apply2_7);
     let apply1_3: u32 = |ico|::term_apply1(arena, terms, order.int_add_neg_right, bound_3);
-    let p3: u32 = |ico|::proof_cong(arena, terms, integer, integer, add_x_right, apply2_6, zero_term, apply1_3);
+    let p3: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_x_right, apply2_6, zero_term, apply1_3);
     let p4: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, bound_2);
-    let trans_2: u32 = |ico|::proof_trans(arena, terms, integer, mid2, s2, s3, p1, p2);
-    let trans_3: u32 = |ico|::proof_trans(arena, terms, integer, mid2, s3, s4, trans_2, p3);
-    let e_outer_3: u32 = |ico|::proof_trans(arena, terms, integer, mid2, s4, bound_2, trans_3, p4);
-    let trans_4: u32 = |ico|::proof_trans(arena, terms, integer, full_lhs, expanded_lhs, mid1, def_eq, e_outer_1);
-    let trans_5: u32 = |ico|::proof_trans(arena, terms, integer, full_lhs, mid1, mid2, trans_4, e_outer_2);
-    let trans_6: u32 = |ico|::proof_trans(arena, terms, integer, full_lhs, mid2, bound_2, trans_5, e_outer_3);
+    let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, mid2, s2, s3, p1, p2);
+    let trans_3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, mid2, s3, s4, trans_2, p3);
+    let e_outer_3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, mid2, s4, bound_2, trans_3, p4);
+    let trans_4: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, full_lhs, expanded_lhs, mid1, def_eq, e_outer_1);
+    let trans_5: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, full_lhs, mid1, mid2, trans_4, e_outer_2);
+    let trans_6: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, full_lhs, mid2, bound_2, trans_5, e_outer_3);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h_hi_ty, trans_6);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, apply2, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
