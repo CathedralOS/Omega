@@ -1,17 +1,10 @@
 use external_coalescing.omg as ec;
 use copy_oct_and_rewrite.omg as co;
-use external_coalescing_entrypoints.omg as ep;
+use slot_graph.omg as graph;
 
 public trait ExternalCoalescingTests {
     machine run()
         crashes? Trap;
-}
-
-public data ExternalCoalescingTestFn = machine() crashes? Trap;
-
-public machine run_external_coalescing_test<const Test: ExternalCoalescingTestFn>()
-    crashes? Trap {
-    Test();
 }
 
 machine require_true(
@@ -189,7 +182,7 @@ public machine test_8byte_and_4x4_external_store_coalescing()
     assert_eq_u32(sp2.n_bytes, 32u32);
 }
 
-public machine test_16byte_copy_quad_matching_and_slot_propagation()
+public machine test_16byte_copy_quad_matching()
     satisfies ExternalCoalescingTests::run
     crashes? Trap {
     // 16-byte copy from local slot 1 to external ptr 20 (interleaved load0, store0, load1, store1).
@@ -236,14 +229,6 @@ public machine test_16byte_copy_quad_matching_and_slot_propagation()
     let ok16: |ec|::CopyQuadCheck = |ec|::match_16byte_copy_quad(ha, hb, true, false, 16u32);
     assert_eq_bool(ok16.matched, true);
     assert_eq_bool(ok16.lo_is_a, true);
-
-    // Transitive vector-slot propagation: slot 0 -> slot 2 -> slot 5 (and reverse 7 -> 5).
-    let src_slots: [u64; 3] = [0u64, 2u64, 7u64];
-    let dst_slots: [u64; 3] = [2u64, 5u64, 5u64];
-    // Start with only slot 0 vector-typed (mask = 1 << 0 = 1).
-    let final_mask: u64 = |ec|::propagate_vector_slot_mask(@src_slots[..], @dst_slots[..], 3u64, 1u64);
-    // Slots {0, 2, 5, 7} => 1 + 4 + 32 + 128 = 165.
-    assert_eq_u64(final_mask, 165u64);
 }
 
 machine make_copy_addr(
@@ -497,28 +482,15 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
     assert_eq_bool(blocked.matched, false);
 }
 
-public machine test_sorted_vec256_slots_and_vector_ranges_lookup()
+public machine test_sorted_vector_ranges_lookup()
     satisfies ExternalCoalescingTests::run
     crashes? Trap {
-    mutable vec256_slots: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let ins1: |ec|::SortedSlotInsertResult = |ec|::insert_sorted_vec256_slot(@mutable vec256_slots[..], 0u64, 9u32);
-    assert_eq_bool(ins1.inserted, true);
-    assert_eq_u64(ins1.slot_count, 1u64);
-    let ins2: |ec|::SortedSlotInsertResult = |ec|::insert_sorted_vec256_slot(@mutable vec256_slots[..], ins1.slot_count, 3u32);
-    assert_eq_bool(ins2.inserted, true);
-    assert_eq_u64(ins2.slot_count, 2u64);
-    let ins_dup: |ec|::SortedSlotInsertResult = |ec|::insert_sorted_vec256_slot(@mutable vec256_slots[..], ins2.slot_count, 9u32);
-    assert_eq_bool(ins_dup.inserted, false);
-    assert_eq_u64(ins_dup.slot_count, 2u64);
-    assert_eq_bool(|ec|::contains_sorted_vec256_slot(@vec256_slots[..], ins_dup.slot_count, 3u32), true);
-    assert_eq_bool(|ec|::contains_sorted_vec256_slot(@vec256_slots[..], ins_dup.slot_count, 5u32), false);
-
-    let empty_range: |ec|::VectorSlotRangeEntry = |ec|::VectorSlotRangeEntry { slot_id: 0u32, range_start: 0u32, range_end: 0u32 };
-    mutable ranges: [|ec|::VectorSlotRangeEntry; 4] = [empty_range, empty_range, empty_range, empty_range];
-    let r1: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[..], 0u64, 4u32, 32u32, 16u32);
-    let r2: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[..], r1.range_count, 2u32, 0u32, 16u32);
-    let r3: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[..], r2.range_count, 4u32, 0u32, 8u32);
-    let r_dup: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[..], r3.range_count, 4u32, 32u32, 16u32);
+    let empty_range: |graph|::Range = |graph|::Range { slot_id: 0u32, range_start: 0u32, range_end: 0u32 };
+    mutable ranges: [|graph|::Range; 4] = [empty_range, empty_range, empty_range, empty_range];
+    let r1: |graph|::Insert = |graph|::add_range(@mutable ranges[..], 0u64, 4u32, 32u32, 16u32);
+    let r2: |graph|::Insert = |graph|::add_range(@mutable ranges[..], r1.range_count, 2u32, 0u32, 16u32);
+    let r3: |graph|::Insert = |graph|::add_range(@mutable ranges[..], r2.range_count, 4u32, 0u32, 8u32);
+    let r_dup: |graph|::Insert = |graph|::add_range(@mutable ranges[..], r3.range_count, 4u32, 32u32, 16u32);
     assert_eq_bool(r1.inserted, true);
     assert_eq_bool(r1.overflow, false);
     assert_eq_bool(r2.inserted, true);
@@ -529,50 +501,77 @@ public machine test_sorted_vec256_slots_and_vector_ranges_lookup()
     assert_eq_bool(r_dup.overflow, false);
     assert_eq_u64(r_dup.range_count, 3u64);
     // Negative twin: inserting a new distinct range into a full slice reports overflow.
-    let r_ov: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[0..3], 3u64, 9u32, 0u32, 16u32);
+    let r_ov: |graph|::Insert = |graph|::add_range(@mutable ranges[0..3], 3u64, 9u32, 0u32, 16u32);
     assert_eq_bool(r_ov.inserted, false);
     assert_eq_bool(r_ov.overflow, true);
     assert_eq_u64(r_ov.range_count, 3u64);
 
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@ranges[..], r_dup.range_count, 4u32, 24u32, 16u32), true);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@ranges[..], r_dup.range_count, 4u32, 8u32, 16u32), false);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@ranges[..], r_dup.range_count, 2u32, 8u32, 16u32), true);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@ranges[..], r_dup.range_count, 7u32, 0u32, 16u32), false);
+    assert_eq_bool(|graph|::overlaps(@ranges[..], r_dup.range_count, 4u32, 24u32, 16u32), true);
+    assert_eq_bool(|graph|::overlaps(@ranges[..], r_dup.range_count, 4u32, 8u32, 16u32), false);
+    assert_eq_bool(|graph|::overlaps(@ranges[..], r_dup.range_count, 2u32, 8u32, 16u32), true);
+    assert_eq_bool(|graph|::overlaps(@ranges[..], r_dup.range_count, 7u32, 0u32, 16u32), false);
 }
 
-public machine test_vector_slot_bfs_deep_undirected_chain()
+machine transfer(
+    source: u32,
+    source_offset: u32,
+    target: u32,
+    target_offset: u32
+) -> |co|::CopyQuad {
+    |co|::CopyQuad {
+        lo: |ec|::CopyHalf {
+            src: make_copy_addr(source, source_offset),
+            dst: make_copy_addr(target, target_offset),
+            ..
+        },
+        ..
+    }
+}
+
+machine dense_slots(
+    slots: @mutable [|graph|::Slot],
+    i: u64
+)
+    requires i <= slots.length && slots.length <= 300
+    terminates by slots.length - i {
+    transition i < slots.length {
+        false -> {},
+        true -> {
+            slots[i] = |graph|::Slot { id: i as u32, .. };
+            dense_slots(slots, i + 1)
+        }
+    }
+}
+
+public machine test_sparse_wide_slot_propagation()
     satisfies ExternalCoalescingTests::run
     crashes? Trap {
-    // 10-hop undirected chain (exceeds old 8-round cap): 0-1-2-3-4-5-6-7-8-9-10 plus disconnected 12-13.
-    let srcs: [u64; 11] = [
-        9u64,
-        8u64,
-        7u64,
-        6u64,
-        5u64,
-        4u64,
-        3u64,
-        2u64,
-        1u64,
-        0u64,
-        12u64
+    mutable slots: [|graph|::Slot; 6] = [
+        |graph|::Slot { id: 0, wide: true, end: 999, queued: true, .. },
+        |graph|::Slot { id: 2, .. },
+        |graph|::Slot { id: 5, .. },
+        |graph|::Slot { id: 7, .. },
+        |graph|::Slot { id: 68, .. },
+        |graph|::Slot { id: 4000000000, .. }
     ];
-    let dsts: [u64; 11] = [
-        10u64,
-        9u64,
-        8u64,
-        7u64,
-        6u64,
-        5u64,
-        4u64,
-        3u64,
-        2u64,
-        1u64,
-        13u64
+    mutable copies: [|co|::CopyQuad; 5] = [
+        transfer(68, 0, 7, 0),
+        transfer(4000000000, 0, 5, 0),
+        transfer(2, 0, 5, 0),
+        transfer(0, 0, 2, 0),
+        transfer(5, 0, 2, 0)
     ];
-    let reached: u64 = |ec|::propagate_vector_slot_mask(@srcs[..], @dsts[..], 11u64, 1u64);
-    // Bits 0..=10 set => (1 << 11) - 1 = 2047; bits 12 and 13 remain unset.
-    assert_eq_u64(reached, 2047u64);
+    mutable edges: [|graph|::Edge; 10];
+    mutable empty: [|graph|::Range; 0] = [];
+    let reached: |graph|::Propagation = |graph|::propagate(@mutable slots[..], @mutable copies[..], @mutable edges[..], @mutable empty[..], 0);
+    require_true(reached.ok && slots[0].wide && slots[1].wide && slots[2].wide && slots[5].wide);
+    require_true(!slots[3].wide && !slots[4].wide);
+    require_true(!copies[0].is_vec256 && copies[1].is_vec256 && copies[2].is_vec256 && copies[3].is_vec256 && copies[4].is_vec256);
+    require_true(!|graph|::propagate(@mutable slots[..], @mutable copies[..], @mutable edges[..9], @mutable empty[..], 0).ok);
+    slots[3].id = 5;
+    require_true(!|graph|::propagate(@mutable slots[..], @mutable copies[..], @mutable edges[..], @mutable empty[..], 0).ok);
+    slots[3].id = 4;
+    require_true(!|graph|::propagate(@mutable slots[..], @mutable copies[..], @mutable edges[..], @mutable empty[..], 0).ok);
 }
 
 public machine test_vector_range_csr_worklist_propagation()
@@ -583,42 +582,14 @@ public machine test_vector_range_csr_worklist_propagation()
     //   1: slot 2 [0..16]  -> slot 1 [16..32]  (reverse propagation into slot 2)
     //   2: slot 2 [0..16]  -> slot 3 [32..48]  (forward propagation into slot 3)
     //   3: slot 1 [64..80] -> slot 4 [0..16]   (non-overlapping offset on slot 1 => must stay scalar)
-    let quads: [|ec|::VectorCopyQuad; 4] = [
-        |ec|::VectorCopyQuad {
-            has_source_slot: true,
-            source_slot_id: 0u32,
-            source_offset: 0u32,
-            has_dest_slot: true,
-            dest_slot_id: 1u32,
-            dest_offset: 16u32
-        },
-        |ec|::VectorCopyQuad {
-            has_source_slot: true,
-            source_slot_id: 2u32,
-            source_offset: 0u32,
-            has_dest_slot: true,
-            dest_slot_id: 1u32,
-            dest_offset: 16u32
-        },
-        |ec|::VectorCopyQuad {
-            has_source_slot: true,
-            source_slot_id: 2u32,
-            source_offset: 0u32,
-            has_dest_slot: true,
-            dest_slot_id: 3u32,
-            dest_offset: 32u32
-        },
-        |ec|::VectorCopyQuad {
-            has_source_slot: true,
-            source_slot_id: 1u32,
-            source_offset: 64u32,
-            has_dest_slot: true,
-            dest_slot_id: 4u32,
-            dest_offset: 0u32
-        }
+    mutable quads: [|co|::CopyQuad; 4] = [
+        transfer(0u32, 0u32, 1u32, 16u32),
+        transfer(2u32, 0u32, 1u32, 16u32),
+        transfer(2u32, 0u32, 3u32, 32u32),
+        transfer(1u32, 64u32, 4u32, 0u32)
     ];
-    let blank_range: |ec|::VectorSlotRangeEntry = |ec|::VectorSlotRangeEntry { slot_id: 0u32, range_start: 0u32, range_end: 0u32 };
-    mutable vector_ranges: [|ec|::VectorSlotRangeEntry; 8] = [
+    let blank_range: |graph|::Range = |graph|::Range { slot_id: 0u32, range_start: 0u32, range_end: 0u32 };
+    mutable vector_ranges: [|graph|::Range; 8] = [
         blank_range,
         blank_range,
         blank_range,
@@ -628,63 +599,49 @@ public machine test_vector_range_csr_worklist_propagation()
         blank_range,
         blank_range
     ];
-    let seeded: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable vector_ranges[..], 0u64, 0u32, 0u32, 16u32);
-    mutable slot_quad_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable slot_quad_indices: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable worklist: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
-    mutable pop_counts: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
-
-    let work_res: |ec|::VectorRangeWorklistResult = |ec|::propagate_vector_ranges_csr_worklist(
-        5u64,
-        @quads[..],
+    let seeded: |graph|::Insert = |graph|::add_range(@mutable vector_ranges[..], 0u64, 0u32, 0u32, 16u32);
+    mutable slots: [|graph|::Slot; 5];
+    dense_slots(@mutable slots[..], 0);
+    slots[4].wide = true;
+    mutable edges: [|graph|::Edge; 8];
+    let work_res: |graph|::Propagation = |graph|::propagate(
+        @mutable slots[..],
+        @mutable quads[..],
+        @mutable edges[..],
         @mutable vector_ranges[..],
-        seeded.range_count,
-        @mutable slot_quad_offsets[..],
-        @mutable slot_quad_indices[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..],
-        @mutable pop_counts[..]
+        seeded.range_count
     );
     assert_eq_bool(work_res.ok, true);
     assert_eq_u64(work_res.range_count, 4u64);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 0u32, 0u32, 16u32), true);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 1u32, 16u32, 16u32), true);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 2u32, 0u32, 16u32), true);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 3u32, 32u32, 16u32), true);
+    assert_eq_bool(|graph|::overlaps(@vector_ranges[..], work_res.range_count, 0u32, 0u32, 16u32), true);
+    assert_eq_bool(|graph|::overlaps(@vector_ranges[..], work_res.range_count, 1u32, 16u32, 16u32), true);
+    assert_eq_bool(|graph|::overlaps(@vector_ranges[..], work_res.range_count, 2u32, 0u32, 16u32), true);
+    assert_eq_bool(|graph|::overlaps(@vector_ranges[..], work_res.range_count, 3u32, 32u32, 16u32), true);
     // Unrelated range on slot 1 and disconnected slot 4 remain untouched.
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 1u32, 64u32, 16u32), false);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 4u32, 0u32, 16u32), false);
-    assert_eq_u32(pop_counts[4u64], 0u32);
+    assert_eq_bool(|graph|::overlaps(@vector_ranges[..], work_res.range_count, 1u32, 64u32, 16u32), false);
+    assert_eq_bool(|graph|::overlaps(@vector_ranges[..], work_res.range_count, 4u32, 0u32, 16u32), false);
+    require_true(slots[4].range_visits == 0 && slots[0].wide && slots[1].wide && slots[2].wide && slots[3].wide);
 
     // Negative twin: undersized vector_ranges buffer (3 slots when 4 are needed) fails closed (ok == false).
-    mutable small_ranges: [|ec|::VectorSlotRangeEntry; 3] = [blank_range, blank_range, blank_range];
-    let seeded_small: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable small_ranges[..], 0u64, 0u32, 0u32, 16u32);
-    let work_ov: |ec|::VectorRangeWorklistResult = |ec|::propagate_vector_ranges_csr_worklist(
-        5u64,
-        @quads[..],
+    mutable small_ranges: [|graph|::Range; 3] = [blank_range, blank_range, blank_range];
+    let seeded_small: |graph|::Insert = |graph|::add_range(@mutable small_ranges[..], 0u64, 0u32, 0u32, 16u32);
+    let work_ov: |graph|::Propagation = |graph|::propagate(
+        @mutable slots[..],
+        @mutable quads[..],
+        @mutable edges[..],
         @mutable small_ranges[..],
-        seeded_small.range_count,
-        @mutable slot_quad_offsets[..],
-        @mutable slot_quad_indices[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..],
-        @mutable pop_counts[..]
+        seeded_small.range_count
     );
     assert_eq_bool(work_ov.ok, false);
 
     // Negative twin: out-of-range slot_id in quads fails closed instead of silently skipping propagation.
-    let oob_quads: [|ec|::VectorCopyQuad; 1] = [|ec|::VectorCopyQuad { has_source_slot: true, source_slot_id: 0u32, source_offset: 0u32, has_dest_slot: true, dest_slot_id: 9u32, dest_offset: 0u32 }];
-    let work_oob: |ec|::VectorRangeWorklistResult = |ec|::propagate_vector_ranges_csr_worklist(
-        5u64,
-        @oob_quads[..],
+    mutable oob_quads: [|co|::CopyQuad; 1] = [transfer(0u32, 0u32, 9u32, 0u32)];
+    let work_oob: |graph|::Propagation = |graph|::propagate(
+        @mutable slots[..],
+        @mutable oob_quads[..],
+        @mutable edges[..],
         @mutable vector_ranges[..],
-        seeded.range_count,
-        @mutable slot_quad_offsets[..],
-        @mutable slot_quad_indices[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..],
-        @mutable pop_counts[..]
+        seeded.range_count
     );
     assert_eq_bool(work_oob.ok, false);
 }
@@ -982,7 +939,7 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
     inst_removed[64u64] = true;
     inst_touched[64u64] = true;
 
-    let res: |co|::CopyBlockSliceRewriteResult = |ep|::external_coalescing_plan_and_rewrite_copy_block_into(
+    let res: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into(
         @insts[..],
         @quads[..],
         false,
@@ -1005,7 +962,7 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
 
     // Undersized output buffer fails closed with overflow = true.
     mutable small_out: [|co|::CopyBlockInst; 4];
-    let ov: |co|::CopyBlockSliceRewriteResult = |ep|::external_coalescing_plan_and_rewrite_copy_block_into(
+    let ov: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into(
         @insts[..],
         @quads[..],
         false,
@@ -1020,23 +977,6 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
     );
     assert_eq_bool(ov.overflow, true);
     assert_eq_bool(ov.changed, false);
-
-    // propagate_vector_slot_mask_with_scratch clears dirty adjacency scratch on entry.
-    let src_slots: [u64; 2] = [1u64, 2u64];
-    let dst_slots: [u64; 2] = [2u64, 5u64];
-    mutable dirty_adj: [u64; 64];
-    mutable dirty_wl: [u64; 64];
-    dirty_adj[1u64] = |ec|::bit_u64(9u64);
-    dirty_wl[0u64] = 9u64;
-    let mask: u64 = |ep|::external_coalescing_propagate_vector_slot_mask_with_scratch(
-        @src_slots[..],
-        @dst_slots[..],
-        2u64,
-        |ec|::bit_u64(1u64),
-        @mutable dirty_adj[..],
-        @mutable dirty_wl[..]
-    );
-    assert_eq_u64(mask, |ec|::bit_u64(1u64) | |ec|::bit_u64(2u64) | |ec|::bit_u64(5u64));
 }
 
 // Mirrors Rust `#19232`: spill-referenced loaded vregs cannot be coalesced,
@@ -1104,7 +1044,7 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     mutable inst_touched: [bool8; 4];
     mutable out_insts: [|co|::CopyBlockInst; 4];
 
-    let neg: |co|::CopyBlockSliceRewriteResult = |ep|::external_coalescing_plan_and_rewrite_copy_block_into_guarded(
+    let neg: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into_guarded(
         @insts[..],
         @quads[..],
         false,
@@ -1123,7 +1063,7 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     assert_eq_u64(neg.instruction_count, 4u64);
     require_true(out_insts[0u64].kind_tag == |co|::INST_LOAD64 && out_insts[3u64].kind_tag == |co|::INST_STORE64);
 
-    let pos: |co|::CopyBlockSliceRewriteResult = |ep|::external_coalescing_plan_and_rewrite_copy_block_into_guarded(
+    let pos: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into_guarded(
         @insts[..],
         @quads[..],
         false,
@@ -1243,7 +1183,7 @@ public machine test_packed_dest_copy_alias_escape_and_cross_block_guards()
     };
 
     mutable ptrs: [u32; 8];
-    let col: |ec|::CollectSlotPtrsResult = |ep|::external_coalescing_collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
+    let col: |ec|::CollectSlotPtrsResult = |ec|::collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
     assert_eq_bool(col.ok, true);
     assert_eq_u64(col.count, 2u64);
     require_true(ptrs[0u64] == 1u32 && ptrs[1u64] == 2u32);
@@ -1393,17 +1333,17 @@ public machine test_packed_dest_copy_alias_escape_and_cross_block_guards()
 
     // Negative 6: multi-def alias fails closed in collect_slot_ptrs_in_block_into.
     is_multi[2u64] = true;
-    let bad_col: |ec|::CollectSlotPtrsResult = |ep|::external_coalescing_collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
+    let bad_col: |ec|::CollectSlotPtrsResult = |ec|::collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
     assert_eq_bool(bad_col.ok, false);
 }
 
-public machine test_external_coalescing_entrypoints_wiring()
+public machine test_copy_width_and_offset_guards()
     satisfies ExternalCoalescingTests::run
     crashes? Trap {
-    require_true(|ep|::external_coalescing_ranges_disjoint_16(0u32, 16u32));
-    require_true(!|ep|::external_coalescing_ranges_disjoint_16(0u32, 8u32));
-    require_true(|ep|::external_coalescing_packed_mem_offset_supported(false, 0u32, 16u32));
-    require_true(!|ep|::external_coalescing_packed_mem_offset_supported(true, 3u32, 16u32));
+    require_true(|ec|::ranges_disjoint_16(0u32, 16u32));
+    require_true(!|ec|::ranges_disjoint_16(0u32, 8u32));
+    require_true(|ec|::packed_mem_offset_supported(false, 0u32, 16u32));
+    require_true(!|ec|::packed_mem_offset_supported(true, 3u32, 16u32));
 
     let addr: |ec|::CopyAddr = |ec|::CopyAddr {
         is_frame: false,
@@ -1427,7 +1367,7 @@ public machine test_external_coalescing_entrypoints_wiring()
         is_vec256: false
     };
     let no_insts: [|co|::CopyBlockInst; 0] = [];
-    let oct: |co|::CopyOctMatchResult = |ep|::external_coalescing_match_32byte_copy_oct(q, q, @no_insts[..], false);
+    let oct: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q, q, @no_insts[..], false);
     require_true(!oct.matched);
 }
 
@@ -1502,7 +1442,7 @@ public machine test_fast_exit_gates_for_external_stores_and_vector_copies()
 }
 
 machine init_300_slot_quad_chain(
-    quads: @mutable [|ec|::VectorCopyQuad],
+    quads: @mutable [|co|::CopyQuad],
     idx: u64
 )
     requires quads.length == 299u64
@@ -1511,79 +1451,88 @@ machine init_300_slot_quad_chain(
     match idx >= 299u64 {
         true -> {},
         false -> {
-            quads[idx] = |ec|::VectorCopyQuad {
-                has_source_slot: true,
-                source_slot_id: idx as u32,
-                source_offset: 0u32,
-                has_dest_slot: true,
-                dest_slot_id: (idx + 1u64) as u32,
-                dest_offset: 0u32
-            };
+            quads[idx] = transfer(idx as u32, 0u32, (idx + 1u64) as u32, 0u32);
             init_300_slot_quad_chain(quads, idx + 1u64)
         }
     }
 }
 
-public machine test_unbounded_external_coalescing_csr_worklist()
+public machine test_reverse_wide_chain_and_forward_range_chain()
     satisfies ExternalCoalescingTests::run
     crashes? Trap {
     // 300-slot chain (> 256 legacy slot cap): slot 0 [0,16) propagates across 299 quads to slot 299.
-    mutable quads: [|ec|::VectorCopyQuad; 299];
+    mutable quads: [|co|::CopyQuad; 299];
     init_300_slot_quad_chain(@mutable quads[..], 0u64);
-    mutable vector_ranges: [|ec|::VectorSlotRangeEntry; 300];
-    let seeded: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable vector_ranges[..], 0u64, 0u32, 0u32, 16u32);
+    mutable vector_ranges: [|graph|::Range; 300];
+    let seeded: |graph|::Insert = |graph|::add_range(@mutable vector_ranges[..], 0u64, 0u32, 0u32, 16u32);
     assert_eq_bool(seeded.inserted && !seeded.overflow, true);
-    mutable slot_quad_offsets: [u64; 301];
-    mutable slot_quad_indices: [u64; 598];
-    mutable worklist: [u64; 301];
-    mutable in_worklist: [bool8; 300];
-    mutable pop_counts: [u32; 300];
-
-    let work_res: |ec|::VectorRangeWorklistResult = |ep|::external_coalescing_propagate_vector_ranges_csr_worklist(
-        300u64,
-        @quads[..],
+    mutable slots: [|graph|::Slot; 300];
+    dense_slots(@mutable slots[..], 0);
+    slots[299].wide = true;
+    mutable edges: [|graph|::Edge; 598];
+    let work_res: |graph|::Propagation = |graph|::propagate(
+        @mutable slots[..],
+        @mutable quads[..],
+        @mutable edges[..],
         @mutable vector_ranges[..],
-        seeded.range_count,
-        @mutable slot_quad_offsets[..],
-        @mutable slot_quad_indices[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..],
-        @mutable pop_counts[..]
+        seeded.range_count
     );
     assert_eq_bool(work_res.ok, true);
     assert_eq_u64(work_res.range_count, 300u64);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 0u32, 0u32, 16u32), true);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 150u32, 0u32, 16u32), true);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 299u32, 0u32, 16u32), true);
+    require_true(slots[0].wide && slots[150].wide && slots[299].wide);
+    assert_eq_bool(|graph|::overlaps(@vector_ranges[..], work_res.range_count, 0u32, 0u32, 16u32), true);
+    assert_eq_bool(|graph|::overlaps(@vector_ranges[..], work_res.range_count, 150u32, 0u32, 16u32), true);
+    assert_eq_bool(|graph|::overlaps(@vector_ranges[..], work_res.range_count, 299u32, 0u32, 16u32), true);
 
     // Negative twin 1: undersized vector_ranges buffer (299 < 300 needed) fails closed.
-    mutable short_ranges: [|ec|::VectorSlotRangeEntry; 299];
-    let seeded_short: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable short_ranges[..], 0u64, 0u32, 0u32, 16u32);
-    let ovf_res: |ec|::VectorRangeWorklistResult = |ep|::external_coalescing_propagate_vector_ranges_csr_worklist(
-        300u64,
-        @quads[..],
+    mutable short_ranges: [|graph|::Range; 299];
+    let seeded_short: |graph|::Insert = |graph|::add_range(@mutable short_ranges[..], 0u64, 0u32, 0u32, 16u32);
+    let ovf_res: |graph|::Propagation = |graph|::propagate(
+        @mutable slots[..],
+        @mutable quads[..],
+        @mutable edges[..],
         @mutable short_ranges[..],
-        seeded_short.range_count,
-        @mutable slot_quad_offsets[..],
-        @mutable slot_quad_indices[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..],
-        @mutable pop_counts[..]
+        seeded_short.range_count
     );
     assert_eq_bool(ovf_res.ok, false);
 
     // Negative twin 2: out-of-range dest_slot_id fails closed.
-    quads[298u64].dest_slot_id = 300u32;
-    let oob_res: |ec|::VectorRangeWorklistResult = |ep|::external_coalescing_propagate_vector_ranges_csr_worklist(
-        300u64,
-        @quads[..],
+    quads[298u64].lo.dst.slot_or_base = 300u32;
+    let oob_res: |graph|::Propagation = |graph|::propagate(
+        @mutable slots[..],
+        @mutable quads[..],
+        @mutable edges[..],
         @mutable vector_ranges[..],
-        seeded.range_count,
-        @mutable slot_quad_offsets[..],
-        @mutable slot_quad_indices[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..],
-        @mutable pop_counts[..]
+        seeded.range_count
     );
     assert_eq_bool(oob_res.ok, false);
+}
+
+public machine test_partial_ranges_and_external_bases()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap {
+    mutable slots: [|graph|::Slot; 4];
+    dense_slots(@mutable slots[..], 0);
+    slots[3].wide = true;
+    mutable copies: [|co|::CopyQuad; 4] = [
+        transfer(0, 0, 1, 32),
+        transfer(0, 12, 2, 0),
+        transfer(1, 32, 1, 64),
+        transfer(3, 0, 2, 0)
+    ];
+    // Register 3 is an external pointer, unrelated to frame slot 3.
+    copies[3].lo.src.is_frame = false;
+    copies[3].lo.src.is_local_frame = false;
+    mutable ranges: [|graph|::Range; 3];
+    ranges[0] = |graph|::Range { slot_id: 0, range_start: 8, range_end: 12 };
+    mutable edges: [|graph|::Edge; 6];
+    let result: |graph|::Propagation = |graph|::propagate(@mutable slots[..], @mutable copies[..], @mutable edges[..], @mutable ranges[..], 1);
+    require_true(result.ok && result.range_count == 3);
+    // Propagation inserts the peer range, never broadens the seed.
+    require_true(ranges[0].range_start == 8 && ranges[0].range_end == 12);
+    require_true(ranges[1].slot_id == 1 && ranges[1].range_start == 32 && ranges[2].slot_id == 1 && ranges[2].range_start == 64);
+    require_true(!slots[2].wide && !copies[3].is_vec256);
+    copies[3].lo.dst.slot_or_base = 3;
+    require_true(|graph|::propagate(@mutable slots[..], @mutable copies[..], @mutable edges[..], @mutable ranges[..], 3).ok);
+    require_true(copies[3].is_vec256);
 }

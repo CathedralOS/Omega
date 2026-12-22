@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "external_coalescing" };
-    _ = builder.tests.group::<|test|::ExternalCoalescingTests::run, |test|::run_external_coalescing_test>();
+    _ = builder.tests.group::<|test|::ExternalCoalescingTests::run>();
 }

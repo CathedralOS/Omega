@@ -1,0 +1,547 @@
+// Vector copy propagation. A frame-to-frame copy connects two offsets.
+// Both whole-slot reachability and byte-range propagation use that index.
+// The caller supplies sorted, unique frame slot IDs and the initial wide
+// flags. All other fields are scratch. Slot IDs need not be dense.
+use copy_oct_and_rewrite.omg as copy_plan;
+use external_coalescing.omg as ec;
+
+public data Slot [copy] {
+    id: u32;
+    wide: bool8;
+    first: u64;
+    end: u64;
+    next: u64;
+    queued: bool8;
+    range_visits: u8;
+}
+
+public data Edge [copy] {
+    other: u64;
+    offset: u32;
+    other_offset: u32;
+}
+
+data Queue [copy] {
+    head: u64;
+    tail: u64;
+    ranges: u64;
+}
+
+const RANGE_VISITS: u8 = 8;
+
+public data Range [copy] {
+    slot_id: u32;
+    range_start: u32;
+    range_end: u32;
+}
+
+public data Insert [copy] {
+    inserted: bool8;
+    overflow: bool8;
+    range_count: u64;
+}
+
+machine precedes(
+    entry: Range,
+    slot_id: u32,
+    range_start: u32,
+    range_end: u32
+) -> bool8 {
+    match entry.slot_id != slot_id {
+        true -> entry.slot_id < slot_id,
+        false ->
+            match entry.range_start != range_start {
+                true -> entry.range_start < range_start,
+                false -> entry.range_end < range_end
+            }
+    }
+}
+
+machine lower_bound(
+    ranges: @[Range],
+    range_count: u64,
+    slot_id: u32,
+    range_start: u32,
+    range_end: u32
+) -> u64
+    requires range_count <= ranges.length
+    ensures result <= range_count {
+    search_span(ranges, range_count, slot_id, range_start, range_end, 0u64, range_count)
+
+    machine search_span(
+        rows: @[Range],
+        limit_count: u64,
+        slot_id: u32,
+        range_start: u32,
+        range_end: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= limit_count - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match precedes(rows[mid_index], slot_id, range_start, range_end) {
+                                    true -> search_span(rows, limit_count, slot_id, range_start, range_end, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_span(rows, limit_count, slot_id, range_start, range_end, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of sorted `vector_ranges` slot-range insertion and 16-byte overlap query
+// from `external_coalescing.rs::coalesce_vector_slot_copies`.
+public machine add_range(
+    ranges: @mutable [Range],
+    range_count: u64,
+    slot_id: u32,
+    range_start: u32,
+    range_width: u32
+) -> Insert
+    requires range_count <= ranges.length
+    ensures result.range_count <= ranges.length {
+    let range_end: u32 = match range_start <= 4294967295u32 - range_width {
+        true -> range_start + range_width,
+        false -> 4294967295u32
+    };
+    let found_index: u64 = lower_bound(ranges, range_count, slot_id, range_start, range_end);
+    match found_index < range_count && ranges[found_index].slot_id == slot_id && ranges[found_index].range_start == range_start && ranges[found_index].range_end == range_end {
+        true -> Insert { inserted: false, overflow: false, range_count: range_count },
+        false ->
+            match range_count < ranges.length {
+                true -> {
+                    shift_right(ranges, range_count, found_index);
+                    ranges[found_index] = Range {
+                        slot_id: slot_id,
+                        range_start: range_start,
+                        range_end: range_end
+                    };
+                    Insert {
+                        inserted: true,
+                        overflow: false,
+                        range_count: range_count + 1u64
+                    }
+                },
+                false -> Insert { inserted: false, overflow: true, range_count: range_count }
+            }
+    }
+
+    machine shift_right(
+        rows: @mutable [Range],
+        write_index: u64,
+        insert_index: u64
+    )
+        requires write_index < rows.length && insert_index <= write_index
+        terminates by write_index - insert_index {
+        transition write_index > insert_index {
+            false -> {},
+            true -> {
+                rows[write_index] = rows[write_index - 1u64];
+                shift_right(rows, write_index - 1u64, insert_index)
+            }
+        }
+    }
+}
+
+public machine overlaps(
+    ranges: @[Range],
+    range_count: u64,
+    slot_id: u32,
+    query_start: u32,
+    query_width: u32
+) -> bool8
+    requires range_count <= ranges.length {
+    let query_end: u32 = match query_start <= 4294967295u32 - query_width {
+        true -> query_start + query_width,
+        false -> 4294967295u32
+    };
+    let start_index: u64 = lower_bound(ranges, range_count, slot_id, 0u32, 0u32);
+    scan_slot(ranges, range_count, slot_id, query_start, query_end, start_index)
+
+    machine scan_slot(
+        rows: @[Range],
+        limit_count: u64,
+        slot_id: u32,
+        query_start: u32,
+        query_end: u32,
+        entry_index: u64
+    ) -> bool8
+        requires limit_count <= rows.length && entry_index <= limit_count
+        terminates by limit_count - entry_index {
+        transition entry_index < limit_count {
+            false -> false,
+            true -> {
+                let entry: Range = rows[entry_index];
+                match entry.slot_id != slot_id {
+                    true -> false,
+                    false ->
+                        match query_start < entry.range_end && entry.range_start < query_end {
+                            true -> true,
+                            false -> scan_slot(rows, limit_count, slot_id, query_start, query_end, entry_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public data Propagation [copy] {
+    ok: bool8;
+    range_count: u64;
+}
+
+machine find(
+    slots: @[Slot],
+    id: u32,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= slots.length
+    terminates by hi - lo {
+    transition lo < hi {
+        false -> slots.length,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            transition {
+                mid >= hi -> slots.length,
+                slots[mid].id == id -> mid,
+                slots[mid].id < id -> find(slots, id, mid + 1, hi),
+                _ -> find(slots, id, lo, mid)
+            }
+        }
+    }
+}
+
+machine reset(
+    slots: @mutable [Slot],
+    i: u64
+) -> bool8
+    requires i <= slots.length
+    terminates by slots.length - i {
+    transition {
+        i == slots.length -> true,
+        i > 0 && slots[i - 1].id >= slots[i].id -> false,
+        _ -> {
+            let slot: Slot = slots[i];
+            slots[i] = Slot { id: slot.id, wide: slot.wide, .. };
+            reset(slots, i + 1)
+        }
+    }
+}
+
+machine prefix(
+    slots: @mutable [Slot],
+    i: u64,
+    used: u64,
+    capacity: u64
+) -> bool8
+    requires i <= slots.length && used <= capacity
+    terminates by slots.length - i {
+    transition {
+        i == slots.length -> true,
+        slots[i].end > capacity - used -> false,
+        _ -> {
+            let next: u64 = used + slots[i].end;
+            slots[i].first = used;
+            slots[i].end = used;
+            prefix(slots, i + 1, next, capacity)
+        }
+    }
+}
+
+machine add_edge(
+    slot: @mutable Slot,
+    edges: @mutable [Edge],
+    fill: bool8,
+    edge: Edge
+) -> bool8 {
+    let index: u64 = slot.end;
+    match index < edges.length {
+        false -> false,
+        true -> {
+            match fill {
+                true -> {
+                    edges[index] = edge;
+                },
+                false -> {}
+            };
+            slot.end = index + 1;
+            true
+        }
+    }
+}
+
+machine index_copies(
+    slots: @mutable [Slot],
+    edges: @mutable [Edge],
+    copies: @[|copy_plan|::CopyQuad],
+    i: u64,
+    fill: bool8
+) -> bool8
+    requires i <= copies.length
+    terminates by copies.length - i {
+    transition i < copies.length {
+        false -> true,
+        true -> {
+            let copy: |copy_plan|::CopyQuad = copies[i];
+            let src: u64 = find(@slots[..], copy.lo.src.slot_or_base, 0, slots.length);
+            let dst: u64 = find(@slots[..], copy.lo.dst.slot_or_base, 0, slots.length);
+            transition {
+                copy.lo.src.is_frame && src >= slots.length -> false,
+                copy.lo.dst.is_frame && dst >= slots.length -> false,
+                !copy.lo.src.is_frame || !copy.lo.dst.is_frame -> index_copies(slots, edges, copies, i + 1, fill),
+                _ -> {
+                    let forward: Edge = Edge {
+                        other: dst,
+                        offset: copy.lo.src.offset,
+                        other_offset: copy.lo.dst.offset
+                    };
+                    let reverse: Edge = Edge {
+                        other: src,
+                        offset: copy.lo.dst.offset,
+                        other_offset: copy.lo.src.offset
+                    };
+                    transition {
+                        !add_edge(@mutable slots[src], edges, fill, forward) -> false,
+                        !add_edge(@mutable slots[dst], edges, fill, reverse) -> false,
+                        _ -> index_copies(slots, edges, copies, i + 1, fill)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine enqueue(
+    slots: @mutable [Slot],
+    queue: @mutable Queue,
+    i: u64
+)
+    requires i < slots.length {
+    let tail: u64 = queue.tail;
+    match slots[i].queued || slots[i].first == slots[i].end {
+        true -> {},
+        false -> {
+            match tail < slots.length {
+                true -> {
+                    slots[tail].next = i;
+                },
+                false -> {
+                    queue.head = i;
+                }
+            };
+            slots[i].queued = true;
+            slots[i].next = slots.length;
+            queue.tail = i;
+        }
+    }
+}
+
+machine seed_wide(
+    slots: @mutable [Slot],
+    queue: @mutable Queue,
+    i: u64
+)
+    requires i <= slots.length
+    terminates by slots.length - i {
+    transition i < slots.length {
+        true -> {
+            match slots[i].wide {
+                true -> enqueue(slots, queue, i),
+                false -> {}
+            };
+            seed_wide(slots, queue, i + 1)
+        },
+        false -> {}
+    }
+}
+
+machine seed_ranges(
+    slots: @mutable [Slot],
+    queue: @mutable Queue,
+    ranges: @[Range],
+    i: u64
+) -> bool8
+    requires i <= ranges.length
+    terminates by ranges.length - i {
+    transition i < ranges.length {
+        false -> true,
+        true -> {
+            let row: Range = ranges[i];
+            let slot: u64 = find(@slots[..], row.slot_id, 0, slots.length);
+            transition {
+                slot >= slots.length || row.range_start > row.range_end -> false,
+                i > 0 && !precedes(ranges[i - 1], row.slot_id, row.range_start, row.range_end) -> false,
+                _ -> {
+                    enqueue(slots, queue, slot);
+                    seed_ranges(slots, queue, ranges, i + 1)
+                }
+            }
+        }
+    }
+}
+
+// Rust revisits a slot at most eight times for range propagation.
+// Whole-slot reachability processes each marked slot just once.
+machine relax(
+    slots: @mutable [Slot],
+    queue: @mutable Queue,
+    ranges: @mutable [Range],
+    current: u64,
+    edge: Edge,
+    wide: bool8
+) -> bool8
+    requires current < slots.length {
+    let other: u64 = edge.other;
+    let used: u64 = queue.ranges;
+    match {
+        other >= slots.length || used > ranges.length -> false,
+        wide -> {
+            match slots[other].wide {
+                true -> {},
+                false -> {
+                    slots[other].wide = true;
+                    enqueue(slots, queue, other);
+                }
+            };
+            true
+        },
+        !overlaps(@ranges[..], used, slots[current].id, edge.offset, 16) -> true,
+        overlaps(@ranges[..], used, slots[other].id, edge.other_offset, 16) -> true,
+        _ -> {
+            let added: Insert = add_range(ranges, used, slots[other].id, edge.other_offset, 16);
+            queue.ranges = added.range_count;
+            match added.inserted && slots[other].range_visits < RANGE_VISITS {
+                true -> enqueue(slots, queue, other),
+                false -> {}
+            };
+            !added.overflow
+        }
+    }
+}
+
+machine neighbors(
+    slots: @mutable [Slot],
+    queue: @mutable Queue,
+    ranges: @mutable [Range],
+    edges: @[Edge],
+    current: u64,
+    wide: bool8,
+    i: u64,
+    end: u64
+) -> bool8
+    requires current < slots.length && i <= end && end <= edges.length
+    terminates by end - i {
+    transition {
+        i == end -> true,
+        !relax(slots, queue, ranges, current, edges[i], wide) -> false,
+        _ -> neighbors(slots, queue, ranges, edges, current, wide, i + 1, end)
+    }
+}
+
+machine drain(
+    slots: @mutable [Slot],
+    edges: @[Edge],
+    ranges: @mutable [Range],
+    queue: @mutable Queue,
+    wide: bool8,
+    budget: u128
+) -> bool8
+    terminates by budget {
+    let i: u64 = queue.head;
+    transition {
+        i == slots.length -> true,
+        budget == 0u128 || i > slots.length -> false,
+        _ -> {
+            let row: Slot = slots[i];
+            queue.head = row.next;
+            match row.next == slots.length {
+                true -> {
+                    queue.tail = slots.length;
+                },
+                false -> {}
+            };
+            slots[i].queued = false;
+            match !wide && row.range_visits < RANGE_VISITS {
+                true -> {
+                    slots[i].range_visits = row.range_visits + 1;
+                },
+                false -> {}
+            };
+            transition {
+                row.first > row.end || row.end > edges.length -> false,
+                !neighbors(slots, queue, ranges, edges, i, wide, row.first, row.end) -> false,
+                _ -> drain(slots, edges, ranges, queue, wide, budget - 1u128)
+            }
+        }
+    }
+}
+
+machine classify(
+    slots: @[Slot],
+    copies: @mutable [|copy_plan|::CopyQuad],
+    i: u64
+)
+    requires i <= copies.length
+    terminates by copies.length - i {
+    transition i < copies.length {
+        false -> {},
+        true -> {
+            let lo: |ec|::CopyHalf = copies[i].lo;
+            let src: u64 = find(slots, lo.src.slot_or_base, 0, slots.length);
+            let dst: u64 = find(slots, lo.dst.slot_or_base, 0, slots.length);
+            copies[i].is_vec256 = (lo.src.is_frame && src < slots.length && slots[src].wide) || (lo.dst.is_frame && dst < slots.length && slots[dst].wide);
+            classify(slots, copies, i + 1)
+        }
+    }
+}
+
+public machine propagate(
+    slots: @mutable [Slot],
+    copies: @mutable [|copy_plan|::CopyQuad],
+    edges: @mutable [Edge],
+    ranges: @mutable [Range],
+    initial: u64
+) -> Propagation
+    ensures result.range_count <= ranges.length {
+    let failed: Propagation = Propagation { ok: false, range_count: 0 };
+    mutable queue: Queue = Queue { head: slots.length, tail: slots.length, ranges: initial };
+    match {
+        initial > ranges.length || !reset(slots, 0) -> failed,
+        !index_copies(slots, edges, @copies[..], 0, false) -> failed,
+        !prefix(slots, 0, 0, edges.length) -> failed,
+        !index_copies(slots, edges, @copies[..], 0, true) -> failed,
+        !seed_ranges(slots, @mutable queue, @ranges[..initial], 0) -> failed,
+        !drain(slots, @edges[..], ranges, @mutable queue, false, (slots.length as u128) * (RANGE_VISITS as u128)) -> failed,
+        _ -> {
+            seed_wide(slots, @mutable queue, 0);
+            match drain(slots, @edges[..], ranges, @mutable queue, true, slots.length as u128) {
+                true ->
+                    match queue.ranges <= ranges.length {
+                        true -> {
+                            classify(@slots[..], copies, 0);
+                            Propagation { ok: true, range_count: queue.ranges }
+                        },
+                        false -> failed
+                    },
+                false -> failed
+            }
+        }
+    }
+}
