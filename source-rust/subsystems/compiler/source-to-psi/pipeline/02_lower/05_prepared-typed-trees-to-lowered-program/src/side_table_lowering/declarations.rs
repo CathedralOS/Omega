@@ -1050,19 +1050,21 @@ pub(crate) fn lower_declarations_and_signatures(
                 .is_some_and(|file| file.origin.is_toolchain())
         };
         let mut ordered_slots = Vec::with_capacity(count);
+        let mut toolchain_slots = Vec::new();
         if let Some(slot) = selected {
             ordered_slots.push(slot);
         }
         for slot in 0..count {
-            if Some(slot) != selected && !is_toolchain_slot(slot) {
+            if Some(slot) == selected {
+                continue;
+            }
+            if is_toolchain_slot(slot) {
+                toolchain_slots.push(slot);
+            } else {
                 ordered_slots.push(slot);
             }
         }
-        for slot in 0..count {
-            if Some(slot) != selected && is_toolchain_slot(slot) {
-                ordered_slots.push(slot);
-            }
-        }
+        ordered_slots.extend(toolchain_slots);
         let extent_symbols =
             reachability::collect_array_extent_machine_symbols_in_root_items(context);
         let mut extent_planned = false;
@@ -1575,6 +1577,17 @@ pub(crate) fn lower_declarations_and_signatures(
     // Unit return) and requiring `auto_cleanup` to belong to the effective
     // `allow_consumers` intersection.
     let pending_cleanups = std::mem::take(&mut context.pending_cleanups);
+    let mut plans_by_source: arena::FlatFnvMap<MachineSource, Vec<(usize, MachineId)>> =
+        arena::FlatFnvMap::new();
+    if !pending_cleanups.is_empty() {
+        for plan in &context.machine_plans {
+            if let Some(entries) = plans_by_source.get_mut(plan.source) {
+                entries.push((plan.state_index, plan.machine_id));
+            } else {
+                plans_by_source.insert(plan.source, vec![(plan.state_index, plan.machine_id)]);
+            }
+        }
+    }
     for pending in pending_cleanups {
         let record = pending.record;
         let cleanup_machine = if let Some((symbol, span)) = pending.auto_cleanup {
@@ -1588,21 +1601,22 @@ pub(crate) fn lower_declarations_and_signatures(
             let source = context
                 .machine_source_for_symbol(symbol.raw())
                 .ok_or_else(invalid)?;
-            let mut matches = context.machine_plans.iter().filter(|plan| {
-                plan.source == source
-                    && plan.state_index == 0
-                    && signatures.get(plan.machine_id).is_some_and(|signature| {
-                        matches!(signature.parameters.as_slice(),
-                            [crate::body::ValueType::Record(owner, ..)] if *owner == record)
-                            && signature.borrowed.is_empty()
-                            && signature.erased.is_empty()
-                            && signature.result.is_none()
-                    })
-            });
-            let (Some(plan), None) = (matches.next(), matches.next()) else {
+            let mut matches = plans_by_source.get(source).into_iter().flatten().filter(
+                |&&(state_index, machine_id)| {
+                    state_index == 0
+                        && signatures.get(machine_id).is_some_and(|signature| {
+                            matches!(signature.parameters.as_slice(),
+                                [crate::body::ValueType::Record(owner, ..)] if *owner == record)
+                                && signature.borrowed.is_empty()
+                                && signature.erased.is_empty()
+                                && signature.result.is_none()
+                        })
+                },
+            );
+            let (Some(&(_, machine_id)), None) = (matches.next(), matches.next()) else {
                 return Err(invalid());
             };
-            Some(plan.machine_id)
+            Some(machine_id)
         } else {
             None
         };
@@ -1621,9 +1635,11 @@ pub(crate) fn lower_declarations_and_signatures(
         for sym in consumer_symbols {
             if let Some(source) = context.machine_source_for_symbol(sym.raw()) {
                 let sources = super::access::machine_and_nested_sources(context, source);
-                for plan in &context.machine_plans {
-                    if sources.contains(&plan.source) {
-                        authorized_consumers.push(plan.machine_id);
+                for candidate_source in sources {
+                    if let Some(entries) = plans_by_source.get(candidate_source) {
+                        for &(_, machine_id) in entries {
+                            authorized_consumers.push(machine_id);
+                        }
                     }
                 }
             }

@@ -289,7 +289,7 @@ fn finish_storage_inner(
         carried = next_carried;
         dirty = next_dirty;
     }
-    publication::claims::publish(
+    let carried = publication::claims::publish(
         diagnostic,
         publication::claims::ClaimOrigins { sources, names },
         module,
@@ -298,34 +298,43 @@ fn finish_storage_inner(
         &dirty,
         parallel,
     )?;
-    // Publish inferred write frames after claim publication so Stage 05 and
-    // Stage 06 (`validate_write_frames`) classify the exact same boundary calls
-    // and completion receipts.
-    lower::publish_write_frames(
-        module,
-        tables,
-        &elaboration.static_reach_parameters,
-        &mut elaboration.generic_callable_declarations,
-    )?;
-    // Re-publish suspension crossings and plans after storage, reference-end,
-    // and claim publication so each plan matches the final live frontier that
-    // Stage 06 (`crossings_are_stated`) verifies.
-    lower::suspension::publish_crossings(module).map_err(|detail| Refusal {
-        reason: RefusalReason::Unsupported,
-        site: terminal_check_tables::RefusalSite::Machine(diagnostic, Construct::Machine),
-        source_span: None,
-        detail: detail.to_owned(),
-        obligation: None,
+    // Overlap releasing the large `ReusableModuleAnalyses` cache on a scoped
+    // thread while write-frame inference, suspension crossings, and behavior
+    // inventory run on the main/rayon threads.
+    std::thread::scope(|scope| -> Checked<()> {
+        if let Some(reusable) = carried {
+            scope.spawn(move || drop(reusable));
+        }
+        // Publish inferred write frames after claim publication so Stage 05 and
+        // Stage 06 (`validate_write_frames`) classify the exact same boundary calls
+        // and completion receipts.
+        lower::publish_write_frames(
+            module,
+            tables,
+            &elaboration.static_reach_parameters,
+            &mut elaboration.generic_callable_declarations,
+        )?;
+        // Re-publish suspension crossings and plans after storage, reference-end,
+        // and claim publication so each plan matches the final live frontier that
+        // Stage 06 (`crossings_are_stated`) verifies.
+        lower::suspension::publish_crossings(module).map_err(|detail| Refusal {
+            reason: RefusalReason::Unsupported,
+            site: terminal_check_tables::RefusalSite::Machine(diagnostic, Construct::Machine),
+            source_span: None,
+            detail: detail.to_owned(),
+            obligation: None,
+        })?;
+        // This is the emitted behavior before proving or publication. Keeping its
+        // inventory here lets product consumers retain the exact judged module.
+        let capture = terminal_psi::UnoptimizedMachineBehavior::capture;
+        module.execution.unoptimized_behavior = if parallel && module.machines.len() >= 32 {
+            use worker_budget::prelude::*;
+            module.machines.par_iter().map(capture).collect()
+        } else {
+            module.machines.iter().map(capture).collect()
+        };
+        Ok(())
     })?;
-    // This is the emitted behavior before proving or publication. Keeping its
-    // inventory here lets product consumers retain the exact judged module.
-    let capture = terminal_psi::UnoptimizedMachineBehavior::capture;
-    module.execution.unoptimized_behavior = if parallel && module.machines.len() >= 32 {
-        use worker_budget::prelude::*;
-        module.machines.par_iter().map(capture).collect()
-    } else {
-        module.machines.iter().map(capture).collect()
-    };
     Ok(())
 }
 

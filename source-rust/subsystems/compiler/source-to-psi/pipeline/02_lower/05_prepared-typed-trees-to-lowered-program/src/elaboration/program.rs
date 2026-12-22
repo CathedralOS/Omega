@@ -162,8 +162,20 @@ pub(crate) fn prepare_call_components<'a>(
     sync_retry_eligible: &dyn Fn(MachineId) -> bool,
     describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<components::Components> {
-    for (machine, body) in bodies.iter() {
-        lower::operational::positions(machine, body)?;
+    if bodies.len() >= 32 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        let items: Vec<_> = bodies.iter().collect();
+        let results: Vec<Checked<()>> = items
+            .into_par_iter()
+            .map(|(machine, body)| lower::operational::positions(machine, body))
+            .collect();
+        for result in results {
+            result?;
+        }
+    } else {
+        for (machine, body) in bodies.iter() {
+            lower::operational::positions(machine, body)?;
+        }
     }
     components::components(
         bodies,
