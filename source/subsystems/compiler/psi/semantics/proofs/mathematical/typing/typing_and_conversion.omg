@@ -63,10 +63,6 @@ const VAL_INFERRED: u8 = 0u8;
 const VAL_CHECKED: u8 = 1u8;
 const VAL_CONVERTED: u8 = 2u8;
 
-const STEP_NEXT_OP: u8 = 0u8;
-const STEP_VALUE: u8 = 1u8;
-const STEP_ERR: u8 = 2u8;
-
 public data JudgmentResult [copy] {
     status: u8;
     term: u32;
@@ -106,11 +102,19 @@ data ValueState [copy] {
     flag: bool8;
 }
 
+data Pending [copy] {
+    case Run(judgment: Judgment);
+    case Resume(value: ValueState);
+}
+
+data StepOutcome [copy] {
+    case Next(next: Pending);
+    case Complete(value: ValueState);
+    case Failed(status: u8);
+}
+
 data DriverStep [copy] {
-    kind: u8;
-    err_status: u8;
-    next_op: Judgment;
-    value: ValueState;
+    outcome: StepOutcome;
     next_term_len: u32;
     next_level_len: u32;
     next_ctx_len: u64;
@@ -124,16 +128,6 @@ data PushTermOutcome [copy] {
     next_len: u32;
 }
 
-machine empty_operation(
-) -> Judgment {
-    Judgment::Infer { term: 0 }
-}
-
-machine empty_value(
-) -> ValueState {
-    ValueState { kind: 0u8, term: 0u32, flag: false }
-}
-
 machine step_error(
     status: u8,
     term_len: u32,
@@ -144,10 +138,7 @@ machine step_error(
 ) -> DriverStep
     ensures result.next_ctx_len == ctx_len && result.next_top == frame_top {
     DriverStep {
-        kind: STEP_ERR,
-        err_status: status,
-        next_op: empty_operation(),
-        value: empty_value(),
+        outcome: StepOutcome::Failed { status: status },
         next_term_len: term_len,
         next_level_len: level_len,
         next_ctx_len: ctx_len,
@@ -166,10 +157,10 @@ machine step_value(
 ) -> DriverStep
     ensures result.next_ctx_len == ctx_len && result.next_top == frame_top {
     DriverStep {
-        kind: STEP_VALUE,
-        err_status: TYPE_OK,
-        next_op: empty_operation(),
-        value: value_state,
+        outcome: match frame_top == 0 {
+            true -> StepOutcome::Complete { value: value_state },
+            false -> StepOutcome::Next { next: Pending::Resume { value: value_state } }
+        },
         next_term_len: term_len,
         next_level_len: level_len,
         next_ctx_len: ctx_len,
@@ -188,10 +179,7 @@ machine step_next_operation(
 ) -> DriverStep
     ensures result.next_ctx_len == ctx_len && result.next_top == frame_top {
     DriverStep {
-        kind: STEP_NEXT_OP,
-        err_status: TYPE_OK,
-        next_op: operation,
-        value: empty_value(),
+        outcome: StepOutcome::Next { next: Pending::Run { judgment: operation } },
         next_term_len: term_len,
         next_level_len: level_len,
         next_ctx_len: ctx_len,
@@ -3573,9 +3561,7 @@ public machine drive_judgment(
                 level_arity,
                 frames,
                 0u64,
-                true,
-                initial_operation,
-                empty_value(),
+                Pending::Run { judgment: initial_operation },
                 budget.remaining_steps
             )
         }
@@ -3608,9 +3594,7 @@ public machine drive_judgment(
         level_arity: u32,
         frames: @mutable [JudgmentFrame],
         frame_top: u64,
-        is_step: bool8,
-        operation: Judgment,
-        value_state: ValueState,
+        pending: Pending,
         remaining_steps: u32
     ) -> JudgmentResult
         requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
@@ -3620,84 +3604,16 @@ public machine drive_judgment(
             true -> error_judgment(TYPE_ERR_STEP_CEILING, term_len, level_len, current_budget),
             _ -> {
                 let step_budget: |terms_mod|::Budget = |terms_mod|::Budget { remaining_steps: remaining_steps - 1u32 };
-                match is_step {
-                    true -> {
-                        let step_result: DriverStep = step_op_once(
-                            terms,
-                            term_len,
-                            levels,
-                            level_len,
-                            decls,
-                            ctx,
-                            ctx_len,
-                            level_arity,
-                            frames,
-                            frame_top,
-                            operation,
-                            step_budget
-                        );
-                        let next_remaining_steps: u32 = step_result.budget.remaining_steps;
-                        match step_result.kind {
-                            0u8 ->
-                                match next_remaining_steps < remaining_steps {
-                                    false -> error_judgment(TYPE_ERR_STEP_CEILING, step_result.next_term_len, step_result.next_level_len, step_result.budget),
-                                    _ ->
-                                        run_judgment_loop(
-                                            terms,
-                                            step_result.next_term_len,
-                                            levels,
-                                            step_result.next_level_len,
-                                            decls,
-                                            ctx,
-                                            step_result.next_ctx_len,
-                                            level_arity,
-                                            frames,
-                                            step_result.next_top,
-                                            true,
-                                            step_result.next_op,
-                                            empty_value(),
-                                            next_remaining_steps
-                                        )
-                                },
-                            1u8 ->
-                                match next_remaining_steps < remaining_steps {
-                                    false -> error_judgment(TYPE_ERR_STEP_CEILING, step_result.next_term_len, step_result.next_level_len, step_result.budget),
-                                    _ ->
-                                        run_judgment_loop(
-                                            terms,
-                                            step_result.next_term_len,
-                                            levels,
-                                            step_result.next_level_len,
-                                            decls,
-                                            ctx,
-                                            step_result.next_ctx_len,
-                                            level_arity,
-                                            frames,
-                                            step_result.next_top,
-                                            false,
-                                            empty_operation(),
-                                            step_result.value,
-                                            next_remaining_steps
-                                        )
-                                },
-                            _ -> error_judgment(step_result.err_status, step_result.next_term_len, step_result.next_level_len, step_result.budget)
-                        }
-                    },
-                    _ ->
-                        match frame_top == 0u64 {
-                            true ->
-                                JudgmentResult {
-                                    status: TYPE_OK,
-                                    term: value_state.term,
-                                    converted: value_state.flag,
-                                    next_term_len: term_len,
-                                    next_level_len: level_len,
-                                    budget: current_budget
-                                },
-                            _ -> {
-                                let next_top: u64 = frame_top - 1u64;
+                let step: DriverStep = match pending {
+                    Pending::Run { judgment } ->
+                        step_op_once(terms, term_len, levels, level_len, decls, ctx, ctx_len, level_arity, frames, frame_top, judgment, step_budget),
+                    Pending::Resume { value } ->
+                        match frame_top > 0 {
+                            false -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, step_budget),
+                            true -> {
+                                let next_top: u64 = frame_top - 1;
                                 let frame: JudgmentFrame = frames[next_top];
-                                let step_result: DriverStep = match frame.kind <= 19u8 {
+                                match frame.kind <= FRAME_CHECK_ACTUAL {
                                     true ->
                                         resume_inferred_once(
                                             terms,
@@ -3710,10 +3626,10 @@ public machine drive_judgment(
                                             frames,
                                             next_top,
                                             frame,
-                                            value_state,
+                                            value,
                                             step_budget
                                         ),
-                                    _ ->
+                                    false ->
                                         resume_conv_once(
                                             terms,
                                             term_len,
@@ -3725,60 +3641,47 @@ public machine drive_judgment(
                                             frames,
                                             next_top,
                                             frame,
-                                            value_state,
+                                            value,
                                             step_budget
                                         )
-                                };
-                                let next_remaining_steps: u32 = step_result.budget.remaining_steps;
-                                match step_result.kind {
-                                    0u8 ->
-                                        match next_remaining_steps < remaining_steps {
-                                            false ->
-                                                error_judgment(TYPE_ERR_STEP_CEILING, step_result.next_term_len, step_result.next_level_len, step_result.budget),
-                                            _ ->
-                                                run_judgment_loop(
-                                                    terms,
-                                                    step_result.next_term_len,
-                                                    levels,
-                                                    step_result.next_level_len,
-                                                    decls,
-                                                    ctx,
-                                                    step_result.next_ctx_len,
-                                                    level_arity,
-                                                    frames,
-                                                    step_result.next_top,
-                                                    true,
-                                                    step_result.next_op,
-                                                    empty_value(),
-                                                    next_remaining_steps
-                                                )
-                                        },
-                                    1u8 ->
-                                        match next_remaining_steps < remaining_steps {
-                                            false ->
-                                                error_judgment(TYPE_ERR_STEP_CEILING, step_result.next_term_len, step_result.next_level_len, step_result.budget),
-                                            _ ->
-                                                run_judgment_loop(
-                                                    terms,
-                                                    step_result.next_term_len,
-                                                    levels,
-                                                    step_result.next_level_len,
-                                                    decls,
-                                                    ctx,
-                                                    step_result.next_ctx_len,
-                                                    level_arity,
-                                                    frames,
-                                                    step_result.next_top,
-                                                    false,
-                                                    empty_operation(),
-                                                    step_result.value,
-                                                    next_remaining_steps
-                                                )
-                                        },
-                                    _ -> error_judgment(step_result.err_status, step_result.next_term_len, step_result.next_level_len, step_result.budget)
                                 }
                             }
                         }
+                };
+                // The step that produces the last value has already paid for it.
+                // Only another pending operation or continuation needs more fuel.
+                transition step.outcome {
+                    StepOutcome::Failed { status } -> error_judgment(status, step.next_term_len, step.next_level_len, step.budget),
+                    StepOutcome::Complete { value } ->
+                        JudgmentResult {
+                            status: TYPE_OK,
+                            term: value.term,
+                            converted: value.flag,
+                            next_term_len: step.next_term_len,
+                            next_level_len: step.next_level_len,
+                            budget: step.budget
+                        },
+                    StepOutcome::Next { next } -> {
+                        let left: u32 = step.budget.remaining_steps;
+                        transition left < remaining_steps {
+                            false -> error_judgment(TYPE_ERR_STEP_CEILING, step.next_term_len, step.next_level_len, step.budget),
+                            true ->
+                                run_judgment_loop(
+                                    terms,
+                                    step.next_term_len,
+                                    levels,
+                                    step.next_level_len,
+                                    decls,
+                                    ctx,
+                                    step.next_ctx_len,
+                                    level_arity,
+                                    frames,
+                                    step.next_top,
+                                    next,
+                                    left
+                                )
+                        }
+                    }
                 }
             }
         }
