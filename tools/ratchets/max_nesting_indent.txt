@@ -1032,7 +1032,6 @@
 104 source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier/pillars/packages_and_supply_verifier.omg
 52 source/subsystems/compiler/psi/semantics/work/attribution.omg
 84 source/subsystems/compiler/psi/semantics/work/meter.omg
-64 source/subsystems/compiler/psi/types/descriptor-locations/descriptor_locations.omg
 52 source/subsystems/compiler/psi/types/descriptor-locations/structural_path_encoding.omg
 64 source/subsystems/compiler/psi/types/portable-propositions/portable_propositions.omg
 128 source/subsystems/compiler/psi/types/qualifications/requirements.omg
