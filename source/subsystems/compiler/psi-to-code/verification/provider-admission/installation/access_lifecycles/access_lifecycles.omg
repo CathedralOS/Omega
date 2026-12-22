@@ -76,6 +76,10 @@ public const CHECKED_EXECUTION_BYTE_RUN_INIT: u64 = 5;
 public const CHECKED_EXECUTION_BYTE_RUN_RETIRE_BYTE: u64 = 6;
 public const CHECKED_EXECUTION_BYTE_RUN_RETIRE_PLAIN: u64 = 7;
 public const CHECKED_EXECUTION_ZEROED_RUN: u64 = 8;
+public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE: u64 = 9;
+public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE_MUT: u64 = 10;
+public const CHECKED_EXECUTION_CORE_RESIDENT_ADOPT_ZEROED: u64 = 11;
+public const CHECKED_EXECUTION_CORE_RESIDENT_RETIRE_PLAIN: u64 = 12;
 
 // Terminal accessor kinds for `settle_native_accessors`.
 public const ACCESSOR_KIND_READ: u64 = 1;
@@ -2098,7 +2102,7 @@ machine find_empty_release_boundary_loop(
 machine is_run_custody_execution(
     execution_kind: u64
 ) -> bool8 {
-    execution_kind >= CHECKED_EXECUTION_EMPTY_RUN_RELEASE && execution_kind <= CHECKED_EXECUTION_ZEROED_RUN
+    execution_kind >= CHECKED_EXECUTION_EMPTY_RUN_RELEASE && execution_kind <= CHECKED_EXECUTION_CORE_RESIDENT_RETIRE_PLAIN
 }
 
 machine settle_empty_releases_loop(

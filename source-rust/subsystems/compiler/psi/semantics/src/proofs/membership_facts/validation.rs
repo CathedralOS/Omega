@@ -179,6 +179,7 @@ pub(super) fn validate_predicates<'a>(
             };
             if let Some(predicate) = predicate
                 && !crate::scalar_qualifications::retains_predicate(&predicate, clauses.clone())
+                && !retains_predicate_via_clause_equalities(&predicate, clauses.clone())
             {
                 return Err(unavailable(
                     machine,
@@ -188,6 +189,62 @@ pub(super) fn validate_predicates<'a>(
         }
     }
     Ok(())
+}
+
+// A lowered boundary contract may express a field predicate through an
+// equivalent scalar parameter or local paired with exact equality conjuncts
+// (`value == result.field` and `P(value)`). Substitute only those proven
+// value-to-field equalities from the same clause set; never invent premises.
+fn collects_value_field_equalities<'a>(
+    clause: &'a semantic_vocabulary::Proposition,
+    out: &mut Vec<(ValueId, &'a ScalarTerm)>,
+) {
+    match clause {
+        semantic_vocabulary::Proposition::Conjunction(parts) => {
+            for part in parts {
+                collects_value_field_equalities(part, out);
+            }
+        }
+        semantic_vocabulary::Proposition::Equal(left, right) => match (left, right) {
+            (ScalarTerm::Value { id, .. }, field @ ScalarTerm::IntegerField { .. })
+            | (field @ ScalarTerm::IntegerField { .. }, ScalarTerm::Value { id, .. })
+            | (ScalarTerm::Value { id, .. }, field @ ScalarTerm::BooleanField { .. })
+            | (field @ ScalarTerm::BooleanField { .. }, ScalarTerm::Value { id, .. })
+            | (ScalarTerm::Value { id, .. }, field @ ScalarTerm::IeeeFloatField { .. })
+            | (field @ ScalarTerm::IeeeFloatField { .. }, ScalarTerm::Value { id, .. })
+                if !out.iter().any(|(existing, _)| existing == id) =>
+            {
+                out.push((*id, field));
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
+pub(super) fn retains_predicate_via_clause_equalities<'a>(
+    predicate: &semantic_vocabulary::Proposition,
+    clauses: impl Clone + Iterator<Item = &'a semantic_vocabulary::Proposition>,
+) -> bool {
+    let mut equalities: Vec<(ValueId, &'a ScalarTerm)> = Vec::new();
+    for clause in clauses.clone() {
+        collects_value_field_equalities(clause, &mut equalities);
+    }
+    if equalities.is_empty() {
+        return false;
+    }
+    let substituted: Vec<semantic_vocabulary::Proposition> = clauses
+        .filter_map(|clause| {
+            crate::substitution::substitute_proposition_values_with(clause, &|id| {
+                equalities
+                    .iter()
+                    .find(|(candidate, _)| *candidate == id)
+                    .map(|(_, field)| *field)
+            })
+            .ok()
+        })
+        .collect();
+    crate::scalar_qualifications::retains_predicate(predicate, substituted.iter())
 }
 
 pub(super) fn validate_headers(

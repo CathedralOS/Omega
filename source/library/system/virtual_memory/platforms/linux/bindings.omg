@@ -1,5 +1,6 @@
 use virtual_memory/pages.omg;
 use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use virtual_memory/platforms/linux/arm64/virtual_memory.omg as linux_arm64_virtual_memory_impl;
 use virtual_memory/platforms/linux/x86_64/virtual_memory.omg as linux_x86_64_virtual_memory_impl;
@@ -10,7 +11,10 @@ machine configure(
 ) {
     Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, linux_x86_64);
     Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, linux_arm64);
+    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, linux_x86_64);
+    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, linux_arm64);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemory>(builder, linux_x86_64);
+    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |linux_x86_64_virtual_memory_impl|::LinuxX64ZeroedVirtualMemory>(builder, linux_x86_64);
     Build::bind_native::<|linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemoryIo::mmap>(
         builder,
         linux_x86_64,
@@ -22,6 +26,7 @@ machine configure(
         |native|::ForeignBinding::Syscall { number: 11 }
     );
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemory>(builder, linux_arm64);
+    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |linux_arm64_virtual_memory_impl|::LinuxArm64ZeroedVirtualMemory>(builder, linux_arm64);
     Build::bind_native::<|linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemoryIo::mmap>(
         builder,
         linux_arm64,

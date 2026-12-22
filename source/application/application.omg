@@ -20,11 +20,10 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {system}/console/console.omg as out;
 use {system}/console/stderr.omg as err;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine inspect_usage_message(
@@ -133,34 +132,21 @@ data CommandWorkspace {
     argument: [u8; 4096];
 }
 
-domain<T> T::CommandMemory;
-
 public machine run()
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
     terminates? {
-    let size: u64 = size_of::<CommandWorkspace>();
-    let rounded: u64 = |vm|::page_round_up_4k(size);
-    transition rounded >= size && rounded > 0 {
-        false -> {
-            |err|::ErrorConsole::write_line("omega: invalid command workspace size");
+    transition |pages|::allocate_zeroed_pages::<CommandWorkspace>(1u64) {
+        |pages|::ZeroedPageAllocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |process_exit|::ProcessExit::exit_process(1);
         },
-        true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> {
-                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                    |process_exit|::ProcessExit::exit_process(1);
-                },
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<CommandWorkspace in CommandMemory, CommandWorkspace> in |run|::Run::Live<CommandWorkspace in CommandMemory, CommandWorkspace> = |run|::Run::initialize_zeroed::<CommandWorkspace in CommandMemory, CommandWorkspace>(move extent);
-                    blocks? dispatch(|run|::Run::as_mut_slice::<CommandWorkspace in CommandMemory, CommandWorkspace>(@mutable storage));
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<CommandWorkspace in CommandMemory, CommandWorkspace>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                }
-            }
+        |pages|::ZeroedPageAllocation::Ready { storage as owned_storage } -> {
+            mutable storage: |pages|::ZeroedPageRun<CommandWorkspace> = move owned_storage;
+            blocks? dispatch(|pages|::as_zeroed_mut_slice::<CommandWorkspace>(@mutable storage));
+            |pages|::release_zeroed_pages::<CommandWorkspace>(move storage);
         }
     }
 }

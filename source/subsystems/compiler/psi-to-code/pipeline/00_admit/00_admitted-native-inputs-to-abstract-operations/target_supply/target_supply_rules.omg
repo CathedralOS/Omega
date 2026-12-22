@@ -17,6 +17,7 @@ public const EXECUTION_KIND_ACCESS_INITIALIZE: u64 = 10u64;
 public const EXECUTION_KIND_ACCESS_MOVE_OUT: u64 = 11u64;
 public const EXECUTION_KIND_ACCESS_RELOCATE: u64 = 12u64;
 public const EXECUTION_KIND_ACCESS_VIEW: u64 = 13u64;
+public const EXECUTION_KIND_CORE_RESIDENT: u64 = 14u64;
 
 // Composition modes matching `CompositionMode` in `realized_supply.rs`.
 public const COMPOSITION_MODE_FUSED: u64 = 1u64;
@@ -937,7 +938,7 @@ public machine is_runtime_handled_boundary_execution(
 ) -> bool8 {
     let is_run_or_activation: bool8 = execution_kind == EXECUTION_KIND_OWNED_ACTIVATION || execution_kind == EXECUTION_KIND_EMPTY_RUN_RELEASE
         || execution_kind == EXECUTION_KIND_RUN_PARTITION || execution_kind == EXECUTION_KIND_RUN_SLICE || execution_kind == EXECUTION_KIND_BYTE_RUN
-        || execution_kind == EXECUTION_KIND_ZEROED_RUN;
+        || execution_kind == EXECUTION_KIND_ZEROED_RUN || execution_kind == EXECUTION_KIND_CORE_RESIDENT;
     let is_access_lifecycle_kind: bool8 = execution_kind == EXECUTION_KIND_ACCESS_INITIALIZE || execution_kind == EXECUTION_KIND_ACCESS_MOVE_OUT
         || execution_kind == EXECUTION_KIND_ACCESS_RELOCATE || execution_kind == EXECUTION_KIND_ACCESS_VIEW;
     is_access_view_boundary || is_run_or_activation || is_static_interrupt || (is_access_lifecycle_kind && has_access_lifecycle_plan) || is_hosted_program_launcher

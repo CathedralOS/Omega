@@ -825,6 +825,81 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
 }
 
 #[test]
+fn routed_predicate_accepts_value_field_equality_substitution_and_fails_closed() {
+    use semantic_vocabulary::{
+        CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerMathLiteral, IntegerMathTerm,
+        IntegerSign, IntegerType, IntegerValue, Proposition, StructuralFieldId,
+    };
+    let address_type = IntegerType::address(64).unwrap();
+    let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let field_base = ScalarTerm::IntegerField {
+        version: ContentPlaceVersion::Current,
+        root: PlaceId::new(1).unwrap(),
+        path: vec![CanonicalStructuralPathSegment::Field(
+            StructuralFieldId::new(4).unwrap(),
+        )],
+        scalar_type: address_type,
+    };
+    let field_len = ScalarTerm::IntegerField {
+        version: ContentPlaceVersion::Current,
+        root: PlaceId::new(1).unwrap(),
+        path: vec![CanonicalStructuralPathSegment::Field(
+            StructuralFieldId::new(5).unwrap(),
+        )],
+        scalar_type: u64_type,
+    };
+    let val_base = ValueId::new(3).unwrap();
+    let val_len = ValueId::new(4).unwrap();
+    let bound = IntegerMathTerm::IntegerLiteral(IntegerMathLiteral::from_integer_value(
+        IntegerValue::Unsigned(1u128 << 64),
+    ));
+    let expected = Proposition::IntegerMathLessOrEqual(
+        IntegerMathTerm::Add(
+            Box::new(IntegerMathTerm::Embed(Box::new(field_base.clone()))),
+            Box::new(IntegerMathTerm::Embed(Box::new(field_len.clone()))),
+        ),
+        bound.clone(),
+    );
+    let eq_base = Proposition::Equal(
+        ScalarTerm::value(
+            val_base,
+            semantic_vocabulary::ScalarType::Integer(address_type),
+        ),
+        field_base,
+    );
+    let eq_len = Proposition::Equal(
+        ScalarTerm::value(val_len, semantic_vocabulary::ScalarType::Integer(u64_type)),
+        field_len,
+    );
+    let no_wrap_values = Proposition::IntegerMathLessOrEqual(
+        IntegerMathTerm::Add(
+            Box::new(IntegerMathTerm::MathValue {
+                source_type: address_type,
+                value: val_base,
+            }),
+            Box::new(IntegerMathTerm::MathValue {
+                source_type: u64_type,
+                value: val_len,
+            }),
+        ),
+        bound,
+    );
+    assert!(validation::retains_predicate_via_clause_equalities(
+        &expected,
+        [&eq_base, &eq_len, &no_wrap_values].into_iter(),
+    ));
+    // Dropping either equality conjunct must fail closed.
+    assert!(!validation::retains_predicate_via_clause_equalities(
+        &expected,
+        [&eq_base, &no_wrap_values].into_iter(),
+    ));
+    assert!(!validation::retains_predicate_via_clause_equalities(
+        &expected,
+        [&eq_base, &eq_len].into_iter(),
+    ));
+}
+
+#[test]
 fn return_capture_freezes_the_image_but_keeps_live_referent_dependencies() {
     let image = location(1, &[]);
     let backing = location(3, &[]);

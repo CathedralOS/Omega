@@ -1141,18 +1141,27 @@ impl<'a> Permissions<'_, 'a> {
         &self,
         id: semantic_vocabulary::BoundaryMachineId,
     ) -> Option<terminal_psi::StructuralAccess> {
-        use language_core::sealed_intrinsics::RunSliceOperation;
-        if let terminal_psi::CheckedBoundaryExecution::RunSlice(operation) = self
+        use language_core::sealed_intrinsics::{CoreResidentOperation, RunSliceOperation};
+        match self
             .module
             .boundary_machine(id)?
             .declaration
             .as_ref()?
             .execution
         {
-            return Some(match operation {
-                RunSliceOperation::Shared => terminal_psi::StructuralAccess::SharedBorrow,
-                RunSliceOperation::Mutable => terminal_psi::StructuralAccess::MutableBorrow,
-            });
+            terminal_psi::CheckedBoundaryExecution::RunSlice(operation) => {
+                return Some(match operation {
+                    RunSliceOperation::Shared => terminal_psi::StructuralAccess::SharedBorrow,
+                    RunSliceOperation::Mutable => terminal_psi::StructuralAccess::MutableBorrow,
+                });
+            }
+            terminal_psi::CheckedBoundaryExecution::CoreResident(
+                CoreResidentOperation::BorrowSlice,
+            ) => return Some(terminal_psi::StructuralAccess::SharedBorrow),
+            terminal_psi::CheckedBoundaryExecution::CoreResident(
+                CoreResidentOperation::BorrowSliceMut,
+            ) => return Some(terminal_psi::StructuralAccess::MutableBorrow),
+            _ => {}
         }
         self.is_extent_access_view_boundary(id)
     }
@@ -1179,6 +1188,10 @@ impl<'a> Permissions<'_, 'a> {
                     .is_some_and(|decl| matches!(
                         decl.execution,
                         terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                            | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                                language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice
+                                    | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut
+                            )
                     ))
                     || self.is_extent_access_view_boundary(provider.boundary).is_some()
         ) {
@@ -1999,12 +2012,26 @@ impl<'a> Permissions<'_, 'a> {
                 )?;
             } else if let DescriptorSourceOrigin::Provider(provider) = &subject.source
                 && let Some(boundary) = self.module.boundary_machine(provider.boundary)
-                && let Some(terminal_psi::CheckedBoundaryExecution::RunSlice(slice_op)) =
-                    boundary.declaration.as_ref().map(|decl| decl.execution)
+                && let Some(is_shared_slice) =
+                    boundary
+                        .declaration
+                        .as_ref()
+                        .and_then(|decl| {
+                            match decl.execution {
+                        terminal_psi::CheckedBoundaryExecution::RunSlice(slice_op) => Some(
+                            slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared,
+                        ),
+                        terminal_psi::CheckedBoundaryExecution::CoreResident(
+                            language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice,
+                        ) => Some(true),
+                        terminal_psi::CheckedBoundaryExecution::CoreResident(
+                            language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut,
+                        ) => Some(false),
+                        _ => None,
+                    }
+                        })
             {
-                if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
-                    && operation.reads_and_writes().1
-                {
+                if is_shared_slice && operation.reads_and_writes().1 {
                     return Err(failure(
                         subject.machine,
                         "immutable run slice storage cannot be modified",

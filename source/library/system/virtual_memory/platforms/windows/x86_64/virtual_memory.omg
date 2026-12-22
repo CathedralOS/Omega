@@ -1,6 +1,7 @@
 use virtual_memory/pages.omg;
 use virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/region.omg;
 
 // Windows `kernel32.dll` `VirtualAlloc` / `VirtualFree`, shared by `windows_x86_64` and `windows_arm64`.
 // MEM_COMMIT | MEM_RESERVE = 0x3000 = 12288; PAGE_READWRITE = 0x04 = 4; MEM_RELEASE = 0x8000 = 32768.
@@ -103,6 +104,95 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
         )
             reaches |vm|::OsPageMemory {
             let _ok: i32 = WindowsVirtualMemoryIo::virtual_free(base, 0u64, 32768u32);
+        }
+
+        machine noop()
+            reaches none {
+        }
+    }
+}
+
+public WindowsZeroedVirtualMemory satisfies |vm|::ZeroedVirtualMemoryHost {
+    machine try_allocate_zeroed(
+        byte_count: u64
+    ) -> |vm|::ZeroedVirtualMemoryResult
+        reaches |vm|::OsPageMemory {
+        let aligned: u64 = |vm|::page_round_up_4k(byte_count);
+        transition aligned == 0u64 {
+            true -> |vm|::ZeroedVirtualMemoryResult::Failed { code: -22i32 },
+            false -> do_alloc(aligned)
+        }
+
+        machine do_alloc(
+            aligned: u64
+        ) -> |vm|::ZeroedVirtualMemoryResult
+            requires aligned >= 4096u64
+            reaches |vm|::OsPageMemory {
+            let base: u64 = WindowsVirtualMemoryIo::virtual_alloc(0u64, aligned, 12288u32, 4u32);
+            transition base != 0u64 {
+                true -> check_extent(base, aligned),
+                false -> |vm|::ZeroedVirtualMemoryResult::Failed { code: -12i32 }
+            }
+        }
+
+        machine check_extent(
+            base: u64,
+            aligned: u64
+        ) -> |vm|::ZeroedVirtualMemoryResult
+            requires base != 0u64, aligned >= 4096u64
+            reaches |vm|::OsPageMemory {
+            transition base <= 18446744073709551615u64 - aligned && (base % 4096u64) == 0u64 {
+                true -> wrap_ok::<base as address,
+                aligned>(base as address, aligned), false -> free_fail(base)
+            }
+        }
+
+        machine wrap_ok<base: address, aligned: u64>(
+            runtime_base: address,
+            runtime_aligned: u64
+        ) -> |vm|::ZeroedVirtualMemoryResult
+            requires runtime_base == base, runtime_aligned == aligned, base != 0, |region|::no_wrap(base, aligned), embed(base) % 4096 == 0
+            reaches |vm|::OsPageMemory {
+            let reg: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, aligned> in |region|::Region::Backed & |region|::Region::Vacant = |region|::OsPageZeroedRegionProvider::grant::<base, aligned>(
+                runtime_base,
+                runtime_aligned
+            ) as + Backed + Vacant;
+            |vm|::ZeroedVirtualMemoryResult::Ok {
+                page: |vm|::ZeroedPage {
+                    base: runtime_base,
+                    length: runtime_aligned,
+                    region: move reg
+                }
+            }
+        }
+
+        machine free_fail(
+            base: u64
+        ) -> |vm|::ZeroedVirtualMemoryResult
+            reaches |vm|::OsPageMemory {
+            let _ok: i32 = WindowsVirtualMemoryIo::virtual_free(base, 0u64, 32768u32);
+            |vm|::ZeroedVirtualMemoryResult::Failed { code: -12i32 }
+        }
+    }
+
+    machine deallocate_region(
+        page: |vm|::VacatedPage
+    )
+        reaches |vm|::OsPageMemory {
+        let { base, length, region as backing } = move page;
+        let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = move backing as - Backed - Vacant;
+        let {} = move raw;
+        let base_addr: u64 = base as u64;
+        transition base_addr != 0u64 && length > 0u64 {
+            true -> do_free(base_addr),
+            false -> noop()
+        }
+
+        machine do_free(
+            addr: u64
+        )
+            reaches |vm|::OsPageMemory {
+            let _ok: i32 = WindowsVirtualMemoryIo::virtual_free(addr, 0u64, 32768u32);
         }
 
         machine noop()

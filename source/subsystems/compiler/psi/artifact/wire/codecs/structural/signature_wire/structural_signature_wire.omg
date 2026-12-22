@@ -59,6 +59,12 @@ public const TAG_EXEC_RUN_SLICE: u8 = 15u8;
 public const TAG_EXEC_BYTE_RUN: u8 = 16u8;
 public const TAG_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME: u8 = 17u8;
 public const TAG_EXEC_ZEROED_RUN: u8 = 18u8;
+public const TAG_EXEC_CORE_RESIDENT: u8 = 21u8;
+
+public const TAG_CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
+public const TAG_CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
+public const TAG_CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
+public const TAG_CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
 
 public const TAG_ROLE_CALLABLE: u8 = 0u8;
 public const TAG_ROLE_CONTRACT_EVIDENCE: u8 = 1u8;
@@ -268,6 +274,12 @@ public machine is_valid_byte_run_op(
     op <= TAG_BYTE_RUN_RETIRE_PLAIN_RUN
 }
 
+public machine is_valid_core_resident_op(
+    op: u8
+) -> bool8 {
+    op == TAG_CORE_RESIDENT_BORROW_SLICE || op == TAG_CORE_RESIDENT_BORROW_SLICE_MUT || op == TAG_CORE_RESIDENT_ADOPT_ZEROED || op == TAG_CORE_RESIDENT_RETIRE_PLAIN
+}
+
 public machine is_unit_execution_tag(
     tag: u8
 ) -> bool8 {
@@ -325,7 +337,15 @@ public machine validate_execution_for_encode(
                                                                 true -> ERR_ZERO_IDENTITY,
                                                                 false -> OK
                                                             },
-                                                        false -> ERR_INVALID_TAG
+                                                        false ->
+                                                            match exec.tag == TAG_EXEC_CORE_RESIDENT {
+                                                                true ->
+                                                                    match is_valid_core_resident_op(exec.sub_op) {
+                                                                        true -> OK,
+                                                                        false -> ERR_INVALID_TAG
+                                                                    },
+                                                                false -> ERR_INVALID_TAG
+                                                            }
                                                     }
                                             }
                                     }
@@ -446,7 +466,7 @@ public machine decode_execution(
                                 },
                                 false ->
                                     match r0.value == TAG_EXEC_OWNED_ACTIVATION || r0.value == TAG_EXEC_RUN_PARTITION || r0.value == TAG_EXEC_RUN_SLICE
-                                            || r0.value == TAG_EXEC_BYTE_RUN {
+                                            || r0.value == TAG_EXEC_BYTE_RUN || r0.value == TAG_EXEC_CORE_RESIDENT {
                                         false -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                                         true -> {
                                             let r1: ReadU8 = read_u8(buf, r0.offset);

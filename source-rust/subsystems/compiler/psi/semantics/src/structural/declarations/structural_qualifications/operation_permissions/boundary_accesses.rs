@@ -283,6 +283,13 @@ impl Permissions<'_, '_> {
         {
             return None;
         }
+        let is_erased_proof_transition = matches!(
+            declaration.execution,
+            terminal_psi::CheckedBoundaryExecution::CoreResident(
+                language_core::sealed_intrinsics::CoreResidentOperation::AdoptZeroed
+                    | language_core::sealed_intrinsics::CoreResidentOperation::RetirePlain
+            )
+        );
         let mut accesses = Vec::with_capacity(structural_arguments.len());
         for ((formal, actual), query) in header
             .structural_parameters
@@ -293,11 +300,15 @@ impl Permissions<'_, '_> {
             if formal.access != actual.access {
                 return None;
             }
-            accesses.push(BoundaryAccess {
-                operation: AccessOperation::Read,
-                query: query.clone()?,
-                bytes: None,
-            });
+            if let Some(query) = query {
+                accesses.push(BoundaryAccess {
+                    operation: AccessOperation::Read,
+                    query: query.clone(),
+                    bytes: None,
+                });
+            } else if !is_erased_proof_transition {
+                return None;
+            }
         }
         Some(accesses)
     }

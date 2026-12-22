@@ -8,7 +8,6 @@ use {build_entry}/host/bundled_consumption.omg as consumed;
 use commands/packages/toolchain.omg;
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
-use {omega}/language/core/memory/run.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
@@ -30,6 +29,7 @@ use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Page [copy] {
@@ -112,7 +112,7 @@ public machine capture(
                                     match |page_slabs|::allocate_stage03() {
                                         |page_slabs|::Stage03Allocation::Failed -> false,
                                         |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
-                                            mutable storage: |run|::Run<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace> in |run|::Run::Live<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace> = move owned;
+                                            mutable storage: |vm_pages|::ZeroedPageRun<|frontend|::Stage03Workspace> = move owned;
                                             let checked_all: bool8 = check_pages_with_product(
                                                 slot,
                                                 variant,
@@ -124,7 +124,7 @@ public machine capture(
                                                 input_slabs,
                                                 scratch,
                                                 scratch_slabs,
-                                                |run|::Run::as_mut_slice::<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace>(@mutable storage),
+                                                |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage03Workspace>(@mutable storage),
                                                 queue,
                                                 limit
                                             );

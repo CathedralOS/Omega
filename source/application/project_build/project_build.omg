@@ -115,6 +115,7 @@ use {system}/time/time_host.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/console/stderr.omg as err;
 use {system}/console/console.omg as out;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data SourceCheck [copy] {
@@ -3808,7 +3809,7 @@ machine acquire_children(
             let complete: bool8 = match |page_slabs|::allocate_stage06() {
                 |page_slabs|::Stage06Allocation::Failed -> fail_child(command, path, "virtual memory allocation failed"),
                 |page_slabs|::Stage06Allocation::Ready { storage as owned } -> {
-                    mutable storage: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned;
+                    mutable storage: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Workspace> = move owned;
                     let visited: bool8 = blocks? visit_children_with_workspace(
                         command,
                         path,
@@ -3819,7 +3820,7 @@ machine acquire_children(
                         host,
                         children,
                         child,
-                        |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable storage),
+                        |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Workspace>(@mutable storage),
                         child_slabs,
                         query_slabs
                     );
@@ -4018,11 +4019,11 @@ machine check_named_product(
             transition |page_slabs|::allocate_stage06() {
                 |page_slabs|::Stage06Allocation::Failed -> failure("omega: virtual memory allocation failed"),
                 |page_slabs|::Stage06Allocation::Ready { storage as owned } -> {
-                    mutable storage: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned;
+                    mutable storage: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Workspace> = move owned;
                     let ok: bool8 = blocks? check_named_product_pending(
                         project,
                         child_slabs,
-                        |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable storage),
+                        |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Workspace>(@mutable storage),
                         command,
                         check_only,
                         inventory,
@@ -6337,12 +6338,12 @@ machine emit_source(
     transition |page_slabs|::allocate_installed_policy() {
         |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
         |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
-            mutable policy_storage: |run|::Run<|entry_candidates|::InstalledProjection in |page_slabs|::InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection> in |run|::Run::Live<|entry_candidates|::InstalledProjection in |page_slabs|::InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection> = move owned_policy;
+            mutable policy_storage: |vm_pages|::ZeroedPageRun<|entry_candidates|::InstalledProjection> = move owned_policy;
             let ok: bool8 = blocks? emit_source_with_policy(
                 project,
                 workspace,
                 emission,
-                |run|::Run::as_mut_slice::<|entry_candidates|::InstalledProjection in |page_slabs|::InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection>(@mutable policy_storage),
+                |vm_pages|::as_zeroed_mut_slice::<|entry_candidates|::InstalledProjection>(@mutable policy_storage),
                 directory,
                 slot,
                 portable

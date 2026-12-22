@@ -143,10 +143,10 @@ pub(crate) fn boundary_call_write_effect_for_row(
     {
         return ProviderWriteEffect::Opaque;
     }
-    // Pure compiler-supplied run-custody transfers (`retire_empty`, `split`,
-    // `merge`) carry erased content-transfer receipts after Stage 05 claim
-    // publication. They consume only owned runs, have no service reach, and
-    // perform descriptor arithmetic with no caller-storage writes.
+    // Pure compiler-supplied custody transitions (`retire_empty`, `split`,
+    // `merge`, `adopt_zeroed`, `retire_plain`) carry erased content-transfer
+    // receipts after Stage 05 claim publication. They consume only owned
+    // runs/residents, have no service reach, and perform no caller-storage writes.
     let is_pure_run_custody = declaration.declaration.as_ref().is_some_and(|decl| {
         matches!(
             decl.execution,
@@ -154,6 +154,10 @@ pub(crate) fn boundary_call_write_effect_for_row(
                 | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
                 | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
                 | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
+                | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                    language_core::sealed_intrinsics::CoreResidentOperation::AdoptZeroed
+                        | language_core::sealed_intrinsics::CoreResidentOperation::RetirePlain,
+                )
                 | terminal_psi::CheckedBoundaryExecution::CoreEach(_)
         )
     });

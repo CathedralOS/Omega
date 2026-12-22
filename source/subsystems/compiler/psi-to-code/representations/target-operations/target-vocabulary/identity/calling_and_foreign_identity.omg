@@ -70,6 +70,7 @@ public const BEXEC_WASM_MEMORY_GROW: u8 = 17u8;
 public const BEXEC_WASM_ATOMIC_WAIT32: u8 = 18u8;
 public const BEXEC_WASM_ATOMIC_WAIT64: u8 = 19u8;
 public const BEXEC_WASM_ATOMIC_NOTIFY: u8 = 20u8;
+public const BEXEC_CORE_RESIDENT: u8 = 21u8;
 
 // --- BoundarySettlementRealization tags (calling.rs:428-506) ---
 public const BREAL_METADATA_ONLY_PORT: u8 = 0u8;
@@ -90,6 +91,7 @@ public const BREAL_RUN_SLICE: u8 = 15u8;
 public const BREAL_BYTE_RUN: u8 = 16u8;
 public const BREAL_ZEROED_RUN: u8 = 17u8;
 public const BREAL_WASM_INTRINSIC: u8 = 18u8;
+public const BREAL_CORE_RESIDENT: u8 = 19u8;
 
 // --- ForeignLocatorCandidate wire tags (normalized_foreign.rs:264-298) ---
 public const LOCATOR_PE_BY_NAME: u8 = 1u8;
@@ -714,6 +716,10 @@ public machine encode_boundary_execution_identity(
             |de|::dde_byte(enc, exec.sub_op);
         },
         exec.kind == BEXEC_ZEROED_RUN -> |de|::dde_byte(enc, 16u8),
+        exec.kind == BEXEC_CORE_RESIDENT -> {
+            |de|::dde_byte(enc, 19u8);
+            |de|::dde_byte(enc, exec.sub_op);
+        },
         exec.kind == BEXEC_STATIC_INTERRUPT -> {
             |de|::dde_byte(enc, 10u8);
             |de|::dde_u64(enc, exec.boundary_id);
@@ -782,6 +788,10 @@ public machine encode_boundary_builtin_realization(
         real.kind == BREAL_ZEROED_RUN -> {
             |de|::dde_byte(enc, 17u8);
             |de|::dde_u64(enc, real.boundary_or_element_id);
+        },
+        real.kind == BREAL_CORE_RESIDENT -> {
+            |de|::dde_byte(enc, 20u8);
+            |de|::dde_byte(enc, real.sub_op);
         },
         real.kind == BREAL_STATIC_INTERRUPT -> {
             |de|::dde_byte(enc, 13u8);

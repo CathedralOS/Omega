@@ -53,6 +53,7 @@ public data CheckedBoundaryExecution [copy] {
     case RunSlice(op: u8);
     case ByteRun(op: u8);
     case ZeroedRun(element: u64);
+    case CoreResident(op: u8);
     case StaticInterruptInstall;
     case StaticInterruptContext;
     case StaticInterruptBeginCompletion;
@@ -240,7 +241,8 @@ public machine static_interrupt_operation(
         CheckedBoundaryExecution::RunPartition { op as _op } -> INTERRUPT_OP_NONE,
         CheckedBoundaryExecution::RunSlice { op as _op } -> INTERRUPT_OP_NONE,
         CheckedBoundaryExecution::ByteRun { op as _op } -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::ZeroedRun { element as _el } -> INTERRUPT_OP_NONE
+        CheckedBoundaryExecution::ZeroedRun { element as _el } -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::CoreResident { op as _op } -> INTERRUPT_OP_NONE
     }
 }
 
@@ -262,6 +264,7 @@ public machine execution_compiler_owned(
         CheckedBoundaryExecution::RunSlice { op as _op } -> true,
         CheckedBoundaryExecution::ByteRun { op as _op } -> true,
         CheckedBoundaryExecution::ZeroedRun { element as _el } -> true,
+        CheckedBoundaryExecution::CoreResident { op as _op } -> true,
         CheckedBoundaryExecution::StaticInterruptInstall -> true,
         CheckedBoundaryExecution::StaticInterruptContext -> true,
         CheckedBoundaryExecution::StaticInterruptBeginCompletion -> true,
@@ -288,6 +291,7 @@ public machine execution_placement_operation(
         CheckedBoundaryExecution::RunSlice { op as _op } -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::ByteRun { op as _op } -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::ZeroedRun { element as _el } -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::CoreResident { op as _op } -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::StaticInterruptInstall -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::StaticInterruptContext -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::StaticInterruptBeginCompletion -> PLACEMENT_OP_NONE,
@@ -315,6 +319,7 @@ machine execution_hosted_requirement(
         CheckedBoundaryExecution::RunSlice { op as _op } -> fallback,
         CheckedBoundaryExecution::ByteRun { op as _op } -> fallback,
         CheckedBoundaryExecution::ZeroedRun { element as _el } -> fallback,
+        CheckedBoundaryExecution::CoreResident { op as _op } -> fallback,
         CheckedBoundaryExecution::StaticInterruptInstall -> fallback,
         CheckedBoundaryExecution::StaticInterruptContext -> fallback,
         CheckedBoundaryExecution::StaticInterruptBeginCompletion -> fallback,

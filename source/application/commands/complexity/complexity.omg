@@ -40,6 +40,7 @@ use {source_complexity}/work_algebra.omg as complexity_work;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {wire}/hashes/blake3.omg;
 
@@ -990,12 +991,12 @@ machine run_complexity_in_slots(
                     1i32
                 },
                 |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
-                    mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
+                    mutable stage06: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Workspace> = move owned_stage06;
                     let code: i32 = blocks? run_complexity_with_workspaces(
                         inventory,
                         request,
                         @mutable slots[0u64],
-                        |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06)
+                        |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06)
                     );
                     |page_slabs|::release_stage06(move stage06);
                     code

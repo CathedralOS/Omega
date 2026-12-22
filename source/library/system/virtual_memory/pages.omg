@@ -1,4 +1,7 @@
 use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/memory/each.omg;
+use {omega}/language/core/memory/region.omg;
+use {omega}/language/core/memory/resident.omg;
 use virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/access.omg;
@@ -393,6 +396,288 @@ public machine allocate_zeroed<P, T>(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// --- Zero-instruction OS demand-zero page runs -------------------------------
+//
+// Adopts freshly mapped, OS-guaranteed zero-filled pages directly as typed
+// `EachAt` custody via `resident::adopt_zeroed`. Touches zero CPU memory and
+// emits zero `ZeroBytes` instructions, keeping untouched pages un-faulted.
+
+public data ZeroedPageRun<T> [linear]
+    requires self.stride == size_of::<T>(), embed(size_of::<T>()) > 0, self.byte_length <= self.total_bytes, |region|::no_wrap(self.base, self.total_bytes), embed(self.byte_length) == embed(self.count) * embed(size_of::<T>()), embed(self.tail_length) == embed(self.total_bytes) - embed(self.byte_length), self.tail_length == 0u64
+        || embed(self.tail_base) == embed(self.base) + embed(self.byte_length), self.tail_length != 0u64
+        || self.tail_base == self.base, embed(self.base) % embed(align_of::<T>()) == 0 {
+    base: address;
+    count: u64;
+    total_bytes: u64;
+    tail_base: address;
+    tail_length: u64;
+    stride [erased]: u64;
+    byte_length [erased]: u64;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
+    tail [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+public data ZeroedPageAllocation<T> {
+    case Ready(storage: ZeroedPageRun<T>);
+    case Failed;
+}
+
+public machine as_zeroed_slice<'backing, T>(
+    run: @'backing ZeroedPageRun<T>
+) -> @'backing [T]
+    ensures result.length == run.count
+    reaches none {
+    let base: address = run.base;
+    let count: u64 = run.count;
+    let stride: u64 = size_of::<T>();
+    |resident|::borrow_slice::<|region|::ReadWrite, |resident|::Movable, T, base, stride, count>(base, count, @run.live)
+}
+
+public machine as_zeroed_mut_slice<'backing, T>(
+    run: @'backing mutable ZeroedPageRun<T>
+) -> @'backing mutable [T]
+    ensures result.length == run.count
+    reaches none {
+    let base: address = run.base;
+    let count: u64 = run.count;
+    let stride: u64 = size_of::<T>();
+    |resident|::borrow_slice_mut::<T, base, stride, count>(base, count, @mutable run.live)
+}
+
+public machine release_zeroed_pages<T>(
+    storage: ZeroedPageRun<T>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let { base, count, total_bytes, tail_base, tail_length, live, tail } = move storage;
+    let stride: u64 = size_of::<T>();
+    transition tail_length <= total_bytes {
+        false -> {
+            crash Abort;
+        },
+        true -> {
+            let byte_length: u64 = total_bytes - tail_length;
+            transition (base as u64) <= 18446744073709551615u64 - byte_length {
+                false -> {
+                    crash Abort;
+                },
+                true -> {
+                    let vacated_prefix: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, T, base, stride, count, byte_length>(move live);
+                    let combined: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, total_bytes> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, byte_length, tail_base, tail_length, base, total_bytes>(
+                        move vacated_prefix,
+                        move tail
+                    );
+                    |vm|::ZeroedVirtualMemoryHost::deallocate_region(|vm|::VacatedPage { base: base, length: total_bytes, region: move combined });
+                }
+            }
+        }
+    }
+}
+
+public machine allocate_zeroed_pages<T>(
+    needed: u64
+) -> ZeroedPageAllocation<T>
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let stride: u64 = size_of::<T>();
+    let alignment: u64 = align_of::<T>();
+    transition stride == 0u64 || needed == 0u64 || alignment == 0u64 || alignment > 4096u64 || (4096u64 % alignment) != 0u64 {
+        true -> {
+            let failure: ZeroedPageAllocation<T> = ZeroedPageAllocation::Failed;
+            move failure
+        },
+        false -> {
+            transition needed == 1u64 {
+                true -> {
+                    let total: u64 = stride;
+                    let rounded: u64 = |vm|::page_round_up_4k(total);
+                    transition rounded < total || rounded == 0u64 {
+                        true -> {
+                            let failure: ZeroedPageAllocation<T> = ZeroedPageAllocation::Failed;
+                            move failure
+                        },
+                        false -> {
+                            transition |vm|::ZeroedVirtualMemoryHost::try_allocate_zeroed(rounded) {
+                                |vm|::ZeroedVirtualMemoryResult::Failed { code as _ } -> {
+                                    let failure: ZeroedPageAllocation<T> = ZeroedPageAllocation::Failed;
+                                    move failure
+                                },
+                                |vm|::ZeroedVirtualMemoryResult::Ok { page } -> {
+                                    adopt_fresh_zeroed_page::<T>(move page, needed, stride, total)
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition needed > 4294967295u64 || stride > 4294967295u64 {
+                        true -> {
+                            let failure: ZeroedPageAllocation<T> = ZeroedPageAllocation::Failed;
+                            move failure
+                        },
+                        false -> {
+                            let total: u64 = needed * stride;
+                            let rounded: u64 = |vm|::page_round_up_4k(total);
+                            transition total == 0u64 || rounded < total || rounded == 0u64 {
+                                true -> {
+                                    let failure: ZeroedPageAllocation<T> = ZeroedPageAllocation::Failed;
+                                    move failure
+                                },
+                                false -> {
+                                    transition |vm|::ZeroedVirtualMemoryHost::try_allocate_zeroed(rounded) {
+                                        |vm|::ZeroedVirtualMemoryResult::Failed { code as _ } -> {
+                                            let failure: ZeroedPageAllocation<T> = ZeroedPageAllocation::Failed;
+                                            move failure
+                                        },
+                                        |vm|::ZeroedVirtualMemoryResult::Ok { page } -> {
+                                            adopt_fresh_zeroed_page::<T>(move page, needed, stride, total)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine adopt_zeroed_region<T>(
+    base: address,
+    length: u64,
+    count: u64,
+    stride: u64,
+    zeroed: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant
+) -> |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody
+    requires stride == size_of::<T>(), embed(size_of::<T>()) > 0, embed(length) == embed(count) * embed(size_of::<T>()), embed(base) % embed(align_of::<T>()) == 0
+    reaches none {
+    |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, T, base, stride, count, length>(move zeroed)
+}
+
+machine adopt_fresh_zeroed_page<T>(
+    page: |vm|::ZeroedPage,
+    needed: u64,
+    stride: u64,
+    occupied_bytes: u64
+) -> ZeroedPageAllocation<T>
+    requires stride == size_of::<T>(), embed(size_of::<T>()) > 0, embed(occupied_bytes) == embed(needed) * embed(size_of::<T>())
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let { base, length, region as zeroed } = move page;
+    transition length < occupied_bytes || (length == 0u64) {
+        true -> {
+            let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+            |vm|::ZeroedVirtualMemoryHost::deallocate_region(|vm|::VacatedPage { base: base, length: length, region: move unknown });
+            let failure: ZeroedPageAllocation<T> = ZeroedPageAllocation::Failed;
+            move failure
+        },
+        false -> {
+            transition align_of::<T>() {
+                1u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                2u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                4u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                8u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                16u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                32u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                64u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                128u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                256u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                512u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                1024u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                2048u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                4096u64 -> adopt_fresh_zeroed_page_checked::<T>(base, length, needed, stride, occupied_bytes, move zeroed),
+                _ -> {
+                    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+                    |vm|::ZeroedVirtualMemoryHost::deallocate_region(|vm|::VacatedPage { base: base, length: length, region: move unknown });
+                    let failure: ZeroedPageAllocation<T> = ZeroedPageAllocation::Failed;
+                    move failure
+                }
+            }
+        }
+    }
+}
+
+machine adopt_fresh_zeroed_page_checked<T>(
+    base: address,
+    length: u64,
+    needed: u64,
+    stride: u64,
+    occupied_bytes: u64,
+    zeroed: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant
+) -> ZeroedPageAllocation<T>
+    requires stride == size_of::<T>(), embed(size_of::<T>()) > 0, embed(occupied_bytes) == embed(needed) * embed(size_of::<T>()), embed(needed) * embed(size_of::<T>()) <= 18446744073709551615, length >= occupied_bytes, length != 0u64, |region|::no_wrap(base, length), embed(base) % embed(align_of::<T>()) == 0
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let tail_length: u64 = length - occupied_bytes;
+    transition tail_length == 0u64 {
+        true -> {
+            let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, occupied_bytes, base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, occupied_bytes, base, tail_length>(move zeroed);
+            let { left, right } = move parts;
+            let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, needed> in |each|::EachAt::Custody = adopt_zeroed_region::<T>(
+                base,
+                occupied_bytes,
+                needed,
+                stride,
+                move left
+            );
+            let tail: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, tail_length>(move right);
+            let ready: ZeroedPageAllocation<T> = ZeroedPageAllocation::Ready {
+                storage: ZeroedPageRun {
+                    base: base,
+                    count: needed,
+                    total_bytes: length,
+                    stride: stride,
+                    byte_length: occupied_bytes,
+                    tail_base: base,
+                    tail_length: tail_length,
+                    live: move live,
+                    tail: move tail
+                }
+            };
+            move ready
+        },
+        false -> {
+            transition (base as u64) <= 18446744073709551615u64 - occupied_bytes {
+                true -> {
+                    let tail_base: address = base + occupied_bytes;
+                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, occupied_bytes, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, occupied_bytes, tail_base, tail_length>(move zeroed);
+                    let { left, right } = move parts;
+                    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, needed> in |each|::EachAt::Custody = adopt_zeroed_region::<T>(
+                        base,
+                        occupied_bytes,
+                        needed,
+                        stride,
+                        move left
+                    );
+                    let tail: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, tail_base, tail_length>(move right);
+                    let ready: ZeroedPageAllocation<T> = ZeroedPageAllocation::Ready {
+                        storage: ZeroedPageRun {
+                            base: base,
+                            count: needed,
+                            total_bytes: length,
+                            stride: stride,
+                            byte_length: occupied_bytes,
+                            tail_base: tail_base,
+                            tail_length: tail_length,
+                            live: move live,
+                            tail: move tail
+                        }
+                    };
+                    move ready
+                },
+                false -> {
+                    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+                    |vm|::ZeroedVirtualMemoryHost::deallocate_region(|vm|::VacatedPage { base: base, length: length, region: move unknown });
+                    let failure: ZeroedPageAllocation<T> = ZeroedPageAllocation::Failed;
+                    move failure
                 }
             }
         }
