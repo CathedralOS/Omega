@@ -91,6 +91,48 @@ public machine test_typed_page_reuse_across_blocks()
     check(page.expr_count == 0 && page.expr_types[0] == 0);
 }
 
+public machine test_typed_table_reuse_clears_declaration_policies()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    // The first call receives a zero table and only marks it for reuse.
+    |types|::init_typed_side_table(@mutable typed);
+    check(typed.initialized);
+    check_empty(@typed, 0);
+    check_empty(@typed, |types|::MAX_TYPED_SYMBOLS - 1);
+    dirty(@mutable typed, 0);
+    dirty(@mutable typed, |types|::MAX_TYPED_SYMBOLS - 1);
+    |types|::init_typed_side_table(@mutable typed);
+    check_empty(@typed, 0);
+    check_empty(@typed, |types|::MAX_TYPED_SYMBOLS - 1);
+
+    machine dirty(
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        slot: u64
+    )
+        requires slot < |types|::MAX_TYPED_SYMBOLS {
+        typed.policy_operators[slot].owner = 1;
+        typed.policy_operators[slot].right_owner = 2;
+        typed.policy_operators[slot].spelling = 3;
+        typed.policy_operators[slot].left = true;
+        typed.policy_operators[slot].right = true;
+        typed.result_lifetime_deps[slot].has_binder = true;
+        typed.result_lifetime_deps[slot].param_mask = 4;
+        typed.numeric_policy_modules[slot] = true;
+    }
+
+    machine check_empty(
+        typed: @|types|::TypedSyntaxSideTable,
+        slot: u64
+    )
+        crashes? Trap
+        requires slot < |types|::MAX_TYPED_SYMBOLS {
+        check(typed.policy_operators[slot].owner == 0 && typed.policy_operators[slot].right_owner == 0 && typed.policy_operators[slot].spelling == 0);
+        check(!typed.policy_operators[slot].left && !typed.policy_operators[slot].right);
+        check(!typed.result_lifetime_deps[slot].has_binder && typed.result_lifetime_deps[slot].param_mask == 0 && !typed.numeric_policy_modules[slot]);
+    }
+}
+
 public machine test_typed_work_rows_are_empty_between_files()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {

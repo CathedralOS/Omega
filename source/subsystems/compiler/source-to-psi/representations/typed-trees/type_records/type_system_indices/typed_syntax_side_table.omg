@@ -2601,9 +2601,6 @@ public machine init_typed_side_table(
 ) {
     typed.projection = ProjectionSymbols { .. };
     typed.sealed_run = SealedRunBindings { .. };
-    typed.policy_operators = zero_value::<[PolicyOperator; MAX_TYPED_SYMBOLS]>();
-    typed.result_lifetime_deps = zero_value::<[ResultLifetimeDeps; MAX_TYPED_SYMBOLS]>();
-    typed.numeric_policy_modules = zero_value::<[bool8; MAX_TYPED_SYMBOLS]>();
     typed.pool.count = 0u32;
     typed.pool.length_count = 0;
     bump_length_epoch(@mutable typed.pool);
@@ -2626,6 +2623,9 @@ public machine init_typed_side_table(
     // clears on first init while keeping reuse 100% fail-closed.
     match typed.initialized {
         true -> {
+            typed.policy_operators = zero_value::<[PolicyOperator; MAX_TYPED_SYMBOLS]>();
+            typed.result_lifetime_deps = zero_value::<[ResultLifetimeDeps; MAX_TYPED_SYMBOLS]>();
+            typed.numeric_policy_modules = zero_value::<[bool8; MAX_TYPED_SYMBOLS]>();
             typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.binding_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.index_values = zero_value::<[IndexValue; MAX_TYPED_SYMBOLS]>();
