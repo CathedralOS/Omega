@@ -11666,7 +11666,26 @@ machine OmegaScalarCompiler::prove_expr_le_slice_minus(
     let vsrc: i32 = self.immutable_value_source(val_expr);
     transition self.expr_is_slice_minus(vsrc, slice_slot, sub_expr) {
         1 -> 1
-        _ -> check_guard_le(vsrc)
+        _ -> check_literal_val(vsrc)
+    }
+    machine check_literal_val(vsrc: i32) {
+        let lit: i32 = self.interval_literal(vsrc);
+        transition lit == 0 {
+            true -> check_lit_index(vsrc, 0)
+            _ -> check_literal_one(vsrc, lit)
+        }
+    }
+    machine check_literal_one(vsrc: i32, lit: i32) {
+        transition lit == 1 {
+            true -> check_lit_index(vsrc, 1)
+            _ -> check_guard_le(vsrc)
+        }
+    }
+    machine check_lit_index(vsrc: i32, strict: i32) {
+        transition self.prove_index_at_length(source, state_index, before, sub_expr, slice_slot, guard, truth, strict) {
+            1 -> 1
+            _ -> check_guard_le(vsrc)
+        }
     }
     machine check_guard_le(vsrc: i32) {
         transition (guard >= 0) &&
@@ -11729,9 +11748,88 @@ machine OmegaScalarCompiler::prove_expr_le_slice_minus(
     machine check_match_kind(vsrc: i32) {
         transition self.value_kinds[vsrc] {
             OmegaCheckedValueKind::MatchExpr -> split(self.parser.expressions[vsrc])
+            OmegaCheckedValueKind::JoinedMatchValue -> split_joined(self.value_payloads[vsrc])
             OmegaCheckedValueKind::Call -> check_call_diff(vsrc, self.value_payloads[vsrc],
                 self.parser.call_expressions[self.parser.expressions[vsrc].payload0])
             _ -> 0
+        }
+    }
+    machine split_joined(test: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        let end: i32 = self.parser.match_ends[test];
+        transition (test >= body.first_statement) && (end > test) &&
+            (end < body.first_statement + body.statement_count) &&
+            (end - body.first_statement <= before) &&
+            (self.expr_unchanged_between(state_index, test - body.first_statement, before, sub_expr) == 1) &&
+            ((self.immutable_slice_length_cell(state_index, slice_slot, 8, -1) == 1) ||
+             (self.place_unchanged_between(state_index, test - body.first_statement, before, slice_slot, 8, 8) == 1)) {
+            true -> sj_start(test, body.first_statement, end)
+            _ -> 0
+        }
+    }
+    machine sj_start(test: i32, first_stmt: i32, limit: i32) {
+        transition (guard >= 0) && (self.pure_value(guard) == 1) &&
+            (self.expr_unchanged_between(state_index, test - first_stmt, before, guard) == 1) {
+            true -> sj_run(test, first_stmt, limit, guard, truth)
+            _ -> sj_run(test, first_stmt, limit, -1, 0)
+        }
+    }
+    machine sj_run(test: i32, first_stmt: i32, limit: i32, eff_guard: i32, eff_truth: i32) {
+        let saved_first: i32 = self.first_operand_fact;
+        self.first_operand_fact = self.operand_fact_count;
+        transition true {
+            true -> sj_walk(test, first_stmt, test + 1, limit, 0, eff_guard, eff_truth, saved_first)
+        }
+    }
+    machine sj_done(saved_first: i32, res: i32) {
+        self.first_operand_fact = saved_first;
+        return res;
+    }
+    machine sj_walk(test: i32, first_stmt: i32, cursor: i32, limit: i32, found: i32,
+        eff_guard: i32, eff_truth: i32, saved_first: i32) {
+        transition cursor < limit {
+            true -> sj_inspect(test, first_stmt, cursor, limit, found, eff_guard, eff_truth, saved_first,
+                self.parser.statements[cursor])
+            _ -> sj_done(saved_first, found)
+        }
+    }
+    machine sj_inspect(test: i32, first_stmt: i32, cursor: i32, limit: i32, found: i32,
+        eff_guard: i32, eff_truth: i32, saved_first: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::CaseArmBody -> sj_walk(test, first_stmt, self.parser.arm_scope_ends[cursor],
+                limit, found, eff_guard, eff_truth, saved_first)
+            OmegaStatementKind::ArmResult -> sj_check_arm(test, first_stmt, cursor, limit, found,
+                eff_guard, eff_truth, saved_first, row.item_index)
+            _ -> sj_walk(test, first_stmt, cursor + 1, limit, found, eff_guard, eff_truth, saved_first)
+        }
+    }
+    machine sj_check_arm(test: i32, first_stmt: i32, cursor: i32, limit: i32, found: i32,
+        eff_guard: i32, eff_truth: i32, saved_first: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> sj_prove_arm(test, first_stmt, cursor, limit, found, eff_guard, eff_truth, saved_first, expr)
+            _ -> sj_walk(test, first_stmt, cursor + 1, limit, found, eff_guard, eff_truth, saved_first)
+        }
+    }
+    machine sj_prove_arm(test: i32, first_stmt: i32, cursor: i32, limit: i32, found: i32,
+        eff_guard: i32, eff_truth: i32, saved_first: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> sj_prove_expr(test, first_stmt, cursor, limit, eff_guard, eff_truth, saved_first, expr)
+            _ -> sj_prove_join_close(test, first_stmt, cursor, limit, found, eff_guard, eff_truth, saved_first)
+        }
+    }
+    machine sj_prove_expr(test: i32, first_stmt: i32, cursor: i32, limit: i32,
+        eff_guard: i32, eff_truth: i32, saved_first: i32, expr: i32) {
+        transition self.prove_expr_le_slice_minus(source, state_index, cursor - first_stmt, expr, sub_expr,
+            slice_slot, eff_guard, eff_truth, depth - 1) {
+            1 -> sj_walk(test, first_stmt, cursor + 1, limit, 1, eff_guard, eff_truth, saved_first)
+            _ -> sj_done(saved_first, 0)
+        }
+    }
+    machine sj_prove_join_close(test: i32, first_stmt: i32, cursor: i32, limit: i32, found: i32,
+        eff_guard: i32, eff_truth: i32, saved_first: i32) {
+        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+            true -> sj_walk(test, first_stmt, cursor + 1, limit, found, eff_guard, eff_truth, saved_first)
+            _ -> sj_done(saved_first, 0)
         }
     }
     machine check_call_diff(vsrc: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
@@ -12073,7 +12171,9 @@ machine OmegaScalarCompiler::guard_proves_le_slice_minus(
     }
     machine match_le(lo: i32, hi: i32) {
         return ((self.same_scalar_expr(lo, val_expr) == 1) ||
-                (self.exact_add_contains_expr(lo, val_expr, 4) == 1)) &&
+                (self.exact_add_contains_expr(lo, val_expr, 4) == 1) ||
+                ((self.interval_literal(val_expr) >= 0) &&
+                 (self.interval_literal(lo) >= self.interval_literal(val_expr)))) &&
             (self.expr_is_slice_minus(self.immutable_value_source(hi), slice_slot, sub_expr) == 1);
     }
 }
@@ -15526,8 +15626,17 @@ machine OmegaScalarCompiler::prove_add_with_match_le_slice(
     }
     machine check_kind(m_cand: i32, r_slot: i32) {
         transition self.value_kinds[m_cand] {
-            OmegaCheckedValueKind::MatchExpr -> check_row(r_slot, self.parser.expressions[m_cand])
+            OmegaCheckedValueKind::MatchExpr -> check_match_expr(r_slot, m_cand)
+            OmegaCheckedValueKind::JoinedMatchValue -> self.prove_expr_le_slice_minus(source, state_index, before,
+                m_cand, other_expr, r_slot, guard, truth, depth)
             _ -> 0
+        }
+    }
+    machine check_match_expr(r_slot: i32, m_cand: i32) {
+        transition self.prove_expr_le_slice_minus(source, state_index, before,
+            m_cand, other_expr, r_slot, guard, truth, depth) {
+            1 -> 1
+            _ -> check_row(r_slot, self.parser.expressions[m_cand])
         }
     }
     machine check_row(r_slot: i32, mrow: OmegaExpressionSyntax) {
