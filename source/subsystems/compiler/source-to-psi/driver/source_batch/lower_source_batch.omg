@@ -950,7 +950,9 @@ machine visit(
     let generation: u32 = binding.generation;
     let scope: u32 = binding.module_scope;
     let used: u64 = parsed.tokens.decoded_byte_len;
+    let count: u64 = parsed.roots.tables.expressions.count;
     transition {
+        count > |pside|::MAX_PREPARED_EXPRS || facts.expr_count != count -> ModuleResult::InvalidPage { source_id: id },
         used > parsed.tokens.decoded_bytes.length || parsed.roots.count > parsed.roots.items.length || parsed.roots.tables.text.count != 1 || generation == 0 || parsed.roots.tables.text.sources[0].generation != generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length ->
             ModuleResult::InvalidPage { source_id: id },
         binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
@@ -959,8 +961,9 @@ machine visit(
         _ -> {
             |typing|::load_binding(binding, resolved);
             |typing|::load_page(types, typed);
-            |prepare|::load_page(facts, prepared);
+            |prepare|::load_expressions(facts, prepared, count);
             emit(pass, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
+            |prepare|::clear_expressions(@mutable prepared.expr_const[..], @mutable prepared.calls[..], 0, count);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
@@ -993,6 +996,8 @@ public machine lower_with_entry(
             mutable prior_facts: |prepare|::PreparedPage;
             |typing|::save_page(typed, @mutable prior);
             |prepare|::save_page(prepared, @mutable prior_facts);
+            prepared.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
+            prepared.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
             mutable scratch: |syntax|::ParsedText;
             mutable scratch_types: |typing|::TypedPage;
             mutable scratch_facts: |prepare|::PreparedPage;
