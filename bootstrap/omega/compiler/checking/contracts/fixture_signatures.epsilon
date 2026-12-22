@@ -1,40 +1,153 @@
-// Collect static selections before assigning labels. One retained machine
-// has one body, so distinct selections require further specialization.
-data OmegaCallbackSelection {
+// A forwarded binder ties two machines to the same selection even when
+// their declarations are visited before the outer call. Link only roots,
+// so recursive calls never create a cycle. Retained bodies are unique.
+data OmegaStaticSelection {
     case Absent;
-    case Single(target: i32);
+    case Callback(target: i32);
+    case Implementation(index: i32);
+    case Forward(owner: i32);
     case Multiple;
 }
 
-machine OmegaScalarCompiler::static_callback_target(@mutable self, source: @[u8], call: OmegaCallStatementSyntax) -> i32 {
-    let arg: OmegaStaticMachineArgumentSyntax = self.parser.static_machine_arguments[call.first_machine_argument];
-    transition arg.kind {
-        OmegaStaticMachineArgumentKind::Path{first, count} -> path(first, count)
-        _ -> -1
-    }
-    machine path(first: i32, count: i32) {
-        transition count == 1 { true -> member(self.parser.members[first]) _ -> -1 }
-    }
-    machine member(span: OmegaRelativeSpan) {
-        return self.resolve_machine(source, span.start, span.end);
+machine OmegaScalarCompiler::selection_root(@mutable self, index: i32) -> i32 {
+    transition true { true -> follow(index) }
+    machine follow(slot: i32) {
+        transition self.demand.selections[slot] {
+            OmegaStaticSelection::Forward{owner} -> follow(owner)
+            _ -> slot
+        }
     }
 }
 
-machine OmegaScalarCompiler::demand_callback(@mutable self, callee: i32, target: i32) {
-    transition target >= 0 { true -> demand() _ -> {} }
-    machine demand() {
-        self.demand_machine(target);
-        transition self.demand.selections[callee] {
-            OmegaCallbackSelection::Absent -> select()
-            OmegaCallbackSelection::Single{previous} -> compare(previous)
+machine OmegaScalarCompiler::binder_named(@mutable self, source: @[u8], owner: i32, name: OmegaRelativeSpan) -> i32 {
+    transition (owner >= 0) && (self.parser.machine_items[owner].state_count > 0) {
+        true -> header(self.parser.machine_states[self.local_state_row(self.parser.machine_items[owner].first_state)])
+        _ -> 0
+    }
+    machine header(row: OmegaMachineStateSyntax) {
+        transition self.static_named_header(row) {
+            1 -> self.parser.sources.equal_name(source, self.parser.static_parameters[row.first_static_parameter].name, name)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::static_operand(@mutable self, source: @[u8], owner: i32,
+    arg: OmegaStaticMachineArgumentSyntax) -> OmegaStaticSelection {
+    transition arg.kind {
+        OmegaStaticMachineArgumentKind::Path{first, count} -> path(first, count)
+        _ -> OmegaStaticSelection::Absent
+    }
+    machine path(first: i32, count: i32) {
+        transition count == 1 { true -> named(self.parser.members[first]) _ -> OmegaStaticSelection::Absent }
+    }
+    machine named(name: OmegaRelativeSpan) {
+        transition self.binder_named(source, owner, name) {
+            1 -> OmegaStaticSelection::Forward(self.selection_root(owner))
+            _ -> declaration(name, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Implementation))
+        }
+    }
+    machine declaration(name: OmegaRelativeSpan, index: i32) {
+        transition index >= 0 {
+            true -> OmegaStaticSelection::Implementation(index)
+            _ -> callable(self.resolve_machine(source, name.start, name.end))
+        }
+    }
+    machine callable(index: i32) {
+        transition index >= 0 {
+            true -> OmegaStaticSelection::Callback(index)
+            _ -> OmegaStaticSelection::Absent
+        }
+    }
+}
+
+machine OmegaScalarCompiler::demand_static_operand(@mutable self, source: @[u8], callee: i32, slot: i32) {
+    let value: OmegaStaticSelection = self.static_operand(source, self.demand.owner, self.parser.static_machine_arguments[slot]);
+    let group: i32 = self.selection_root(callee);
+    transition value {
+        OmegaStaticSelection::Forward{other} -> join(group, other)
+        OmegaStaticSelection::Implementation{index} -> block(group, index, self.construction.member_blocks[index])
+        OmegaStaticSelection::Callback{target} -> callback(group, target)
+        _ -> {}
+    }
+    machine block(root: i32, index: i32, row: OmegaMemberBlock) {
+        transition (row.end > 0) && (self.direct_member(row.first) == 1) {
+            true -> member(root, index, row.first, row.end)
             _ -> {}
         }
     }
-    machine select() { self.demand.selections[callee] = OmegaCallbackSelection::Single(target); }
-    machine compare(previous: i32) {
-        transition previous == target { true -> {} _ -> conflict() }
+    machine member(root: i32, index: i32, current: i32, end: i32) {
+        transition current < end {
+            true -> demand(root, index, current, end)
+            _ -> bind(root, index)
+        }
     }
-    machine conflict() { self.demand.selections[callee] = OmegaCallbackSelection::Multiple; }
+    machine demand(root: i32, index: i32, current: i32, end: i32) {
+        self.demand_machine(current);
+        transition true { true -> member(root, index, current + 1, end) }
+    }
+    machine join(root: i32, other: i32) {
+        transition root == other { true -> {} _ -> merge(root, other) }
+    }
+    machine merge(root: i32, other: i32) {
+        transition self.demand.selections[other] {
+            OmegaStaticSelection::Absent -> link(other, root)
+            OmegaStaticSelection::Implementation{index} -> bind(root, index)
+            _ -> conflict(root)
+        }
+    }
+    machine link(child: i32, parent: i32) { self.demand.selections[child] = OmegaStaticSelection::Forward(parent); }
+    machine bind(root: i32, index: i32) {
+        transition self.demand.selections[root] {
+            OmegaStaticSelection::Absent -> retain(root, OmegaStaticSelection::Implementation(index))
+            OmegaStaticSelection::Implementation{previous} -> compare(root, index, previous)
+            _ -> conflict(root)
+        }
+    }
+    machine callback(root: i32, target: i32) {
+        self.demand_machine(target);
+        transition self.demand.selections[root] {
+            OmegaStaticSelection::Absent -> retain(root, OmegaStaticSelection::Callback(target))
+            OmegaStaticSelection::Callback{previous} -> compare(root, target, previous)
+            _ -> conflict(root)
+        }
+    }
+    machine retain(root: i32, choice: OmegaStaticSelection) { self.demand.selections[root] = choice; }
+    machine compare(root: i32, target: i32, previous: i32) {
+        transition previous == target { true -> {} _ -> conflict(root) }
+    }
+    machine conflict(root: i32) { self.demand.selections[root] = OmegaStaticSelection::Multiple; }
+}
+
+// Match the argument kind as well as its index. Machine and implementation
+// ordinals come from different tables.
+machine OmegaScalarCompiler::selected_argument(@mutable self, source: @[u8], owner: i32,
+    callee: i32, arg: OmegaStaticMachineArgumentSyntax) -> i32 {
+    let value: OmegaStaticSelection = self.static_operand(source, owner, arg);
+    transition self.static_bodies[callee] {
+        OmegaStaticBody::Implementation{index} -> implementation(value)
+        OmegaStaticBody::Specialized{target} -> callback(value)
+        _ -> -1
+    }
+    machine implementation(choice: OmegaStaticSelection) {
+        transition choice {
+            OmegaStaticSelection::Implementation{index} -> index
+            OmegaStaticSelection::Forward{root} -> forwarded()
+            _ -> -1
+        }
+    }
+    machine forwarded() {
+        transition self.static_bodies[owner] {
+            OmegaStaticBody::Implementation{index} -> index
+            _ -> -1
+        }
+    }
+    machine callback(choice: OmegaStaticSelection) {
+        transition choice {
+            OmegaStaticSelection::Callback{target} -> target
+            _ -> -1
+        }
+    }
 }
 
 // Templates stay abstract until the selected implementation satisfies the
@@ -43,6 +156,7 @@ data OmegaStaticBody {
     case Concrete;
     case Template(signature: i32);
     case Specialized(target: i32);
+    case Implementation(index: i32);
 }
 
 machine OmegaScalarCompiler::concrete_machine(@mutable self, owner: i32) -> i32 {
@@ -56,13 +170,14 @@ machine OmegaScalarCompiler::matches_selection(@mutable self, owner: i32, select
     transition self.static_bodies[owner] {
         OmegaStaticBody::Concrete -> selected < 0
         OmegaStaticBody::Specialized{target} -> target == selected
+        OmegaStaticBody::Implementation{index} -> index == selected
         _ -> 0
     }
 }
 
-machine OmegaScalarCompiler::static_callable_header(@mutable self, row: OmegaMachineStateSyntax) -> i32 {
+machine OmegaScalarCompiler::static_named_header(@mutable self, row: OmegaMachineStateSyntax) -> i32 {
     transition (row.static_parameter_count == 1) && (row.lexical_parent < 0) &&
-        (row.has_return_type == 0) && (row.requirement_count == 0) {
+        (row.requirement_count == 0) {
         true -> binder(self.parser.static_parameters[row.first_static_parameter])
         _ -> 0
     }
@@ -88,10 +203,46 @@ machine omega_callback_fits(actual: i32, allowed: i32) -> i32 {
 machine OmegaScalarCompiler::check_static_body(@mutable self, source: @[u8], owner: i32,
     row: OmegaMachineStateSyntax, param: OmegaStaticParameterSyntax) -> i32 {
     let item: OmegaMachineSyntax = self.parser.machine_items[owner];
-    transition (self.static_callable_header(row) == 1) && (item.state_count == 1) &&
-        (item.is_bodyless == 0) && (row.statement_count > 0) && (self.parser.type_alias_count > 0) {
-        true -> lookup(self.parser.type_references[param.type_reference])
+    transition (self.static_named_header(row) == 1) && (item.is_bodyless == 0) {
+        true -> constraint(self.parser.type_references[param.type_reference])
         _ -> unsupported()
+    }
+    machine constraint(ref: OmegaTypeReferenceSyntax) {
+        let required: i32 = self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::OrdinaryTrait);
+        transition required >= 0 {
+            true -> ordinary(required)
+            _ -> callable()
+        }
+    }
+    machine ordinary(required: i32) {
+        transition (self.parser.machine_items[owner].is_public == 0) ||
+            (self.declaration_public(OmegaDeclarationKind::OrdinaryTrait, required) == 1) {
+            true -> selected_trait(required)
+            _ -> invalid(param.name.start)
+        }
+    }
+    machine selected_trait(required: i32) {
+        transition self.demand.selections[self.selection_root(owner)] {
+            OmegaStaticSelection::Implementation{index} -> contract(required, index)
+            _ -> unsupported()
+        }
+    }
+    machine contract(required: i32, index: i32) {
+        transition self.implementation_trait(index) == required {
+            true -> selected_block(index)
+            _ -> invalid(param.name.start)
+        }
+    }
+    machine selected_block(index: i32) {
+        self.static_bodies[owner] = OmegaStaticBody::Implementation(index);
+        return 1;
+    }
+    machine callable() {
+        transition (row.has_return_type == 0) && (self.parser.machine_items[owner].state_count == 1) &&
+            (row.statement_count > 0) && (self.parser.type_alias_count > 0) {
+            true -> lookup(self.parser.type_references[param.type_reference])
+            _ -> unsupported()
+        }
     }
     machine lookup(ref: OmegaTypeReferenceSyntax) {
         let alias: i32 = self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Alias);
@@ -184,8 +335,8 @@ machine OmegaScalarCompiler::check_static_body(@mutable self, source: @[u8], own
     }
     machine selection(signature: i32) {
         transition self.demand.selections[owner] {
-            OmegaCallbackSelection::Absent -> retain(signature)
-            OmegaCallbackSelection::Single{target} -> candidate(signature, target)
+            OmegaStaticSelection::Absent -> retain(signature)
+            OmegaStaticSelection::Callback{target} -> candidate(signature, target)
             _ -> unsupported()
         }
     }
@@ -292,7 +443,7 @@ machine OmegaScalarCompiler::registration_fixture(@mutable self, source: @[u8], 
         }
     }
     machine header(item: OmegaMachineSyntax, row: OmegaMachineStateSyntax) {
-        transition (row.parameter_count == 0) && (self.static_callable_header(row) == 1) {
+        transition (row.parameter_count == 0) && (row.has_return_type == 0) && (self.static_named_header(row) == 1) {
             true -> binder(item, self.parser.static_parameters[row.first_static_parameter])
             _ -> 0
         }

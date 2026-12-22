@@ -4460,7 +4460,7 @@ machine OmegaScalarCompiler::decode_byte_requirement(@mutable self, source: @[u8
         (call.target.start < call.target.end) && (source[call.target.start] == '|') &&
         (call.argument_count == 1) && (call.machine_argument_count == 0) &&
         (self.bound_total < 65536) {
-        true -> supplier(self.resolve_call_machine(source, call))
+        true -> supplier(self.resolve_call_machine(source, self.state_owners[state_index], call))
         _ -> unsupported()
     }
     machine supplier(index: i32) {

@@ -1,0 +1,34 @@
+data Cell {
+    value: u8;
+}
+trait File {
+    machine write(
+        x: @mutable Cell
+    );
+}
+Worker satisfies File {
+    machine write(
+        x: @mutable Cell
+    ) {
+        x.value = 42;
+    }
+}
+
+machine apply<const F: File>(
+    x: @mutable Cell
+) {
+    F::write(x);
+}
+
+machine use_file<const F: File>(
+    x: @mutable Cell
+) {
+    apply::<F>(x);
+}
+
+machine main(
+) -> u8 {
+    mutable x: Cell;
+    use_file::<Worker>(@mutable x);
+    x.value
+}

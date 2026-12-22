@@ -242,6 +242,28 @@ machine OmegaScalarCompiler::inline_member(@mutable self, index: i32) -> i32 {
     }
 }
 
+// The contract is retained in the implementation file's syntax. Compare
+// declaration identities in the Product, including for forwarded binders.
+machine OmegaScalarCompiler::implementation_trait(@mutable self, index: i32) -> i32 {
+    let row: OmegaMemberBlock = self.construction.member_blocks[index];
+    transition row.end > 0 {
+        true -> contract(self.construction.member_contracts[row.first])
+        _ -> -1
+    }
+    machine contract(kind: OmegaMemberContract) {
+        transition kind {
+            OmegaMemberContract::Ordinary{owner} -> declaration(owner)
+            _ -> -1
+        }
+    }
+    machine declaration(owner: i32) {
+        transition self.construction.active {
+            1 -> owner + self.construction.units[self.construction.implementations[index].unit].trait_count
+            _ -> owner
+        }
+    }
+}
+
 machine OmegaScalarCompiler::direct_member(@mutable self, index: i32) -> i32 {
     transition self.construction.member_contracts[index] { OmegaMemberContract::Ordinary{owner} -> 1 _ -> 0 }
 }

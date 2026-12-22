@@ -2,3 +2,14 @@ typed-static-trait-parameter	refuse	2	0	trait
 retired-trait-evidence-binder	refuse	1	0	satisfies
 duplicate-static-trait-parameter	refuse	1	0	Policy: B
 missing-static-trait-parameter-type	refuse	1	0	>
+impl-argument	exit	42
+impl-forward	exit	42
+impl-statement-forward	exit	42
+impl-same	exit	42
+impl-wrong	refuse	1	0	F: File
+impl-shadow-binder	refuse	1	0	F::value
+impl-omitted	refuse	2	0	read()
+impl-two	refuse	2	0	F: File
+impl-bad-member	refuse	1	0	missing()
+impl-shadow	refuse	1	0	Worker>()
+impl-bad-signature	refuse	1	0	machine value(

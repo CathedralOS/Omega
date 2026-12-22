@@ -1,0 +1,20 @@
+trait File {
+    machine value(
+    ) -> u8;
+}
+Worker satisfies File {
+    machine value(
+    ) -> u8 {
+        42
+    }
+}
+
+machine read<const F: File>(
+) -> u8 {
+    F::value()
+}
+
+machine main(
+) -> u8 {
+    read::<Worker>() | read()
+}
