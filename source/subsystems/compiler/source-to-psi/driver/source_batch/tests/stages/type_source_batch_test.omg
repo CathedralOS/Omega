@@ -500,6 +500,42 @@ public machine test_cross_module_unsigned_constant_widening()
     check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 14 });
 }
 
+public machine test_array_extent_follows_shifted_word_count()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    let f0: @[u8] = "data Selection { values: [u8; WORDS]; }";
+    let f1: @[u8] = "const LIMIT: u64 = 2049u64; const COUNT: u64 = LIMIT - 1u64; const WORDS: u64 = (COUNT + 63u64) >> 6u64;";
+    let bytes: @[u8] = "data Selection { values: [u8; WORDS]; }const LIMIT: u64 = 2049u64; const COUNT: u64 = LIMIT - 1u64; const WORDS: u64 = (COUNT + 63u64) >> 6u64;";
+    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 32 });
+}
+
+public machine test_array_extent_keeps_zero_count_and_high_bit()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    let f0: @[u8] = "data Selection { values: [u8; ((N << 63u64) >> 63u64) << 0u64]; }";
+    let f1: @[u8] = "const N: u64 = 1u64;";
+    let bytes: @[u8] = "data Selection { values: [u8; ((N << 63u64) >> 63u64) << 0u64]; }const N: u64 = 1u64;";
+    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 1 });
+}
+
+public machine test_array_extent_rejects_left_shift_overflow()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    let f0: @[u8] = "data Selection { values: [u8; (N << 63u64) + 1u64]; }";
+    let f1: @[u8] = "const N: u64 = 2u64;";
+    let bytes: @[u8] = "data Selection { values: [u8; (N << 63u64) + 1u64]; }const N: u64 = 2u64;";
+    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Unknown);
+}
+
+public machine test_array_extent_rejects_masked_shift_count()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    let f0: @[u8] = "data Selection { values: [u8; N >> 64u64]; }";
+    let f1: @[u8] = "const N: u64 = 17u64;";
+    let bytes: @[u8] = "data Selection { values: [u8; N >> 64u64]; }const N: u64 = 17u64;";
+    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Unknown);
+}
+
 public machine test_array_extent_division_keeps_a_typed_operand()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
