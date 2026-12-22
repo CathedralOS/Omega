@@ -1,3 +1,4 @@
+use analysis/liveness.omg as flow;
 use {licm_and_slot_analysis}/licm.omg as lsa_licm;
 use cleanup.omg as cl;
 use analysis/dead_local_stores.omg as dls;
@@ -6,13 +7,6 @@ use analysis/provenance.omg as prov;
 public trait CleanupTests {
     machine run()
         crashes? Trap;
-}
-
-public data CleanupTestFn = machine() crashes? Trap;
-
-public machine run_cleanup_test<const Test: CleanupTestFn>()
-    crashes? Trap {
-    Test();
 }
 
 machine require_true(
@@ -146,6 +140,7 @@ public machine test_interval_coverage_fallthrough_inversion_and_single_block_tra
 public machine test_dead_local_stores_cfg_overwrite_and_loop_liveness()
     satisfies CleanupTests::run
     crashes? Trap {
+    let no_edges: [u64; 1] = [0];
     // Slot 0: bytes [0, 16) (base=0, size=16).
     // b0 -> b1:
     //   [0] store bytes [0, 8) (dead! overwritten in b1 before any read; has ops=4, work=2 -> transfers to b0 terminator!)
@@ -155,106 +150,133 @@ public machine test_dead_local_stores_cfg_overwrite_and_loop_liveness()
     //   [1] load bytes [0, 8)
     // b2 -> {}:
     //   [0] load bytes [8, 16)
-    mutable func: |dls|::StoreCleanFunction;
-    func.slot_count = 1u64;
-    func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 16u64 };
-    func.block_count = 3u64;
+    mutable func_slots: [|dls|::SlotLayout; 1];
+    mutable func_blocks: [|dls|::StoreCleanBlock; 3];
+    mutable func_insts: [|dls|::StoreCleanInstruction; 5];
+    mutable func_states: [|flow|::State; 3];
+    let func_targets: [u64; 3] = [1, 1, 2];
+    func_blocks[0].succ_start = 0;
+    func_blocks[0].succ_count = 1;
+    func_blocks[1].inst_start = 2;
+    func_blocks[1].succ_start = 1;
+    func_blocks[1].succ_count = 2;
+    func_blocks[2].inst_start = 4;
+    func_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 16u64 };
 
-    func.blocks[0u64].instruction_count = 2u64;
-    func.blocks[0u64].successor_mask = 2u64; // -> b1
-    func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_JUMP;
-    func.blocks[0u64].instructions[0u64].instruction_id = 1u32;
-    func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    func.blocks[0u64].instructions[0u64].slot_index = 0u64;
-    func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
-    func.blocks[0u64].instructions[0u64].byte_width = 8u64;
-    func.blocks[0u64].instructions[0u64].provenance_ops_mask = 4u64;
-    func.blocks[0u64].instructions[0u64].provenance_work_units = 2u64;
-    func.blocks[0u64].instructions[1u64].instruction_id = 2u32;
-    func.blocks[0u64].instructions[1u64].kind_tag = |dls|::INST_STORE_RANGE;
-    func.blocks[0u64].instructions[1u64].slot_index = 0u64;
-    func.blocks[0u64].instructions[1u64].byte_offset = 8u64;
-    func.blocks[0u64].instructions[1u64].byte_width = 8u64;
+    func_blocks[0].inst_count = 2u64;
+    func_blocks[0].terminator_kind = |dls|::TERM_NORMAL_JUMP;
+    func_insts[0].instruction_id = 1u32;
+    func_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
+    func_insts[0].slot_index = 0u64;
+    func_insts[0].byte_offset = 0u64;
+    func_insts[0].byte_width = 8u64;
+    func_insts[0].provenance_ops_mask = 4u64;
+    func_insts[0].provenance_work_units = 2u64;
+    func_insts[1].instruction_id = 2u32;
+    func_insts[1].kind_tag = |dls|::INST_STORE_RANGE;
+    func_insts[1].slot_index = 0u64;
+    func_insts[1].byte_offset = 8u64;
+    func_insts[1].byte_width = 8u64;
 
-    func.blocks[1u64].instruction_count = 2u64;
-    func.blocks[1u64].successor_mask = 6u64; // -> b1 | b2
-    func.blocks[1u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    func.blocks[1u64].instructions[0u64].instruction_id = 3u32;
-    func.blocks[1u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    func.blocks[1u64].instructions[0u64].slot_index = 0u64;
-    func.blocks[1u64].instructions[0u64].byte_offset = 0u64;
-    func.blocks[1u64].instructions[0u64].byte_width = 8u64;
-    func.blocks[1u64].instructions[1u64].instruction_id = 4u32;
-    func.blocks[1u64].instructions[1u64].kind_tag = |dls|::INST_LOAD_RANGE;
-    func.blocks[1u64].instructions[1u64].slot_index = 0u64;
-    func.blocks[1u64].instructions[1u64].byte_offset = 0u64;
-    func.blocks[1u64].instructions[1u64].byte_width = 8u64;
+    func_blocks[1].inst_count = 2u64;
+    func_blocks[1].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    func_insts[2].instruction_id = 3u32;
+    func_insts[2].kind_tag = |dls|::INST_STORE_RANGE;
+    func_insts[2].slot_index = 0u64;
+    func_insts[2].byte_offset = 0u64;
+    func_insts[2].byte_width = 8u64;
+    func_insts[3].instruction_id = 4u32;
+    func_insts[3].kind_tag = |dls|::INST_LOAD_RANGE;
+    func_insts[3].slot_index = 0u64;
+    func_insts[3].byte_offset = 0u64;
+    func_insts[3].byte_width = 8u64;
 
-    func.blocks[2u64].instruction_count = 1u64;
-    func.blocks[2u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    func.blocks[2u64].instructions[0u64].instruction_id = 5u32;
-    func.blocks[2u64].instructions[0u64].kind_tag = |dls|::INST_LOAD_RANGE;
-    func.blocks[2u64].instructions[0u64].slot_index = 0u64;
-    func.blocks[2u64].instructions[0u64].byte_offset = 8u64;
-    func.blocks[2u64].instructions[0u64].byte_width = 8u64;
+    func_blocks[2].inst_count = 1u64;
+    func_blocks[2].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    func_insts[4].instruction_id = 5u32;
+    func_insts[4].kind_tag = |dls|::INST_LOAD_RANGE;
+    func_insts[4].slot_index = 0u64;
+    func_insts[4].byte_offset = 8u64;
+    func_insts[4].byte_width = 8u64;
 
-    let res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable func);
+    let res: |dls|::DeadStorePassResult = run_stores(
+        @func_slots[..],
+        @mutable func_blocks[..],
+        @mutable func_insts[..],
+        @func_targets[..],
+        @mutable func_states[..]
+    );
     let hi_mask: u64 = |dls|::byte_range_mask(8u64, 8u64);
     assert_eq_bool(res.any_removed, true);
     assert_eq_u64(res.removed_count, 1u64);
-    assert_eq_u64(res.live_out_masks[0u64], hi_mask);
-    assert_eq_u64(res.live_in_masks[1u64], hi_mask);
-    assert_eq_u64(func.blocks[0u64].instruction_count, 1u64);
-    assert_eq_u32(func.blocks[0u64].instructions[0u64].instruction_id, 2u32);
-    assert_eq_u64(func.blocks[0u64].terminator_provenance_ops_mask, 4u64);
-    assert_eq_u64(func.blocks[0u64].terminator_provenance_work_units, 2u64);
+    assert_eq_u64(func_states[0].live_out, hi_mask);
+    assert_eq_u64(func_states[1].live_in, hi_mask);
+    assert_eq_u64(func_blocks[0].inst_count, 1u64);
+    assert_eq_u32(func_insts[0].instruction_id, 2u32);
+    assert_eq_u64(func_blocks[0].terminator_provenance_ops_mask, 4u64);
+    assert_eq_u64(func_blocks[0].terminator_provenance_work_units, 2u64);
 
     // 1. Live store to bytes >= 64 (untracked) must NEVER be deleted even though byte_range_mask returns 0.
-    mutable hi_func: |dls|::StoreCleanFunction;
-    hi_func.slot_count = 1u64;
-    hi_func.slots[0u64] = |dls|::SlotLayout { base_byte: 64u64, size_bytes: 8u64 };
-    hi_func.block_count = 1u64;
-    hi_func.blocks[0u64].instruction_count = 1u64;
-    hi_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    hi_func.blocks[0u64].instructions[0u64].instruction_id = 10u32;
-    hi_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    hi_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
-    hi_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
-    hi_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
-    let hi_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable hi_func);
+    mutable hi_slots: [|dls|::SlotLayout; 1];
+    mutable hi_blocks: [|dls|::StoreCleanBlock; 1];
+    mutable hi_insts: [|dls|::StoreCleanInstruction; 1];
+    mutable hi_states: [|flow|::State; 1];
+    hi_slots[0u64] = |dls|::SlotLayout { base_byte: 64u64, size_bytes: 8u64 };
+    hi_blocks[0].inst_count = 1u64;
+    hi_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    hi_insts[0].instruction_id = 10u32;
+    hi_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
+    hi_insts[0].slot_index = 0u64;
+    hi_insts[0].byte_offset = 0u64;
+    hi_insts[0].byte_width = 8u64;
+    let hi_res: |dls|::DeadStorePassResult = run_stores(@hi_slots[..], @mutable hi_blocks[..], @mutable hi_insts[..], @no_edges[..0], @mutable hi_states[..]);
     assert_eq_bool(hi_res.any_removed, false);
     assert_eq_u64(hi_res.removed_count, 0u64);
-    assert_eq_u64(hi_func.blocks[0u64].instruction_count, 1u64);
+    assert_eq_u64(hi_blocks[0].inst_count, 1u64);
 
     // 2. Unknown instruction kind_tag conservatively keeps preceding stores live.
-    mutable unk_func: |dls|::StoreCleanFunction;
-    unk_func.slot_count = 1u64;
-    unk_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    unk_func.block_count = 1u64;
-    unk_func.blocks[0u64].instruction_count = 2u64;
-    unk_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    unk_func.blocks[0u64].instructions[0u64].instruction_id = 11u32;
-    unk_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    unk_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
-    unk_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
-    unk_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
-    unk_func.blocks[0u64].instructions[1u64].instruction_id = 12u32;
-    unk_func.blocks[0u64].instructions[1u64].kind_tag = 99u8;
-    let unk_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable unk_func);
+    mutable unk_slots: [|dls|::SlotLayout; 1];
+    mutable unk_blocks: [|dls|::StoreCleanBlock; 1];
+    mutable unk_insts: [|dls|::StoreCleanInstruction; 2];
+    mutable unk_states: [|flow|::State; 1];
+    unk_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    unk_blocks[0].inst_count = 2u64;
+    unk_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    unk_insts[0].instruction_id = 11u32;
+    unk_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
+    unk_insts[0].slot_index = 0u64;
+    unk_insts[0].byte_offset = 0u64;
+    unk_insts[0].byte_width = 8u64;
+    unk_insts[1].instruction_id = 12u32;
+    unk_insts[1].kind_tag = 99u8;
+    let unk_res: |dls|::DeadStorePassResult = run_stores(
+        @unk_slots[..],
+        @mutable unk_blocks[..],
+        @mutable unk_insts[..],
+        @no_edges[..0],
+        @mutable unk_states[..]
+    );
     assert_eq_bool(unk_res.any_removed, false);
-    assert_eq_u64(unk_func.blocks[0u64].instruction_count, 2u64);
+    assert_eq_u64(unk_blocks[0].inst_count, 2u64);
 
-    // 3. Block with instruction_count > MAX_BLOCK_INSTRUCTIONS bails out without truncating or deleting.
-    unk_func.blocks[0u64].instruction_count = 9u64;
-    unk_func.blocks[0u64].instructions[1u64].kind_tag = |dls|::INST_PURE_OTHER;
-    let big_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable unk_func);
+    // 3. Block with an instruction range beyond storage bails out without truncating or deleting.
+    unk_blocks[0].inst_count = 9u64;
+    unk_insts[1].kind_tag = |dls|::INST_PURE_OTHER;
+    let big_res: |dls|::DeadStorePassResult = run_stores(
+        @unk_slots[..],
+        @mutable unk_blocks[..],
+        @mutable unk_insts[..],
+        @no_edges[..0],
+        @mutable unk_states[..]
+    );
     assert_eq_bool(big_res.any_removed, false);
-    assert_eq_u64(unk_func.blocks[0u64].instruction_count, 9u64);
+    assert_eq_u64(unk_blocks[0].inst_count, 9u64);
 }
 
 public machine test_dead_local_stores_packed_edge_reads_and_transfer_host()
     satisfies CleanupTests::run
     crashes? Trap {
+    let no_edges: [u64; 1] = [0];
     // Slot 0: bytes [0, 8), Slot 1: bytes [8, 16).
     // b0 (TERM_OP_INVOKE_OR_TRAP, cannot transfer to terminator; has transfer host inst 10):
     //   [0] store slot 0 [0, 8) (dead! overwritten by packed op's output; ops=8, work=3 -> transfers to host inst 10!)
@@ -263,77 +285,91 @@ public machine test_dead_local_stores_packed_edge_reads_and_transfer_host()
     //   [3] pure other (is_transfer_host=true, id=10)
     //   [4] store slot 0 [0, 8) (protected! must NOT be removed even though dead!)
     //   [5] store slot 0 [0, 8) (has_obligations=true! must NOT be removed!)
-    mutable func: |dls|::StoreCleanFunction;
-    func.slot_count = 2u64;
-    func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    func.slots[1u64] = |dls|::SlotLayout { base_byte: 8u64, size_bytes: 8u64 };
-    func.block_count = 1u64;
-    func.blocks[0u64].instruction_count = 6u64;
-    func.blocks[0u64].terminator_kind = |dls|::TERM_OP_INVOKE_OR_TRAP;
-    func.blocks[0u64].instructions[0u64].instruction_id = 1u32;
-    func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    func.blocks[0u64].instructions[0u64].slot_index = 0u64;
-    func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
-    func.blocks[0u64].instructions[0u64].byte_width = 8u64;
-    func.blocks[0u64].instructions[0u64].provenance_ops_mask = 8u64;
-    func.blocks[0u64].instructions[0u64].provenance_work_units = 3u64;
+    mutable func_slots: [|dls|::SlotLayout; 2];
+    mutable func_blocks: [|dls|::StoreCleanBlock; 1];
+    mutable func_insts: [|dls|::StoreCleanInstruction; 6];
+    mutable func_states: [|flow|::State; 1];
+    func_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    func_slots[1u64] = |dls|::SlotLayout { base_byte: 8u64, size_bytes: 8u64 };
+    func_blocks[0].inst_count = 6u64;
+    func_blocks[0].terminator_kind = |dls|::TERM_OP_INVOKE_OR_TRAP;
+    func_insts[0].instruction_id = 1u32;
+    func_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
+    func_insts[0].slot_index = 0u64;
+    func_insts[0].byte_offset = 0u64;
+    func_insts[0].byte_width = 8u64;
+    func_insts[0].provenance_ops_mask = 8u64;
+    func_insts[0].provenance_work_units = 3u64;
 
-    func.blocks[0u64].instructions[1u64].instruction_id = 2u32;
-    func.blocks[0u64].instructions[1u64].kind_tag = |dls|::INST_STORE_RANGE;
-    func.blocks[0u64].instructions[1u64].slot_index = 1u64;
-    func.blocks[0u64].instructions[1u64].byte_offset = 0u64;
-    func.blocks[0u64].instructions[1u64].byte_width = 8u64;
+    func_insts[1].instruction_id = 2u32;
+    func_insts[1].kind_tag = |dls|::INST_STORE_RANGE;
+    func_insts[1].slot_index = 1u64;
+    func_insts[1].byte_offset = 0u64;
+    func_insts[1].byte_width = 8u64;
 
-    func.blocks[0u64].instructions[2u64].instruction_id = 3u32;
-    func.blocks[0u64].instructions[2u64].kind_tag = |dls|::INST_PACKED_READ_WRITE;
-    func.blocks[0u64].instructions[2u64].slot_index = 0u64;
-    func.blocks[0u64].instructions[2u64].byte_offset = 0u64;
-    func.blocks[0u64].instructions[2u64].byte_width = 8u64;
-    func.blocks[0u64].instructions[2u64].read_slot_index = 1u64;
-    func.blocks[0u64].instructions[2u64].read_byte_offset = 0u64;
-    func.blocks[0u64].instructions[2u64].read_byte_width = 8u64;
+    func_insts[2].instruction_id = 3u32;
+    func_insts[2].kind_tag = |dls|::INST_PACKED_READ_WRITE;
+    func_insts[2].slot_index = 0u64;
+    func_insts[2].byte_offset = 0u64;
+    func_insts[2].byte_width = 8u64;
+    func_insts[2].read_slot_index = 1u64;
+    func_insts[2].read_byte_offset = 0u64;
+    func_insts[2].read_byte_width = 8u64;
 
-    func.blocks[0u64].instructions[3u64].instruction_id = 10u32;
-    func.blocks[0u64].instructions[3u64].kind_tag = |dls|::INST_PURE_OTHER;
-    func.blocks[0u64].instructions[3u64].is_transfer_host = true;
+    func_insts[3].instruction_id = 10u32;
+    func_insts[3].kind_tag = |dls|::INST_PURE_OTHER;
+    func_insts[3].is_transfer_host = true;
 
-    func.blocks[0u64].instructions[4u64].instruction_id = 11u32;
-    func.blocks[0u64].instructions[4u64].kind_tag = |dls|::INST_STORE_RANGE;
-    func.blocks[0u64].instructions[4u64].slot_index = 0u64;
-    func.blocks[0u64].instructions[4u64].byte_offset = 0u64;
-    func.blocks[0u64].instructions[4u64].byte_width = 8u64;
-    func.blocks[0u64].instructions[4u64].is_protected = true;
+    func_insts[4].instruction_id = 11u32;
+    func_insts[4].kind_tag = |dls|::INST_STORE_RANGE;
+    func_insts[4].slot_index = 0u64;
+    func_insts[4].byte_offset = 0u64;
+    func_insts[4].byte_width = 8u64;
+    func_insts[4].is_protected = true;
 
-    func.blocks[0u64].instructions[5u64].instruction_id = 12u32;
-    func.blocks[0u64].instructions[5u64].kind_tag = |dls|::INST_STORE_RANGE;
-    func.blocks[0u64].instructions[5u64].slot_index = 0u64;
-    func.blocks[0u64].instructions[5u64].byte_offset = 0u64;
-    func.blocks[0u64].instructions[5u64].byte_width = 8u64;
-    func.blocks[0u64].instructions[5u64].has_obligations = true;
+    func_insts[5].instruction_id = 12u32;
+    func_insts[5].kind_tag = |dls|::INST_STORE_RANGE;
+    func_insts[5].slot_index = 0u64;
+    func_insts[5].byte_offset = 0u64;
+    func_insts[5].byte_width = 8u64;
+    func_insts[5].has_obligations = true;
 
-    let res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable func);
+    let res: |dls|::DeadStorePassResult = run_stores(
+        @func_slots[..],
+        @mutable func_blocks[..],
+        @mutable func_insts[..],
+        @no_edges[..0],
+        @mutable func_states[..]
+    );
     // Only instruction 1 (index 0) is removed; provenance (ops=8, work=3) transfers to host instruction 10 (now at index 2).
     assert_eq_bool(res.any_removed, true);
     assert_eq_u64(res.removed_count, 1u64);
-    assert_eq_u64(func.blocks[0u64].instruction_count, 5u64);
-    assert_eq_u32(func.blocks[0u64].instructions[2u64].instruction_id, 10u32);
-    assert_eq_u64(func.blocks[0u64].instructions[2u64].provenance_ops_mask, 8u64);
-    assert_eq_u64(func.blocks[0u64].instructions[2u64].provenance_work_units, 3u64);
+    assert_eq_u64(func_blocks[0].inst_count, 5u64);
+    assert_eq_u32(func_insts[2].instruction_id, 10u32);
+    assert_eq_u64(func_insts[2].provenance_ops_mask, 8u64);
+    assert_eq_u64(func_insts[2].provenance_work_units, 3u64);
 
     // Structural edge read mask keeps a trailing store live.
-    mutable func_edge: |dls|::StoreCleanFunction;
-    func_edge.slot_count = 1u64;
-    func_edge.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    func_edge.block_count = 1u64;
-    func_edge.blocks[0u64].instruction_count = 1u64;
-    func_edge.blocks[0u64].structural_edge_read_mask = |dls|::byte_range_mask(0u64, 8u64);
-    func_edge.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_JUMP;
-    func_edge.blocks[0u64].instructions[0u64].instruction_id = 20u32;
-    func_edge.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    func_edge.blocks[0u64].instructions[0u64].slot_index = 0u64;
-    func_edge.blocks[0u64].instructions[0u64].byte_offset = 0u64;
-    func_edge.blocks[0u64].instructions[0u64].byte_width = 8u64;
-    let res_edge: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable func_edge);
+    mutable func_edge_slots: [|dls|::SlotLayout; 1];
+    mutable func_edge_blocks: [|dls|::StoreCleanBlock; 1];
+    mutable func_edge_insts: [|dls|::StoreCleanInstruction; 1];
+    mutable func_edge_states: [|flow|::State; 1];
+    func_edge_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    func_edge_blocks[0].inst_count = 1u64;
+    func_edge_blocks[0].structural_edge_read_mask = |dls|::byte_range_mask(0u64, 8u64);
+    func_edge_blocks[0].terminator_kind = |dls|::TERM_NORMAL_JUMP;
+    func_edge_insts[0].instruction_id = 20u32;
+    func_edge_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
+    func_edge_insts[0].slot_index = 0u64;
+    func_edge_insts[0].byte_offset = 0u64;
+    func_edge_insts[0].byte_width = 8u64;
+    let res_edge: |dls|::DeadStorePassResult = run_stores(
+        @func_edge_slots[..],
+        @mutable func_edge_blocks[..],
+        @mutable func_edge_insts[..],
+        @no_edges[..0],
+        @mutable func_edge_states[..]
+    );
     assert_eq_bool(res_edge.any_removed, false);
 }
 
@@ -350,31 +386,24 @@ public machine test_csr_protected_liveness_and_skip_gate()
     //   bit 0: passed as edge arg on B0 -> B1, defined as block param of B1 (must NOT flow back into B0 via live_in[1], only via B0's edge_arg_mask!).
     //   bit 1: used before def in B2, flows backward through B1 into B0!
     //   bit 2: used before def in B2, but killed (def) in B1 (so live-out of B1, NOT live-out of B0!).
-    let succ_offsets: [u64; 4] = [0u64, 1u64, 3u64, 3u64];
-    let succ_targets: [u64; 3] = [1u64, 1u64, 2u64];
-    let block_param_masks: [u64; 3] = [0u64, 1u64, 0u64];
-    let edge_arg_masks: [u64; 3] = [1u64, 0u64, 0u64];
-    let use_before_def_masks: [u64; 3] = [0u64, 1u64, 6u64];
-    let def_masks: [u64; 3] = [0u64, 4u64, 0u64];
-    mutable live_in: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable live_out: [u64; 3] = [0u64, 0u64, 0u64];
-    |cl|::cleanup_compute_protected_live_out_csr(
-        3u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @block_param_masks[..],
-        @edge_arg_masks[..],
-        @use_before_def_masks[..],
-        @def_masks[..],
-        @mutable live_in[..],
-        @mutable live_out[..]
-    );
-    // B2: live_out = 0, live_in = bit 1 | bit 2 = 6.
-    // B1: live_out = bit 1 | bit 2 = 6 (bit 0 masked by B1's block_param_mask on backedge!), live_in = bit 0 | bit 1 = 3.
-    // B0: live_out = edge_arg(bit 0) | (live_in[1] & ~param[1] = bit 1) = 3.
-    assert_eq_u64(live_out[2u64], 0u64);
-    assert_eq_u64(live_out[1u64], 6u64);
-    assert_eq_u64(live_out[0u64], 3u64);
+    mutable graph: [|flow|::Block; 3];
+    graph[0] = |flow|::Block { succ_count: 1, edge_reads: 1, .. };
+    graph[1] = |flow|::Block {
+        succ_start: 1,
+        succ_count: 2,
+        parameters: 1,
+        uses: 1,
+        definitions: 4,
+        ..
+    };
+    graph[2].uses = 6;
+    let targets: [u64; 3] = [1, 1, 2];
+    mutable states: [|flow|::State; 3];
+    mutable predecessors: [u64; 3];
+    require_true(|flow|::solve(@graph[..], @targets[..], @mutable states[..], @mutable predecessors[..]));
+    assert_eq_u64(states[2].live_out, 0);
+    assert_eq_u64(states[1].live_out, 6);
+    assert_eq_u64(states[0].live_out, 3);
 }
 
 public machine test_sorted_known_frame_loads_cse_and_invalidation()
@@ -489,114 +518,33 @@ public machine test_sorted_known_frame_loads_cse_and_invalidation()
 public machine test_dead_store_and_protected_liveness_worklists()
     satisfies CleanupTests::run
     crashes? Trap {
-    // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (loop backedge), 3 -> {}
-    mutable func: |dls|::StoreCleanFunction;
-    func.block_count = 4u64;
-    func.blocks[0u64].successor_mask = 2u64;
-    func.blocks[1u64].successor_mask = 12u64;
-    func.blocks[2u64].successor_mask = 2u64;
-    func.blocks[2u64].structural_edge_read_mask = 4u64;
-    func.blocks[3u64].successor_mask = 0u64;
-
-    mutable summaries: [|dls|::BlockGenKill; 4];
-    summaries[0u64] = |dls|::BlockGenKill { gen_mask: 0u64, not_kill_mask: 18446744073709551615u64 };
-    summaries[1u64] = |dls|::BlockGenKill {
-        gen_mask: 0u64,
-        not_kill_mask: 18446744073709551615u64 ^ 2u64
-    };
-    summaries[2u64] = |dls|::BlockGenKill { gen_mask: 3u64, not_kill_mask: 18446744073709551615u64 };
-    summaries[3u64] = |dls|::BlockGenKill { gen_mask: 8u64, not_kill_mask: 18446744073709551615u64 };
-
-    mutable live_in: [u64; 4];
-    mutable live_out: [u64; 4];
-    |dls|::solve_dead_local_store_liveness_worklist(@func, @summaries[..], @mutable live_in[..], @mutable live_out[..]);
-    assert_eq_u64(live_out[0u64], 13u64);
-    assert_eq_u64(live_out[1u64], 15u64);
-    assert_eq_u64(live_out[2u64], 13u64);
-    assert_eq_u64(live_out[3u64], 0u64);
-    assert_eq_u64(live_in[0u64], 13u64);
-    assert_eq_u64(live_in[1u64], 13u64);
-    assert_eq_u64(live_in[2u64], 15u64);
-    assert_eq_u64(live_in[3u64], 8u64);
-
-    // Protected vreg liveness worklist with block-parameter masking on loop header 1.
-    let succ_masks: [u64; 4] = [2u64, 12u64, 2u64, 0u64];
-    let block_params: [u64; 4] = [0u64, 1u64, 0u64, 0u64];
-    let use_before_def: [u64; 4] = [0u64, 0u64, 3u64, 8u64];
-    let def_masks: [u64; 4] = [0u64, 4u64, 0u64, 0u64];
-    mutable prot_in: [u64; 4];
-    mutable prot_out: [u64; 4] = [0u64, 0u64, 4u64, 0u64];
-    |dls|::solve_protected_vreg_liveness_worklist(
-        @succ_masks[..],
-        @block_params[..],
-        @use_before_def[..],
-        @def_masks[..],
-        @mutable prot_in[..],
-        @mutable prot_out[..]
-    );
-    assert_eq_u64(prot_out[0u64], 10u64);
-    assert_eq_u64(prot_out[1u64], 15u64);
-    assert_eq_u64(prot_out[2u64], 14u64);
-    assert_eq_u64(prot_out[3u64], 0u64);
-    assert_eq_u64(prot_in[0u64], 10u64);
-    assert_eq_u64(prot_in[1u64], 11u64);
-    assert_eq_u64(prot_in[2u64], 15u64);
-    assert_eq_u64(prot_in[3u64], 8u64);
-
-    // 12-block chain beyond old MAX_CFG_BLOCKS = 8 propagates live bit 1 from block 11 back to block 0.
-    let chain12_succ: [u64; 12] = [
-        1u64 << 1u64,
-        1u64 << 2u64,
-        1u64 << 3u64,
-        1u64 << 4u64,
-        1u64 << 5u64,
-        1u64 << 6u64,
-        1u64 << 7u64,
-        1u64 << 8u64,
-        1u64 << 9u64,
-        1u64 << 10u64,
-        1u64 << 11u64,
-        0u64
-    ];
-    let zeros12: [u64; 12] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let uses12: [u64; 12] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        2u64
-    ];
-    mutable chain12_in: [u64; 12];
-    mutable chain12_out: [u64; 12];
-    |dls|::solve_protected_vreg_liveness_worklist(@chain12_succ[..], @zeros12[..], @uses12[..], @zeros12[..], @mutable chain12_in[..], @mutable chain12_out[..]);
-    assert_eq_u64(chain12_in[0u64], 2u64);
-    assert_eq_u64(chain12_out[10u64], 2u64);
-    assert_eq_u64(chain12_out[11u64], 0u64);
+    // The same loop first carries frame bytes, then protected registers.
+    mutable graph: [|flow|::Block; 4];
+    graph[0].succ_count = 1;
+    graph[1] = |flow|::Block { succ_start: 1, succ_count: 2, definitions: 2, .. };
+    graph[2] = |flow|::Block { succ_start: 3, succ_count: 1, uses: 3, edge_reads: 4, .. };
+    graph[3].uses = 8;
+    let targets: [u64; 4] = [1, 2, 3, 1];
+    mutable states: [|flow|::State; 4];
+    mutable predecessors: [u64; 4];
+    require_true(|flow|::solve(@graph[..], @targets[..], @mutable states[..], @mutable predecessors[..]));
+    require_true(states[0].live_in == 13 && states[0].live_out == 13);
+    require_true(states[1].live_in == 13 && states[1].live_out == 15);
+    require_true(states[2].live_in == 15 && states[2].live_out == 13);
+    require_true(states[3].live_in == 8 && states[3].live_out == 0);
+    graph[1].parameters = 1;
+    graph[1].definitions = 4;
+    require_true(|flow|::solve(@graph[..], @targets[..], @mutable states[..], @mutable predecessors[..]));
+    require_true(states[0].live_in == 10 && states[0].live_out == 10);
+    require_true(states[1].live_in == 11 && states[1].live_out == 15);
+    require_true(states[2].live_in == 15 && states[2].live_out == 14);
+    require_true(states[3].live_in == 8 && states[3].live_out == 0);
 }
 
 public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
     satisfies CleanupTests::run
     crashes? Trap {
+    let no_edges: [u64; 1] = [0];
     let all_ones: u64 = 18446744073709551615u64;
 
     // 1. can_invert_fallthrough fails closed on corrupt OOB fallthrough link or block IDs.
@@ -608,42 +556,20 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
     assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 3u64, 0u64, @preds[..], @nexts_ok[..], 3u64), false);
     assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 1u64, 3u64, @preds[..], @nexts_ok[..], 3u64), false);
 
-    // 2. compute_protected_live_out_csr fails closed on OOB target_block or malformed CSR offsets.
-    let bad_offsets: [u64; 3] = [0u64, 1u64, 1u64];
-    let bad_targets: [u64; 1] = [9u64];
-    let params2: [u64; 2] = [0u64, 0u64];
-    let edges2: [u64; 2] = [0u64, 0u64];
-    let uses2: [u64; 2] = [0u64, 0u64];
-    let defs2: [u64; 2] = [0u64, 0u64];
-    mutable csr_in: [u64; 2] = [0u64, 0u64];
-    mutable csr_out: [u64; 2] = [0u64, 0u64];
-    |cl|::cleanup_compute_protected_live_out_csr(
-        2u64,
-        @bad_offsets[..],
-        @bad_targets[..],
-        @params2[..],
-        @edges2[..],
-        @uses2[..],
-        @defs2[..],
-        @mutable csr_in[..],
-        @mutable csr_out[..]
-    );
-    assert_eq_u64(csr_out[0u64], all_ones);
-
-    let inverted_offsets: [u64; 3] = [1u64, 0u64, 1u64];
-    let good_targets: [u64; 1] = [1u64];
-    |cl|::cleanup_compute_protected_live_out_csr(
-        2u64,
-        @inverted_offsets[..],
-        @good_targets[..],
-        @params2[..],
-        @edges2[..],
-        @uses2[..],
-        @defs2[..],
-        @mutable csr_in[..],
-        @mutable csr_out[..]
-    );
-    assert_eq_u64(csr_out[0u64], all_ones);
+    // A bad edge or successor span must not leak partially solved masks.
+    mutable graph: [|flow|::Block; 2];
+    graph[0].succ_count = 1;
+    let targets: [u64; 1] = [2];
+    mutable states: [|flow|::State; 2];
+    mutable predecessors: [u64; 1];
+    require_true(!|flow|::solve(@graph[..], @targets[..], @mutable states[..], @mutable predecessors[..]));
+    require_true(states[0].live_in == all_ones && states[1].live_out == all_ones);
+    graph[0].succ_start = 1;
+    require_true(!|flow|::solve(@graph[..], @targets[..], @mutable states[..], @mutable predecessors[..]));
+    require_true(states[0].live_out == all_ones && states[1].live_in == all_ones);
+    graph[0].succ_count = 0;
+    require_true(|flow|::solve(@graph[..], @targets[..], @mutable states[..], @mutable predecessors[..]));
+    require_true(states[0].live_in == 0 && states[1].live_out == 0);
 
     // 3. Zero-width known frame loads are rejected; zero-width write invalidates entire slot.
     let empty_entry: |cl|::KnownFrameLoadEntry = |cl|::KnownFrameLoadEntry {
@@ -675,152 +601,162 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
     assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 0u8, 1u32, 0u32, 8u8), false);
     assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 0u32, 0u8), false);
 
-    // 5. Dead-store CFG refuses OOB successor_mask bits and overlapping tracked slots.
-    mutable oob_func: |dls|::StoreCleanFunction;
-    oob_func.slot_count = 1u64;
-    oob_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    oob_func.block_count = 1u64;
-    oob_func.blocks[0u64].instruction_count = 1u64;
-    oob_func.blocks[0u64].successor_mask = 2u64; // bit 1 >= block_count (1)!
-    oob_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_JUMP;
-    oob_func.blocks[0u64].instructions[0u64].instruction_id = 30u32;
-    oob_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    oob_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
-    oob_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
-    oob_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
-    let oob_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable oob_func);
+    // 5. Dead-store CFG refuses out-of-range successors and overlapping tracked slots.
+    mutable oob_slots: [|dls|::SlotLayout; 1];
+    mutable oob_blocks: [|dls|::StoreCleanBlock; 1];
+    mutable oob_insts: [|dls|::StoreCleanInstruction; 1];
+    mutable oob_states: [|flow|::State; 1];
+    let oob_targets: [u64; 1] = [1];
+    oob_blocks[0].succ_start = 0;
+    oob_blocks[0].succ_count = 1;
+    oob_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    oob_blocks[0].inst_count = 1u64;
+    oob_blocks[0].terminator_kind = |dls|::TERM_NORMAL_JUMP;
+    oob_insts[0].instruction_id = 30u32;
+    oob_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
+    oob_insts[0].slot_index = 0u64;
+    oob_insts[0].byte_offset = 0u64;
+    oob_insts[0].byte_width = 8u64;
+    let oob_res: |dls|::DeadStorePassResult = run_stores(
+        @oob_slots[..],
+        @mutable oob_blocks[..],
+        @mutable oob_insts[..],
+        @oob_targets[..],
+        @mutable oob_states[..]
+    );
     assert_eq_bool(oob_res.any_removed, false);
-    assert_eq_u64(oob_func.blocks[0u64].instruction_count, 1u64);
-
-    // Direct worklist solvers also fail closed on OOB successor_mask and clear stale dead-store scratch.
-    let summaries_oob: [|dls|::BlockGenKill; 1] = [|dls|::BlockGenKill { gen_mask: 0u64, not_kill_mask: all_ones }];
-    mutable wl_in: [u64; 1] = [7u64];
-    mutable wl_out: [u64; 1] = [7u64];
-    |dls|::solve_dead_local_store_liveness_worklist(@oob_func, @summaries_oob[..], @mutable wl_in[..], @mutable wl_out[..]);
-    assert_eq_u64(wl_out[0u64], all_ones);
-    assert_eq_u64(wl_in[0u64], all_ones);
-
-    // Valid single-block function clears stale bits in reused scratch.
-    oob_func.blocks[0u64].successor_mask = 0u64;
-    |dls|::solve_dead_local_store_liveness_worklist(@oob_func, @summaries_oob[..], @mutable wl_in[..], @mutable wl_out[..]);
-    assert_eq_u64(wl_out[0u64], 0u64);
-    assert_eq_u64(wl_in[0u64], 0u64);
-
-    // Protected worklist fails closed on OOB successor mask and >64 blocks.
-    let bad_prot_succ: [u64; 1] = [4u64];
-    let zeros1: [u64; 1] = [0u64];
-    mutable prot_in2: [u64; 1];
-    mutable prot_out2: [u64; 1];
-    |dls|::solve_protected_vreg_liveness_worklist(@bad_prot_succ[..], @zeros1[..], @zeros1[..], @zeros1[..], @mutable prot_in2[..], @mutable prot_out2[..]);
-    assert_eq_u64(prot_out2[0u64], all_ones);
-    assert_eq_u64(prot_in2[0u64], all_ones);
-
-    mutable succ65: [u64; 65];
-    mutable prot_in65: [u64; 65];
-    mutable prot_out65: [u64; 65];
-    |dls|::solve_protected_vreg_liveness_worklist(@succ65[..], @succ65[..], @succ65[..], @succ65[..], @mutable prot_in65[..], @mutable prot_out65[..]);
-    assert_eq_u64(prot_out65[0u64], all_ones);
-    assert_eq_u64(prot_in65[64u64], all_ones);
+    assert_eq_u64(oob_blocks[0].inst_count, 1u64);
 
     // Overlapping tracked slots must refuse elimination.
-    mutable overlap_func: |dls|::StoreCleanFunction;
-    overlap_func.slot_count = 2u64;
-    overlap_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    overlap_func.slots[1u64] = |dls|::SlotLayout { base_byte: 4u64, size_bytes: 8u64 };
-    overlap_func.block_count = 1u64;
-    overlap_func.blocks[0u64].instruction_count = 1u64;
-    overlap_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    overlap_func.blocks[0u64].instructions[0u64].instruction_id = 31u32;
-    overlap_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    overlap_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
-    overlap_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
-    overlap_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
-    let overlap_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable overlap_func);
+    mutable overlap_slots: [|dls|::SlotLayout; 2];
+    mutable overlap_blocks: [|dls|::StoreCleanBlock; 1];
+    mutable overlap_insts: [|dls|::StoreCleanInstruction; 1];
+    mutable overlap_states: [|flow|::State; 1];
+    overlap_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    overlap_slots[1u64] = |dls|::SlotLayout { base_byte: 4u64, size_bytes: 8u64 };
+    overlap_blocks[0].inst_count = 1u64;
+    overlap_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    overlap_insts[0].instruction_id = 31u32;
+    overlap_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
+    overlap_insts[0].slot_index = 0u64;
+    overlap_insts[0].byte_offset = 0u64;
+    overlap_insts[0].byte_width = 8u64;
+    let overlap_res: |dls|::DeadStorePassResult = run_stores(
+        @overlap_slots[..],
+        @mutable overlap_blocks[..],
+        @mutable overlap_insts[..],
+        @no_edges[..0],
+        @mutable overlap_states[..]
+    );
     assert_eq_bool(overlap_res.any_removed, false);
-    assert_eq_u64(overlap_func.blocks[0u64].instruction_count, 1u64);
+    assert_eq_u64(overlap_blocks[0].inst_count, 1u64);
 }
 
 public machine test_dead_stores_fail_closed_on_oob_loads_and_untracked_slots()
     satisfies CleanupTests::run
     crashes? Trap {
+    let no_edges: [u64; 1] = [0];
     let all_ones: u64 = 18446744073709551615u64;
 
     // 1. OOB INST_LOAD_RANGE fails closed (marks all tracked bytes live so prior store cannot be removed).
-    mutable oob_load_func: |dls|::StoreCleanFunction;
-    oob_load_func.slot_count = 1u64;
-    oob_load_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    oob_load_func.block_count = 1u64;
-    oob_load_func.blocks[0u64].instruction_count = 2u64;
-    oob_load_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    oob_load_func.blocks[0u64].instructions[0u64].instruction_id = 40u32;
-    oob_load_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    oob_load_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
-    oob_load_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
-    oob_load_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
-    oob_load_func.blocks[0u64].instructions[1u64].instruction_id = 41u32;
-    oob_load_func.blocks[0u64].instructions[1u64].kind_tag = |dls|::INST_LOAD_RANGE;
-    oob_load_func.blocks[0u64].instructions[1u64].slot_index = 5u64; // OOB slot_index >= slot_count
-    oob_load_func.blocks[0u64].instructions[1u64].byte_offset = 0u64;
-    oob_load_func.blocks[0u64].instructions[1u64].byte_width = 8u64;
-    let oob_load_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable oob_load_func);
+    mutable oob_load_slots: [|dls|::SlotLayout; 1];
+    mutable oob_load_blocks: [|dls|::StoreCleanBlock; 1];
+    mutable oob_load_insts: [|dls|::StoreCleanInstruction; 2];
+    mutable oob_load_states: [|flow|::State; 1];
+    oob_load_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    oob_load_blocks[0].inst_count = 2u64;
+    oob_load_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    oob_load_insts[0].instruction_id = 40u32;
+    oob_load_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
+    oob_load_insts[0].slot_index = 0u64;
+    oob_load_insts[0].byte_offset = 0u64;
+    oob_load_insts[0].byte_width = 8u64;
+    oob_load_insts[1].instruction_id = 41u32;
+    oob_load_insts[1].kind_tag = |dls|::INST_LOAD_RANGE;
+    oob_load_insts[1].slot_index = 5u64; // OOB slot_index >= slot_count
+    oob_load_insts[1].byte_offset = 0u64;
+    oob_load_insts[1].byte_width = 8u64;
+    let oob_load_res: |dls|::DeadStorePassResult = run_stores(
+        @oob_load_slots[..],
+        @mutable oob_load_blocks[..],
+        @mutable oob_load_insts[..],
+        @no_edges[..0],
+        @mutable oob_load_states[..]
+    );
     assert_eq_bool(oob_load_res.any_removed, false);
-    assert_eq_u64(oob_load_func.blocks[0u64].instruction_count, 2u64);
-    assert_eq_u64(oob_load_res.live_in_masks[0u64], all_ones ^ 255u64);
+    assert_eq_u64(oob_load_blocks[0].inst_count, 2u64);
+    assert_eq_u64(oob_load_states[0].live_in, all_ones ^ 255u64);
 
     // 2. INST_PACKED_READ_WRITE with OOB read_slot_index fails closed and preserves prior store.
-    mutable oob_packed_func: |dls|::StoreCleanFunction;
-    oob_packed_func.slot_count = 1u64;
-    oob_packed_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    oob_packed_func.block_count = 1u64;
-    oob_packed_func.blocks[0u64].instruction_count = 2u64;
-    oob_packed_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    oob_packed_func.blocks[0u64].instructions[0u64].instruction_id = 42u32;
-    oob_packed_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    oob_packed_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
-    oob_packed_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
-    oob_packed_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
-    oob_packed_func.blocks[0u64].instructions[1u64].instruction_id = 43u32;
-    oob_packed_func.blocks[0u64].instructions[1u64].kind_tag = |dls|::INST_PACKED_READ_WRITE;
-    oob_packed_func.blocks[0u64].instructions[1u64].slot_index = 0u64;
-    oob_packed_func.blocks[0u64].instructions[1u64].byte_offset = 0u64;
-    oob_packed_func.blocks[0u64].instructions[1u64].byte_width = 8u64;
-    oob_packed_func.blocks[0u64].instructions[1u64].read_slot_index = 3u64; // OOB read_slot_index
-    oob_packed_func.blocks[0u64].instructions[1u64].read_byte_offset = 0u64;
-    oob_packed_func.blocks[0u64].instructions[1u64].read_byte_width = 8u64;
-    let oob_packed_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable oob_packed_func);
+    mutable oob_packed_slots: [|dls|::SlotLayout; 1];
+    mutable oob_packed_blocks: [|dls|::StoreCleanBlock; 1];
+    mutable oob_packed_insts: [|dls|::StoreCleanInstruction; 2];
+    mutable oob_packed_states: [|flow|::State; 1];
+    oob_packed_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    oob_packed_blocks[0].inst_count = 2u64;
+    oob_packed_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    oob_packed_insts[0].instruction_id = 42u32;
+    oob_packed_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
+    oob_packed_insts[0].slot_index = 0u64;
+    oob_packed_insts[0].byte_offset = 0u64;
+    oob_packed_insts[0].byte_width = 8u64;
+    oob_packed_insts[1].instruction_id = 43u32;
+    oob_packed_insts[1].kind_tag = |dls|::INST_PACKED_READ_WRITE;
+    oob_packed_insts[1].slot_index = 0u64;
+    oob_packed_insts[1].byte_offset = 0u64;
+    oob_packed_insts[1].byte_width = 8u64;
+    oob_packed_insts[1].read_slot_index = 3u64; // OOB read_slot_index
+    oob_packed_insts[1].read_byte_offset = 0u64;
+    oob_packed_insts[1].read_byte_width = 8u64;
+    let oob_packed_res: |dls|::DeadStorePassResult = run_stores(
+        @oob_packed_slots[..],
+        @mutable oob_packed_blocks[..],
+        @mutable oob_packed_insts[..],
+        @no_edges[..0],
+        @mutable oob_packed_states[..]
+    );
     assert_eq_bool(oob_packed_res.any_removed, false);
-    assert_eq_u64(oob_packed_func.blocks[0u64].instruction_count, 2u64);
-    assert_eq_u64(oob_packed_res.live_in_masks[0u64], all_ones ^ 255u64);
+    assert_eq_u64(oob_packed_blocks[0].inst_count, 2u64);
+    assert_eq_u64(oob_packed_states[0].live_in, all_ones ^ 255u64);
 
     // 3. Slots extending past MAX_TRACKED_BYTES (64) or zero-sized slots are rejected by tracked_slots_disjoint.
-    mutable beyond64_func: |dls|::StoreCleanFunction;
-    beyond64_func.slot_count = 2u64;
-    beyond64_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    beyond64_func.slots[1u64] = |dls|::SlotLayout { base_byte: 64u64, size_bytes: 8u64 };
-    beyond64_func.block_count = 1u64;
-    beyond64_func.blocks[0u64].instruction_count = 1u64;
-    beyond64_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    beyond64_func.blocks[0u64].instructions[0u64].instruction_id = 44u32;
-    beyond64_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
-    beyond64_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
-    beyond64_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
-    beyond64_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
-    let beyond64_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable beyond64_func);
+    mutable beyond64_slots: [|dls|::SlotLayout; 2];
+    mutable beyond64_blocks: [|dls|::StoreCleanBlock; 1];
+    mutable beyond64_insts: [|dls|::StoreCleanInstruction; 1];
+    mutable beyond64_states: [|flow|::State; 1];
+    beyond64_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    beyond64_slots[1u64] = |dls|::SlotLayout { base_byte: 64u64, size_bytes: 8u64 };
+    beyond64_blocks[0].inst_count = 1u64;
+    beyond64_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    beyond64_insts[0].instruction_id = 44u32;
+    beyond64_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
+    beyond64_insts[0].slot_index = 0u64;
+    beyond64_insts[0].byte_offset = 0u64;
+    beyond64_insts[0].byte_width = 8u64;
+    let beyond64_res: |dls|::DeadStorePassResult = run_stores(
+        @beyond64_slots[..],
+        @mutable beyond64_blocks[..],
+        @mutable beyond64_insts[..],
+        @no_edges[..0],
+        @mutable beyond64_states[..]
+    );
     assert_eq_bool(beyond64_res.any_removed, false);
-    assert_eq_u64(beyond64_func.blocks[0u64].instruction_count, 1u64);
+    assert_eq_u64(beyond64_blocks[0].inst_count, 1u64);
 
-    // Direct summarize_block_gen_and_not_kill on an untracked slot (>64 bytes) also fails closed.
-    let bad_slots: [|dls|::SlotLayout; 1] = [|dls|::SlotLayout { base_byte: 60u64, size_bytes: 8u64 }];
-    let gk_bad: |dls|::BlockGenKill = |dls|::summarize_block_gen_and_not_kill(@beyond64_func.blocks[0u64], @bad_slots[..]);
-    assert_eq_u64(gk_bad.gen_mask, all_ones);
-    assert_eq_u64(gk_bad.not_kill_mask, 0u64);
+    require_true(!beyond64_res.valid);
 
     // 4. Positive twin: valid in-range slots with dead store still eliminate cleanly.
-    beyond64_func.slots[1u64] = |dls|::SlotLayout { base_byte: 8u64, size_bytes: 8u64 };
-    let valid_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable beyond64_func);
+    beyond64_slots[1u64] = |dls|::SlotLayout { base_byte: 8u64, size_bytes: 8u64 };
+    let valid_res: |dls|::DeadStorePassResult = run_stores(
+        @beyond64_slots[..],
+        @mutable beyond64_blocks[..],
+        @mutable beyond64_insts[..],
+        @no_edges[..0],
+        @mutable beyond64_states[..]
+    );
     assert_eq_bool(valid_res.any_removed, true);
     assert_eq_u64(valid_res.removed_count, 1u64);
-    assert_eq_u64(beyond64_func.blocks[0u64].instruction_count, 0u64);
+    assert_eq_u64(beyond64_blocks[0].inst_count, 0u64);
 }
 
 machine assert_u64_slices_eq(
@@ -1385,15 +1321,15 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     // 1. Settled blocks collection: empty fast path, populated marks, and OOB fail-closed.
     mutable settled: [bool8; 4] = [true, true, true, true];
     let empty_blocks: [u32; 0] = [];
-    assert_eq_bool(|cl|::cleanup_collect_settled_blocks_into(@empty_blocks[..], @mutable settled[..]), false);
+    assert_eq_bool(|cl|::collect_settled_blocks_into(@empty_blocks[..], @mutable settled[..]), false);
     assert_eq_bool(settled[0u64] || settled[1u64] || settled[2u64] || settled[3u64], false);
 
     let some_blocks: [u32; 2] = [1u32, 3u32];
-    assert_eq_bool(|cl|::cleanup_collect_settled_blocks_into(@some_blocks[..], @mutable settled[..]), true);
+    assert_eq_bool(|cl|::collect_settled_blocks_into(@some_blocks[..], @mutable settled[..]), true);
     assert_eq_bool(!settled[0u64] && settled[1u64] && !settled[2u64] && settled[3u64], true);
 
     let oob_blocks: [u32; 1] = [9u32];
-    assert_eq_bool(|cl|::cleanup_collect_settled_blocks_into(@oob_blocks[..], @mutable settled[..]), true);
+    assert_eq_bool(|cl|::collect_settled_blocks_into(@oob_blocks[..], @mutable settled[..]), true);
     assert_eq_bool(settled[0u64] && settled[1u64] && settled[2u64] && settled[3u64], true);
 
     // 2. Spill-aware vreg use counts across operand uses + all 3 spill reference sources.
@@ -1402,10 +1338,7 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     let spill_slots: [u32; 1] = [2u32];
     let spill_accesses: [u32; 2] = [2u32, 3u32];
     mutable counts: [u32; 5];
-    assert_eq_bool(
-        |cl|::cleanup_count_vreg_uses_with_spills_into(@op_uses[..], @spill_addrs[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]),
-        true
-    );
+    assert_eq_bool(|cl|::count_vreg_uses_with_spills_into(@op_uses[..], @spill_addrs[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]), true);
     assert_eq_u32(counts[0u64], 1u32);
     assert_eq_u32(counts[1u64], 1u32);
     assert_eq_u32(counts[2u64], 2u32);
@@ -1414,10 +1347,7 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
 
     // Negative twin: OOB spill vreg returns false so caller fails closed.
     let oob_spill: [u32; 1] = [99u32];
-    assert_eq_bool(
-        |cl|::cleanup_count_vreg_uses_with_spills_into(@op_uses[..], @oob_spill[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]),
-        false
-    );
+    assert_eq_bool(|cl|::count_vreg_uses_with_spills_into(@op_uses[..], @oob_spill[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]), false);
 
     // 3. Exit flag liveness + exact flag-unit backward step (non-flag clobber keeps flags live!).
     // Successor reads flags on entry, terminator neither reads nor writes flags -> live!
@@ -1646,78 +1576,68 @@ public machine test_wired_cleanup_subpackage_entrypoints()
     require_true(!|cl|::licm_load_hoist_safe(q));
 }
 
-public machine test_wired_cleanup_direct_modules_entrypoints()
+public machine test_vreg_locality_use_counts_and_provenance()
     satisfies CleanupTests::run
     crashes? Trap {
     // 1. cleanup via facade: single-block vs multi-block vreg locality tracking.
-    let s1: u64 = |cl|::cleanup_record_vreg_block(|cl|::NO_BLOCK, 3u64);
-    require_true(|cl|::cleanup_is_vreg_local_to_block(s1, 3u64));
-    require_true(!|cl|::cleanup_is_vreg_local_to_block(s1, 4u64));
-    let s2: u64 = |cl|::cleanup_record_vreg_block(s1, 4u64);
-    require_true(!|cl|::cleanup_is_vreg_local_to_block(s2, 3u64));
-    require_true(!|cl|::cleanup_is_vreg_local_to_block(s2, 4u64));
+    let s1: u64 = |cl|::record_vreg_block(|cl|::NO_BLOCK, 3u64);
+    require_true(|cl|::is_vreg_local_to_block(s1, 3u64));
+    require_true(!|cl|::is_vreg_local_to_block(s1, 4u64));
+    let s2: u64 = |cl|::record_vreg_block(s1, 4u64);
+    require_true(!|cl|::is_vreg_local_to_block(s2, 3u64));
+    require_true(!|cl|::is_vreg_local_to_block(s2, 4u64));
 
     // 2. dead_local_stores via facade: byte range bitmask positive + zero-width fail-closed.
-    require_true(|cl|::cleanup_byte_range_mask(4u64, 4u64) == 0xf0u64);
-    require_true(|cl|::cleanup_byte_range_mask(4u64, 0u64) == 0u64);
+    require_true(|dls|::byte_range_mask(4u64, 4u64) == 0xf0u64);
+    require_true(|dls|::byte_range_mask(4u64, 0u64) == 0u64);
 
     // 3. provenance via facade: claimed work settlement + obligation detection positive & fail-closed.
     let ops: [u64; 1] = [10u64];
     let edges: [u64; 1] = [20u64];
     let work_ok: [|prov|::WorkSettlementEntry; 1] = [|prov|::WorkSettlementEntry { site_kind: |prov|::WORK_SITE_OPERATION, site_id: 10u64, units: 1u64 }];
     let work_bad: [|prov|::WorkSettlementEntry; 1] = [|prov|::WorkSettlementEntry { site_kind: |prov|::WORK_SITE_OPERATION, site_id: 99u64, units: 1u64 }];
-    require_true(|cl|::cleanup_work_settles_only_claimed_sites(@ops[..], @edges[..], @work_ok[..]));
-    require_true(!|cl|::cleanup_work_settles_only_claimed_sites(@ops[..], @edges[..], @work_bad[..]));
+    require_true(|prov|::work_settles_only_claimed_sites(@ops[..], @edges[..], @work_ok[..]));
+    require_true(!|prov|::work_settles_only_claimed_sites(@ops[..], @edges[..], @work_bad[..]));
 
     let no_obls: [u64; 0] = [];
     let some_obls: [u64; 1] = [7u64];
     let no_inlined: [|prov|::InlinedObligationEntry; 0] = [];
-    require_true(!|cl|::cleanup_has_any_obligations(@no_obls[..], @no_inlined[..]));
-    require_true(|cl|::cleanup_has_any_obligations(@some_obls[..], @no_inlined[..]));
+    require_true(!|prov|::has_any_obligations(@no_obls[..], @no_inlined[..]));
+    require_true(|prov|::has_any_obligations(@some_obls[..], @no_inlined[..]));
 }
 
 public machine test_dead_local_stores_cfg_csr_unbounded()
     satisfies CleanupTests::run
     crashes? Trap {
-    // 12 disjoint 4-byte slots (> MAX_SLOTS=8), 24-block chain (> MAX_CFG_BLOCKS=8),
-    // and 12 instructions in block 0 (> MAX_BLOCK_INSTRUCTIONS=8):
+    // 12 disjoint 4-byte slots, a 24-block chain,
+    // and 12 instructions in block 0:
     // - Block 0 stores to all 12 slots (slots 0..11) with work_units = 1 each.
     // - Blocks 1..22 are pure forwarding blocks (0 insts).
     // - Block 23 loads ONLY slots 0..5 (6 live slots); slots 6..11 are dead across all 24 blocks!
     mutable slots: [|dls|::SlotLayout; 12];
     init_slots(@mutable slots[..], 0u64);
 
-    mutable blocks: [|dls|::StoreCleanBlockCsr; 24];
+    mutable blocks: [|dls|::StoreCleanBlock; 24];
     mutable succ_targets: [u64; 23];
     init_blocks(@mutable blocks[..], @mutable succ_targets[..], 0u64);
 
     mutable insts: [|dls|::StoreCleanInstruction; 18];
     init_insts(@mutable insts[..], 0u64);
 
-    mutable summaries: [|dls|::BlockGenKill; 24];
-    mutable pred_offsets: [u64; 25];
-    mutable pred_cursor: [u64; 24];
+    mutable transfers: [|flow|::Block; 24];
+    mutable states: [|flow|::State; 24];
     mutable pred_sources: [u64; 23];
-    mutable worklist: [u64; 24];
-    mutable in_worklist: [bool8; 24];
-    mutable live_in: [u64; 24];
-    mutable live_out: [u64; 24];
     mutable removed_flags: [bool8; 18];
 
     // 1. Positive twin: 6 dead stores in block 0 (slots 6..11) are eliminated and provenance transfers to terminator.
-    let res: |dls|::DeadStoreCsrPassSummary = |cl|::cleanup_eliminate_dead_local_stores_cfg_csr(
+    let res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores(
         @slots[..],
         @mutable blocks[..],
         @mutable insts[..],
         @succ_targets[..],
-        @mutable summaries[..],
-        @mutable pred_offsets[..],
-        @mutable pred_cursor[..],
+        @mutable transfers[..],
+        @mutable states[..],
         @mutable pred_sources[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..],
-        @mutable live_in[..],
-        @mutable live_out[..],
         @mutable removed_flags[..]
     );
     require_true(res.valid && res.any_removed && res.removed_count == 6u64 && blocks[0u64].inst_count == 6u64 && blocks[0u64].terminator_provenance_work_units == 6u64
@@ -1725,38 +1645,28 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
 
     // 2. Negative twin: out-of-range successor target fails closed (`!bad_res.valid`).
     succ_targets[10u64] = 99u64;
-    let bad_res: |dls|::DeadStoreCsrPassSummary = |cl|::cleanup_eliminate_dead_local_stores_cfg_csr(
+    let bad_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores(
         @slots[..],
         @mutable blocks[..],
         @mutable insts[..],
         @succ_targets[..],
-        @mutable summaries[..],
-        @mutable pred_offsets[..],
-        @mutable pred_cursor[..],
+        @mutable transfers[..],
+        @mutable states[..],
         @mutable pred_sources[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..],
-        @mutable live_in[..],
-        @mutable live_out[..],
         @mutable removed_flags[..]
     );
     require_true(!bad_res.valid);
     succ_targets[10u64] = 11u64;
 
-    // 3. Negative twin: undersized pred_offsets scratch fails closed (`!small_res.valid`).
-    let small_res: |dls|::DeadStoreCsrPassSummary = |cl|::cleanup_eliminate_dead_local_stores_cfg_csr(
+    // 3. Negative twin: undersized state scratch fails closed (`!small_res.valid`).
+    let small_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores(
         @slots[..],
         @mutable blocks[..],
         @mutable insts[..],
         @succ_targets[..],
-        @mutable summaries[..],
-        @mutable pred_offsets[0u64..16u64],
-        @mutable pred_cursor[..],
+        @mutable transfers[..],
+        @mutable states[..23],
         @mutable pred_sources[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..],
-        @mutable live_in[..],
-        @mutable live_out[..],
         @mutable removed_flags[..]
     );
     require_true(!small_res.valid);
@@ -1777,7 +1687,7 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     }
 
     machine init_blocks(
-        bs: @mutable [|dls|::StoreCleanBlockCsr],
+        bs: @mutable [|dls|::StoreCleanBlock],
         succs: @mutable [u64],
         i: u64
     )
@@ -1816,7 +1726,7 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
                     },
                     false -> {}
                 };
-                bs[i] = |dls|::StoreCleanBlockCsr {
+                bs[i] = |dls|::StoreCleanBlock {
                     inst_start: istart,
                     inst_count: icount,
                     succ_start: sstart,
@@ -1886,118 +1796,68 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     }
 }
 
-public machine test_wired_dls_unbounded_liveness_entrypoints()
+public machine test_backward_flow_beyond_a_block_mask()
     satisfies CleanupTests::run
     crashes? Trap {
-    // 1. cleanup_solve_protected_vreg_liveness_worklist_with_scratch: 2-block chain 0 -> 1.
-    let succ_masks: [u64; 2] = [2u64, 0u64];
-    let block_params: [u64; 2] = [0u64, 0u64];
-    let use_before_def: [u64; 2] = [1u64, 4u64];
-    let def_masks: [u64; 2] = [0u64, 0u64];
-    mutable pv_live_in: [u64; 2];
-    mutable pv_live_out: [u64; 2];
-    mutable pv_pred: [u64; 2];
-    mutable pv_wl: [u64; 2];
-    mutable pv_in_wl: [bool8; 2];
-    |cl|::cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
-        @succ_masks[..],
-        @block_params[..],
-        @use_before_def[..],
-        @def_masks[..],
-        @mutable pv_live_in[..],
-        @mutable pv_live_out[..],
-        @mutable pv_pred[..],
-        @mutable pv_wl[..],
-        @mutable pv_in_wl[..]
-    );
-    assert_eq_u64(pv_live_out[0u64], 4u64);
-    assert_eq_u64(pv_live_in[0u64], 5u64);
-    assert_eq_u64(pv_live_in[1u64], 4u64);
+    // Edges point to lower indices, requiring worklist revisits.
+    mutable graph: [|flow|::Block; 65];
+    mutable targets: [u64; 64];
+    mutable states: [|flow|::State; 65];
+    mutable predecessors: [u64; 64];
+    chain(@mutable graph[..], @mutable targets[..], 0);
+    graph[0].uses = 8;
+    graph[1].uses = 1;
+    require_true(!|flow|::solve(@graph[..], @targets[..], @mutable states[..], @mutable predecessors[..63]));
+    assert_eq_u64(states[64].live_in, 18446744073709551615u64);
+    require_true(!|flow|::solve(@graph[..], @targets[..], @mutable states[..64], @mutable predecessors[..]));
+    require_true(|flow|::solve(@graph[..], @targets[..], @mutable states[..], @mutable predecessors[..]));
+    assert_eq_u64(states[64].live_in, 9);
+    assert_eq_u64(states[1].live_out, 8);
+    assert_eq_u64(states[0].live_out, 0);
 
-    // Undersized scratch fails closed to all-ones masks.
-    |cl|::cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
-        @succ_masks[..],
-        @block_params[..],
-        @use_before_def[..],
-        @def_masks[..],
-        @mutable pv_live_in[..],
-        @mutable pv_live_out[..],
-        @mutable pv_pred[0u64..1u64],
-        @mutable pv_wl[..],
-        @mutable pv_in_wl[..]
-    );
-    assert_eq_u64(pv_live_out[0u64], 18446744073709551615u64);
-
-    // 2. cleanup_solve_dead_local_store_liveness_csr: 2-block chain 0 -> 1.
-    let csr_blocks: [|dls|::StoreCleanBlockCsr; 2] = [
-        |dls|::StoreCleanBlockCsr {
-            inst_start: 0u64,
-            inst_count: 0u64,
-            succ_start: 0u64,
-            succ_count: 1u64,
-            structural_edge_read_mask: 0u64,
-            is_edge_transfer_origin: false,
-            terminator_kind: |dls|::TERM_NORMAL_JUMP,
-            terminator_provenance_ops_mask: 0u64,
-            terminator_provenance_work_units: 0u64
-        },
-        |dls|::StoreCleanBlockCsr {
-            inst_start: 0u64,
-            inst_count: 0u64,
-            succ_start: 1u64,
-            succ_count: 0u64,
-            structural_edge_read_mask: 0u64,
-            is_edge_transfer_origin: false,
-            terminator_kind: |dls|::TERM_NORMAL_JUMP,
-            terminator_provenance_ops_mask: 0u64,
-            terminator_provenance_work_units: 0u64
+    machine chain(
+        graph: @mutable [|flow|::Block],
+        targets: @mutable [u64],
+        index: u64
+    )
+        requires index <= targets.length && targets.length < graph.length
+        terminates by targets.length - index {
+        transition index < targets.length {
+            false -> {},
+            true -> {
+                graph[index + 1].succ_start = index;
+                graph[index + 1].succ_count = 1;
+                targets[index] = index;
+                chain(graph, targets, index + 1)
+            }
         }
-    ];
-    let csr_succs: [u64; 1] = [1u64];
-    let csr_summaries: [|dls|::BlockGenKill; 2] = [
-        |dls|::BlockGenKill { gen_mask: 1u64, not_kill_mask: 18446744073709551615u64 },
-        |dls|::BlockGenKill { gen_mask: 8u64, not_kill_mask: 18446744073709551615u64 }
-    ];
-    mutable pred_offsets: [u64; 3];
-    mutable pred_cursor: [u64; 2];
-    mutable pred_sources: [u64; 1];
-    mutable wl: [u64; 2];
-    mutable in_wl: [bool8; 2];
-    mutable live_in: [u64; 2];
-    mutable live_out: [u64; 2];
-    assert_eq_bool(
-        |cl|::cleanup_solve_dead_local_store_liveness_csr(
-            @csr_blocks[..],
-            @csr_succs[..],
-            @csr_summaries[..],
-            @mutable pred_offsets[..],
-            @mutable pred_cursor[..],
-            @mutable pred_sources[..],
-            @mutable wl[..],
-            @mutable in_wl[..],
-            @mutable live_in[..],
-            @mutable live_out[..]
-        ),
-        true
-    );
-    assert_eq_u64(live_out[0u64], 8u64);
-    assert_eq_u64(live_in[0u64], 9u64);
-    assert_eq_u64(live_in[1u64], 8u64);
+    }
+}
 
-    // Undersized pred_offsets fails closed (`false`).
-    assert_eq_bool(
-        |cl|::cleanup_solve_dead_local_store_liveness_csr(
-            @csr_blocks[..],
-            @csr_succs[..],
-            @csr_summaries[..],
-            @mutable pred_offsets[0u64..2u64],
-            @mutable pred_cursor[..],
-            @mutable pred_sources[..],
-            @mutable wl[..],
-            @mutable in_wl[..],
-            @mutable live_in[..],
-            @mutable live_out[..]
-        ),
-        false
-    );
+machine run_stores(
+    slots: @[|dls|::SlotLayout],
+    blocks: @mutable [|dls|::StoreCleanBlock],
+    insts: @mutable [|dls|::StoreCleanInstruction],
+    targets: @[u64],
+    states: @mutable [|flow|::State]
+) -> |dls|::DeadStorePassResult {
+    mutable transfers: [|flow|::Block; 3];
+    mutable predecessors: [u64; 3];
+    mutable flags: [bool8; 6];
+    |dls|::eliminate_dead_local_stores(slots, blocks, insts, targets, @mutable transfers[..], states, @mutable predecessors[..], @mutable flags[..])
+}
+
+public machine test_overlapping_blocks_leave_stores_untouched()
+    satisfies CleanupTests::run
+    crashes? Trap {
+    let slots: [|dls|::SlotLayout; 1] = [|dls|::SlotLayout { base_byte: 0, size_bytes: 8 }];
+    mutable blocks: [|dls|::StoreCleanBlock; 2];
+    mutable insts: [|dls|::StoreCleanInstruction; 1];
+    mutable states: [|flow|::State; 2];
+    let targets: [u64; 1] = [0];
+    insts[0] = |dls|::StoreCleanInstruction { kind_tag: |dls|::INST_STORE_RANGE, byte_width: 8, .. };
+    blocks[0].inst_count = 1;
+    blocks[1].inst_count = 1;
+    let result: |dls|::DeadStorePassResult = run_stores(@slots[..], @mutable blocks[..], @mutable insts[..], @targets[..0], @mutable states[..]);
+    require_true(!result.valid && !result.any_removed && blocks[0].inst_count == 1 && blocks[1].inst_count == 1);
 }

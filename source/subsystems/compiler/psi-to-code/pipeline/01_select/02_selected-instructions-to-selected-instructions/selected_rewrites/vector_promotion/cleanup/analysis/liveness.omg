@@ -1,0 +1,325 @@
+// Each bit tracks one protected register or one byte of frame storage.
+// Edge reads belong to the outgoing block. Successor parameters are local
+// definitions, so their incoming uses do not propagate to predecessors.
+public data Block [copy] {
+    succ_start: u64;
+    succ_count: u64;
+    edge_reads: u64;
+    parameters: u64;
+    uses: u64;
+    definitions: u64;
+}
+
+public data State [copy] {
+    live_in: u64;
+    live_out: u64;
+    pred_start: u64;
+    pred_end: u64;
+    scheduled: bool8;
+    work_item: u64;
+}
+
+const ALL: u64 = 18446744073709551615u64;
+
+// The caller supplies one state per block and one predecessor slot per
+// edge. On malformed input all available results are conservative.
+public machine solve(
+    blocks: @[Block],
+    targets: @[u64],
+    states: @mutable [State],
+    predecessors: @mutable [u64]
+) -> bool8 {
+    let n: u64 = blocks.length;
+    let ok: bool8 = match n <= states.length {
+        false -> false,
+        true -> solve_checked(blocks, targets, @mutable states[..n], predecessors)
+    };
+    match ok {
+        true -> true,
+        false -> {
+            reset(states, 0, ALL);
+            false
+        }
+    }
+}
+
+machine solve_checked(
+    blocks: @[Block],
+    targets: @[u64],
+    states: @mutable [State],
+    predecessors: @mutable [u64]
+) -> bool8
+    requires
+    blocks.length == states.length {
+    let n: u64 = blocks.length;
+    reset(@mutable states[..n], 0, 0);
+    transition {
+        !count_edges(blocks, targets, states, 0) -> false,
+        !offsets(states, predecessors.length, 0, 0) -> false,
+        !scatter(blocks, targets, states, predecessors, 0) -> false,
+        n == 0 -> true,
+        _ -> {
+            // Each block starts queued. Each further addition requires
+            // a new live bit at a successor, at most 64 per edge.
+            let edges: u64 = states[n - 1].pred_end;
+            match edges <= (ALL / 64u64) {
+                false -> false,
+                true -> {
+                    let revisits: u64 = edges * 64;
+                    match n <= ALL - revisits {
+                        false -> false,
+                        true -> drain(blocks, targets, states, @predecessors[..], n, n + revisits)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reset(
+    states: @mutable [State],
+    index: u64,
+    mask: u64
+)
+    requires index <= states.length
+    terminates by states.length - index {
+    transition index < states.length {
+        false -> {},
+        true -> {
+            states[index] = State {
+                live_in: mask,
+                live_out: mask,
+                scheduled: true,
+                work_item: index,
+                ..
+            };
+            reset(states, index + 1, mask)
+        }
+    }
+}
+
+machine count_edges(
+    blocks: @[Block],
+    targets: @[u64],
+    states: @mutable [State],
+    source: u64
+) -> bool8
+    requires source <=
+    blocks.length
+    terminates by
+    blocks.length - source {
+    transition source < blocks.length {
+        false -> true,
+        true -> {
+            let block: Block = blocks[source];
+            let start: u64 = block.succ_start;
+            let count: u64 = block.succ_count;
+            transition {
+                start > targets.length || count > targets.length - start -> false,
+                !count_targets(@targets[start..start + count], states, 0) -> false,
+                _ -> count_edges(blocks, targets, states, source + 1)
+            }
+        }
+    }
+
+    machine count_targets(
+        targets: @[u64],
+        states: @mutable [State],
+        index: u64
+    ) -> bool8
+        requires index <= targets.length
+        terminates by targets.length - index {
+        transition index < targets.length {
+            false -> true,
+            true -> {
+                let dst: u64 = targets[index];
+                transition {
+                    dst >= states.length -> false,
+                    states[dst].pred_end == ALL -> false,
+                    _ -> {
+                        states[dst].pred_end = states[dst].pred_end + 1;
+                        count_targets(targets, states, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine offsets(
+    states: @mutable [State],
+    capacity: u64,
+    index: u64,
+    start: u64
+) -> bool8
+    requires index <= states.length && start <= capacity
+    terminates by states.length - index {
+    transition index < states.length {
+        false -> true,
+        true -> {
+            let count: u64 = states[index].pred_end;
+            transition count <= capacity - start {
+                false -> false,
+                true -> {
+                    states[index].pred_start = start;
+                    states[index].pred_end = start;
+                    offsets(states, capacity, index + 1, start + count)
+                }
+            }
+        }
+    }
+}
+
+machine scatter(
+    blocks: @[Block],
+    targets: @[u64],
+    states: @mutable [State],
+    predecessors: @mutable [u64],
+    source: u64
+) -> bool8
+    requires source <=
+    blocks.length
+    terminates by
+    blocks.length - source {
+    transition source < blocks.length {
+        false -> true,
+        true -> {
+            let block: Block = blocks[source];
+            let start: u64 = block.succ_start;
+            let count: u64 = block.succ_count;
+            transition {
+                start > targets.length || count > targets.length - start -> false,
+                !write_sources(@targets[start..start + count], states, predecessors, source, 0) -> false,
+                _ -> scatter(blocks, targets, states, predecessors, source + 1)
+            }
+        }
+    }
+
+    machine write_sources(
+        targets: @[u64],
+        states: @mutable [State],
+        predecessors: @mutable [u64],
+        source: u64,
+        index: u64
+    ) -> bool8
+        requires index <= targets.length
+        terminates by targets.length - index {
+        transition index < targets.length {
+            false -> true,
+            true -> {
+                let dst: u64 = targets[index];
+                transition dst < states.length {
+                    false -> false,
+                    true -> {
+                        let slot: u64 = states[dst].pred_end;
+                        transition slot < predecessors.length {
+                            false -> false,
+                            true -> {
+                                predecessors[slot] = source;
+                                states[dst].pred_end = slot + 1;
+                                write_sources(targets, states, predecessors, source, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine successor_uses(
+    blocks: @[Block],
+    states: @[State],
+    targets: @[u64],
+    index: u64,
+    mask: u64
+) -> u64
+    requires index <= targets.length &&
+    blocks.length == states.length
+    terminates by targets.length - index {
+    transition index < targets.length {
+        false -> mask,
+        true -> {
+            let dst: u64 = targets[index];
+            transition dst < blocks.length && dst < states.length {
+                false -> ALL,
+                true -> successor_uses(blocks, states, targets, index + 1, mask | (states[dst].live_in & (~blocks[dst].parameters)))
+            }
+        }
+    }
+}
+
+machine enqueue(
+    states: @mutable [State],
+    sources: @[u64],
+    index: u64,
+    size: u64
+) -> u64
+    requires index <= sources.length
+    terminates by sources.length - index {
+    transition index < sources.length {
+        false -> size,
+        true -> {
+            let src: u64 = sources[index];
+            transition {
+                src >= states.length -> ALL,
+                states[src].scheduled -> enqueue(states, sources, index + 1, size),
+                size >= states.length -> ALL,
+                _ -> {
+                    states[src].scheduled = true;
+                    states[size].work_item = src;
+                    enqueue(states, sources, index + 1, size + 1)
+                }
+            }
+        }
+    }
+}
+
+machine drain(
+    blocks: @[Block],
+    targets: @[u64],
+    states: @mutable [State],
+    predecessors: @[u64],
+    size: u64,
+    budget: u64
+) -> bool8
+    requires
+    blocks.length == states.length
+    terminates by budget {
+    transition {
+        size == 0 -> true,
+        size > states.length || budget == 0 -> false,
+        _ -> {
+            let top: u64 = size - 1;
+            let src: u64 = states[top].work_item;
+            transition {
+                src >= states.length || src >= blocks.length -> false,
+                _ -> {
+                    let b: Block = blocks[src];
+                    let start: u64 = b.succ_start;
+                    let count: u64 = b.succ_count;
+                    let first: u64 = states[src].pred_start;
+                    let end: u64 = states[src].pred_end;
+                    transition {
+                        start > targets.length || count > targets.length - start -> false,
+                        first > end || end > predecessors.length -> false,
+                        _ -> {
+                            states[src].scheduled = false;
+                            let out: u64 = successor_uses(blocks, @states[..], @targets[start..start + count], 0, b.edge_reads);
+                            let incoming: u64 = b.uses | (out & (~b.definitions));
+                            states[src].live_out = out;
+                            let next: u64 = match incoming == states[src].live_in {
+                                true -> top,
+                                false -> {
+                                    states[src].live_in = incoming;
+                                    enqueue(states, @predecessors[first..end], 0, top)
+                                }
+                            };
+                            drain(blocks, targets, states, predecessors, next, budget - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
