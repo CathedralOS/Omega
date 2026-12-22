@@ -75,7 +75,7 @@ pub(crate) use scalars::{
 };
 pub(crate) use storage::{
     activation_storage, core_resident, local_storage, native_code_layout, primitive_locals,
-    run_partition, structural_local,
+    structural_local,
 };
 pub(crate) use views_and_bytes::{
     byte_concatenation, byte_copy, byte_field_read, byte_field_store, byte_view_field_store,
@@ -567,10 +567,6 @@ pub(crate) fn operation(
         | Kind::SplitActivationClaim { .. }
         | Kind::MergeActivationClaim { .. }
         | Kind::ReleaseActivationClaim { .. } => activation_storage::emit(source, builder, row)?,
-        Kind::SplitRun { .. }
-        | Kind::MergeRun { .. }
-        | Kind::InitializeByteRun { .. }
-        | Kind::EstablishRunSlice { .. } => run_partition::emit(builder, row)?,
         Kind::CoreResidentStore { .. }
         | Kind::CoreResidentLoad { .. }
         | Kind::CoreResidentProject { .. } => core_resident::emit(builder, row)?,

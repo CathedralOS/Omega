@@ -56,11 +56,6 @@ public const OP_DELEGATED_SUBSYSTEM: u8 = 30u8;
 
 // Boundary settlement realization tags (matching operations.rs BoundaryCall match)
 public const BREAL_UNSUPPORTED: u8 = 0u8;
-public const BREAL_EMPTY_RUN_RELEASE: u8 = 1u8;
-public const BREAL_RUN_PARTITION: u8 = 2u8;
-public const BREAL_RUN_SLICE: u8 = 3u8;
-public const BREAL_BYTE_RUN: u8 = 4u8;
-public const BREAL_ZEROED_RUN: u8 = 5u8;
 public const BREAL_STATIC_INTERRUPT_INSTALL: u8 = 6u8;
 public const BREAL_STATIC_INTERRUPT_OTHER: u8 = 7u8;
 public const BREAL_ACCESS_LIFECYCLE: u8 = 8u8;
@@ -1077,8 +1072,7 @@ machine dispatch_boundary_call_into(
                                     }
                             },
                         false ->
-                            match r == BREAL_EMPTY_RUN_RELEASE || r == BREAL_RUN_PARTITION || r == BREAL_RUN_SLICE || r == BREAL_BYTE_RUN || r == BREAL_ZEROED_RUN
-                                    || r == BREAL_CORE_RESIDENT || r == BREAL_STATIC_INTERRUPT_OTHER {
+                            match r == BREAL_CORE_RESIDENT || r == BREAL_STATIC_INTERRUPT_OTHER {
                                 true ->
                                     match !spec.boundary_decl_found || !spec.boundary_sub_lower_ok {
                                         true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,

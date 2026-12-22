@@ -432,10 +432,6 @@ impl<'a> Selector<'a> {
                 | Kind::ReleaseActivationClaim { .. }
                 | Kind::SplitActivationClaim { .. }
                 | Kind::MergeActivationClaim { .. }
-                | Kind::SplitRun { .. }
-                | Kind::MergeRun { .. }
-                | Kind::InitializeByteRun { .. }
-                | Kind::EstablishRunSlice { .. }
                 | Kind::CoreResidentStore { .. }
                 | Kind::CoreResidentLoad { .. }
                 | Kind::CoreResidentProject { .. }
@@ -893,10 +889,6 @@ impl<'a> Selector<'a> {
             | kind @ Kind::ReleaseActivationClaim { .. }
             | kind @ Kind::SplitActivationClaim { .. }
             | kind @ Kind::MergeActivationClaim { .. }
-            | kind @ Kind::SplitRun { .. }
-            | kind @ Kind::MergeRun { .. }
-            | kind @ Kind::InitializeByteRun { .. }
-            | kind @ Kind::EstablishRunSlice { .. }
             | kind @ Kind::CoreResidentStore { .. }
             | kind @ Kind::CoreResidentLoad { .. }
             | kind @ Kind::CoreResidentProject { .. }

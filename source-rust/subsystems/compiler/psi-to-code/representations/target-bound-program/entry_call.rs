@@ -10,19 +10,6 @@ pub struct SelectedProgramEntryCall {
 }
 
 impl SelectedProgramEntryCall {
-    pub(crate) const fn settled(
-        boundary: BoundaryMachineId,
-        entry: psi_publication_records::CheckedProgramEntryTerminalReceipt,
-        callee: MachineId,
-        provider_plan: semantic_vocabulary::provider_identity::ProviderPlanDigest,
-    ) -> Self {
-        Self {
-            boundary,
-            entry,
-            callee,
-            provider_plan,
-        }
-    }
     pub const fn boundary(&self) -> BoundaryMachineId {
         self.boundary
     }

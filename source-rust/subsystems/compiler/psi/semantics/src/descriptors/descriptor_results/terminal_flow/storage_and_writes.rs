@@ -476,8 +476,7 @@ impl FlowAdapter<'_> {
                         .is_some_and(|decl| {
                             matches!(
                                 decl.execution,
-                                terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                                    | terminal_psi::CheckedBoundaryExecution::AccessView
+                                terminal_psi::CheckedBoundaryExecution::AccessView
                                     | terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                                         language_core::sealed_intrinsics::ActivationOperation::LeaseGet
                                             | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable

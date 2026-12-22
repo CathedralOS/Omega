@@ -1,4 +1,4 @@
-// Validates and derives the native union/field byte layout of `Ready | Rejected` outcomes for `Initialize`, `View`, and `Relocate` lifecycles.
+// Validates and derives the native union/field byte layout of `Ready | Rejected` outcomes for `View` lifecycles.
 
 use super::{StructuralTypeDeclaration, StructuralTypeId, StructuralTypeShape, failure, offset};
 use crate::instruction_selection::{
@@ -12,22 +12,10 @@ use terminal_psi::{
 pub(crate) struct ResultLayout {
     pub shape: ValueShape, // Overall size/alignment of the outcome sum.
     pub tag: u32,          // Byte offset of the 4-byte Ready(0) / Rejected(1) discriminant.
-    pub ready_owner: PackedFieldLayout, // Ready payload (owner extent/run or borrowed view reference).
-    pub ready_backing: PackedFieldLayout, // Backing extent sub-field inside `ready_owner` (equals `ready_owner` for Extent).
-    pub ready_count: Option<u32>, // Byte offset of the 8-byte run count field for Run owners.
-    pub ready_vacated: Option<PackedFieldLayout>, // Vacated source backing payload in `Relocate`'s Ready record.
-    pub returned: ReturnedLayout, // Rejected custody-return slots (`Owned` for Initialize/Relocate, `Borrowed` for View).
-    pub failure_tag: u32,         // Byte offset of the 4-byte rejection-reason discriminant.
-    pub range: [u32; 2], // Byte offsets of `[required, available]` u64 words for OutOfRange.
+    pub ready_owner: PackedFieldLayout, // Ready borrowed view reference payload.
+    pub failure_tag: u32,  // Byte offset of the 4-byte rejection-reason discriminant.
+    pub range: [u32; 2],   // Byte offsets of `[required, available]` u64 words for OutOfRange.
     pub alignment: [u32; 2], // Byte offsets of `[modulus, residue]` u64 words for Misaligned.
-}
-
-pub(crate) enum ReturnedLayout {
-    Owned {
-        owner: PackedFieldLayout,
-        value: PackedFieldLayout,
-    },
-    Borrowed,
 }
 
 fn declaration<'input>(
@@ -78,6 +66,8 @@ impl ResultLayout {
         result: StructuralTypeId,
         plan: &TerminalAccessLifecyclePlan,
     ) -> Result<Self, SelectedInstructionError> {
+        let terminal_psi::TerminalAccessLifecycleOperation::View = plan.operation;
+        let terminal_psi::TerminalAccessOwner::Extent = plan.storage.owner;
         let [ready, rejected] = cases(types, result)? else {
             return Err(failure("placement outcome must retain Ready and Rejected"));
         };
@@ -88,80 +78,27 @@ impl ResultLayout {
                 "placement outcome changed its custody or reason roles",
             ));
         };
-        let relocation_fields = match plan.operation {
-            terminal_psi::TerminalAccessLifecycleOperation::Relocate => {
-                let ready_type = structural(ready_owner)?;
-                let StructuralTypeShape::Record { fields, .. } =
-                    &declaration(types, ready_type)?.shape
-                else {
-                    return Err(failure(
-                        "relocation Ready must contain its run and vacated backing",
-                    ));
-                };
-                let [run, vacated] = fields.as_slice() else {
-                    return Err(failure("relocation Ready changed its two custody roles"));
-                };
-                if structural(run)? != plan.storage.owner_carrier()
-                    || structural(vacated)? != plan.storage.carrier
-                {
-                    return Err(failure("relocation Ready changed its run or backing type"));
-                }
-                Some((ready_type, run, vacated))
+        if !matches!(
+            declaration(types, structural(ready_owner)?)?.shape,
+            StructuralTypeShape::Reference {
+                access: terminal_psi::reading_borrow_pair_pattern!(),
+                ..
             }
-            terminal_psi::TerminalAccessLifecycleOperation::Initialize => {
-                if structural(ready_owner)? != plan.storage.owner_carrier() {
-                    return Err(failure(
-                        "initialization Ready no longer retains the original owner",
-                    ));
-                }
-                None
-            }
-            terminal_psi::TerminalAccessLifecycleOperation::View => {
-                if !matches!(
-                    declaration(types, structural(ready_owner)?)?.shape,
-                    StructuralTypeShape::Reference {
-                        access: terminal_psi::reading_borrow_pair_pattern!(),
-                        ..
-                    }
-                ) {
-                    return Err(failure(
-                        "borrowed placement Ready must retain its borrowed reference",
-                    ));
-                }
-                None
-            }
-            terminal_psi::TerminalAccessLifecycleOperation::MoveOut => {
-                return Err(failure(
-                    "extraction does not have a placement establishment outcome",
-                ));
-            }
-        };
+        ) {
+            return Err(failure(
+                "borrowed placement Ready must retain its borrowed reference",
+            ));
+        }
         let result_layout = structural_reference_input::case_layout(result, types)
             .ok_or_else(|| failure("placement outcome has no native layout"))?;
         let [ready_layout, rejected_layout] = result_layout.cases.as_slice() else {
             return Err(failure("placement outcome layout changed cases"));
         };
-        let ([ready_owner], [returned_layout, reason_layout]) = (
+        let ([ready_owner], [_returned_layout, reason_layout]) = (
             ready_layout.fields.as_slice(),
             rejected_layout.fields.as_slice(),
         ) else {
             return Err(failure("placement outcome layout changed fields"));
-        };
-        let mut ready_owner = *ready_owner;
-        let ready_vacated = if let Some((ready_type, run, vacated)) = relocation_fields {
-            let packed = |field: &StructuralFieldDeclaration| -> Result<PackedFieldLayout, SelectedInstructionError> {
-                let region = super::field_region(types, ready_type, field)?;
-                Ok(PackedFieldLayout {
-                    shape: structural_reference_input::field_storage_shape(field, types, ready_type)
-                        .ok_or_else(|| failure("relocation result field has no native shape"))?,
-                    byte_offset: offset(ready_owner.byte_offset, u64::from(region.byte_offset))?,
-                })
-            };
-            let vacated = packed(vacated)?;
-            ready_owner = packed(run)?;
-            Some(vacated)
-        } else {
-            None
         };
         let returned_type = structural(returned)?;
         let StructuralTypeShape::Record { fields, .. } = &declaration(types, returned_type)?.shape
@@ -170,42 +107,11 @@ impl ResultLayout {
                 "placement return carrier is not its retained record",
             ));
         };
-        let returned_field = |field: &StructuralFieldDeclaration| {
-            let region = super::field_region(types, returned_type, field)?;
-            let shape =
-                structural_reference_input::field_storage_shape(field, types, returned_type)
-                    .ok_or_else(|| failure("placement returned field has no storage shape"))?;
-            Ok(PackedFieldLayout {
-                shape,
-                byte_offset: offset(returned_layout.byte_offset, u64::from(region.byte_offset))?,
-            })
-        };
-        let returned = match (plan.operation, fields.as_slice()) {
-            (terminal_psi::TerminalAccessLifecycleOperation::Relocate, [run, destination])
-                if structural(run)? == plan.storage.owner_carrier()
-                    && structural(destination)? == plan.storage.carrier =>
-            {
-                ReturnedLayout::Owned {
-                    owner: returned_field(run)?,
-                    value: returned_field(destination)?,
-                }
-            }
-            (terminal_psi::TerminalAccessLifecycleOperation::Initialize, [owner, value])
-                if structural(owner)? == plan.storage.carrier
-                    && structural(value)? == plan.schema =>
-            {
-                ReturnedLayout::Owned {
-                    owner: returned_field(owner)?,
-                    value: returned_field(value)?,
-                }
-            }
-            (terminal_psi::TerminalAccessLifecycleOperation::View, []) => ReturnedLayout::Borrowed,
-            _ => {
-                return Err(failure(
-                    "placement rejection changed its operation's returned custody",
-                ));
-            }
-        };
+        if !fields.is_empty() {
+            return Err(failure(
+                "placement rejection changed its operation's returned custody",
+            ));
+        }
         let reason_type = structural(reason)?;
         let reason_layouts = structural_reference_input::case_layout(reason_type, types)
             .ok_or_else(|| failure("placement failure has no native layout"))?;
@@ -229,55 +135,10 @@ impl ResultLayout {
                 offset(reason_layout.byte_offset, u64::from(right.byte_offset))?,
             ])
         };
-        let (ready_backing, ready_count) = match plan.storage.owner {
-            terminal_psi::TerminalAccessOwner::Extent => (ready_owner, None),
-            terminal_psi::TerminalAccessOwner::Run {
-                carrier,
-                storage,
-                count,
-                ..
-            } => {
-                let StructuralTypeShape::Record { fields, .. } =
-                    &declaration(types, carrier)?.shape
-                else {
-                    return Err(failure("run owner lost its record layout"));
-                };
-                let backing = fields
-                    .iter()
-                    .find(|field| field.id == storage)
-                    .ok_or_else(|| failure("run backing field is absent"))?;
-                let count = fields
-                    .iter()
-                    .find(|field| field.id == count)
-                    .ok_or_else(|| failure("run count field is absent"))?;
-                let backing_region = super::field_region(types, carrier, backing)?;
-                let count_region = super::field_region(types, carrier, count)?;
-                let shape =
-                    structural_reference_input::field_storage_shape(backing, types, carrier)
-                        .ok_or_else(|| failure("run backing field has no physical shape"))?;
-                (
-                    PackedFieldLayout {
-                        shape,
-                        byte_offset: offset(
-                            ready_owner.byte_offset,
-                            u64::from(backing_region.byte_offset),
-                        )?,
-                    },
-                    Some(offset(
-                        ready_owner.byte_offset,
-                        u64::from(count_region.byte_offset),
-                    )?),
-                )
-            }
-        };
         Ok(Self {
             shape: result_layout.shape,
             tag: result_layout.tag_byte_offset,
-            ready_owner,
-            ready_backing,
-            ready_count,
-            ready_vacated,
-            returned,
+            ready_owner: *ready_owner,
             failure_tag: offset(
                 reason_layout.byte_offset,
                 u64::from(reason_layouts.tag_byte_offset),

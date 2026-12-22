@@ -1,4 +1,4 @@
-// Unit tests for initialization resource checks, run relocation, resource-profile normalization, subrange restriction, and extent-identity replay rejection.
+// Unit tests for initialization resource checks, resource-profile normalization, subrange restriction, and extent-identity replay rejection.
 
 use access_admission::test_support::*;
 use access_vocabulary::extent_contracts::{AddressSpaceId, ExtentProvenanceId, ExtentRights};
@@ -163,8 +163,7 @@ mod initialization_resources {
     use super::{admit_extent_profile, stable_region, validated_profile};
     use access_admission::{
         AccessFields, ValidatedPlacement, validate_access_resources,
-        validate_initialization_resources, validate_placement, validate_resource_profile,
-        validate_run_relocation_resources,
+        validate_initialization_resources, validate_placement,
     };
     use access_vocabulary::{
         AccessExposure, BoundaryReach, ExternalReadBehavior, ResourceProfile, ResourceRegion,
@@ -189,85 +188,6 @@ mod initialization_resources {
 
     fn region(offset: u64, length: u64, stable: StableCapability) -> ResourceRegion {
         stable_region(offset, length, stable, super::uart_reach())
-    }
-
-    #[test]
-    fn relocation_checks_later_cells_without_enumerating_the_run() {
-        let plan = plan(true);
-        let count = 1_000_000_000;
-        let occupied = count * 12;
-        let source = validated_profile(vec![region(0, occupied, StableCapability::Read)], occupied);
-        let destination = validated_profile(
-            vec![region(0, occupied, StableCapability::ReadWrite)],
-            occupied,
-        );
-        validate_run_relocation_resources(&plan, count, 4096, &source, &destination)
-            .expect("a billion cells with one uniform supply region");
-
-        let late_write_only = validated_profile(
-            vec![
-                region(0, occupied - 12, StableCapability::ReadWrite),
-                region(occupied - 12, 12, StableCapability::Write),
-            ],
-            occupied,
-        );
-        let error =
-            validate_run_relocation_resources(&plan, count, 4096, &source, &late_write_only)
-                .expect_err("the last cell still owes the declared read access");
-        assert!(error.0.contains("Stable read=true"));
-    }
-
-    #[test]
-    fn relocation_requires_exact_windows_and_complete_source_reads() {
-        let plan = plan(false);
-        let readable = validated_profile(vec![region(0, 24, StableCapability::Read)], 24);
-        let writable = validated_profile(vec![region(0, 24, StableCapability::Write)], 24);
-        validate_run_relocation_resources(&plan, 2, 4096, &readable, &writable)
-            .expect("write-only destination is sufficient for inaccessible cells");
-        for (count, base, src, expected) in [
-            (1, 4096, &readable, "exact occupied"),
-            (2, 4097, &readable, "alignment"),
-            (2, 4096, &writable, "Stable read"),
-            (u64::MAX, 0, &readable, "overflows"),
-        ] {
-            assert!(
-                validate_run_relocation_resources(&plan, count, base, src, &writable)
-                    .expect_err(expected)
-                    .0
-                    .contains(expected)
-            );
-        }
-    }
-
-    #[test]
-    fn relocation_distinguishes_no_cells_from_zero_footprint_cells() {
-        let empty = validate_resource_profile(ResourceProfile::default(), 0).expect("empty");
-        assert!(
-            validate_run_relocation_resources(&plan(true), 0, 4096, &empty, &empty)
-                .expect("an empty run needs no view of a cell")
-                .is_none()
-        );
-        let layout = layout_plans::LayoutPlanReport {
-            schema_report_fingerprint: 71,
-            entries: Vec::new(),
-            offsets: None,
-            size: Some(0),
-            align: 8,
-        };
-        let access = AccessFields::inaccessible(&layout).expect("zero-footprint fields");
-        let zero_sized = validate_placement(layout, access, BoundaryReach::default())
-            .expect("zero-footprint placement");
-        assert!(
-            validate_run_relocation_resources(&zero_sized, u64::MAX, 4096, &empty, &empty)
-                .expect("logical count does not enumerate zero-sized cells")
-                .is_some()
-        );
-        assert!(
-            validate_run_relocation_resources(&zero_sized, 1, 4097, &empty, &empty)
-                .expect_err("zero bytes do not erase cell alignment")
-                .0
-                .contains("alignment")
-        );
     }
 
     #[test]

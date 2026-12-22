@@ -2946,7 +2946,7 @@ mod tests {
                                     edge: EdgeId::new(1).unwrap(),
                                     execution:
                                         target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
-                                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                                            target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
                                         ),
                                     boundary: semantic_vocabulary::BoundaryMachineId::new(1)
                                         .unwrap(),

@@ -20,23 +20,13 @@ fn lifecycle_execution_identity_binds_boundary_and_operation() {
         );
         bytes
     };
-    let initialize = encode(1, TerminalAccessLifecycleOperation::Initialize);
-    assert_eq!(
-        initialize,
-        encode(1, TerminalAccessLifecycleOperation::Initialize)
-    );
-    assert_ne!(
-        initialize,
-        encode(2, TerminalAccessLifecycleOperation::Initialize)
-    );
-    assert_ne!(
-        initialize,
-        encode(1, TerminalAccessLifecycleOperation::MoveOut)
-    );
+    let view = encode(1, TerminalAccessLifecycleOperation::View);
+    assert_eq!(view, encode(1, TerminalAccessLifecycleOperation::View));
+    assert_ne!(view, encode(2, TerminalAccessLifecycleOperation::View));
     let mut hosted = Vec::new();
     encode_boundary_execution_identity(
         &mut hosted,
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::HostedWriteByteI32),
     );
-    assert_ne!(initialize, hosted);
+    assert_ne!(view, hosted);
 }

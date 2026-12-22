@@ -288,7 +288,7 @@ mod tests {
             .unwrap();
         assert_ne!(
             coverage(Intrinsic::StaticInterrupt(install)),
-            coverage(Intrinsic::EmptyRunRelease)
+            coverage(Intrinsic::ProgramImageRetainedSuffixStart)
         );
     }
 

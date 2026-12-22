@@ -286,10 +286,6 @@ impl Selector<'_> {
             | Kind::ReleaseActivationClaim { .. }
             | Kind::SplitActivationClaim { .. }
             | Kind::MergeActivationClaim { .. }
-            | Kind::SplitRun { .. }
-            | Kind::MergeRun { .. }
-            | Kind::InitializeByteRun { .. }
-            | Kind::EstablishRunSlice { .. }
             | Kind::CoreResidentStore { .. }
             | Kind::CoreResidentLoad { .. }
             | Kind::CoreResidentProject { .. }

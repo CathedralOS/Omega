@@ -208,12 +208,7 @@ fn inline_run_execution(execution: Option<terminal_psi::CheckedBoundaryExecution
     matches!(
         execution,
         Some(
-            CheckedBoundaryExecution::EmptyRunRelease
-                | CheckedBoundaryExecution::RunPartition(_)
-                | CheckedBoundaryExecution::RunSlice(_)
-                | CheckedBoundaryExecution::ByteRun(_)
-                | CheckedBoundaryExecution::ZeroedRun { .. }
-                | CheckedBoundaryExecution::CoreResident(_)
+            CheckedBoundaryExecution::CoreResident(_)
                 | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                 | CheckedBoundaryExecution::CoreEach(_)
         )
@@ -222,14 +217,14 @@ fn inline_run_execution(execution: Option<terminal_psi::CheckedBoundaryExecution
 
 #[test]
 fn inline_run_classification_excludes_unresolved_and_provider_boundaries() {
-    use language_core::sealed_intrinsics::{ByteRunOperation, RunSliceOperation};
+    use language_core::sealed_intrinsics::{CoreEachOperation, CoreResidentOperation};
     use terminal_psi::CheckedBoundaryExecution;
 
     assert!(inline_run_execution(Some(
-        CheckedBoundaryExecution::RunSlice(RunSliceOperation::Mutable)
+        CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowSliceMut)
     )));
     assert!(inline_run_execution(Some(
-        CheckedBoundaryExecution::ByteRun(ByteRunOperation::InitializeZeroedBytes)
+        CheckedBoundaryExecution::CoreEach(CoreEachOperation::BorrowOne)
     )));
     assert!(!inline_run_execution(None));
     assert!(!inline_run_execution(Some(

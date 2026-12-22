@@ -48,7 +48,6 @@ use {wide_integer_storage_and_abi}/wide_integer_storage_and_abi.omg as is_wis;
 use {structural_storage_and_activation}/activation/activation_and_local_storage_lowering.omg as ssa_als;
 use {structural_storage_and_activation}/lowering/entry_block_views_and_dispatch.omg as ssa_ebv;
 use {structural_storage_and_activation}/lowering/primitive_locals_lowering.omg as ssa_pl;
-use {structural_storage_and_activation}/lowering/run_partition_lowering.omg as ssa_rp;
 use passes/block_order_and_shared_params.omg as bosp;
 use {call_abi_input_site_and_owned}/abi/call_abi.omg as cas;
 use {storage_and_arrival_inputs}/storage_origin_input.omg as soi;
@@ -706,61 +705,6 @@ public machine test_selection_passes_and_storage_activation(
     };
     require_ok(|ssa_pl|::needs_storage_load_normalization(s_i32));
     require_ok(!|ssa_pl|::needs_storage_load_normalization(u_u64));
-
-    // 6. structural_storage_and_activation/run_partition_lowering: establish_run_slice fail-closed on missing source pointer
-    mutable rp_st: |ssa_rp|::RunPartitionState = |ssa_rp|::RunPartitionState {
-        keys: |ssa_rp|::RunPartitionKeys {
-            frame_address: 1u32,
-            load64: 2u32,
-            store64_local: 3u32,
-            materialize_i64: 4u32,
-            compare_i64_zero: 5u32,
-            compare_i64: 6u32,
-            materialize_boolean: 7u32,
-            word_binary: 8u32,
-            trapping_div_u64: 9u32,
-            zero_bytes: 10u32
-        },
-        next_vreg: 1u32,
-        slot_len: 0u64,
-        inst_len: 0u64,
-        fp_len: 0u64,
-        ptr_len: 0u64
-    };
-    mutable rp_slots: [|ssa_als|::SelectedLocalSlot; 2];
-    mutable rp_insts: [|ssa_rp|::RunPartitionInst; 8];
-    mutable rp_fps: [|ssa_als|::StorageFootprint; 4];
-    mutable rp_ptrs: [|ssa_als|::StoragePointerEntry; 2];
-    let est_spec: |ssa_rp|::EstablishRunSliceSpec = |ssa_rp|::EstablishRunSliceSpec {
-        operation: 1u64,
-        result_place: 2u64,
-        source_place: 1u64,
-        source_base_offset: 0u32,
-        source_count_offset: 8u32,
-        result_byte_size: 16u32,
-        result_alignment: 8u32
-    };
-    let est_err: u8 = |ssa_rp|::emit_establish_run_slice(
-        @mutable rp_st,
-        @mutable rp_slots[..],
-        @mutable rp_insts[..],
-        @mutable rp_fps[..],
-        @mutable rp_ptrs[..],
-        est_spec
-    );
-    require_ok(est_err != |ssa_als|::ST_OK);
-    // Positive twin: register source place pointer, then establish_run_slice succeeds
-    rp_ptrs[0u64] = |ssa_als|::StoragePointerEntry { place: 1u64, vreg: 10u32 };
-    rp_st.ptr_len = 1u64;
-    let est_ok: u8 = |ssa_rp|::emit_establish_run_slice(
-        @mutable rp_st,
-        @mutable rp_slots[..],
-        @mutable rp_insts[..],
-        @mutable rp_fps[..],
-        @mutable rp_ptrs[..],
-        est_spec
-    );
-    require_ok(est_ok == |ssa_als|::ST_OK && rp_st.slot_len == 1u64 && rp_st.inst_len > 0u64);
 }
 
 public machine test_parameter_roots_stack_placement_and_tail_calls(

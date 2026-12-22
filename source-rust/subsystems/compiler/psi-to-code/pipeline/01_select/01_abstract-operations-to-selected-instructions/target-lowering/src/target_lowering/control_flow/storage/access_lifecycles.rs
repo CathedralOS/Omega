@@ -74,29 +74,8 @@ pub(crate) fn lower(
     }
     let operands = AccessLifecycleOperands::from_arguments(plan.operation, structural_arguments)
         .map_err(invalid)?;
-    let expected = match plan.operation {
-        terminal_psi::TerminalAccessLifecycleOperation::Initialize => [
-            Some(plan.storage.carrier),
-            Some(plan.schema),
-            *profile_type,
-            None,
-        ],
-        terminal_psi::TerminalAccessLifecycleOperation::MoveOut => [
-            Some(plan.storage.owner_carrier()),
-            *profile_type,
-            None,
-            None,
-        ],
-        terminal_psi::TerminalAccessLifecycleOperation::View => {
-            [Some(plan.storage.carrier), *profile_type, None, None]
-        }
-        terminal_psi::TerminalAccessLifecycleOperation::Relocate => [
-            Some(plan.storage.owner_carrier()),
-            Some(plan.storage.carrier),
-            *profile_type,
-            *profile_type,
-        ],
-    };
+    let terminal_psi::TerminalAccessLifecycleOperation::View = plan.operation;
+    let expected = [Some(plan.storage.carrier), *profile_type];
     for (argument, expected) in operands.arguments().zip(expected) {
         let actual = if argument.access == StructuralAccess::Owned {
             super::aggregate_results::value_input(function, types, live, argument)?.0
@@ -113,17 +92,13 @@ pub(crate) fn lower(
     let AbstractBoundaryResult::Structural(result) = result else {
         return Err(invalid("native lifecycle lost its structural result"));
     };
-    if plan.operation == terminal_psi::TerminalAccessLifecycleOperation::View {
-        let declaration = boundaries
-            .get(boundary)
-            .ok_or_else(|| invalid("borrowed View lost its exact boundary declaration"))?;
-        let (path, backing) = borrowed_view_formation(types.catalog(), declaration, result)
-            .ok_or_else(|| invalid("borrowed View lost its Ready interpretation"))?;
-        let AccessLifecycleOperands::View { storage, .. } = &operands else {
-            return Err(invalid("borrowed View lost its storage operand"));
-        };
-        retain_access_result(function, types, live, result, storage, path, backing)?;
-    }
+    let declaration = boundaries
+        .get(boundary)
+        .ok_or_else(|| invalid("borrowed View lost its exact boundary declaration"))?;
+    let (path, backing) = borrowed_view_formation(types.catalog(), declaration, result)
+        .ok_or_else(|| invalid("borrowed View lost its Ready interpretation"))?;
+    let AccessLifecycleOperands::View { storage, .. } = &operands;
+    retain_access_result(function, types, live, result, storage, path, backing)?;
     let Some(result_home) = publish_home(live, *psi_operation, result, types)? else {
         return Err(invalid("native lifecycle replaces an existing result home"));
     };

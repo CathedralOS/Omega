@@ -145,10 +145,6 @@ pub(super) fn collect_legalized_exact_tokens(
                 | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
                 | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
                 | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
-                | LegalizedScalarInstructionKind::SplitRun { .. }
-                | LegalizedScalarInstructionKind::MergeRun { .. }
-                | LegalizedScalarInstructionKind::InitializeByteRun { .. }
-                | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
                 | LegalizedScalarInstructionKind::CoreResidentStore { .. }
                 | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
                 | LegalizedScalarInstructionKind::CoreResidentProject { .. }

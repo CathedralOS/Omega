@@ -989,12 +989,10 @@ impl TerminalExecution<'_> {
         let byte_field_span = super::identity_span(&self.structural_byte_sequence_fields);
         let byte_desc_span = super::identity_span(&self.structural_byte_descriptors);
         let elem_view_span = super::identity_span(&self.structural_element_view_fields);
-        let prov_span = super::identity_span(&self.provider_storage.descriptors);
         if ref_span.is_none()
             && byte_field_span.is_none()
             && byte_desc_span.is_none()
             && elem_view_span.is_none()
-            && prov_span.is_none()
         {
             return retained;
         }
@@ -1032,22 +1030,6 @@ impl TerminalExecution<'_> {
                         super::identity_cells(&self.structural_element_view_fields, identity)
                     {
                         view.retain_projection_storage(&mut retained, &[]);
-                    }
-                }
-                if in_span(prov_span, identity) {
-                    for (_, binding) in
-                        super::identity_cells(&self.provider_storage.descriptors, identity)
-                    {
-                        if binding.resident != arena::Handle::default()
-                            && let crate::storage_providers::ResidentStorageSlot::PlainElements {
-                                elements,
-                                ..
-                            } = self.provider_storage.residents.get(binding.resident)
-                        {
-                            for element in elements.iter() {
-                                retained.value(element);
-                            }
-                        }
                     }
                 }
                 continue;
@@ -1090,21 +1072,6 @@ impl TerminalExecution<'_> {
                 {
                     if let Some(suffix) = region.selected_suffix(carrier) {
                         view.retain_projection_storage(&mut retained, suffix);
-                    }
-                }
-            }
-            if in_span(prov_span, identity) {
-                for (_, binding) in super::cells(&self.provider_storage.descriptors, region.root())
-                {
-                    if binding.resident != arena::Handle::default()
-                        && let crate::storage_providers::ResidentStorageSlot::PlainElements {
-                            elements,
-                            ..
-                        } = self.provider_storage.residents.get(binding.resident)
-                    {
-                        for element in elements.iter() {
-                            retained.value(element);
-                        }
                     }
                 }
             }

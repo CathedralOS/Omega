@@ -306,38 +306,6 @@ pub fn encode_boundary_execution_identity(
             bytes.push(12);
             binding.encode(bytes);
         }
-        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::EmptyRunRelease) => {
-            bytes.push(9)
-        }
-        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::RunPartition(
-            operation,
-        )) => {
-            bytes.push(13);
-            bytes.push(match operation {
-                language_core::sealed_intrinsics::RunPartitionOperation::Split => 0,
-                language_core::sealed_intrinsics::RunPartitionOperation::Merge => 1,
-            });
-        }
-        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::RunSlice(
-            operation,
-        )) => {
-            bytes.push(14);
-            bytes.push(match operation {
-                language_core::sealed_intrinsics::RunSliceOperation::Shared => 0,
-                language_core::sealed_intrinsics::RunSliceOperation::Mutable => 1,
-            });
-        }
-        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::ByteRun(operation)) => {
-            bytes.push(15);
-            bytes.push(match operation {
-                language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => 0,
-                language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => 1,
-                language_core::sealed_intrinsics::ByteRunOperation::RetirePlainRun => 2,
-            });
-        }
-        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::ZeroedRun) => {
-            bytes.push(16);
-        }
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::CoreResident(
             operation,
         )) => {
@@ -370,15 +338,9 @@ pub fn encode_boundary_execution_identity(
             bytes.push(8);
             bytes.extend_from_slice(&boundary.get().to_le_bytes());
             bytes.push(match operation {
-                terminal_psi::TerminalAccessLifecycleOperation::Initialize => 0,
-                terminal_psi::TerminalAccessLifecycleOperation::MoveOut => 1,
                 terminal_psi::TerminalAccessLifecycleOperation::View => 2,
-                terminal_psi::TerminalAccessLifecycleOperation::Relocate => 3,
             });
         }
-        BoundaryExecutionBinding::CompilerBuiltin(
-            CompilerBuiltinExecution::ProgramStorageEntry,
-        ) => bytes.push(7),
         BoundaryExecutionBinding::CompilerBuiltin(
             CompilerBuiltinExecution::ProgramImageRetainedSuffixStart,
         ) => bytes.push(6),
@@ -450,33 +412,6 @@ pub fn encode_binding(bytes: &mut Vec<u8>, binding: &BoundarySettlementBinding) 
             super::normalized_foreign::encode_call_binding(bytes, call);
         }
         BoundarySettlementRealization::Builtin(realization) => match realization {
-            BoundaryRealization::EmptyRunRelease => bytes.push(12),
-            BoundaryRealization::RunPartition(operation) => {
-                bytes.push(14);
-                bytes.push(match operation {
-                    language_core::sealed_intrinsics::RunPartitionOperation::Split => 0,
-                    language_core::sealed_intrinsics::RunPartitionOperation::Merge => 1,
-                });
-            }
-            BoundaryRealization::RunSlice(operation) => {
-                bytes.push(15);
-                bytes.push(match operation {
-                    language_core::sealed_intrinsics::RunSliceOperation::Shared => 0,
-                    language_core::sealed_intrinsics::RunSliceOperation::Mutable => 1,
-                });
-            }
-            BoundaryRealization::ByteRun(operation) => {
-                bytes.push(16);
-                bytes.push(match operation {
-                    language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => 0,
-                    language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => 1,
-                    language_core::sealed_intrinsics::ByteRunOperation::RetirePlainRun => 2,
-                });
-            }
-            BoundaryRealization::ZeroedRun { element } => {
-                bytes.push(17);
-                bytes.extend_from_slice(&element.get().to_le_bytes());
-            }
             BoundaryRealization::CoreResident(operation) => {
                 bytes.push(20);
                 bytes.push(*operation as u8);

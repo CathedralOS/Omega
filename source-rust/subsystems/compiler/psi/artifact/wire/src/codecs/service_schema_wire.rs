@@ -138,7 +138,6 @@ wire_enum! {
             CodecError::InvalidTag("retired hosted byte-read intrinsic", 3)
     }
     FixedImage: FixedImageOperation, "FixedImageOperation" {
-        1 => ProgramStorageEntry,
         2 => ProgramImageRetainedSuffixStart,
     }
     Wasm: WasmOperation, "WasmOperation" {
@@ -504,7 +503,6 @@ mod tests {
         for meaning in [
             TerminalSealedNativeIntrinsic::Hosted(HostedOperation::ConsoleWriteByte),
             TerminalSealedNativeIntrinsic::Hosted(HostedOperation::ProcessExit),
-            TerminalSealedNativeIntrinsic::FixedImage(FixedImageOperation::ProgramStorageEntry),
             TerminalSealedNativeIntrinsic::FixedImage(
                 FixedImageOperation::ProgramImageRetainedSuffixStart,
             ),
@@ -516,5 +514,9 @@ mod tests {
             assert_eq!(SealedIntrinsic::read(&mut reader).unwrap(), meaning);
             assert_eq!(reader.remaining(), 0);
         }
+        assert!(matches!(
+            SealedIntrinsic::read(&mut Reader::new(&[2, 1])),
+            Err(CodecError::InvalidTag("FixedImageOperation", 1))
+        ));
     }
 }

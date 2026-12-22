@@ -288,15 +288,7 @@ pub fn direct_compiler_primitive_leaves(
             terminal_psi::CheckedBoundaryExecution::Provider
             | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
             | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
-            | terminal_psi::CheckedBoundaryExecution::AccessInitialize
-            | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
-            | terminal_psi::CheckedBoundaryExecution::AccessRelocate
             | terminal_psi::CheckedBoundaryExecution::AccessView
-            | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
-            | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
-            | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-            | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
-            | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
             | terminal_psi::CheckedBoundaryExecution::CoreResident(_)
             | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
             | terminal_psi::CheckedBoundaryExecution::CoreEach(_)

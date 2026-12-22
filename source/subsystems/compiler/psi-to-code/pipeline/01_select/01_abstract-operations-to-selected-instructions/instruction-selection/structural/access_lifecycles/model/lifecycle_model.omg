@@ -7,14 +7,10 @@
 //   - `resource_profile/geometry.rs`: `validate_counted_carrier`,
 //     `validate_profile_scalar`, and `validate_profile_layout` (32/16/12/32
 //     core resource profile carrier geometry)
-
-public const OP_INITIALIZE: u8 = 0u8;
-public const OP_RELOCATE: u8 = 1u8;
+// Retired operation tags 0 (Initialize), 1 (Relocate), 3 (MoveOut) and owner tag 1 (Run).
 public const OP_VIEW: u8 = 2u8;
-public const OP_MOVE_OUT: u8 = 3u8;
 
 public const OWNER_EXTENT: u8 = 0u8;
-public const OWNER_RUN: u8 = 1u8;
 
 public const OUTCOME_TAG_READY: u64 = 0u64;
 public const OUTCOME_TAG_REJECTED: u64 = 1u64;
@@ -167,7 +163,7 @@ public data ResultLayoutSpec [copy] {
     alignment_field_count: u64;
     alignment_left: PackedField;
     alignment_right: PackedField;
-    // Run owner backing/count fields (when owner_kind == OWNER_RUN)
+    // Legacy run owner backing/count metadata fields (retained for record layout compatibility)
     run_carrier_is_record: bool8;
     run_backing_found: bool8;
     run_count_found: bool8;
@@ -227,92 +223,22 @@ public machine derive_result_layout(
     let head_ok: bool8 = spec.outcome_is_two_case_sum && spec.ready_field_count == 1u64 && spec.rejected_field_count == 2u64 && spec.returned_is_record
         && spec.reason_case_count == 3u64 && spec.incompatible_field_count == 0u64 && spec.range_field_count == 2u64 && spec.alignment_field_count == 2u64
         && spec.range_left.byte_size == 8u32 && spec.range_right.byte_size == 8u32 && spec.alignment_left.byte_size == 8u32 && spec.alignment_right.byte_size == 8u32;
-    let op_ready_ok: bool8 = match spec.operation {
-        0u8 -> spec.ready_owner_type == spec.plan_owner_carrier,
-        1u8 -> spec.reloc_ready_is_two_field_record && spec.reloc_run_type == spec.plan_owner_carrier && spec.reloc_vacated_type == spec.plan_storage_carrier,
-        2u8 -> spec.view_ready_is_reading_borrow_ref,
-        _ -> false
+    let op_ready_ok: bool8 = match spec.operation == OP_VIEW {
+        true -> spec.view_ready_is_reading_borrow_ref,
+        false -> false
     };
     match !head_ok || !op_ready_ok {
         true -> fail,
         false -> {
-            let reloc_run_off: OptU32 = checked_offset_u32(spec.ready_owner_field.byte_offset, spec.reloc_run_region_offset as u64);
-            let reloc_vac_off: OptU32 = checked_offset_u32(spec.ready_owner_field.byte_offset, spec.reloc_vacated_region_offset as u64);
-            let reloc_offs_ok: bool8 = spec.operation != OP_RELOCATE || (reloc_run_off.ok && reloc_vac_off.ok);
-            let ready_owner: PackedField = match spec.operation == OP_RELOCATE {
-                true -> PackedField {
-                        byte_size: spec.reloc_run_shape_bytes,
-                        alignment: spec.reloc_run_shape_align,
-                        byte_offset: reloc_run_off.value
-                    },
-                false -> spec.ready_owner_field
-            };
-            let has_vacated: bool8 = spec.operation == OP_RELOCATE;
-            let ready_vacated: PackedField = match has_vacated {
-                true -> PackedField {
-                        byte_size: spec.reloc_vacated_shape_bytes,
-                        alignment: spec.reloc_vacated_shape_align,
-                        byte_offset: reloc_vac_off.value
-                    },
-                false -> empty_f
-            };
-
-            let ret_first_off: OptU32 = checked_offset_u32(spec.rejected_returned_offset, spec.returned_first_region_offset as u64);
-            let ret_second_off: OptU32 = checked_offset_u32(spec.rejected_returned_offset, spec.returned_second_region_offset as u64);
-            let ret_ok: bool8 = match spec.operation {
-                0u8 ->
-                    spec.returned_field_count == 2u64 && spec.returned_first_type == spec.plan_storage_carrier && spec.returned_second_type == spec.plan_schema
-                        && ret_first_off.ok && ret_second_off.ok,
-                1u8 ->
-                    spec.returned_field_count == 2u64 && spec.returned_first_type == spec.plan_owner_carrier && spec.returned_second_type == spec.plan_storage_carrier
-                        && ret_first_off.ok && ret_second_off.ok,
-                _ -> spec.returned_field_count == 0u64
-            };
-            let ret_kind: u8 = match spec.operation == OP_VIEW {
-                true -> RETURNED_BORROWED,
-                false -> RETURNED_OWNED
-            };
-            let ret_owner: PackedField = match ret_kind == RETURNED_OWNED {
-                true -> PackedField {
-                        byte_size: spec.returned_first_shape_bytes,
-                        alignment: spec.returned_first_shape_align,
-                        byte_offset: ret_first_off.value
-                    },
-                false -> empty_f
-            };
-            let ret_value: PackedField = match ret_kind == RETURNED_OWNED {
-                true ->
-                    PackedField {
-                        byte_size: spec.returned_second_shape_bytes,
-                        alignment: spec.returned_second_shape_align,
-                        byte_offset: ret_second_off.value
-                    },
-                false -> empty_f
-            };
-
+            let ready_owner: PackedField = spec.ready_owner_field;
+            let ret_ok: bool8 = spec.returned_field_count == 0u64;
             let fail_tag: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.reason_tag_offset as u64);
             let rng_l: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.range_left.byte_offset as u64);
             let rng_r: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.range_right.byte_offset as u64);
             let aln_l: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.alignment_left.byte_offset as u64);
             let aln_r: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.alignment_right.byte_offset as u64);
-
-            let run_b_off: OptU32 = checked_offset_u32(ready_owner.byte_offset, spec.run_backing_region_offset as u64);
-            let run_c_off: OptU32 = checked_offset_u32(ready_owner.byte_offset, spec.run_count_region_offset as u64);
-            let owner_ok: bool8 = match spec.owner_kind {
-                0u8 -> true,
-                1u8 -> spec.run_carrier_is_record && spec.run_backing_found && spec.run_count_found && run_b_off.ok && run_c_off.ok,
-                _ -> false
-            };
-            let ready_backing: PackedField = match spec.owner_kind == OWNER_RUN {
-                true -> PackedField {
-                        byte_size: spec.run_backing_shape_bytes,
-                        alignment: spec.run_backing_shape_align,
-                        byte_offset: run_b_off.value
-                    },
-                false -> ready_owner
-            };
-
-            let all_ok: bool8 = reloc_offs_ok && ret_ok && owner_ok && fail_tag.ok && rng_l.ok && rng_r.ok && aln_l.ok && aln_r.ok;
+            let owner_ok: bool8 = spec.owner_kind == OWNER_EXTENT;
+            let all_ok: bool8 = ret_ok && owner_ok && fail_tag.ok && rng_l.ok && rng_r.ok && aln_l.ok && aln_r.ok;
             match !all_ok {
                 true -> fail,
                 false ->
@@ -322,17 +248,14 @@ public machine derive_result_layout(
                         shape_align: spec.outcome_shape_align,
                         tag_offset: spec.outcome_tag_offset,
                         ready_owner: ready_owner,
-                        ready_backing: ready_backing,
-                        has_ready_count: spec.owner_kind == OWNER_RUN,
-                        ready_count_offset: match spec.owner_kind == OWNER_RUN {
-                            true -> run_c_off.value,
-                            false -> 0u32
-                        },
-                        has_ready_vacated: has_vacated,
-                        ready_vacated: ready_vacated,
-                        returned_kind: ret_kind,
-                        returned_owner: ret_owner,
-                        returned_value: ret_value,
+                        ready_backing: ready_owner,
+                        has_ready_count: false,
+                        ready_count_offset: 0u32,
+                        has_ready_vacated: false,
+                        ready_vacated: empty_f,
+                        returned_kind: RETURNED_BORROWED,
+                        returned_owner: empty_f,
+                        returned_value: empty_f,
                         failure_tag_offset: fail_tag.value,
                         range_left_offset: rng_l.value,
                         range_right_offset: rng_r.value,

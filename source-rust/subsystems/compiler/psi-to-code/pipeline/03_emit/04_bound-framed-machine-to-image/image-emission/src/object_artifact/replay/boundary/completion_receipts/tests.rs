@@ -257,9 +257,10 @@ fn complete_custody_replay_preserves_validation_precedence() {
 
     let mut builtin_mismatch = settlement(Vec::new(), Vec::new(), Vec::new());
     builtin_mismatch.execution = machine_code::BoundaryExecutionRecord::CompilerBuiltin(
-        target_vocabulary::CompilerBuiltinExecution::EmptyRunRelease,
+        target_vocabulary::CompilerBuiltinExecution::ProgramImageRetainedSuffixStart,
     );
-    builtin_mismatch.realization = target_vocabulary::BoundaryRealization::EmptyRunRelease;
+    builtin_mismatch.realization =
+        target_vocabulary::BoundaryRealization::ProgramImageRetainedSuffixStart;
     assert_eq!(
         validate_completion_custody(&builtin_mismatch, &Default::default()),
         Err(CompletionCustodyError::ProviderCustody)

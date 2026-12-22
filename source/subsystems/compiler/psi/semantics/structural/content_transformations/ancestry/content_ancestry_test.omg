@@ -83,8 +83,6 @@ public machine test_lineage_frontier_and_producers()
     let dup: |fp|::TwoClaimPair = |fp|::canonicalize_two_claims(7u64, 7u64);
     assert_true(pair.len == 2u64 && pair.c0 == 3u64 && pair.c1 == 9u64);
     assert_true(dup.len == 1u64 && dup.c0 == 7u64);
-    assert_true(|fp|::run_partition_expected_inputs(false) == 1u64);
-    assert_true(|fp|::run_partition_expected_inputs(true) == 2u64);
     assert_true(|fp|::origin_budget_ok(100u64, 127u64));
     assert_true(!|fp|::origin_budget_ok(100u64, 128u64));
 }
@@ -250,9 +248,6 @@ public machine test_wired_all_content_ancestry_entrypoints()
 
     let tbl: |ar|::TraversalTable = |entrypoints|::content_ancestry_traversal_table_empty();
     assert_true(tbl.entry_count == 0u64);
-
-    assert_true(|entrypoints|::content_ancestry_run_partition_expected_inputs(true) == 2u64);
-    assert_true(|entrypoints|::content_ancestry_run_partition_expected_inputs(false) == 1u64);
 
     let pair: |fp|::TwoClaimPair = |entrypoints|::content_ancestry_canonicalize_two_claims(9u64, 4u64);
     assert_true(pair.len == 2u64 && pair.c0 == 4u64 && pair.c1 == 9u64);

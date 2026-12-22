@@ -294,11 +294,6 @@ pub(crate) fn settle_compiler_builtins<'request>(
                 ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
             }
             CompilerBuiltinExecution::AccessLifecycle { .. }
-            | CompilerBuiltinExecution::EmptyRunRelease
-            | CompilerBuiltinExecution::RunPartition(_)
-            | CompilerBuiltinExecution::RunSlice(_)
-            | CompilerBuiltinExecution::ByteRun(_)
-            | CompilerBuiltinExecution::ZeroedRun
             | CompilerBuiltinExecution::CoreResident(_)
             | CompilerBuiltinExecution::CoreResidentPinnedFieldMut
             | CompilerBuiltinExecution::CoreEach(_)
@@ -310,30 +305,6 @@ pub(crate) fn settle_compiler_builtins<'request>(
                     )
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
                 ]);
-            }
-            CompilerBuiltinExecution::ProgramStorageEntry => {
-                let binding = input
-                    .selected_program_entry_call()
-                    .filter(|binding| {
-                        binding.boundary() == boundary.id
-                            && binding.provider_plan() == provider.plan().identity_digest()
-                    })
-                    .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "semantic-entry transport has no exact Build-selected continuation binding",
-                        ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
-                    })?;
-                if input.plan().function(binding.entry()).is_none() {
-                    return Err(vec![
-                        Diagnostic::error(
-                            "semantic-entry continuation left its executable closure",
-                        )
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
-                        ),
-                    ]);
-                }
-                continue;
             }
             CompilerBuiltinExecution::ProgramImageRetainedSuffixStart => {
                 let scalar = semantic_vocabulary::IntegerType::address(64)
@@ -520,10 +491,6 @@ impl<'a> ResolvedBuiltin<'a> {
             // These mechanisms require private lifecycle or installation evidence.
             Intrinsic::AccessLifecycle(_)
             | Intrinsic::FixedActivation(_)
-            | Intrinsic::EmptyRunRelease
-            | Intrinsic::RunPartition(_)
-            | Intrinsic::RunSlice(_)
-            | Intrinsic::ByteRun(_)
             | Intrinsic::CoreResident(_)
             | Intrinsic::CoreResidentPinnedFieldMut
             | Intrinsic::CoreEach(_)
@@ -541,8 +508,6 @@ impl<'a> ResolvedBuiltin<'a> {
             | Intrinsic::WasmAtomicWait32
             | Intrinsic::WasmAtomicWait64
             | Intrinsic::WasmAtomicNotify
-            | Intrinsic::ProgramStorageEntry
-            | Intrinsic::ZeroedRun
             | Intrinsic::AccessorScalarAccess { .. }
             | Intrinsic::BuiltinFunction(_)
             | Intrinsic::PrimitiveFloatBinary { .. }
@@ -613,15 +578,9 @@ fn compiler_builtin_completion(execution: CompilerBuiltinExecution) -> BoundaryC
         }
         CompilerBuiltinExecution::HostedWriteByteI32
         | CompilerBuiltinExecution::ProgramImageRetainedSuffixStart
-        | CompilerBuiltinExecution::ProgramStorageEntry
         | CompilerBuiltinExecution::StaticInterrupt { .. }
         | CompilerBuiltinExecution::AccessLifecycle { .. }
         | CompilerBuiltinExecution::FixedActivation(_)
-        | CompilerBuiltinExecution::EmptyRunRelease
-        | CompilerBuiltinExecution::RunPartition(_)
-        | CompilerBuiltinExecution::RunSlice(_)
-        | CompilerBuiltinExecution::ByteRun(_)
-        | CompilerBuiltinExecution::ZeroedRun
         | CompilerBuiltinExecution::CoreResident(_)
         | CompilerBuiltinExecution::CoreResidentPinnedFieldMut
         | CompilerBuiltinExecution::CoreEach(_)

@@ -523,11 +523,6 @@ mod tests;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CompilerBuiltinExecution {
     FixedActivation(crate::FixedActivationBinding),
-    EmptyRunRelease,
-    RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
-    RunSlice(language_core::sealed_intrinsics::RunSliceOperation),
-    ByteRun(language_core::sealed_intrinsics::ByteRunOperation),
-    ZeroedRun,
     CoreResident(language_core::sealed_intrinsics::CoreResidentOperation),
     CoreResidentPinnedFieldMut,
     CoreEach(language_core::sealed_intrinsics::CoreEachOperation),
@@ -547,7 +542,6 @@ pub enum CompilerBuiltinExecution {
     },
     HostedExitProcessI32,
     ProgramImageRetainedSuffixStart,
-    ProgramStorageEntry,
     HostedWriteByteI32,
     WasmMemoryGrow,
     WasmAtomicWait32,

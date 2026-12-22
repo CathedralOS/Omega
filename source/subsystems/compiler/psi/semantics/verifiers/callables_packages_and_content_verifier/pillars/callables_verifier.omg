@@ -77,7 +77,7 @@ public data CallableBoundaryGatesScalarConfig [copy] {
     boundary_witness_other_terminator_uses_root: bool8;
     invocation_ref_outputs_empty: bool8;
     invocation_arity_matches: bool8;
-    invocation_is_pure_run_custody: bool8;
+    invocation_is_pure_core_custody: bool8;
     invocation_service_ceiling_empty: bool8;
     invocation_all_owned: bool8;
     invocation_is_planned_access_lifecycle: bool8;
@@ -472,7 +472,7 @@ public machine verify_boundary_gates(
                             let write_effect: u8 = |boundary_invocations|::classify_boundary_write_effect(
                                 config.invocation_ref_outputs_empty,
                                 config.invocation_arity_matches,
-                                config.invocation_is_pure_run_custody,
+                                config.invocation_is_pure_core_custody,
                                 config.invocation_service_ceiling_empty,
                                 config.invocation_all_owned,
                                 config.invocation_is_planned_access_lifecycle,

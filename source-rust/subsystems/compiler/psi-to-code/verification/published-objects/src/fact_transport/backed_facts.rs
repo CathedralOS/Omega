@@ -283,10 +283,6 @@ pub(super) fn collect_backed_non_exact_facts(
                 | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
                 | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
                 | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
-                | LegalizedScalarInstructionKind::SplitRun { .. }
-                | LegalizedScalarInstructionKind::MergeRun { .. }
-                | LegalizedScalarInstructionKind::InitializeByteRun { .. }
-                | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
                 | LegalizedScalarInstructionKind::CoreResidentStore { .. }
                 | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
                 | LegalizedScalarInstructionKind::CoreResidentProject { .. }

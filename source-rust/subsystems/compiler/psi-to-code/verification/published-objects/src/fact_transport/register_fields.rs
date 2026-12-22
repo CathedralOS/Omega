@@ -291,10 +291,6 @@ fn instruction_preserves_place(instruction: &LegalizedScalarInstruction, place: 
         | Kind::ReleaseActivationClaim { .. }
         | Kind::SplitActivationClaim { .. }
         | Kind::MergeActivationClaim { .. }
-        | Kind::SplitRun { .. }
-        | Kind::MergeRun { .. }
-        | Kind::InitializeByteRun { .. }
-        | Kind::EstablishRunSlice { .. }
         | Kind::CoreResidentStore { .. }
         | Kind::CoreResidentLoad { .. }
         | Kind::CoreResidentProject { .. }
@@ -466,10 +462,6 @@ fn matching_full_word_field_read(
         | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
         | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
         | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
-        | LegalizedScalarInstructionKind::SplitRun { .. }
-        | LegalizedScalarInstructionKind::MergeRun { .. }
-        | LegalizedScalarInstructionKind::InitializeByteRun { .. }
-        | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
         | LegalizedScalarInstructionKind::CoreResidentStore { .. }
         | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
         | LegalizedScalarInstructionKind::CoreResidentProject { .. }

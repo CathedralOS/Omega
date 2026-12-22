@@ -38,7 +38,7 @@ public data CompletionArgRow [copy] {
 public machine classify_boundary_write_effect(
     ref_outputs_empty: bool8,
     arity_matches: bool8,
-    is_pure_run_custody: bool8,
+    is_pure_core_custody: bool8,
     service_ceiling_empty: bool8,
     all_owned: bool8,
     is_planned_access_lifecycle: bool8,
@@ -59,7 +59,7 @@ public machine classify_boundary_write_effect(
     transition !ref_outputs_empty || !arity_matches || accessor_kind > ACCESSOR_WRITE_MUT {
         true -> EFFECT_OPAQUE,
         false -> {
-            transition is_pure_run_custody && service_ceiling_empty && all_owned {
+            transition is_pure_core_custody && service_ceiling_empty && all_owned {
                 true -> EFFECT_NONE,
                 false -> {
                     transition is_planned_access_lifecycle && service_ceiling_empty && all_owned_or_shared {

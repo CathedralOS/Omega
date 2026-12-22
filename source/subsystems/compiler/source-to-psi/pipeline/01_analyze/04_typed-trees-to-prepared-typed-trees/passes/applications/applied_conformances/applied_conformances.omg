@@ -587,15 +587,10 @@ public machine use_concrete_inherited_member_types(
     )
 }
 
-// --- #24416 Fail-closed untagged TypeId rejection & #24427 typed Run access lifecycles ---
+// --- #24416 Fail-closed untagged TypeId rejection ---
 
 public const SPEC_CONST_OK: u8 = 0u8;
 public const SPEC_CONST_UNRESOLVED: u8 = 1u8;
-
-public const RUN_LIFECYCLE_NONE: u8 = 0u8;
-public const RUN_LIFECYCLE_INITIALIZE: u8 = 1u8;
-public const RUN_LIFECYCLE_EXTRACT: u8 = 2u8;
-public const RUN_LIFECYCLE_RELOCATE: u8 = 3u8;
 
 // Mirrors `#24416` `static_arguments.rs::build_spec_const_env` and
 // `bodies/generics_and_consts.rs::lookup_const_generic_param`:
@@ -611,22 +606,5 @@ public machine resolve_tagged_spec_const_arg_status(
     match is_decoded_const_value || is_decoded_spec_symbol || is_const_integer_type {
         true -> SPEC_CONST_OK,
         false -> SPEC_CONST_UNRESOLVED
-    }
-}
-
-// Mirrors `#24427` typed `Run` access lifecycles:
-// publishes `ReadAccessLifecycleTarget::Run` for `initialize_from_profile`,
-// `extract_from_profile`, and `relocate_from_profiles`, excluding trailing
-// `@ResourceProfile` inputs from elided boundary result lifetimes.
-public machine classify_typed_run_access_lifecycle(
-    lifecycle_kind: u8,
-    trailing_param_is_resource_profile: bool8
-) -> bool8
-    reaches none {
-    match lifecycle_kind {
-        1u8 -> trailing_param_is_resource_profile,
-        2u8 -> trailing_param_is_resource_profile,
-        3u8 -> trailing_param_is_resource_profile,
-        _ -> false
     }
 }

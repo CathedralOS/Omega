@@ -24,9 +24,6 @@ use terminal_psi::{
     StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
 };
 
-pub(crate) mod initialization;
-pub(crate) mod run_relocation;
-
 #[derive(Default)]
 struct Types(Vec<StructuralTypeDeclaration>);
 
@@ -870,7 +867,7 @@ fn runtime_profile_compatibility_matches_normalized_coverage_and_congruence() {
                     scratch,
                     available,
                     placement,
-                    terminal_psi::TerminalAccessLifecycleOperation::Initialize,
+                    terminal_psi::TerminalAccessLifecycleOperation::View,
                 )
                 .unwrap();
                 let first_backing = (u64::from(layout.bytes)
@@ -878,14 +875,12 @@ fn runtime_profile_compatibility_matches_normalized_coverage_and_congruence() {
                     + 47)
                     & !31;
                 let backing_bases = [first_backing, first_backing + 257];
-                let staged_base = first_backing + 544;
-                let staged = fragmented_scalar::constant(builder, row, place, staged_base).unwrap();
                 let decisions: Vec<_> = backing_bases
                     .into_iter()
                     .map(|base| {
                         let backing =
                             fragmented_scalar::constant(builder, row, place, base).unwrap();
-                        let decision = super::super::outcome::decide(
+                        super::super::outcome::decide(
                             builder,
                             row,
                             place,
@@ -896,23 +891,17 @@ fn runtime_profile_compatibility_matches_normalized_coverage_and_congruence() {
                             assessment.residue,
                             assessment.compatible,
                         )
-                        .unwrap();
-                        super::super::initialization::commit(
-                            builder, row, place, staged, backing, &decision,
-                        )
-                        .unwrap();
-                        decision
+                        .unwrap()
                     })
                     .collect();
                 for (profile_position, profile) in profiles.iter().enumerate() {
                     let normalized =
                         access_admission::validate_resource_profile(profile.clone(), 256);
                     let expected = normalized.as_ref().ok().and_then(|profile| {
-                        access_admission::validate_initialization_resources(placement, profile).ok()
+                        access_admission::validate_access_resources(placement, profile).ok()
                     });
                     let mut bytes = encode(&layout, profile);
-                    bytes.resize(staged_base as usize + 24, 0xd7);
-                    bytes[staged_base as usize..staged_base as usize + 16].fill(0x69);
+                    bytes.resize((first_backing + 568) as usize, 0xd7);
                     let before = bytes[..layout.bytes as usize + 8].to_vec();
                     let registers = run_values(builder, &mut bytes, u64::from(layout.bytes) + 8);
                     assert_eq!(
@@ -925,7 +914,7 @@ fn runtime_profile_compatibility_matches_normalized_coverage_and_congruence() {
                         "placement {placement_position}, profile {profile_position}"
                     );
                     if let Some(expected) = &expected {
-                        let congruence = expected.placement().base_congruence();
+                        let congruence = expected.base_congruence();
                         assert_eq!(
                             registers[assessment.modulus.0 as usize],
                             congruence.modulus(),
@@ -938,23 +927,13 @@ fn runtime_profile_compatibility_matches_normalized_coverage_and_congruence() {
                         );
                     }
                     for (base, decision) in backing_bases.into_iter().zip(&decisions) {
-                        let ready = expected.as_ref().is_some_and(|expected| {
-                            expected.placement().base_congruence().admits(base)
-                        });
+                        let ready = expected
+                            .as_ref()
+                            .is_some_and(|expected| expected.base_congruence().admits(base));
                         assert_eq!(registers[decision.ready.0 as usize], u64::from(ready));
                         assert_eq!(
-                            registers[decision.copy_length.0 as usize],
-                            if ready { 16 } else { 0 }
-                        );
-                        assert_eq!(
-                            &bytes[base as usize..base as usize + 16],
-                            &[if ready { 0x69 } else { 0xd7 }; 16]
-                        );
-                        assert!(
-                            bytes[base as usize + 16..base as usize + 256]
-                                .iter()
-                                .all(|byte| *byte == 0xd7),
-                            "initialization touched the allocation tail"
+                            registers[decision.outcome_tag.0 as usize],
+                            u64::from(!ready)
                         );
                     }
                     assert_eq!(

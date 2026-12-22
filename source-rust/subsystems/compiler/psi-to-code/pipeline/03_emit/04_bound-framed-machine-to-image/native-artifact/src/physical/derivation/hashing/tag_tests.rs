@@ -4,11 +4,11 @@ use super::*;
 use language_core::static_interrupts::StaticInterruptOperation;
 use semantic_vocabulary::BoundaryMachineId;
 
-// A static interrupt and an empty-run release are different settlements.
+// A static interrupt and a fixed-image suffix query are different settlements.
 // Each needs its own leading tag, or the interrupt's trailing fields can
-// be read as the release followed by the next record field.
+// be read as the query followed by the next record field.
 #[test]
-fn static_interrupt_and_empty_run_release_keep_distinct_tags() {
+fn static_interrupt_and_retained_suffix_keep_distinct_tags() {
     let boundary = BoundaryMachineId::new(9).expect("boundary");
     let operation = StaticInterruptOperation::Install;
 
@@ -17,7 +17,7 @@ fn static_interrupt_and_empty_run_release_keep_distinct_tags() {
             boundary,
             operation,
         }),
-        compiler_builtin_execution_tag(CompilerBuiltinExecution::EmptyRunRelease)
+        compiler_builtin_execution_tag(CompilerBuiltinExecution::ProgramImageRetainedSuffixStart)
     );
 
     let mut interrupt = crate::digest_encoder::DomainDigestEncoder::new(b"realization-tag-test");
@@ -28,13 +28,13 @@ fn static_interrupt_and_empty_run_release_keep_distinct_tags() {
             operation,
         },
     );
-    let mut release_then_fields =
+    let mut suffix_then_fields =
         crate::digest_encoder::DomainDigestEncoder::new(b"realization-tag-test");
     hash_boundary_realization(
-        &mut release_then_fields,
-        &BoundaryRealization::EmptyRunRelease,
+        &mut suffix_then_fields,
+        &BoundaryRealization::ProgramImageRetainedSuffixStart,
     );
-    release_then_fields.raw(&boundary.get().to_le_bytes());
-    release_then_fields.byte(operation.code());
-    assert_ne!(interrupt.finish(), release_then_fields.finish());
+    suffix_then_fields.raw(&boundary.get().to_le_bytes());
+    suffix_then_fields.byte(operation.code());
+    assert_ne!(interrupt.finish(), suffix_then_fields.finish());
 }

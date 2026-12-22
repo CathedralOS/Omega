@@ -658,15 +658,14 @@ impl TerminalExecution<'_> {
             return Ok(flow);
         }
         let mut identity_cursor = self.local_structural_identities.cursor();
-        let crate::storage::record::owned_value::StagedOwnedValue {
-            mut value, storage, ..
-        } = self.stage_owned_value_for_move(
-            source,
-            result.structural_type,
-            result.multiplicity,
-            &mut identity_cursor,
-            Some(operation),
-        )?;
+        let crate::storage::record::owned_value::StagedOwnedValue { mut value, storage } = self
+            .stage_owned_value_for_move(
+                source,
+                result.structural_type,
+                result.multiplicity,
+                &mut identity_cursor,
+                Some(operation),
+            )?;
         let sites = self.program.package_sites()?;
         if let Some(field) = sites.projected_field(self.current_machine, operation.id) {
             if !sites.field_memberships(

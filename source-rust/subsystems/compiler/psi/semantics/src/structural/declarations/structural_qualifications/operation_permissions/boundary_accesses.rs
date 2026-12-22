@@ -258,18 +258,10 @@ impl Permissions<'_, '_> {
             declaration.execution,
             terminal_psi::CheckedBoundaryExecution::NumericPrimitive
                 | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
-                | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
-                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
-                | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
-                | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
                 | terminal_psi::CheckedBoundaryExecution::CoreResident(_)
                 | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                 | terminal_psi::CheckedBoundaryExecution::CoreEach(_)
                 | terminal_psi::CheckedBoundaryExecution::AccessView
-                | terminal_psi::CheckedBoundaryExecution::AccessInitialize
-                | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
-                | terminal_psi::CheckedBoundaryExecution::AccessRelocate
         );
         if !is_read_only_compiler_primitive
             || header.attachment.is_some()

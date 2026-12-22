@@ -219,84 +219,16 @@ public machine test_optimized_projection_and_d29_scoping()
     require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs18[..], @occs18[..]).status == |php|::ERR_CAPACITY);
 
     mutable d29_ops_scratch: [u64; 18] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable surviving_d29_scratch: [bool8; 18] = [
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true
+        true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true
     ];
     mutable seen_machines_scratch: [u64; 18] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable seen_ops_scratch: [u64; 18] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     let res18: |php|::ProjectionSummary = |php|::validate_optimized_projection_with_scratch(
         99u64,
@@ -342,24 +274,7 @@ public machine test_originals_roster_and_hashing_tags()
 
     // 18-element slice coverage beyond MAX_ITEMS = 16.
     let ids18: [u64; 18] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64,
-        18u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64
     ];
     mutable dup18: [u64; 18] = ids18;
     dup18[17u64] = 1u64;
@@ -368,9 +283,9 @@ public machine test_originals_roster_and_hashing_tags()
     require_true(|php|::require_originals_roster(@ids18[..], @ids18[..]) == |php|::ERR_OK);
     require_true(|php|::require_originals_roster(@ids18[..], @ids18[0u64..17u64]) == |php|::ERR_ORIGINAL_ABSENT_BODY);
 
-    // Distinctness of StaticInterrupt vs EmptyRunRelease tags & float builtin tags (`tag_tests`).
-    require_true(|php|::BUILTIN_STATIC_INTERRUPT != |php|::BUILTIN_EMPTY_RUN_RELEASE);
-    require_true(|php|::REALIZE_STATIC_INTERRUPT != |php|::REALIZE_EMPTY_RUN_RELEASE);
+    // Distinctness of StaticInterrupt vs AccessLifecycle tags & float builtin tags (`tag_tests`).
+    require_true(|php|::BUILTIN_STATIC_INTERRUPT != |php|::BUILTIN_ACCESS_LIFECYCLE);
+    require_true(|php|::REALIZE_STATIC_INTERRUPT != |php|::REALIZE_ACCESS_LIFECYCLE);
     require_true(|php|::nearest_float_builtin_tag(0u8, false) == 4u8);
     require_true(|php|::nearest_float_builtin_tag(0u8, true) == 5u8);
     require_true(|php|::is_valid_gap_subject_tag(8u8) && !|php|::is_valid_gap_subject_tag(1u8));

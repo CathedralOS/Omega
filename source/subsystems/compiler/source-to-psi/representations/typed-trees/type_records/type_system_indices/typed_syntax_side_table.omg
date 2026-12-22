@@ -468,30 +468,12 @@ public machine field_selected(
 }
 
 public const SEALED_RUN_NONE: u8 = 0u8;
-public const SEALED_RUN_AS_SLICE: u8 = 1u8;
-public const SEALED_RUN_AS_MUT_SLICE: u8 = 2u8;
-public const SEALED_RUN_INIT_ZEROED_BYTES: u8 = 3u8;
-public const SEALED_RUN_RETIRE_BYTE_RUN: u8 = 4u8;
-public const SEALED_RUN_RETIRE_PLAIN: u8 = 5u8;
-public const SEALED_RUN_INIT_ZEROED: u8 = 6u8;
-public const SEALED_RUN_RETIRE_EMPTY: u8 = 7u8;
-public const SEALED_RUN_SPLIT: u8 = 8u8;
-public const SEALED_RUN_MERGE: u8 = 9u8;
 public const SEALED_RESIDENT_BORROW_SLICE: u8 = 10u8;
 public const SEALED_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
 public const SEALED_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
 public const SEALED_RESIDENT_RETIRE_PLAIN: u8 = 13u8;
 
 public data SealedRunBindings [copy] {
-    as_slice: u32;
-    as_mut_slice: u32;
-    initialize_zeroed_bytes: u32;
-    retire_byte_run: u32;
-    retire_plain: u32;
-    initialize_zeroed: u32;
-    retire_empty: u32;
-    split: u32;
-    merge: u32;
     resident_borrow_slice: u32;
     resident_borrow_slice_in: u32;
     resident_borrow_slice_mut: u32;
@@ -506,15 +488,6 @@ public machine sealed_run_kind(
 ) -> u8 {
     transition {
         symbol == 0u32 -> SEALED_RUN_NONE,
-        symbol == typed.sealed_run.as_slice -> SEALED_RUN_AS_SLICE,
-        symbol == typed.sealed_run.as_mut_slice -> SEALED_RUN_AS_MUT_SLICE,
-        symbol == typed.sealed_run.initialize_zeroed_bytes -> SEALED_RUN_INIT_ZEROED_BYTES,
-        symbol == typed.sealed_run.retire_byte_run -> SEALED_RUN_RETIRE_BYTE_RUN,
-        symbol == typed.sealed_run.retire_plain -> SEALED_RUN_RETIRE_PLAIN,
-        symbol == typed.sealed_run.initialize_zeroed -> SEALED_RUN_INIT_ZEROED,
-        symbol == typed.sealed_run.retire_empty -> SEALED_RUN_RETIRE_EMPTY,
-        symbol == typed.sealed_run.split -> SEALED_RUN_SPLIT,
-        symbol == typed.sealed_run.merge -> SEALED_RUN_MERGE,
         symbol == typed.sealed_run.resident_borrow_slice || symbol == typed.sealed_run.resident_borrow_slice_in -> SEALED_RESIDENT_BORROW_SLICE,
         symbol == typed.sealed_run.resident_borrow_slice_mut || symbol == typed.sealed_run.resident_borrow_slice_mut_in -> SEALED_RESIDENT_BORROW_SLICE_MUT,
         symbol == typed.sealed_run.resident_adopt_zeroed -> SEALED_RESIDENT_ADOPT_ZEROED,

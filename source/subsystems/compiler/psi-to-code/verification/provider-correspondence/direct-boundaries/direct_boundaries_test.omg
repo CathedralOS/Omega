@@ -46,7 +46,7 @@ public machine test_direct_binding_source_refuses_compiler_operations(
     require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_PROVIDER) == |bnd|::SOURCE_PROVIDER);
     require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_HOSTED_PRIMITIVE) == |bnd|::SOURCE_COMPILER_CATALOG);
     require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_NUMERIC_PRIMITIVE) == |bnd|::SOURCE_COMPILER_CATALOG);
-    require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_ACCESS_MOVE_OUT) == |bnd|::SOURCE_ERR_COMPILER_OWNED);
+    require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_ACCESS_VIEW) == |bnd|::SOURCE_ERR_COMPILER_OWNED);
     require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_OTHER_COMPILER) == |bnd|::SOURCE_ERR_COMPILER_OWNED);
     require_true(bufs.out_schemas.length == 16u64);
 }

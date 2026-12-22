@@ -580,7 +580,7 @@ public machine test_access_lifecycle_plans_catalog_positive_and_negative()
     let endian_offset: u64 = writer.offset;
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
     let operation_offset: u64 = writer.offset;
-    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_OP_INITIALIZE));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_OP_VIEW));
     let execution_offset: u64 = writer.offset;
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_EXEC_COMPILER_PRIMITIVE));
     require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], true, 77u64));
@@ -593,17 +593,11 @@ public machine test_access_lifecycle_plans_catalog_positive_and_negative()
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 21u64));
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 22u64));
     let owner_offset: u64 = writer.offset;
-    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_OWNER_RUN));
-    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 23u64));
-    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 24u64));
-    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 25u64));
-    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], true, 26u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_OWNER_EXTENT));
+    let base_offset: u64 = writer.offset;
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 27u64));
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 28u64));
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 29u64));
-    let vacant_offset: u64 = writer.offset;
-    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 30u64));
-    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 31u64));
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 6u32));
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 7u32));
@@ -631,21 +625,21 @@ public machine test_access_lifecycle_plans_catalog_positive_and_negative()
     mutable rows: [|catalog|::AccessLifecyclePlanRow; 2];
     let ok_result: |catalog|::SectionCatalogResult = |catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]);
     require_true(ok_result.status == |codec|::CODEC_OK && ok_result.row_count == 2u64 && ok_result.next == total_bytes);
-    require_true(rows[0].boundary == 10u64 && rows[0].has_target && rows[0].has_owned_content && rows[0].vacant == 30u64 && rows[0].resident == 31u64);
+    require_true(rows[0].boundary == 10u64 && rows[0].has_target && !rows[0].has_owned_content && rows[0].vacant == 0u64 && rows[0].resident == 0u64);
     require_true(rows[1].boundary == 40u64 && !rows[1].has_target && !rows[1].has_owned_content && rows[1].vacant == 0u64 && rows[1].resident == 0u64);
 
     // Small buffer and truncation
     require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
     require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes - 1u64], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
 
-    // Negative field mutations
-    let saved_vacant: u8 = read_byte_checked(@buffer[..], vacant_offset);
-    write_byte_checked(@mutable buffer[..], vacant_offset, 0u8);
+    // Negative field mutations (including retired owner tag 1 and retired op tags 0/1/3)
+    let saved_base: u8 = read_byte_checked(@buffer[..], base_offset);
+    write_byte_checked(@mutable buffer[..], base_offset, 0u8);
     require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    write_byte_checked(@mutable buffer[..], vacant_offset, saved_vacant);
+    write_byte_checked(@mutable buffer[..], base_offset, saved_base);
 
     let saved_owner: u8 = read_byte_checked(@buffer[..], owner_offset);
-    write_byte_checked(@mutable buffer[..], owner_offset, 2u8);
+    write_byte_checked(@mutable buffer[..], owner_offset, 1u8);
     require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
     write_byte_checked(@mutable buffer[..], owner_offset, saved_owner);
 
@@ -655,7 +649,9 @@ public machine test_access_lifecycle_plans_catalog_positive_and_negative()
     write_byte_checked(@mutable buffer[..], execution_offset, saved_exec);
 
     let saved_op: u8 = read_byte_checked(@buffer[..], operation_offset);
-    write_byte_checked(@mutable buffer[..], operation_offset, 4u8);
+    write_byte_checked(@mutable buffer[..], operation_offset, 0u8);
+    require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], operation_offset, 3u8);
     require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
     write_byte_checked(@mutable buffer[..], operation_offset, saved_op);
 
@@ -840,19 +836,21 @@ public machine test_reborrow_restored_call_uses_catalog_positive_and_negative()
 public machine test_execution_payloads()
     satisfies AccessAndCallingCatalogTests::run
     crashes? Trap {
+    require_true(read_execution("\x01").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x04").status == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(read_execution("\x0a\x01").status == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(read_execution("\x0d\x01").status == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(read_execution("\x0e\x02").status == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(read_execution("\x0f\x02").status == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(read_execution("\x10\x03").status == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(read_execution("\x12\0").status == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(read_execution("\x12\0\0\0\0\0\0\0\0").status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(read_execution("\x0e\x00").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x0f\x00").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x10\x00").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x12\x2a\0\0\0\0\0\0\0").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x15\x00").status == |codec|::CODEC_ERR_INVALID_TAG);
     let activation: |execution|::ReadResult = read_execution("\x0d\x0d");
     require_ok(activation.status);
     require_true(activation.value.operation == 13u8);
-    let zeroed: |execution|::ReadResult = read_execution("\x12\x2a\0\0\0\0\0\0\0");
-    require_ok(zeroed.status);
-    require_true(zeroed.value.id == 42u64)
+    let core_res: |execution|::ReadResult = read_execution("\x15\x0c");
+    require_ok(core_res.status);
+    require_true(core_res.value.tag == |execution|::CORE_RESIDENT && core_res.value.operation == 12u8)
 }
 
 machine read_execution(
@@ -866,16 +864,18 @@ public machine test_write_execution_payloads()
     satisfies AccessAndCallingCatalogTests::run
     crashes? Trap {
     check_encoding(|execution|::Execution { tag: |execution|::PROVIDER,.. }, 0u8, 1);
+    check_encoding(|execution|::Execution { tag: |execution|::ACCESS_VIEW,.. }, 3u8, 1);
     check_encoding(|execution|::Execution { tag: |execution|::ALPHA_CONSOLE_READ_BYTE,.. }, 19u8, 1);
     check_encoding(|execution|::Execution { tag: |execution|::ALPHA_CONSOLE_WRITE_BYTE,.. }, 20u8, 1);
     check_encoding(|execution|::Execution { tag: |execution|::HOSTED_PRIMITIVE, id: 42,.. }, 10u8, 10);
-    check_encoding(|execution|::Execution { tag: |execution|::BYTE_RUN, operation: 2,.. }, 16u8, 2);
-    check_encoding(|execution|::Execution { tag: |execution|::ZEROED_RUN, id: 17,.. }, 18u8, 9);
+    check_encoding(|execution|::Execution { tag: |execution|::CORE_RESIDENT, operation: 12,.. }, 21u8, 2);
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable buffer: [u8; 10];
     require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 19, id: 1,.. }) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 20, operation: 1,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 21,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 16, operation: 2,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 18, id: 17,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 10,.. }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(writer.offset == 0)
 }

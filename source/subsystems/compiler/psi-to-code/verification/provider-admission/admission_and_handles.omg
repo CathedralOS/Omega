@@ -562,16 +562,10 @@ public const BUILTIN_STATIC_INTERRUPT: u8 = 1u8;
 public const BUILTIN_WASM_ATOMIC_WAIT32: u8 = 2u8;
 public const BUILTIN_WASM_ATOMIC_WAIT64: u8 = 3u8;
 public const BUILTIN_WASM_ATOMIC_NOTIFY: u8 = 4u8;
-public const BUILTIN_EMPTY_RUN_RELEASE: u8 = 5u8;
-public const BUILTIN_RUN_PARTITION: u8 = 6u8;
-public const BUILTIN_RUN_SLICE: u8 = 7u8;
-public const BUILTIN_BYTE_RUN: u8 = 8u8;
-public const BUILTIN_ZEROED_RUN: u8 = 9u8;
 public const BUILTIN_ACCESS_LIFECYCLE: u8 = 10u8;
 public const BUILTIN_ACCESSOR_SCALAR_ACCESS: u8 = 11u8;
 public const BUILTIN_HOSTED_EXIT_PROCESS_I32: u8 = 12u8;
 public const BUILTIN_PROGRAM_IMAGE_RETAINED_SUFFIX_START: u8 = 13u8;
-public const BUILTIN_PROGRAM_STORAGE_ENTRY: u8 = 14u8;
 public const BUILTIN_HOSTED_WRITE_BYTE_I32: u8 = 15u8;
 public const BUILTIN_WASM_MEMORY_GROW: u8 = 16u8;
 public const BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC: u8 = 17u8;
@@ -680,7 +674,8 @@ public machine is_serial_compiler_builtin(
     builtin_kind: u8
 ) -> bool8
     reaches none {
-    builtin_kind >= BUILTIN_EMPTY_RUN_RELEASE && builtin_kind <= BUILTIN_ALPHA_CONSOLE_WRITE_BYTE
+    (builtin_kind >= BUILTIN_ACCESS_LIFECYCLE && builtin_kind <= BUILTIN_PROGRAM_IMAGE_RETAINED_SUFFIX_START) || (builtin_kind >= BUILTIN_HOSTED_WRITE_BYTE_I32
+        && builtin_kind <= BUILTIN_CORE_RESIDENT)
 }
 
 // Mirrors `admit_providers.rs` synchronization admission check for compiler

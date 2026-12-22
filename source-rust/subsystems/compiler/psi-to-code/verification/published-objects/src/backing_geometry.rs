@@ -808,10 +808,6 @@ mod incoming_calls {
                         | TargetUnitOperation::ReleaseActivationClaim { .. }
                         | TargetUnitOperation::SplitActivationClaim { .. }
                         | TargetUnitOperation::MergeActivationClaim { .. }
-                        | TargetUnitOperation::SplitRun { .. }
-                        | TargetUnitOperation::MergeRun { .. }
-                        | TargetUnitOperation::InitializeByteRun { .. }
-                        | TargetUnitOperation::EstablishRunSlice { .. }
                         | TargetUnitOperation::CoreResidentStore { .. }
                         | TargetUnitOperation::CoreResidentLoad { .. }
                         | TargetUnitOperation::CoreResidentProject { .. }

@@ -3490,7 +3490,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
         settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
             edge: EdgeId::new(10).unwrap(),
             execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
-                target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
             ),
             boundary: BoundaryMachineId::new(1).unwrap(),
             source: ValueId::new(1).unwrap(),

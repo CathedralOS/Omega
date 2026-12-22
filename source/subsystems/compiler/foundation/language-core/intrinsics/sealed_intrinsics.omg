@@ -118,10 +118,7 @@ public const PLACED_PRIM_WRITE: u8 = 1u8;
 public const PLACED_PRIM_TAKE: u8 = 2u8;
 public const PLACED_PRIM_SWAP: u8 = 3u8;
 
-public const PLACEMENT_OP_INITIALIZE: u8 = 0u8;
-public const PLACEMENT_OP_MOVE_OUT: u8 = 1u8;
 public const PLACEMENT_OP_VIEW: u8 = 2u8;
-public const PLACEMENT_OP_RELOCATE: u8 = 3u8;
 
 public const PLACEMENT_CONTENT_RESIDENT: u8 = 0u8;
 

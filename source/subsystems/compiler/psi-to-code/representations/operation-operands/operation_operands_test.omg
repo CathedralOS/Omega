@@ -186,22 +186,19 @@ public machine test_stores_references_and_lifecycles()
         path_len: 0u64
     };
 
-    let reloc_args: [|al|::StructuralArgRef; 4] = [a1, a2, a3, a4];
-    let r_reloc: |al|::LifecycleParseResult = |al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_RELOCATE, @reloc_args[..]);
-    require_true(r_reloc.ok && r_reloc.operands.arg_count == 4u8 && |al|::access_lifecycle_arg_at(r_reloc.operands, 3u8).place == 4u64);
-    require_true(!|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_RELOCATE, @reloc_args[0u64..3u64]).ok);
-
-    let init_args: [|al|::StructuralArgRef; 3] = [a1, a2, a3];
-    let r_init: |al|::LifecycleParseResult = |al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_INITIALIZE, @init_args[..]);
-    require_true(r_init.ok && r_init.operands.arg_count == 3u8);
-    require_true(!|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_MOVE_OUT, @init_args[..]).ok);
-
-    let move_args: [|al|::StructuralArgRef; 2] = [a1, a3];
-    require_true(|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_MOVE_OUT, @move_args[..]).ok);
-    require_true(!|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_VIEW, @move_args[..]).ok);
+    let owned_args: [|al|::StructuralArgRef; 2] = [a1, a3];
+    require_true(!|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_VIEW, @owned_args[..]).ok);
+    require_true(!|al|::access_lifecycle_from_arguments(0u8, @owned_args[..]).ok);
+    require_true(!|al|::access_lifecycle_from_arguments(1u8, @owned_args[..]).ok);
+    require_true(!|al|::access_lifecycle_from_arguments(2u8, @owned_args[..]).ok);
 
     let view_args_mut: [|al|::StructuralArgRef; 2] = [a_mut, a3];
-    require_true(|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_VIEW, @view_args_mut[..]).ok);
+    let r_view: |al|::LifecycleParseResult = |al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_VIEW, @view_args_mut[..]);
+    require_true(r_view.ok && r_view.operands.arg_count == 2u8 && |al|::access_lifecycle_arg_at(r_view.operands, 1u8).place == 3u64);
+    let view_args_shared: [|al|::StructuralArgRef; 2] = [a4, a3];
+    require_true(|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_VIEW, @view_args_shared[..]).ok);
+    let too_many: [|al|::StructuralArgRef; 3] = [a_mut, a3, a2];
+    require_true(!|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_VIEW, @too_many[..]).ok);
 }
 
 public machine test_wired_all_operation_operands_entrypoints()

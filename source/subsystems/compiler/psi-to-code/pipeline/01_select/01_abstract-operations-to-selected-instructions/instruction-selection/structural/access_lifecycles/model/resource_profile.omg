@@ -27,8 +27,6 @@ public const FIELD_ACCESS_ATOMIC: u8 = 4u8;
 public const OBSERVATION_STABLE: u8 = 0u8;
 public const OBSERVATION_REPEATED: u8 = 1u8;
 
-public const LIFECYCLE_INITIALIZE: u8 = 0u8;
-public const LIFECYCLE_MOVE_OUT: u8 = 1u8;
 public const LIFECYCLE_VIEW: u8 = 2u8;
 
 public const SUPPLY_SOURCE: u8 = 0u8;
@@ -1304,24 +1302,10 @@ public machine assess_cell(
             };
             let contained: bool8 = nonwrapping && cell_end <= available;
             let acc0: AlignmentAcc = combine_alignment(AlignmentAcc { compatible: contained, modulus: 1u64, residue: 0u64 }, placement.layout_align, origin);
-            let acc1: AlignmentAcc = match operation == LIFECYCLE_VIEW {
-                true -> acc0,
-                false -> {
-                    let covered: u64 = extend_stable(
-                        regions,
-                        reach_services,
-                        required_services,
-                        operation == LIFECYCLE_MOVE_OUT,
-                        operation == LIFECYCLE_INITIALIZE,
-                        origin,
-                        cell_end
-                    );
-                    AlignmentAcc {
-                        compatible: acc0.compatible && cell_end <= covered,
-                        modulus: acc0.modulus,
-                        residue: acc0.residue
-                    }
-                }
+            let acc1: AlignmentAcc = AlignmentAcc {
+                compatible: acc0.compatible && operation == LIFECYCLE_VIEW,
+                modulus: acc0.modulus,
+                residue: acc0.residue
             };
             let desc_res: FieldCheckAcc = cell_scan_descriptors(
                 regions,
@@ -1417,7 +1401,7 @@ machine run_check_cell_at_origin(
         field_descriptors,
         field_regions,
         placement,
-        LIFECYCLE_INITIALIZE,
+        LIFECYCLE_VIEW,
         length,
         origin,
         true

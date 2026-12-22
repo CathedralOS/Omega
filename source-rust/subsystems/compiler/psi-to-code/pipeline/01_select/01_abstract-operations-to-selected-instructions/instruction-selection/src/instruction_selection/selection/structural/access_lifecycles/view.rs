@@ -42,9 +42,7 @@ pub(crate) fn emit(
         .ok_or_else(|| failure("borrowed placement has no structural signature"))?;
     let types = source.geometry();
     let layout = result_layout::ResultLayout::derive(types, result.structural_type, plan)?;
-    if !matches!(layout.returned, result_layout::ReturnedLayout::Borrowed)
-        || layout.ready_owner.shape.byte_size != 8
-    {
+    if layout.ready_owner.shape.byte_size != 8 {
         return Err(failure(
             "borrowed placement result changed its reference or empty rejection",
         ));

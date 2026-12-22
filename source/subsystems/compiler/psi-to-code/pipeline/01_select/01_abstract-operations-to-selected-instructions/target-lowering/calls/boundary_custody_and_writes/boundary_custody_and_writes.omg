@@ -1,11 +1,10 @@
 // Target-lowering unit builtin boundary call validation, accessor scalar and
-// structural transfer lowering, run-custody offset and invocation checks, and
-// byte-sequence store/write/membership-disjointness validation.
+// structural transfer lowering, and byte-sequence store/write/membership-disjointness
+// validation.
 //
 // 1:1 port of:
 //   - target-lowering/src/target_lowering/unit/boundary_call/boundary_call.rs
 //   - target-lowering/src/target_lowering/control_flow/operations/accessor_scalar_access.rs
-//   - target-lowering/src/target_lowering/control_flow/operations/system/run_custody.rs
 //   - target-lowering/src/target_lowering/control_flow/storage/byte_write.rs
 
 public const U32_MAX: u64 = 4294967295u64;
@@ -51,15 +50,6 @@ public const ACC_TAKE: u8 = 1u8;
 public const ACC_WRITE: u8 = 2u8;
 public const ACC_SWAP: u8 = 3u8;
 
-// Run custody operation tags
-public const RUN_EMPTY_RELEASE: u8 = 0u8;
-public const RUN_SPLIT: u8 = 1u8;
-public const RUN_MERGE: u8 = 2u8;
-public const RUN_SLICE: u8 = 3u8;
-public const RUN_INIT_ZEROED_BYTES: u8 = 4u8;
-public const RUN_RETIRE_BYTES: u8 = 5u8;
-public const RUN_ZEROED_TYPED: u8 = 6u8;
-
 // ByteSequenceCarrier tags
 public const CARRIER_BOUNDED_OWNED: u8 = 0u8;
 public const CARRIER_BORROWED_VIEW_MUT: u8 = 1u8;
@@ -75,7 +65,6 @@ public const ERR_LINUX_WRITE_LINE_INVALID: u8 = 2u8;
 public const ERR_HOSTED_WRITE_INVALID: u8 = 3u8;
 public const ERR_ACCESSOR_INVALID: u8 = 4u8;
 public const ERR_ORIGIN_FIELD_NOT_FOUND: u8 = 5u8;
-public const ERR_RUN_CUSTODY_INVALID: u8 = 6u8;
 public const ERR_OFFSET_OVERFLOW: u8 = 7u8;
 public const ERR_MEMBERSHIP_OVERLAP: u8 = 8u8;
 public const ERR_BYTE_WRITE_INVALID: u8 = 9u8;
@@ -314,108 +303,7 @@ public machine rewrite_origin_view_to_schema_field(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Run custody field offsets & invocation validation (`run_custody.rs`)
-// ---------------------------------------------------------------------------
-
-public data RunFieldOffsets [copy] {
-    error: u8;
-    base: u64;
-    length: u64;
-    count: u64;
-}
-
-// Mirrors incremental `run_field_offsets`: adds `storage_rel` directly to
-// `run_offset` without cloning or re-walking `prefix`.
-public machine compute_run_field_offsets(
-    run_offset: u64,
-    storage_rel: u64,
-    base_rel: u64,
-    length_rel: u64,
-    count_rel: u64
-) -> RunFieldOffsets {
-    match (run_offset > U32_MAX || storage_rel > U32_MAX || base_rel > U32_MAX || length_rel > U32_MAX || count_rel > U32_MAX) {
-        true -> RunFieldOffsets {
-                error: ERR_OFFSET_OVERFLOW,
-                base: 0u64,
-                length: 0u64,
-                count: 0u64
-            },
-        _ -> {
-            let storage_offset: u64 = run_offset + storage_rel;
-            match (storage_offset > U32_MAX || base_rel > U32_MAX - storage_offset || length_rel > U32_MAX - storage_offset || count_rel > U32_MAX - run_offset) {
-                true -> RunFieldOffsets {
-                        error: ERR_OFFSET_OVERFLOW,
-                        base: 0u64,
-                        length: 0u64,
-                        count: 0u64
-                    },
-                _ -> RunFieldOffsets {
-                        error: ERR_OK,
-                        base: storage_offset + base_rel,
-                        length: storage_offset + length_rel,
-                        count: run_offset + count_rel
-                    }
-            }
-        }
-    }
-}
-
-public data RunCustodySpec [copy] {
-    op_kind: u8;
-    execution_matches: bool8;
-    struct_arg_count: u64;
-    scalar_arg_count: u64;
-    first_access: u8;
-    second_access: u8;
-    expected_access: u8;
-    result_type: u64;
-    contract_result_type: u64;
-    result_mult: u8;
-    contract_result_mult: u8;
-    element_matches: bool8;
-}
-
-public machine validate_run_custody_op(
-    spec: @RunCustodySpec
-) -> u8 {
-    let mult_valid: bool8 = spec.result_mult <= MULT_UNRESTRICTED && spec.contract_result_mult <= MULT_UNRESTRICTED;
-    match (!mult_valid || !spec.execution_matches || spec.result_type != spec.contract_result_type || spec.result_mult != spec.contract_result_mult) {
-        true -> ERR_RUN_CUSTODY_INVALID,
-        _ ->
-            match spec.op_kind {
-                1u8 ->
-                    match spec.struct_arg_count == 1u64 && spec.scalar_arg_count == 1u64 && spec.first_access == ACCESS_OWNED {
-                        true -> ERR_OK,
-                        _ -> ERR_RUN_CUSTODY_INVALID
-                    },
-                2u8 ->
-                    match (spec.struct_arg_count == 2u64 && spec.scalar_arg_count == 0u64 && spec.first_access == ACCESS_OWNED && spec.second_access == ACCESS_OWNED) {
-                        true -> ERR_OK,
-                        _ -> ERR_RUN_CUSTODY_INVALID
-                    },
-                3u8 ->
-                    match (spec.first_access <= ACCESS_WRITE_ONLY_BORROW && spec.expected_access <= ACCESS_WRITE_ONLY_BORROW && spec.struct_arg_count == 1u64
-                            && spec.scalar_arg_count == 0u64 && spec.first_access == spec.expected_access) {
-                        true -> ERR_OK,
-                        _ -> ERR_RUN_CUSTODY_INVALID
-                    },
-                6u8 ->
-                    match spec.element_matches && spec.struct_arg_count == 1u64 && spec.scalar_arg_count == 0u64 && spec.first_access == ACCESS_OWNED {
-                        true -> ERR_OK,
-                        _ -> ERR_RUN_CUSTODY_INVALID
-                    },
-                _ ->
-                    match (spec.op_kind == RUN_EMPTY_RELEASE || spec.op_kind == RUN_INIT_ZEROED_BYTES || spec.op_kind == RUN_RETIRE_BYTES) && spec.struct_arg_count == 1u64
-                            && spec.scalar_arg_count == 0u64 && spec.first_access == ACCESS_OWNED {
-                        true -> ERR_OK,
-                        _ -> ERR_RUN_CUSTODY_INVALID
-                    }
-            }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 4. Byte-sequence stores, writes & membership disjointness (`byte_write.rs`)
+// 3. Byte-sequence stores, writes & membership disjointness (`byte_write.rs`)
 // ---------------------------------------------------------------------------
 
 public data FlatPathSpan [copy] {

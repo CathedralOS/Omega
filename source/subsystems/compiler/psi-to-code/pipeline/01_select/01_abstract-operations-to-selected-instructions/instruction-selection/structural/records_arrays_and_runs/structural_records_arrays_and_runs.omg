@@ -3,21 +3,6 @@ public data ByteRange [copy] {
     end: u64;
 }
 
-public data SplitRunResult [copy] {
-    left_base: u64;
-    left_length: u64;
-    left_count: u64;
-    right_base: u64;
-    right_length: u64;
-    right_count: u64;
-}
-
-public data MergeRunResult [copy] {
-    base: u64;
-    length: u64;
-    count: u64;
-}
-
 public data ByteSliceAliasResult [copy] {
     matched: bool8;
     sequence_id: u64;
@@ -348,94 +333,10 @@ public machine match_byte_slice_array_alias(
     }
 }
 
-public machine compute_split_run(
-    base: u64,
-    length: u64,
-    count: u64,
-    cut: u64
-) -> SplitRunResult
-    requires cut <= count
-    requires count <= 1073741824u64
-    requires length <= 1073741824u64
-    requires base <= 1073741824u64 {
-    let safe_count: u64 = match count == 0u64 {
-        true -> 1u64,
-        false -> count
-    };
-    let stride: u64 = length / safe_count;
-    let prod: u64 = stride * cut;
-    let left_len: u64 = match count == 0u64 {
-        true -> 0u64,
-        false ->
-            match prod <= length {
-                true -> prod,
-                false -> length
-            }
-    };
-    let right_len: u64 = length - left_len;
-    let right_count: u64 = count - cut;
-    let offset_add: u64 = match right_len != 0u64 {
-        true -> left_len,
-        false -> 0u64
-    };
-    SplitRunResult {
-        left_base: base,
-        left_length: left_len,
-        left_count: cut,
-        right_base: base + offset_add,
-        right_length: right_len,
-        right_count: right_count
-    }
-}
-
-public machine compute_merge_run(
-    left_base: u64,
-    left_len: u64,
-    left_count: u64,
-    right_base: u64,
-    right_len: u64,
-    right_count: u64
-) -> MergeRunResult
-    requires left_len <= 1073741824u64
-    requires right_len <= 1073741824u64
-    requires left_count <= 1073741824u64
-    requires right_count <= 1073741824u64 {
-    let merged_base: u64 = match left_len == 0u64 {
-        true -> right_base,
-        false -> left_base
-    };
-    MergeRunResult {
-        base: merged_base,
-        length: left_len + right_len,
-        count: left_count + right_count
-    }
-}
-
 machine is_power_of_two(
     v: u64
 ) -> bool8 {
     v >= 1u64 && (v & (v - 1u64)) == 0u64
-}
-
-public machine compute_init_byte_run_count(
-    base: u64,
-    length: u64,
-    has_element_layout: bool8,
-    elem_size: u64,
-    elem_align: u64
-) -> u64
-    requires elem_align >= 1u64 {
-    match has_element_layout {
-        false -> length,
-        true -> {
-            let size_ok: bool8 = elem_size <= length;
-            let align_ok: bool8 = is_power_of_two(elem_align) && (base & (elem_align - 1u64)) == 0u64;
-            match size_ok && align_ok {
-                true -> 1u64,
-                false -> 0u64
-            }
-        }
-    }
 }
 
 // Mirrors `record.rs::establish` wrapper-record fragment forwarding guards.

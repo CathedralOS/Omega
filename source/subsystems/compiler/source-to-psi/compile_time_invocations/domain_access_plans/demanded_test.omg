@@ -147,7 +147,7 @@ machine default_domain_entry(
 
 // Tests A1 + A2: signature-only record domain & unreferenced provider stay unevaluated;
 // scalar domain, LayoutStorage domain, cast/field use, and Run custody type arg ARE demanded.
-public machine test_signature_only_vs_scalar_layout_and_run_custody()
+public machine test_signature_only_vs_scalar_layout_and_custody()
     crashes? Trap {
     check_candidate_capacity(5u64);
     check_candidate_capacity(4u64);
@@ -1212,7 +1212,7 @@ machine test_epoch_rollover_clears_tables_and_avoids_zero_collision()
 public machine run_all_demanded_policy_domain_tests()
     satisfies DemandedPolicyDomainsTests::run
     crashes? Trap {
-    test_signature_only_vs_scalar_layout_and_run_custody();
+    test_signature_only_vs_scalar_layout_and_custody();
     test_zero_init_patterns_statement_arena_and_superseded_copies();
     test_boundary_entry_bindings_only_described_and_alias_error();
     test_epoch_rollover_clears_tables_and_avoids_zero_collision();

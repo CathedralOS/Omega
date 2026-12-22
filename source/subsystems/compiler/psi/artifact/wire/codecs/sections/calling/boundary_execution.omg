@@ -1,16 +1,18 @@
 // CheckedBoundaryExecution in structural_signature_wire.rs. The tag determines
 // which fields are present. Only HostedPrimitive names a completion requirement.
-// ZeroedRun carries an element identity. Neither Alpha stream consumes a payload.
+// Neither Alpha stream consumes a payload.
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 
 public const PROVIDER: u8 = 0u8;
+public const ACCESS_VIEW: u8 = 3u8;
+public const STATIC_INTERRUPT_INSTALL: u8 = 6u8;
+public const STATIC_INTERRUPT_FINISH_COMPLETION: u8 = 9u8;
 public const HOSTED_PRIMITIVE: u8 = 10u8;
+public const NUMERIC_PRIMITIVE: u8 = 11u8;
+public const LAYOUT_TARGET_FACTS: u8 = 12u8;
 public const OWNED_ACTIVATION: u8 = 13u8;
-public const RUN_PARTITION: u8 = 14u8;
-public const RUN_SLICE: u8 = 15u8;
-public const BYTE_RUN: u8 = 16u8;
-public const ZEROED_RUN: u8 = 18u8;
+public const STATIC_INTERRUPT_ARRIVAL_FRAME: u8 = 17u8;
 public const ALPHA_CONSOLE_READ_BYTE: u8 = 19u8;
 public const ALPHA_CONSOLE_WRITE_BYTE: u8 = 20u8;
 public const CORE_RESIDENT: u8 = 21u8;
@@ -26,10 +28,18 @@ public data ReadResult [copy] {
     value: Execution;
 }
 
+machine valid_tag(
+    tag: u8
+) -> bool8 {
+    tag == PROVIDER || tag == ACCESS_VIEW || (tag >= STATIC_INTERRUPT_INSTALL && tag <= STATIC_INTERRUPT_FINISH_COMPLETION) || tag == HOSTED_PRIMITIVE
+        || tag == NUMERIC_PRIMITIVE || tag == LAYOUT_TARGET_FACTS || tag == OWNED_ACTIVATION || tag == STATIC_INTERRUPT_ARRIVAL_FRAME || tag == ALPHA_CONSOLE_READ_BYTE
+        || tag == ALPHA_CONSOLE_WRITE_BYTE || tag == CORE_RESIDENT
+}
+
 machine has_operation(
     tag: u8
 ) -> bool8 {
-    tag == HOSTED_PRIMITIVE || (tag >= OWNED_ACTIVATION && tag <= BYTE_RUN) || tag == CORE_RESIDENT
+    tag == HOSTED_PRIMITIVE || tag == OWNED_ACTIVATION || tag == CORE_RESIDENT
 }
 
 machine valid_operation(
@@ -38,8 +48,6 @@ machine valid_operation(
 ) -> bool8 {
     transition {
         tag == OWNED_ACTIVATION -> operation == 0 || (operation >= 2 && operation <= 13),
-        tag == RUN_PARTITION || tag == RUN_SLICE -> operation <= 1,
-        tag == BYTE_RUN -> operation <= 2,
         tag == CORE_RESIDENT -> operation == 10 || operation == 11 || operation == 12 || operation == 14,
         _ -> operation == 0
     }
@@ -52,7 +60,7 @@ public machine read(
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         tag.status != |codec|::CODEC_OK -> ReadResult { status: tag.status, .. },
-        tag.value > CORE_RESIDENT -> ReadResult { status: |codec|::CODEC_ERR_INVALID_TAG, .. },
+        !valid_tag(tag.value) -> ReadResult { status: |codec|::CODEC_ERR_INVALID_TAG, .. },
         _ -> {
             let operation: |wire|::ReadU8Result = match has_operation(tag.value) {
                 true -> |wire|::read_u8(reader, bytes),
@@ -79,7 +87,7 @@ public machine read(
 machine has_identity(
     tag: u8
 ) -> bool8 {
-    tag == HOSTED_PRIMITIVE || tag == ZEROED_RUN
+    tag == HOSTED_PRIMITIVE
 }
 
 // Validate the whole payload before emitting the tag. No variant may
@@ -90,7 +98,7 @@ public machine write(
     value: Execution
 ) -> u8 {
     transition {
-        value.tag > CORE_RESIDENT || !valid_operation(value.tag, value.operation) -> |codec|::CODEC_ERR_INVALID_TAG,
+        !valid_tag(value.tag) || !valid_operation(value.tag, value.operation) -> |codec|::CODEC_ERR_INVALID_TAG,
         has_identity(value.tag) && value.id == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         !has_identity(value.tag) && value.id != 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {

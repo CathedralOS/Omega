@@ -4,15 +4,13 @@
 // - `activation/`: activation/layout planning (`structural_storage_and_activation.omg`)
 //   and activation/local storage slot lowering (`activation_and_local_storage_lowering.omg`).
 // - `lowering/`: entry block views/dispatch (`entry_block_views_and_dispatch.omg`),
-//   primitive local scalar lowering (`primitive_locals_lowering.omg`), and
-//   run partition lowering (`run_partition_lowering.omg`).
+//   and primitive local scalar lowering (`primitive_locals_lowering.omg`).
 // - `storage_and_activation.omg`: unified package entrypoints.
 
 use activation/activation_and_local_storage_lowering.omg as als;
 use activation/structural_storage_and_activation.omg as ss;
 use lowering/entry_block_views_and_dispatch.omg as ebd;
 use lowering/primitive_locals_lowering.omg as pl;
-use lowering/run_partition_lowering.omg as rpl;
 
 // 1. activation_and_local_storage_lowering.omg
 public machine ssa_argument_slot_id(
@@ -39,19 +37,7 @@ public machine ssa_needs_storage_load_normalization(
     |pl|::needs_storage_load_normalization(def)
 }
 
-// 4. run_partition_lowering.omg
-public machine ssa_emit_split_run(
-    st: @mutable |rpl|::RunPartitionState,
-    slots: @mutable [|als|::SelectedLocalSlot],
-    insts: @mutable [|rpl|::RunPartitionInst],
-    fps: @mutable [|als|::StorageFootprint],
-    ptrs: @mutable [|als|::StoragePointerEntry],
-    spec: |rpl|::SplitRunSpec
-) -> u8 {
-    |rpl|::emit_split_run(st, slots, insts, fps, ptrs, spec)
-}
-
-// 5. structural_storage_and_activation.omg
+// 4. structural_storage_and_activation.omg
 public machine ssa_plan_activation_division(
     is_split: bool8,
     tag_byte_size: u64,

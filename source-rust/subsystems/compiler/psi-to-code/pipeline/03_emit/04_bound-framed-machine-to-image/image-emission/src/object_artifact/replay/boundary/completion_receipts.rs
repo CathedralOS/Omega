@@ -47,12 +47,7 @@ pub(crate) fn validate_completion_custody(
         machine_code::BoundaryExecutionRecord::AdmittedProvider(_) => {
             match settlement.realization {
                 target_vocabulary::BoundaryRealization::HostedExitProcessI32(_) => false,
-                target_vocabulary::BoundaryRealization::EmptyRunRelease
-                | target_vocabulary::BoundaryRealization::RunPartition(_)
-                | target_vocabulary::BoundaryRealization::RunSlice(_)
-                | target_vocabulary::BoundaryRealization::ByteRun(_)
-                | target_vocabulary::BoundaryRealization::ZeroedRun { .. }
-                | target_vocabulary::BoundaryRealization::CoreResident(_)
+                target_vocabulary::BoundaryRealization::CoreResident(_)
                 | target_vocabulary::BoundaryRealization::CoreResidentPinnedFieldMut { .. }
                 | target_vocabulary::BoundaryRealization::CoreEach(_)
                 | target_vocabulary::BoundaryRealization::StaticInterrupt { .. }
@@ -80,11 +75,6 @@ pub(crate) fn validate_completion_custody(
                 target_vocabulary::BoundaryRealization::HostedWriteByteI32(_)
             ),
             target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
-            | target_vocabulary::CompilerBuiltinExecution::EmptyRunRelease
-            | target_vocabulary::CompilerBuiltinExecution::RunPartition(_)
-            | target_vocabulary::CompilerBuiltinExecution::RunSlice(_)
-            | target_vocabulary::CompilerBuiltinExecution::ByteRun(_)
-            | target_vocabulary::CompilerBuiltinExecution::ZeroedRun
             | target_vocabulary::CompilerBuiltinExecution::CoreResident(_)
             | target_vocabulary::CompilerBuiltinExecution::CoreResidentPinnedFieldMut
             | target_vocabulary::CompilerBuiltinExecution::CoreEach(_)
@@ -92,7 +82,6 @@ pub(crate) fn validate_completion_custody(
             | target_vocabulary::CompilerBuiltinExecution::AccessLifecycle { .. }
             | target_vocabulary::CompilerBuiltinExecution::AccessorScalarAccess { .. }
             | target_vocabulary::CompilerBuiltinExecution::ProgramImageRetainedSuffixStart
-            | target_vocabulary::CompilerBuiltinExecution::ProgramStorageEntry
             | target_vocabulary::CompilerBuiltinExecution::WasmMemoryGrow
             | target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait32
             | target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait64

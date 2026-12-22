@@ -868,7 +868,7 @@ machine check_caller_and_boundary_tables(
         boundary_witness_other_terminator_uses_root: base.boundary_witness_other_terminator_uses_root,
         invocation_ref_outputs_empty: base.invocation_ref_outputs_empty,
         invocation_arity_matches: base.invocation_arity_matches,
-        invocation_is_pure_run_custody: base.invocation_is_pure_run_custody,
+        invocation_is_pure_core_custody: base.invocation_is_pure_core_custody,
         invocation_service_ceiling_empty: base.invocation_service_ceiling_empty,
         invocation_all_owned: base.invocation_all_owned,
         invocation_is_planned_access_lifecycle: base.invocation_is_planned_access_lifecycle,
