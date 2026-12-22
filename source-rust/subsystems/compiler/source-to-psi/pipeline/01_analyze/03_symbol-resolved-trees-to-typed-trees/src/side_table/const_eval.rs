@@ -2,6 +2,11 @@
 
 use super::*;
 
+pub(super) enum FoldError {
+    Overflow(SourceSpan),
+    ZeroDivisor(SourceSpan),
+}
+
 impl<'input> SideTableTyper<'input> {
     // A closed index supplier may have a single unconditional result. Never
     // infer a value from the supplier's return type or the spelling of a call.
@@ -514,11 +519,20 @@ impl<'input> SideTableTyper<'input> {
         &self,
         handle: ExpressionHandle,
         depth: usize,
-    ) -> Result<Option<u64>, SourceSpan> {
+    ) -> Result<Option<u64>, FoldError> {
+        self.fold_unsigned(handle, depth, u64::MAX)
+    }
+
+    pub(super) fn fold_unsigned(
+        &self,
+        handle: ExpressionHandle,
+        depth: usize,
+        maximum: u64,
+    ) -> Result<Option<u64>, FoldError> {
         if !handle.is_valid() || depth >= 32 {
             return Ok(None);
         }
-        Ok(match self.ast.expressions.expression(handle) {
+        let value = match self.ast.expressions.expression(handle) {
             ExpressionNode::Integer(literal) => literal.value_u64(),
             ExpressionNode::Call(call) => {
                 if let Some(transfer) = self.integer_supplier_exit(handle)
@@ -548,17 +562,27 @@ impl<'input> SideTableTyper<'input> {
                 })
             }
             ExpressionNode::Binary(binary) => {
-                let Some(left) = self.fold_const_u64(binary.left, depth + 1)? else {
-                    return Ok(None);
-                };
-                let Some(right) = self.fold_const_u64(binary.right, depth + 1)? else {
+                let left = self.fold_unsigned(binary.left, depth + 1, maximum)?;
+                let right = self.fold_unsigned(binary.right, depth + 1, maximum)?;
+                if matches!(
+                    binary.operator,
+                    BinaryOperator::Divide | BinaryOperator::Modulo
+                ) && right == Some(0)
+                {
+                    return Err(FoldError::ZeroDivisor(
+                        self.ast.expressions.source_span(binary.right),
+                    ));
+                }
+                let (Some(left), Some(right)) = (left, right) else {
                     return Ok(None);
                 };
                 let checked = |value: Option<u64>| {
                     if value.is_none()
                         && binary.policy == numerics::arithmetic::ArithmeticDomain::Exact
                     {
-                        Err(self.ast.expressions.source_span(handle))
+                        Err(FoldError::Overflow(
+                            self.ast.expressions.source_span(handle),
+                        ))
                     } else {
                         Ok(value)
                     }
@@ -597,7 +621,7 @@ impl<'input> SideTableTyper<'input> {
                     .is_empty()
                     && block.tail.is_valid()
                 {
-                    self.fold_const_u64(block.tail, depth + 1)?
+                    self.fold_unsigned(block.tail, depth + 1, maximum)?
                 } else {
                     None
                 }
@@ -620,7 +644,13 @@ impl<'input> SideTableTyper<'input> {
             | ExpressionNode::Unary(_)
             | ExpressionNode::TypeExpression(_)
             | ExpressionNode::ZeroValue(_) => None,
-        })
+        };
+        if value.is_some_and(|value| value > maximum) {
+            return Err(FoldError::Overflow(
+                self.ast.expressions.source_span(handle),
+            ));
+        }
+        Ok(value)
     }
 
     pub(super) fn expression_references_const_generic_param(

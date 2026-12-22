@@ -1345,13 +1345,23 @@ impl<'input> SideTableTyper<'input> {
                         {
                             match self.fold_const_u64(*expr, 0) {
                                 Ok(value) => value,
-                                Err(span) => {
+                                Err(error) => {
+                                    let (span, message) = match error {
+                                        const_eval::FoldError::Overflow(span) => (
+                                            span,
+                                            "computed array extent: exact arithmetic may overflow `u64`",
+                                        ),
+                                        const_eval::FoldError::ZeroDivisor(span) => (
+                                            span,
+                                            "computed array extent: division or remainder by zero",
+                                        ),
+                                    };
                                     self.record_diagnostic(
                                         TypeRefusalKind::InvalidArrayExtent,
                                         span,
                                         None,
                                         None,
-                                        "computed array extent: exact arithmetic may overflow `u64`".into(),
+                                        message.into(),
                                     );
                                     return None;
                                 }
@@ -1954,9 +1964,28 @@ impl<'input> SideTableTyper<'input> {
                             } else {
                                 self.type_expression(*expr, Some(expected_ty))
                             };
-                            self.check_static_arithmetic(*expr);
+                            if let Some(actual) = inferred
+                                && matches!(
+                                    self.ast.expressions.expression(*expr),
+                                    ExpressionNode::Binary(_)
+                                )
+                                && self.typed.type_pool.is_integer(expected_ty)
+                                && !self.types_compatible_with_generic_expected(
+                                    expected_ty,
+                                    actual,
+                                    0,
+                                )
+                            {
+                                self.record_refusal(
+                                    TypeRefusalKind::TypeMismatch,
+                                    self.ast.expressions.source_span(*expr),
+                                    Some(expected_ty),
+                                    Some(actual),
+                                );
+                            }
+                            let folded = self.check_static_arithmetic(*expr, expected_ty);
                             if !self.is_boolean_carrier(expected_ty)
-                                && let Some(value) = self.eval_const_u64(*expr, 0)
+                                && let Some(value) = folded
                             {
                                 self.typed.type_pool.intern_const_u64(value)
                             } else if self.is_boolean_carrier(expected_ty)
@@ -2212,8 +2241,7 @@ impl<'input> SideTableTyper<'input> {
                     return None;
                 }
                 let expr_ty = self.type_expression(*expression, Some(TypeId::U64));
-                self.check_static_arithmetic(*expression);
-                if let Some(value) = self.eval_const_u64(*expression, 0) {
+                if let Some(value) = self.check_static_arithmetic(*expression, TypeId::U64) {
                     Some(self.typed.type_pool.intern_const_u64(value))
                 } else if let ExpressionNode::Boolean(flag) =
                     self.ast.expressions.expression(*expression)

@@ -1063,6 +1063,59 @@ fn data_implementation_arguments_check_the_applied_trait_in_declarations() {
 }
 
 #[test]
+fn provider_arithmetic_is_checked_before_alias_projection() {
+    for owner in ["Storage", "Pick"] {
+        for carrier in ["u64", "u8"] {
+            let application = |expression: &str| {
+                format!(
+                    "trait Layout<T> {{}}
+                     boundary data Storage<T, const P: Layout<T>>;
+                     data Pick<T, const P: Layout<T>> = T;
+                     Local<X, const N: {carrier}, U> satisfies Layout<U> {{}}
+                     data View = {owner}<u8, Local<i8, {expression}, u8>>;"
+                )
+            };
+            for valid in ["1 + 1", "(4 - 3) * 2", "9 / 3", "7 % 5"] {
+                let source = application(valid);
+                let typed = parse_resolve_and_type(&source);
+                assert!(typed.is_ok(), "{source}: {:?}", typed.typing_diagnostics());
+            }
+            let wrong = if carrier == "u8" {
+                "1u64 + 1u64"
+            } else {
+                "1u8 + 1u8"
+            };
+            let overflow = if carrier == "u8" {
+                "(255u8 + 1u8) - 254u8"
+            } else {
+                "18446744073709551615u64 + 1u64"
+            };
+            for invalid in ["1 / 0", "3 % (2 - 2)"] {
+                let source = application(invalid);
+                let typed = parse_resolve_and_type(&source);
+                assert!(
+                    typed
+                        .typing_diagnostics()
+                        .iter()
+                        .any(|d| d.message.contains("by zero")),
+                    "{source}: {:?}",
+                    typed.typing_diagnostics()
+                );
+            }
+            if carrier == "u8" {
+                assert!(parse_resolve_and_type(&application("255")).is_ok());
+                assert!(!parse_resolve_and_type(&application("256")).is_ok());
+            }
+            for invalid in ["1 - 2", wrong, overflow] {
+                let source = application(invalid);
+                let typed = parse_resolve_and_type(&source);
+                assert!(!typed.is_ok(), "accepted {source}");
+            }
+        }
+    }
+}
+
+#[test]
 fn provider_argument_kinds_are_checked_before_alias_projection() {
     let provider = "Local<X, const N: u64, U> satisfies Layout<U> {}";
     for owner in ["Storage", "Pick"] {
