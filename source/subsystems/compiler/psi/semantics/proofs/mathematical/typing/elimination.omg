@@ -31,6 +31,7 @@ public data Derivation [copy] {
 }
 
 public machine derive(
+    term_info: @[|tw|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     terms: @mutable [|tw|::TermNode],
@@ -54,9 +55,30 @@ public machine derive(
         node.tag == |tw|::TERM_SQUASH_ELIM -> 0,
         _ -> 1
     };
-    inspect(intern_slots, intern_count, terms, len, levels, level_len, visits, decls, node, domain, fixed, ty, binders, budget, slots, work, args, steps)
+    inspect(
+        term_info,
+        intern_slots,
+        intern_count,
+        terms,
+        len,
+        levels,
+        level_len,
+        visits,
+        decls,
+        node,
+        domain,
+        fixed,
+        ty,
+        binders,
+        budget,
+        slots,
+        work,
+        args,
+        steps
+    )
 
     machine inspect(
+        term_info: @[|tw|::TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
         intern_count: @mutable u64,
         terms: @mutable [|tw|::TermNode],
@@ -78,6 +100,7 @@ public machine derive(
     ) -> Derivation
         terminates by binders {
         let head: |tw|::TermOpResult = |tw|::weak_head_normalize(
+            term_info,
             intern_slots,
             intern_count,
             terms,
@@ -115,6 +138,7 @@ public machine derive(
                     true -> {
                         let body: u32 = terms[at].c1;
                         inspect(
+                            term_info,
                             intern_slots,
                             intern_count,
                             terms,

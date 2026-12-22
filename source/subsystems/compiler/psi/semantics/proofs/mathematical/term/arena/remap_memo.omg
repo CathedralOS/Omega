@@ -1,5 +1,5 @@
-// Open-addressed remap memo. A query owns the occupied prefix length
-// and starts at zero, even when all supplied rows contain old results.
+// A query owns the dense prefix [0, used). Each slot also holds one
+// bucket head. A miss in a full table costs only the matching chain.
 use handles.omg;
 
 public const RM_OK: u8 = 0;
@@ -14,10 +14,8 @@ public data RemapSlot [copy] {
     term: |handles|::GenHandle;
     scope: Scope;
     result: |handles|::GenHandle;
-    // Occupied slots point back into the current query's dense list of
-    // slot indices. Both arrays share storage and have the same capacity.
-    position: u64;
-    dirty: u64;
+    head: u64;
+    previous: u64;
 }
 
 public data RemapLookup [copy] {
@@ -25,52 +23,36 @@ public data RemapLookup [copy] {
     result: |handles|::GenHandle;
 }
 
-data Probe [copy] {
-    index: u64;
-    found: bool8;
-}
-
-machine probe(
-    used: u64,
-    slots: @[RemapSlot],
+machine hash(
     term: |handles|::GenHandle,
     scope: Scope
-) -> Probe {
-    let hash: u32 = (term.index *% 2654435761u32) +% (scope.depth *% 2246822507u32) +% (scope.lift *% 3266489909u32) +% term.generation;
-    transition {
-        slots.length == 0 || used > slots.length -> Probe { index: slots.length, found: false },
-        _ -> search(used, slots, term, scope, (hash as u64) % slots.length, slots.length)
-    }
+) -> u64 {
+    let key: u64 = ((term.index as u64) << 32u64) | (term.generation as u64);
+    let context: u64 = ((scope.depth as u64) << 32u64) | (scope.lift as u64);
+    let mixed: u64 = (key *% 11400714819323198485u64) ^ (context *% 5871781006564002453u64);
+    mixed ^ (mixed >> 32u64)
+}
 
-    machine search(
-        used: u64,
-        slots: @[RemapSlot],
-        term: |handles|::GenHandle,
-        scope: Scope,
-        i: u64,
-        remaining: u64
-    ) -> Probe
-        requires used <= slots.length
-        terminates by remaining {
-        transition {
-            remaining == 0 || i >= slots.length -> Probe { index: slots.length, found: false },
-            _ -> {
-                let row: RemapSlot = slots[i];
-                let pos: u64 = row.position;
-                transition {
-                    // Only the current query writes dirty[0..used]. The
-                    // reverse link prevents an old row from claiming a slot.
-                    pos >= used || pos >= slots.length || slots[pos].dirty != i -> Probe { index: i, found: false },
-                    row.term.index == term.index && row.term.generation == term.generation && row.scope.depth == scope.depth && row.scope.lift == scope.lift ->
-                        Probe { index: i, found: true },
-                    _ -> {
-                        let next: u64 = match i + 1 == slots.length {
-                            true -> 0,
-                            false -> i + 1
-                        };
-                        search(used, slots, term, scope, next, remaining - 1)
-                    }
-                }
+machine find(
+    slots: @[RemapSlot],
+    used: u64,
+    link: u64,
+    term: |handles|::GenHandle,
+    scope: Scope
+) -> u64
+    terminates by link {
+    transition {
+        link == 0 || link > used || link > slots.length -> slots.length,
+        _ -> {
+            let index: u64 = link - 1;
+            let row: RemapSlot = slots[index];
+            // Old heads may reach new rows after a reset. Require an exact
+            // key and follow only links to earlier rows of this query.
+            transition {
+                row.term.index == term.index && row.term.generation == term.generation && row.scope.depth == scope.depth && row.scope.lift == scope.lift ->
+                    index,
+                row.previous < link -> find(slots, used, row.previous, term, scope),
+                _ -> slots.length
             }
         }
     }
@@ -82,10 +64,16 @@ public machine rm_get(
     term: |handles|::GenHandle,
     scope: Scope
 ) -> RemapLookup {
-    let hit: Probe = probe(used, slots, term, scope);
-    match hit.found && hit.index < slots.length {
-        true -> RemapLookup { found: true, result: slots[hit.index].result },
-        false -> RemapLookup { found: false, .. }
+    transition {
+        used == 0 || used > slots.length || slots.length == 0 -> RemapLookup { .. },
+        _ -> {
+            let bucket: u64 = hash(term, scope) % slots.length;
+            let index: u64 = find(slots, used, slots[bucket].head, term, scope);
+            match index < slots.length {
+                true -> RemapLookup { found: true, result: slots[index].result },
+                false -> RemapLookup { .. }
+            }
+        }
     }
 }
 
@@ -97,23 +85,28 @@ public machine rm_put(
     result: |handles|::GenHandle
 ) -> u8 {
     let count: u64 = $used;
-    let hit: Probe = probe(count, slots, term, scope);
-    let i: u64 = hit.index;
     transition {
-        i >= slots.length -> RM_ERR_FULL,
-        hit.found -> {
-            slots[i].result = result;
-            RM_OK
-        },
-        count >= slots.length -> RM_ERR_FULL,
+        slots.length == 0 || count > slots.length -> RM_ERR_FULL,
         _ -> {
-            slots[count].dirty = i;
-            slots[i].position = count;
-            slots[i].term = term;
-            slots[i].scope = scope;
-            slots[i].result = result;
-            $used = count + 1;
-            RM_OK
+            let bucket: u64 = hash(term, scope) % slots.length;
+            let head: u64 = slots[bucket].head;
+            let index: u64 = find(@slots[..], count, head, term, scope);
+            transition {
+                index < slots.length -> {
+                    slots[index].result = result;
+                    RM_OK
+                },
+                count >= slots.length -> RM_ERR_FULL,
+                _ -> {
+                    slots[count].previous = head;
+                    slots[count].term = term;
+                    slots[count].scope = scope;
+                    slots[count].result = result;
+                    slots[bucket].head = count + 1;
+                    $used = count + 1;
+                    RM_OK
+                }
+            }
         }
     }
 }

@@ -115,20 +115,31 @@ machine term_summary_compute_node(
     }
 }
 
-// Single bottom-up pass populating `summaries[0..term_len]` from `nodes[0..term_len]`.
+// Only the prefix that fits both the input and caller storage is trusted.
+// Missing summaries fall back to ordinary traversal.
+public machine summary_count(
+    term_len: u32,
+    capacity: u64,
+    space: u64
+) -> u64
+    ensures result <= capacity && result <= space {
+    let available: u64 = match (term_len as u64) <= capacity {
+        true -> term_len as u64,
+        false -> capacity
+    };
+    match available <= space {
+        true -> available,
+        false -> space
+    }
+}
+
 public machine term_summaries_build(
     nodes: @[|tw|::TermNode],
     term_len: u32,
     summaries: @mutable [|tw|::TermSummary]
-) -> u64 {
-    let eff_nodes: u64 = match (term_len as u64) <= nodes.length {
-        true -> term_len as u64,
-        false -> nodes.length
-    };
-    let eff_len: u64 = match eff_nodes <= summaries.length {
-        true -> eff_nodes,
-        false -> summaries.length
-    };
+) -> u64
+    ensures result <= summaries.length {
+    let eff_len: u64 = summary_count(term_len, nodes.length, summaries.length);
     fill(nodes, summaries, eff_len, 0u64)
 
     machine fill(
@@ -138,6 +149,7 @@ public machine term_summaries_build(
         node_index: u64
     ) -> u64
         requires eff_len <= nodes.length && eff_len <= summaries.length && node_index <= eff_len
+        ensures result == eff_len
         terminates by eff_len - node_index {
         transition node_index < eff_len {
             true -> {

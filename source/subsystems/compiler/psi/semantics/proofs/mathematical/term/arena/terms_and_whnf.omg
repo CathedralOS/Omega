@@ -912,7 +912,11 @@ machine remap_graph(
                         };
                         let scope: |remap|::Scope = |remap|::Scope { depth: frame.depth, lift: lift };
                         let skip: bool8 = frame.next == 0 && (h as u64) < summaries.length && preserved(summaries[h as u64], frame);
-                        let cached: |remap|::RemapLookup = |remap|::rm_get($used, slots, key, scope);
+                        // A resumed frame already missed this key on descent.
+                        let cached: |remap|::RemapLookup = match frame.next == 0 && !skip {
+                            true -> |remap|::rm_get($used, slots, key, scope),
+                            false -> |remap|::RemapLookup { .. }
+                        };
                         transition {
                             frame.next == 0 && !skip && !cached.found && term_child_count(node.tag) > 0 -> {
                                 work[top].node = node;
@@ -1006,7 +1010,9 @@ machine remap_graph(
                                         transition next == 0 || next > 4 {
                                             true -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, result.next_len),
                                             false -> {
-                                                match !skip && !cached.found {
+                                                // Reserve memo rows for subtrees and rewritten leaves.
+                                                // An unchanged leaf always costs one visit.
+                                                match !skip && !cached.found && (frame.next != 0 || result.handle != h) {
                                                     true -> {
                                                         let handle: |handles|::GenHandle = |handles|::GenHandle { index: result.handle, generation: 0 };
                                                         // If the table is full, later visits recompute the result.
@@ -1209,6 +1215,7 @@ machine iota_error(
 }
 
 machine reduce_recursor(
+    term_info: @[TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     nodes: @mutable [TermNode],
@@ -1256,7 +1263,7 @@ machine reduce_recursor(
                                     let leveled: TermOpResult = instantiate_levels(
                                         intern_slots,
                                         intern_count,
-                                        @NO_SUMMARIES[..],
+                                        term_info,
                                         nodes,
                                         len,
                                         hit.branch.term,
@@ -1274,7 +1281,7 @@ machine reduce_recursor(
                                             let body: TermOpResult = instantiate(
                                                 intern_slots,
                                                 intern_count,
-                                                @NO_SUMMARIES[..],
+                                                term_info,
                                                 nodes,
                                                 leveled.next_len,
                                                 leveled.handle,
@@ -1333,6 +1340,7 @@ machine weak_head_focus(
 // Each suspended parent saves its handle and focus slot. Beta reduction
 // borrows the rest of the same stack, including the popped application.
 public machine weak_head_normalize(
+    term_info: @[TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     nodes: @mutable [TermNode],
@@ -1354,6 +1362,7 @@ public machine weak_head_normalize(
     let per_step: u64 = (work.length *| 3) +| 2;
     let work_budget: u64 = steps_p1 *| per_step;
     focus_loop(
+        term_info,
         intern_slots,
         intern_count,
         nodes,
@@ -1373,6 +1382,7 @@ public machine weak_head_normalize(
     )
 
     machine focus_loop(
+        term_info: @[TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
         intern_count: @mutable u64,
         nodes: @mutable [TermNode],
@@ -1448,7 +1458,7 @@ public machine weak_head_normalize(
                                                                 let body: TermOpResult = instantiate_levels(
                                                                     intern_slots,
                                                                     intern_count,
-                                                                    @NO_SUMMARIES[..],
+                                                                    term_info,
                                                                     nodes,
                                                                     len,
                                                                     value,
@@ -1463,6 +1473,7 @@ public machine weak_head_normalize(
                                                                 transition body.status == KERNEL_OK {
                                                                     true ->
                                                                         focus_loop(
+                                                                            term_info,
                                                                             intern_slots,
                                                                             intern_count,
                                                                             nodes,
@@ -1491,6 +1502,7 @@ public machine weak_head_normalize(
                                                         transition {
                                                             !major.found ->
                                                                 unwind_loop(
+                                                                    term_info,
                                                                     intern_slots,
                                                                     intern_count,
                                                                     nodes,
@@ -1519,6 +1531,7 @@ public machine weak_head_normalize(
                                                                 work[fsp].term = cur;
                                                                 work[fsp].next = PENDING_MAJOR;
                                                                 focus_loop(
+                                                                    term_info,
                                                                     intern_slots,
                                                                     intern_count,
                                                                     nodes,
@@ -1541,6 +1554,7 @@ public machine weak_head_normalize(
                                                     },
                                                     _ ->
                                                         unwind_loop(
+                                                            term_info,
                                                             intern_slots,
                                                             intern_count,
                                                             nodes,
@@ -1577,6 +1591,7 @@ public machine weak_head_normalize(
                                                 work[fsp].term = cur;
                                                 work[fsp].next = slot;
                                                 focus_loop(
+                                                    term_info,
                                                     intern_slots,
                                                     intern_count,
                                                     nodes,
@@ -1604,6 +1619,7 @@ public machine weak_head_normalize(
                                         },
                                     HeadFocus::None ->
                                         unwind_loop(
+                                            term_info,
                                             intern_slots,
                                             intern_count,
                                             nodes,
@@ -1637,6 +1653,7 @@ public machine weak_head_normalize(
     }
 
     machine unwind_loop(
+        term_info: @[TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
         intern_count: @mutable u64,
         nodes: @mutable [TermNode],
@@ -1678,6 +1695,7 @@ public machine weak_head_normalize(
                                 transition {
                                     slot == PENDING_MAJOR -> {
                                         let step: Iota = reduce_recursor(
+                                            term_info,
                                             intern_slots,
                                             intern_count,
                                             nodes,
@@ -1700,6 +1718,7 @@ public machine weak_head_normalize(
                                             step.result.status != KERNEL_OK -> step.result,
                                             !step.applied ->
                                                 unwind_loop(
+                                                    term_info,
                                                     intern_slots,
                                                     intern_count,
                                                     nodes,
@@ -1725,6 +1744,7 @@ public machine weak_head_normalize(
                                                 },
                                             _ ->
                                                 focus_loop(
+                                                    term_info,
                                                     intern_slots,
                                                     intern_count,
                                                     nodes,
@@ -1757,7 +1777,7 @@ public machine weak_head_normalize(
                                                 let sub: TermOpResult = substitute(
                                                     intern_slots,
                                                     intern_count,
-                                                    @NO_SUMMARIES[..],
+                                                    term_info,
                                                     nodes,
                                                     len,
                                                     c.c1,
@@ -1775,6 +1795,7 @@ public machine weak_head_normalize(
                                                         },
                                                     _ ->
                                                         focus_loop(
+                                                            term_info,
                                                             intern_slots,
                                                             intern_count,
                                                             nodes,
@@ -1821,6 +1842,7 @@ public machine weak_head_normalize(
                                                                 }
                                                         };
                                                         focus_loop(
+                                                            term_info,
                                                             intern_slots,
                                                             intern_count,
                                                             nodes,
@@ -1877,6 +1899,7 @@ public machine weak_head_normalize(
                                                                         },
                                                                     _ ->
                                                                         focus_loop(
+                                                                            term_info,
                                                                             intern_slots,
                                                                             intern_count,
                                                                             nodes,
@@ -1902,6 +1925,7 @@ public machine weak_head_normalize(
                                                         match prev_child == cur {
                                                             true ->
                                                                 unwind_loop(
+                                                                    term_info,
                                                                     intern_slots,
                                                                     intern_count,
                                                                     nodes,
@@ -1937,6 +1961,7 @@ public machine weak_head_normalize(
                                                                         },
                                                                     _ ->
                                                                         unwind_loop(
+                                                                            term_info,
                                                                             intern_slots,
                                                                             intern_count,
                                                                             nodes,
