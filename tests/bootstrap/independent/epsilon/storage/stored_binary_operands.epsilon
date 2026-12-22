@@ -25,7 +25,15 @@ machine Main::main(@mutable self) {
         16 -> pr340_checked(2147483647)
         17 -> bound_after_call(40)
         18 -> bound_after_call(2147483647)
+        19 -> word_effects()
         _ -> invalid_right_literal()
+    }
+    // Wrap at the signed boundary. The third mark must reach the divisor
+    // before it traps, with all prior output still visible.
+    machine word_effects() {
+        let low: i32 = ((2147483647 +% self.mark()) ^ (self.mark() | 4)) & 255;
+        self.console.write_byte(low);
+        self.console.exit_process(self.mark() +% (1 / (self.count - 3)));
     }
     // The right binding sees the store and output left by mark.
     machine bound_after_call(offset: i32) {

@@ -8,34 +8,34 @@
   (match operator
     (EpsilonLogicalOr EpsilonDeltaShortOnTrue)
     (EpsilonLogicalAnd EpsilonDeltaShortOnFalse)
-    (EpsilonBitOr (EpsilonDeltaArithmetic "epsilon_compiled_or"))
-    (EpsilonBitXor (EpsilonDeltaArithmetic "epsilon_compiled_xor"))
-    (EpsilonBitAnd (EpsilonDeltaArithmetic "epsilon_compiled_and"))
-    (EpsilonEqual (EpsilonDeltaCompare "eq" 0 0))
-    (EpsilonNotEqual (EpsilonDeltaCompare "eq" 0 1))
-    (EpsilonLess (EpsilonDeltaCompare "lt" 0 0))
-    (EpsilonLessEqual (EpsilonDeltaCompare "lt" 1 1))
-    (EpsilonGreater (EpsilonDeltaCompare "lt" 1 0))
-    (EpsilonGreaterEqual (EpsilonDeltaCompare "lt" 0 1))
+    (EpsilonBitOr (EpsilonDeltaTotal "epsilon_compiled_or" 0 0))
+    (EpsilonBitXor (EpsilonDeltaTotal "epsilon_compiled_xor" 0 0))
+    (EpsilonBitAnd (EpsilonDeltaTotal "epsilon_compiled_and" 0 0))
+    (EpsilonEqual (EpsilonDeltaTotal "eq" 0 0))
+    (EpsilonNotEqual (EpsilonDeltaTotal "eq" 0 1))
+    (EpsilonLess (EpsilonDeltaTotal "lt" 0 0))
+    (EpsilonLessEqual (EpsilonDeltaTotal "lt" 1 1))
+    (EpsilonGreater (EpsilonDeltaTotal "lt" 1 0))
+    (EpsilonGreaterEqual (EpsilonDeltaTotal "lt" 0 1))
     (EpsilonShiftLeft (EpsilonDeltaArithmetic "epsilon_compiled_shift_left"))
     (EpsilonShiftRight (EpsilonDeltaArithmetic "epsilon_compiled_shift_right"))
     (EpsilonAdd (EpsilonDeltaArithmetic "epsilon_compiled_add"))
-    (EpsilonWrappingAdd (EpsilonDeltaEvaluateBoth "EpsilonWrappingAdd"))
+    (EpsilonWrappingAdd (EpsilonDeltaTotal "epsilon_evaluator_wrapping_add" 0 0))
     (EpsilonSubtract (EpsilonDeltaArithmetic "epsilon_compiled_subtract"))
     (EpsilonMultiply (EpsilonDeltaArithmetic "epsilon_compiled_multiply"))
     (EpsilonDivide (EpsilonDeltaEvaluateBoth "EpsilonDivide"))
     (EpsilonRemainder (EpsilonDeltaEvaluateBoth "EpsilonRemainder"))
 ))
 
-; Both checked scalar operands have already run, in source order. Equality
-; and signed ordering are total on their values. Reversing operands here never
-; reverses evaluation. Delta comparisons produce canonical 0 and 1.
-(def epsilon_delta_comparison_text ((predicate Bytes) (reverse Int) (invert Int)
+; Operands have already run in source order. Word operations return
+; an integer directly. Comparisons may swap the two values or invert a
+; canonical Boolean result without changing the order of effects.
+(def epsilon_delta_total_binary_text ((operation Bytes) (reverse Int) (invert Int)
   (left Bytes) (right Bytes)) Bytes
   (let first Bytes (if reverse right left)
     (let second Bytes (if reverse left right)
-      (let comparison Bytes (epsilon_emit_call predicate (epsilon_emit_spaced first second))
-        (if invert (epsilon_emit_if comparison "0" "1") comparison)))))
+      (let result Bytes (epsilon_emit_call operation (epsilon_emit_spaced first second))
+        (if invert (epsilon_emit_if result "0" "1") result)))))
 
 (def epsilon_delta_checked_binary_result ((operator Bytes)
   (left Bytes) (right Bytes)) Bytes
@@ -49,8 +49,8 @@
   (match (epsilon_delta_binary_flow operator)
     ((EpsilonDeltaEvaluateBoth name) (epsilon_delta_checked_binary_result name left right))
     ((EpsilonDeltaArithmetic helper) (epsilon_emit_call helper (epsilon_emit_spaced left right)))
-    ((EpsilonDeltaCompare predicate reverse invert)
-      (epsilon_emit_scalar (epsilon_delta_comparison_text predicate reverse invert left right)))
+    ((EpsilonDeltaTotal operation reverse invert)
+      (epsilon_emit_scalar (epsilon_delta_total_binary_text operation reverse invert left right)))
     (EpsilonDeltaShortOnTrue (epsilon_emit_guarded_boolean right))
     (EpsilonDeltaShortOnFalse (epsilon_emit_guarded_boolean right))))
 
@@ -74,7 +74,7 @@
   (match (epsilon_delta_binary_flow operator)
     ((EpsilonDeltaEvaluateBoth name) rightText)
     ((EpsilonDeltaArithmetic helper) rightText)
-    ((EpsilonDeltaCompare predicate reverse invert) rightText)
+    ((EpsilonDeltaTotal operation reverse invert) rightText)
     (EpsilonDeltaShortOnTrue (epsilon_delta_logical_after_left coordinate "1" rightText))
     (EpsilonDeltaShortOnFalse (epsilon_delta_logical_after_left coordinate "0" rightText))))
 

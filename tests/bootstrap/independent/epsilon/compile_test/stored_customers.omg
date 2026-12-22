@@ -939,7 +939,7 @@ machine verify_stored_binary_operands(
         mode_index: u64,
         expected: @[u8]
     ) -> bool8
-        requires mode_index < 19u64
+        requires mode_index < 20u64
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -989,7 +989,7 @@ machine verify_stored_binary_operands(
         source_slice: @[u8],
         mode_index: u64
     ) -> bool8
-        requires mode_index < 19u64
+        requires mode_index < 20u64
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1012,6 +1012,7 @@ machine verify_stored_binary_operands(
         let exp14: [u8; 3] = [1u8, 7u8, 84u8];
         let checked: [u8; 7] = [0u8, 42u8, 0u8, 0u8, 0u8, 65u8, 65u8];
         let bound_after_call: [u8; 7] = [0u8, 42u8, 0u8, 0u8, 0u8, 65u8, 41u8];
+        let word_effects: [u8; 6] = [1u8, 2u8, 65u8, 65u8, 6u8, 65u8];
         let overflow: [u8; 3] = [1u8, 1u8, 65u8];
         transition mode_index {
             0u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @exp0[..]),
@@ -1030,6 +1031,7 @@ machine verify_stored_binary_operands(
             13u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @exp13[..]),
             14u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @exp14[..]),
             15u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @checked[..]),
+            19u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @word_effects[..]),
             17u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @bound_after_call[..]),
             _ -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @overflow[..])
         }
@@ -1048,7 +1050,7 @@ machine verify_stored_binary_operands(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition mode_index >= 19u64 {
+        transition mode_index >= 20u64 {
             true -> true,
             false -> {
                 let e_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_buf.run);

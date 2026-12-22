@@ -22,7 +22,7 @@
 (data EpsilonDeltaBinaryFlow
   (EpsilonDeltaEvaluateBoth Bytes) ; evaluator operator
   (EpsilonDeltaArithmetic Bytes) ; checked two-operand runtime helper
-  (EpsilonDeltaCompare Bytes Int Int) ; target predicate, reversed operands, inverted result
+  (EpsilonDeltaTotal Bytes Int Int) ; total operation, reversed operands, inverted predicate
   (EpsilonDeltaShortOnTrue)
   (EpsilonDeltaShortOnFalse))
 

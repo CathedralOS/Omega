@@ -219,6 +219,11 @@ a direct call to the operation’s checked helper. Two signed 32-bit operands pr
 result that fits in Delta's signed 64-bit integer. The shared i32 check runs
 after each operation, before a later operand can produce any effects.
 
+Once both operands have succeeded, bitwise operators and wrapping addition
+always return an integer. Both calling conventions use that integer directly.
+The stored convention carries forward the store and output from the right
+operand. A trap in either operand still stops evaluation.
+
 The six integer comparisons lower directly to Delta equality and signed
 ordering. Both operands run in source order, including when the comparison
 uses reversed values to express `>` or `<=`. A trapping operand preserves
