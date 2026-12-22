@@ -137,7 +137,7 @@ public const CANONICAL_MAX_PATH_QUALS: u64 = 128u64;
 // Their fields share the argument table with those calls. Each call
 // uses the same parameter budget as its mixed declaration.
 public const CANONICAL_MAX_STRUCT_ARGS: u64 = 16384u64;
-public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 4096u64;
+public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 8192u64;
 public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 128u64;
 // Each fixed array and each enclosing constructor produces its own place.
 public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = CANONICAL_MAX_STRUCTURAL_PLACES;
