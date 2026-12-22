@@ -14,7 +14,7 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use language_core::{DataSupplyMode, Multiplicity};
 use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
-use syntax_trees::item::{DataDefinition, DataMember, Item};
+use syntax_trees::item::{DataMember, Item};
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
