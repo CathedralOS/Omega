@@ -1123,6 +1123,34 @@ public machine next_sibling_symbol(
     }
 }
 
+// Children come in declaration order. Zero starts at the first one. Tables
+// built without the child index are scanned from the previous child.
+public machine next_child_symbol(
+    resolved: @ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    previous: u32
+) -> u32 {
+    transition {
+        parent_symbol == SYMBOL_NONE -> SYMBOL_NONE,
+        !symbol_index_fresh(resolved) -> scan(resolved, parent_symbol, previous as u64),
+        previous == SYMBOL_NONE -> first_child_symbol(resolved, parent_symbol),
+        _ -> next_sibling_symbol(resolved, previous)
+    }
+
+    machine scan(
+        resolved: @ResolvedSyntaxSideTable,
+        parent_symbol: u32,
+        slot: u64
+    ) -> u32
+        terminates by 18446744073709551615 - slot {
+        transition {
+            slot >= MAX_SYMBOLS || slot >= (resolved.symbol_count as u64) -> SYMBOL_NONE,
+            resolved.symbol_parent[slot] == parent_symbol -> (slot + 1) as u32,
+            _ -> scan(resolved, parent_symbol, slot + 1)
+        }
+    }
+}
+
 public machine first_parent_name_symbol(
     resolved: @ResolvedSyntaxSideTable,
     parent_symbol: u32,
