@@ -1,0 +1,3 @@
+data Token<T> [linear, erased] {}
+data Maybe<T> [linear] { case Some(proof [erased]: Token<T>); case None; }
+machine main() -> u8 { 42 }

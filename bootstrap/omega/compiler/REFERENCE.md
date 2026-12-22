@@ -1826,8 +1826,15 @@ The [multiplicity controls](../../../tests/fixtures/bootstrap/compiler_cases/dat
 exercise a copyable record, both linear shapes and conflicting properties.
 An empty `[erased]` marker retains its multiplicity and checked static
 parameters. It supplies no runtime extent or referent, including through a slice or fixed-array alias.
-Erased fields, nonempty erased declarations, predicates on erased markers
-and construction or transfer of witnesses still require proof checking.
+Generic declarations retain erased fields and case payloads for dependency,
+binder and visibility checks. Each argument is checked against its parameter.
+An index can name a matching value binder or an earlier field of the same
+record or case. A runtime index cannot fill a constant parameter. Integer
+indices use the same suffix and range checks as ordinary expressions.
+A template with an erased field cannot supply
+a shared record or array layout. Concrete erased fields, nonempty erased
+declarations, predicates on erased markers and construction or transfer of
+witnesses still require proof checking.
 
 The parser retains `Result::<T>::Empty` as an applied literal with zero
 fields. Its span ends at `Empty`, leaving the separator to its enclosing

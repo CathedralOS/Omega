@@ -1,0 +1,3 @@
+data M<T> [linear, erased] {}
+data Cert<T> [copy] { proof [erased]: M<T>; }
+machine main() -> u8 { 42 }

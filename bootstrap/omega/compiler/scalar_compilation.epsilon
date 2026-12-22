@@ -9599,7 +9599,20 @@ machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: 
     machine prior_case(offset: i32, earlier: i32, name: OmegaRelativeSpan) {
         transition earlier < offset {
             true -> cmp_case(offset, earlier, name, self.parser.data_cases[row.first_case + earlier].name)
+            _ -> payload(offset, row.first_case + offset, 0)
+        }
+    }
+    machine payload(offset: i32, variant: i32, position: i32) {
+        transition position < self.parser.data_cases[variant].payload_field_count {
+            true -> payload_name(offset, variant, position, self.parser.data_cases[variant].first_payload_field + position)
             _ -> case_item(offset + 1)
+        }
+    }
+    machine payload_name(offset: i32, variant: i32, position: i32, slot: i32) {
+        let name: OmegaRelativeSpan = self.parser.data_payload_fields[slot].name;
+        transition self.resolve_payload_field(source, variant, name.start, name.end) == 65536 + slot {
+            true -> payload(offset, variant, position + 1)
+            _ -> duplicate(name.start)
         }
     }
     machine cmp_case(offset: i32, earlier: i32, name: OmegaRelativeSpan, prev: OmegaRelativeSpan) {

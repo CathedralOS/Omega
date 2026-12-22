@@ -176,14 +176,14 @@ machine OmegaScalarCompiler::demand_push_expr(@mutable self, expr_index: i32) {
     }
 }
 
-// An erased binding still needs ownership and proof checks. Never let
-// parsing an unselected dependency give that binding a runtime slot.
-machine OmegaScalarCompiler::demand_field(@mutable self, source: @[u8], field: OmegaDataFieldSyntax) -> i32 {
-    transition field.is_erased {
-        0 -> runtime()
+// A template keeps the authored field and follows its type and domain
+// dependencies. A concrete field still needs witness and ownership checks.
+machine OmegaScalarCompiler::demand_field(@mutable self, source: @[u8], owner: OmegaDataSyntax, field: OmegaDataFieldSyntax) -> i32 {
+    transition (field.is_erased == 0) || (self.is_generic_template_row(owner) == 1) {
+        true -> dependencies()
         _ -> unsupported()
     }
-    machine runtime() {
+    machine dependencies() {
         self.demand_push_type(field.type_reference);
         self.demand_drain_stacks(source);
         return 1;
@@ -1068,7 +1068,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         }
     }
     machine data_field(index: i32, row: OmegaDataSyntax, offset: i32) {
-        transition self.demand_field(source, self.parser.data_fields[row.first_field + offset]) {
+        transition self.demand_field(source, row, self.parser.data_fields[row.first_field + offset]) {
             1 -> data_fields(index, row, offset + 1)
             _ -> 0
         }
@@ -1086,7 +1086,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         }
     }
     machine data_case_payload(index: i32, row: OmegaDataSyntax, offset: i32, c: OmegaDataCaseSyntax, p: i32) {
-        transition self.demand_field(source, self.parser.data_payload_fields[c.first_payload_field + p]) {
+        transition self.demand_field(source, row, self.parser.data_payload_fields[c.first_payload_field + p]) {
             1 -> data_case_payloads(index, row, offset, c, p + 1)
             _ -> 0
         }

@@ -1,0 +1,2 @@
+data Wrapper<T> { proof: u8; proof [erased]: T; }
+machine main() -> u8 { 42 }

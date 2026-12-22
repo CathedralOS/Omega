@@ -1,0 +1,3 @@
+public data P<T> [linear, erased] {}
+public data W<T> [linear] { proof [erased]: P<T> in P::Missing<T>; }
+machine main() -> u8 { 42 }
