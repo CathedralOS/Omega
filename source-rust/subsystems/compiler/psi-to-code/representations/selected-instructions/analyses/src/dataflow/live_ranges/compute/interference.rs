@@ -1,9 +1,12 @@
 // Computes pairwise virtual-register `VirtualInterferences` from per-block live-range fragments using full-block bitsets and augmented interval trees.
 
-#[cfg(test)]
-use super::LiveRangeFragment;
 use super::{
-    BlockPointDomain, SelectedBlockId, VirtualInterference, VirtualInterferences, VirtualLiveRange,
+    BlockPointDomain, LiveRangeFragment, LiveRangePoint, RegisterOperandAccess, SelectedBlockId,
+    VirtualFixedConstraintSite, VirtualInterference, VirtualInterferences, VirtualLiveRange,
+};
+use selected_instructions::{
+    EdgeRegisterTransfer, SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionKind,
+    SelectedValueTransport, VirtualRegisterId, terminator_successors,
 };
 
 #[derive(Clone, Copy)]
@@ -524,6 +527,314 @@ pub(super) fn interference_with_domains(
         pairs.sort_unstable_and_dedup();
     }
     pairs
+}
+
+#[inline]
+fn is_pure_same_class_copy(kind: SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::CopyI64
+            | SelectedInstructionKind::CopyFloat64
+            | SelectedInstructionKind::PackedCopy128Reg
+            | SelectedInstructionKind::PackedCopy256Reg
+            | SelectedInstructionKind::PackedCopy512Reg
+    )
+}
+
+#[inline]
+fn register_live_at(fragments: &[LiveRangeFragment], point: LiveRangePoint) -> bool {
+    if fragments.len() <= 8 {
+        return fragments
+            .iter()
+            .any(|fragment| fragment.start <= point && point < fragment.end);
+    }
+    let position = fragments.partition_point(|fragment| fragment.start <= point);
+    position > 0 && point < fragments[position - 1].end
+}
+
+/// Filters out false interference edges between value-equivalent pure copies.
+///
+/// Interval-overlap interference marks `dst = Copy(src)` as conflicting with
+/// `src` whenever `src` remains live after the copy (for example, base-pointer
+/// copies feeding `[base + offset]` loads/stores). When `dst` is defined solely
+/// by a pure same-class register copy from `src` and `src` is never written
+/// while `dst` is live, both registers hold the exact same value throughout
+/// their overlap and may safely share one physical register.
+pub(super) fn filter_copy_equivalent_interference(
+    interference: VirtualInterferences,
+    selected: &SelectedFunction,
+    virtual_rows: &[VirtualLiveRange],
+    block_domains: &[BlockPointDomain],
+    edge_transfers: &[EdgeRegisterTransfer],
+) -> VirtualInterferences {
+    const NO_ROW: u32 = u32::MAX;
+    let row_count = virtual_rows.len();
+    if interference.is_empty() || row_count <= 1 {
+        return interference;
+    }
+
+    let mut rows_identity = true;
+    let mut max_reg_id = 0usize;
+    for (row_index, range) in virtual_rows.iter().enumerate() {
+        let reg_id = range.virtual_register.0 as usize;
+        if reg_id != row_index {
+            rows_identity = false;
+        }
+        if reg_id > max_reg_id {
+            max_reg_id = reg_id;
+        }
+    }
+    let reg_to_row = if rows_identity {
+        Vec::new()
+    } else {
+        let mut table = vec![NO_ROW; max_reg_id + 1];
+        for (row_index, range) in virtual_rows.iter().enumerate() {
+            let slot = &mut table[range.virtual_register.0 as usize];
+            if *slot == NO_ROW {
+                *slot = row_index as u32;
+            }
+        }
+        table
+    };
+    let lookup_row = |register: VirtualRegisterId| -> Option<usize> {
+        let reg_id = register.0 as usize;
+        if rows_identity {
+            (reg_id < row_count).then_some(reg_id)
+        } else {
+            reg_to_row
+                .get(reg_id)
+                .copied()
+                .filter(|&row| row != NO_ROW)
+                .map(|row| row as usize)
+        }
+    };
+
+    let max_block_id = block_domains
+        .iter()
+        .map(|domain| domain.block.0 as usize)
+        .max()
+        .unwrap_or(0);
+    let mut block_starts = vec![LiveRangePoint(u32::MAX); max_block_id + 1];
+    for domain in block_domains {
+        block_starts[domain.block.0 as usize] = domain.start;
+    }
+    let block_start_of = |block: SelectedBlockId| -> Option<LiveRangePoint> {
+        block_starts
+            .get(block.0 as usize)
+            .copied()
+            .filter(|point| point.0 != u32::MAX)
+    };
+    let entry_block_start = block_start_of(selected.entry_block);
+
+    let mut ineligible = vec![false; row_count];
+    for (row_index, range) in virtual_rows.iter().enumerate() {
+        let mut def_count = 0u32;
+        let mut has_use_def = false;
+        for occurrence in &range.occurrences {
+            match occurrence.access {
+                RegisterOperandAccess::Use => {}
+                RegisterOperandAccess::Def => def_count += 1,
+                RegisterOperandAccess::UseDef => has_use_def = true,
+            }
+        }
+        let has_entry_constraint = range
+            .fixed_constraints
+            .iter()
+            .any(|constraint| matches!(constraint.site, VirtualFixedConstraintSite::Entry));
+        let live_at_entry = entry_block_start
+            .is_some_and(|entry_start| register_live_at(&range.fragments, entry_start));
+        if def_count != 1 || has_use_def || has_entry_constraint || live_at_entry {
+            ineligible[row_index] = true;
+        }
+    }
+
+    let mut param_write_pairs: Vec<(u32, LiveRangePoint)> = Vec::new();
+    let mut record_param_write = |parameter: VirtualRegisterId, target_block: SelectedBlockId| {
+        if let Some(param_row) = lookup_row(parameter) {
+            ineligible[param_row] = true;
+            if let Some(start_point) = block_start_of(target_block) {
+                param_write_pairs.push((param_row as u32, start_point));
+            }
+        }
+    };
+    for transfer in edge_transfers {
+        record_param_write(transfer.parameter, transfer.target);
+    }
+    for block in &selected.blocks {
+        for successor in terminator_successors(&block.terminator) {
+            for binding in &successor.bindings {
+                if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
+                    record_param_write(parameter, successor.block);
+                }
+            }
+            if let Some(case) = &successor.structural_case {
+                for payload in &case.payloads {
+                    if let SelectedCasePayloadTransport::Registers { parameter, .. } =
+                        payload.transport
+                    {
+                        record_param_write(parameter, successor.block);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut copy_parent = vec![NO_ROW; row_count];
+    let mut candidate_copy_count = 0usize;
+    for block in &selected.blocks {
+        for instruction in &block.instructions {
+            if !is_pure_same_class_copy(instruction.kind) {
+                continue;
+            }
+            let [source_op, dest_op] = instruction.operands.as_slice() else {
+                continue;
+            };
+            if source_op.access != RegisterOperandAccess::Use
+                || dest_op.access != RegisterOperandAccess::Def
+                || source_op.early_clobber
+                || dest_op.early_clobber
+                || source_op.virtual_register == dest_op.virtual_register
+            {
+                continue;
+            }
+            let (Some(source_row), Some(dest_row)) = (
+                lookup_row(source_op.virtual_register),
+                lookup_row(dest_op.virtual_register),
+            ) else {
+                continue;
+            };
+            if ineligible[dest_row]
+                || virtual_rows[source_row].class != virtual_rows[dest_row].class
+            {
+                continue;
+            }
+            if copy_parent[dest_row] == NO_ROW {
+                copy_parent[dest_row] = source_row as u32;
+                candidate_copy_count += 1;
+            } else {
+                copy_parent[dest_row] = NO_ROW;
+                ineligible[dest_row] = true;
+            }
+        }
+    }
+    if candidate_copy_count == 0 {
+        return interference;
+    }
+
+    if param_write_pairs.len() > 1 {
+        param_write_pairs.sort_unstable();
+        param_write_pairs.dedup();
+    }
+    let mut param_write_offsets = Vec::new();
+    let mut param_write_points = Vec::new();
+    if !param_write_pairs.is_empty() {
+        param_write_offsets.resize(row_count + 1, 0u32);
+        for &(row_id, _) in &param_write_pairs {
+            param_write_offsets[row_id as usize + 1] += 1;
+        }
+        for row_index in 0..row_count {
+            param_write_offsets[row_index + 1] += param_write_offsets[row_index];
+        }
+        param_write_points.resize(param_write_pairs.len(), LiveRangePoint(0));
+        let mut cursors = param_write_offsets[..row_count].to_vec();
+        for &(row_id, point) in &param_write_pairs {
+            let slot = cursors[row_id as usize] as usize;
+            param_write_points[slot] = point;
+            cursors[row_id as usize] += 1;
+        }
+    }
+
+    let source_written_while_dest_live = |source_row: usize, dest_row: usize| -> bool {
+        let dest_fragments = &virtual_rows[dest_row].fragments;
+        if dest_fragments.is_empty() {
+            return false;
+        }
+        for occurrence in &virtual_rows[source_row].occurrences {
+            if occurrence.access != RegisterOperandAccess::Use
+                && register_live_at(dest_fragments, occurrence.point)
+            {
+                return true;
+            }
+        }
+        if !param_write_offsets.is_empty() {
+            let start = param_write_offsets[source_row] as usize;
+            let end = param_write_offsets[source_row + 1] as usize;
+            for &entry_point in &param_write_points[start..end] {
+                if register_live_at(dest_fragments, entry_point) {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    let mut any_valid_copy = false;
+    for (dest_row, parent_slot) in copy_parent.iter_mut().enumerate() {
+        let source_row = *parent_slot;
+        if source_row == NO_ROW {
+            continue;
+        }
+        if source_written_while_dest_live(source_row as usize, dest_row) {
+            *parent_slot = NO_ROW;
+        } else {
+            any_valid_copy = true;
+        }
+    }
+    if !any_valid_copy {
+        return interference;
+    }
+
+    let mut copy_root: Vec<u32> = (0..row_count as u32).collect();
+    for row_index in 0..row_count {
+        let direct_parent = copy_parent[row_index];
+        if direct_parent == NO_ROW {
+            continue;
+        }
+        let mut root = direct_parent as usize;
+        let mut steps = 0usize;
+        while steps < row_count {
+            let next = copy_parent[root];
+            if next == NO_ROW {
+                break;
+            }
+            let next_row = next as usize;
+            if next_row == row_index
+                || virtual_rows[next_row].class != virtual_rows[row_index].class
+                || source_written_while_dest_live(next_row, row_index)
+            {
+                break;
+            }
+            root = next_row;
+            steps += 1;
+        }
+        if root != row_index && !source_written_while_dest_live(root, row_index) {
+            copy_root[row_index] = root as u32;
+        }
+    }
+
+    let should_keep = |edge: VirtualInterference| -> bool {
+        let (Some(lower_row), Some(higher_row)) = (lookup_row(edge.lower), lookup_row(edge.higher))
+        else {
+            return true;
+        };
+        if copy_root[lower_row] != copy_root[higher_row] {
+            return true;
+        }
+        virtual_rows[lower_row].class != virtual_rows[higher_row].class
+    };
+
+    let any_removed = interference.iter().any(|edge| !should_keep(edge));
+    if !any_removed {
+        return interference;
+    }
+
+    let mut filtered = VirtualInterferences::new();
+    for edge in interference.iter() {
+        if should_keep(edge) {
+            filtered.push(edge);
+        }
+    }
+    filtered
 }
 
 #[cfg(test)]

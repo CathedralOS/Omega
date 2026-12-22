@@ -205,6 +205,19 @@ pub(super) fn coalesce(
     if std::env::var_os("OMEGA_RESEARCH_BASELINE").is_some() {
         return;
     }
+    let max_view = homes
+        .iter()
+        .flatten()
+        .map(|view| usize::from(view.0))
+        .max()
+        .unwrap_or(0);
+    let mut used_preserved = vec![false; max_view + 1];
+    for view in homes.iter().flatten().copied() {
+        preference.mark_used(view, &mut used_preserved);
+    }
+    let introduces_no_new_save =
+        |view: RegisterViewId| preference.slice_cost(view, &used_preserved) <= 2;
+
     let mut exchange = Exchange {
         domains,
         conflicts,
@@ -251,7 +264,7 @@ pub(super) fn coalesce(
             else {
                 continue;
             };
-            if view == current || view == wanted || preference.slice_cost(view, &[]) != 0 {
+            if view == current || view == wanted || !introduces_no_new_save(view) {
                 continue;
             }
             let votes = weight(view);
@@ -266,7 +279,7 @@ pub(super) fn coalesce(
         // Counting lost votes and all shared edges also covers affinities between the
         // two moving domains. The strict gain pays for any lost matches.
         let _ = exchange.try_view(index, wanted, |blocker, old, replacement, assigned| {
-            preference.slice_cost(replacement, &[]) == 0
+            introduces_no_new_save(replacement)
                 && affinities.get_domain_affinities(blocker).len() <= 16
                 && affinities
                     .get_domain_affinities(blocker)
@@ -436,5 +449,107 @@ mod tests {
             false,
         );
         check_triangle(NativeTarget::linux_arm64(), ["x0", "x1", "w0", "w1"], false);
+    }
+
+    #[test]
+    fn recolor_coalesces_fanout_into_already_saved_callee_saved_view() {
+        use super::super::{PreparedAffinities, PreservationPreference};
+        use crate::register_mask::RegisterMask;
+        use selected_instructions::CopyAffinity;
+
+        let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let physical = environment.physical();
+        let rax = physical.model().view_named("rax").unwrap().id;
+        let rcx = physical.model().view_named("rcx").unwrap().id;
+        let rbx = physical.model().view_named("rbx").unwrap().id;
+        let class = physical.model().view(rax).unwrap().class;
+        let machine = MachineId::new(1).unwrap();
+        let block = SelectedBlockId(0);
+
+        let all_candidates = RegisterMask::bit(usize::from(rax.0))
+            | RegisterMask::bit(usize::from(rcx.0))
+            | RegisterMask::bit(usize::from(rbx.0));
+        let leg: Vec<_> = (0..5)
+            .map(|reg_id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(reg_id),
+                class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let domains: Vec<_> = leg
+            .iter()
+            .enumerate()
+            .map(|(index, register)| AllocationDomain {
+                leader_member: register,
+                extra_members: Vec::new(),
+                first_point: LiveRangePoint(index as u32),
+                candidates_mask: if index == 1 {
+                    RegisterMask::bit(usize::from(rbx.0))
+                } else {
+                    all_candidates
+                },
+                candidates: Vec::new(),
+            })
+            .collect();
+        let domain_of = [0u32, 1, 2, 3, 4];
+        // Domain 0 has a 3-copy fan-out to domains 1, 2, 3 (all already in callee-saved `rbx`).
+        // Domain 4 blocks `rbx` for domain 0, but can move to `rcx` (call-clobbered).
+        let ranges = FunctionLiveRanges {
+            machine,
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: vec![VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(4),
+            }]
+            .into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: vec![
+                CopyAffinity {
+                    block,
+                    instruction: SelectedInstructionId(0),
+                    source: VirtualRegisterId(1),
+                    destination: VirtualRegisterId(0),
+                },
+                CopyAffinity {
+                    block,
+                    instruction: SelectedInstructionId(1),
+                    source: VirtualRegisterId(2),
+                    destination: VirtualRegisterId(0),
+                },
+                CopyAffinity {
+                    block,
+                    instruction: SelectedInstructionId(2),
+                    source: VirtualRegisterId(3),
+                    destination: VirtualRegisterId(0),
+                },
+            ],
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        };
+        let affinities =
+            PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let conflicts =
+            PreparedConflicts::new(0, &domains, &domain_of, &ranges, physical, &affinities)
+                .unwrap();
+        let preference =
+            PreservationPreference::with_avoided_views(physical, RegisterMask::EMPTY, &[]);
+
+        let mut homes = [Some(rax), Some(rbx), Some(rbx), Some(rbx), Some(rbx)];
+        coalesce(&domains, &conflicts, &mut homes, &affinities, &preference);
+        assert_eq!(
+            homes[0],
+            Some(rbx),
+            "fan-out domain should coalesce into already-saved callee-saved rbx"
+        );
+        assert_ne!(
+            homes[4],
+            Some(rbx),
+            "interfering blocker must be displaced out of rbx"
+        );
     }
 }

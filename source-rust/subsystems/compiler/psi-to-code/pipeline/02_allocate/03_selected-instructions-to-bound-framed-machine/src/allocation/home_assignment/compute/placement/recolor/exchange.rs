@@ -11,8 +11,9 @@ mod groups;
 #[cfg(test)]
 pub(in crate::allocation::home_assignment::compute) use groups::refine;
 
-// Bound scratch independently of the visit budget.
-pub(in crate::allocation::home_assignment::compute::placement) const MAX_DOMAINS: usize = 1024;
+// Bound scratch independently of the visit budget while covering large
+// functions (such as codec kernels) that exceed 1024 allocation domains.
+pub(in crate::allocation::home_assignment::compute::placement) const MAX_DOMAINS: usize = 4096;
 
 struct Trial<'data, 'rows> {
     domains: &'data [AllocationDomain<'rows>],
@@ -161,7 +162,9 @@ impl Trial<'_, '_> {
     }
 
     fn coalesce(&mut self) -> Option<bool> {
-        let mut changed = false;
+        // Prioritize highest loop-weighted missed copies first so hot loop
+        // and base-pointer copies are coalesced before cold outer-block moves.
+        let mut missed: Vec<(u16, usize, usize)> = Vec::new();
         for index in 0..self.domains.len() {
             for row in self.copies.get_domain_affinities(index) {
                 self.charge()?;
@@ -172,12 +175,32 @@ impl Trial<'_, '_> {
                 if wanted == self.colors[index] || !self.accepts(index, wanted) {
                     continue;
                 }
-                if self.exchange(index, wanted, true).is_none() {
-                    self.undo(0);
-                } else {
-                    self.changes.clear();
-                    changed = true;
-                }
+                missed.push((row.weight, index, peer));
+            }
+        }
+        if missed.is_empty() {
+            return Some(false);
+        }
+        if missed.len() > 1 {
+            missed.sort_unstable_by(|left, right| {
+                right
+                    .0
+                    .cmp(&left.0)
+                    .then_with(|| left.1.cmp(&right.1))
+                    .then_with(|| left.2.cmp(&right.2))
+            });
+        }
+        let mut changed = false;
+        for (_, index, peer) in missed {
+            let wanted = self.colors[peer];
+            if wanted == self.colors[index] || !self.accepts(index, wanted) {
+                continue;
+            }
+            if self.exchange(index, wanted, true).is_none() {
+                self.undo(0);
+            } else {
+                self.changes.clear();
+                changed = true;
             }
         }
         Some(changed)
@@ -242,7 +265,7 @@ pub(in crate::allocation::home_assignment::compute) fn improve(
         changes: Vec::new(),
         membership_epoch: vec![0; domains.len()],
         current_epoch: 0,
-        remaining: 8192,
+        remaining: 8192.max(domains.len().saturating_mul(16)).min(65_536),
     };
     if trial.improve(preference).is_none() {
         trial.undo(0);
