@@ -129,6 +129,7 @@ machine projections(
             let ok: bool8 = match row.action {
                 |values|::MatchFieldAction::Bind { binding } -> {
                     let member: |values|::TableMemberExpression = |values|::TableMemberExpression {
+                        record_projection: true,
                         receiver: subject,
                         member: row.member,
                         selector: row.selector,

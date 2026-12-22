@@ -373,8 +373,20 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
     let start: u32 = typed.pool.args_count;
     check(|types|::append_type_arg(@mutable typed.pool, field));
     let declared: u32 = |declarations|::finish_instance(family, start, 1, @mutable typed);
-    let projected: u32 = |input_indices|::bind_projection(@tables.expressions, @resolved, handle(3), declared, @mutable typed);
-    let other: u32 = |input_indices|::bind_projection(@tables.expressions, @resolved, handle(4), declared, @mutable typed);
+    let projected: u32 = |input_indices|::bind_projection(
+        @tables.expressions,
+        @resolved,
+        |expressions|::TableMemberExpression { receiver: handle(3), .. },
+        declared,
+        @mutable typed
+    );
+    let other: u32 = |input_indices|::bind_projection(
+        @tables.expressions,
+        @resolved,
+        |expressions|::TableMemberExpression { receiver: handle(4), .. },
+        declared,
+        @mutable typed
+    );
     check(|types|::is_ok(@typed) && projected != other && projected != declared);
     let captured: |types|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, handle(5), @typed);
     let actual: u32 = |declarations|::index_argument(@mutable typed, captured);
@@ -383,7 +395,43 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
     typed.member_fields[4] = right;
     let sibling: |types|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, handle(5), @typed);
     check(|declarations|::index_argument(@mutable typed, sibling) != actual);
-    check(|input_indices|::bind_projection(@tables.expressions, @resolved, handle(1), declared, @mutable typed) == |types|::TYPE_NONE);
+
+    // Record lets project directly from the shared initializer. Its first
+    // expression handle has the same numeric index as the first match capture.
+    let record: |expressions|::TableMemberExpression = |expressions|::TableMemberExpression { receiver: handle(1), record_projection: true, .. };
+    let second: |expressions|::TableMemberExpression = |expressions|::TableMemberExpression { receiver: handle(2), record_projection: true, .. };
+    tables.expressions.nodes[4] = |expressions|::ExpressionNode::Member { value: record };
+    typed.member_fields[4] = left;
+    let size: |types|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, handle(5), @typed);
+    let local: u32 = |declarations|::index_argument(@mutable typed, size);
+    let unpacked: u32 = |input_indices|::bind_projection(@tables.expressions, @resolved, record, declared, @mutable typed);
+    let distinct: u32 = |input_indices|::bind_projection(@tables.expressions, @resolved, second, declared, @mutable typed);
+    let slot: u64 = |types|::type_data_b(@typed.pool, unpacked) as u64;
+    check(|types|::is_ok(@typed) && slot < typed.pool.args.length && typed.pool.args[slot] == local);
+    check(unpacked != distinct && unpacked != projected && distinct != other && unpacked != declared);
+
+    // A region's address and length are both indices of the captured record.
+    typed.expr_types[4] = |types|::TYPE_ADDRESS;
+    typed.member_fields[4] = right;
+    let address_value: |types|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, handle(5), @typed);
+    let base: u32 = |declarations|::index_argument(@mutable typed, address_value);
+    let address_field: u32 = |declarations|::named_argument(@mutable typed, |symbols|::KIND_FIELD, right, |types|::TYPE_ADDRESS);
+    let args: u32 = typed.pool.args_count;
+    check(|types|::append_type_arg(@mutable typed.pool, address_field));
+    check(|types|::append_type_arg(@mutable typed.pool, field));
+    let indexed: u32 = |declarations|::finish_instance(family, args, 2, @mutable typed);
+    let region: u32 = |input_indices|::bind_projection(@tables.expressions, @resolved, record, indexed, @mutable typed);
+    let pair: u64 = |types|::type_data_b(@typed.pool, region) as u64;
+    check(|types|::is_ok(@typed) && base != local && pair + 1 < typed.pool.args.length);
+    check(typed.pool.args[pair] == base && typed.pool.args[pair + 1] == local);
+
+    check(|input_indices|::bind_projection(
+        @tables.expressions,
+        @resolved,
+        |expressions|::TableMemberExpression { receiver: handle(1), .. },
+        declared,
+        @mutable typed
+    ) == |types|::TYPE_NONE);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
 

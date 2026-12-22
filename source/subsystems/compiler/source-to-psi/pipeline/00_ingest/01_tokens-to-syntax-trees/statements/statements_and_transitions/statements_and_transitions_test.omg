@@ -1,3 +1,4 @@
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use sequence.omg;
@@ -34,6 +35,39 @@ machine assert_true(
         false -> {
             crash Trap;
         }
+    }
+}
+
+public machine test_record_let_projects_from_the_shared_subject()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let subject: |relocation|::PageHandle = |relocation|::PageHandle { generation: 1, arena_index: 1 };
+    tables.expressions.nodes[0] = |values|::ExpressionNode::Name { .. };
+    tables.expressions.count = 1;
+    let base: |ids|::Identifier = |ids|::ident_new_owned(@mutable tables.statements.generated_names, "base", |relocation|::SyntaxSourceSpan { .. });
+    let length: |ids|::Identifier = |ids|::ident_new_owned(@mutable tables.statements.generated_names, "length", |relocation|::SyntaxSourceSpan { .. });
+    tables.expressions.match_fields[0] = |values|::TableMatchField {
+        member: base,
+        action: |values|::MatchFieldAction::Bind { binding: base },
+        ..
+    };
+    tables.expressions.match_fields[1] = |values|::TableMatchField {
+        member: length,
+        action: |values|::MatchFieldAction::Bind { binding: length },
+        ..
+    };
+    tables.expressions.match_field_count = 2;
+    assert_true(|entry|::bind_pattern_let(@mutable tables, 0, 2, |relocation|::PageHandle { .. }, subject, |relocation|::SyntaxSourceSpan { .. }));
+    assert_true(tables.expressions.count == 3);
+    match tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Member { value } -> assert_true(value.record_projection && value.receiver.arena_index == subject.arena_index),
+        _ -> assert_true(false)
+    };
+    match tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Member { value } -> assert_true(value.record_projection && value.receiver.arena_index == subject.arena_index),
+        _ -> assert_true(false)
     }
 }
 

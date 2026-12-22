@@ -659,7 +659,7 @@ machine finish_expression_type(
                                         false -> {
                                             typed.member_fields[slot] = field_sym;
                                             let declared: u32 = |records|::field_type(resolved, typed, recv_ty, field_sym);
-                                            |input_indices|::bind_projection(@tables.expressions, resolved, value.receiver, declared, typed)
+                                            |input_indices|::bind_projection(@tables.expressions, resolved, value, declared, typed)
                                         }
                                     }
                                 },

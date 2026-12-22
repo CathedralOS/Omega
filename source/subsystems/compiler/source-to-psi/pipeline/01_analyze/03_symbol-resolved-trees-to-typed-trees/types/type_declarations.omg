@@ -656,7 +656,8 @@ public machine named_argument(
 ) -> u32 {
     let binding: u64 = symbol as u64;
     transition {
-        kind == |rside|::KIND_FIELD && carrier == |tside|::TYPE_U64 -> index_argument(typed, |tside|::IndexValue::Input { symbol: symbol, position: 0 }),
+        kind == |rside|::KIND_FIELD && |tside|::is_int_type(@typed.pool, carrier) ->
+            index_argument(typed, |tside|::IndexValue::Input { symbol: symbol, position: 0 }),
         (kind == |rside|::KIND_LOCAL || kind == |rside|::KIND_PARAMETER) && |tside|::is_int_type(@typed.pool, carrier) -> {
             let saved: |tside|::IndexValue = match binding > 0 && binding <= typed.index_values.length {
                 true -> typed.index_values[binding - 1],

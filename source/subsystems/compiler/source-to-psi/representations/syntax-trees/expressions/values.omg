@@ -565,6 +565,8 @@ public machine insert_subjects(
 // The access spans the dot through the final name. The expression itself
 // points at the member name, even when a qualifier was written.
 public data TableMemberExpression [copy] {
+    // Sibling projections in a record let share the initializer expression.
+    record_projection: bool8;
     // Named reads use the default selector. Positional projections keep their zero-based field.
     selector: |semantics|::PatternSelector;
     receiver: |rel|::PageHandle;
