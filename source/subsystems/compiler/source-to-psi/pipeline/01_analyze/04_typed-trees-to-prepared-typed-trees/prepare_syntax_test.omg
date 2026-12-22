@@ -609,6 +609,55 @@ public machine test_const_eval_dependency_group_and_cycles()
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_CYCLE);
 }
 
+public machine test_index_constant_after_reusing_its_syntax_page()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    mutable tables: |trees|::SyntaxTreeTables;
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    |tside|::init_typed_side_table(@mutable typed);
+    |trees|::clear(@mutable tables);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let array_name: u32 = |rside|::intern_name(@mutable resolved.names, "Table");
+    let item_name: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+    let array: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, array_name, true, 0, 0, 1);
+    let item: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, item_name, true, 1, 2, 3);
+    tables.expressions.count = 3;
+    tables.expressions.nodes[0] = make_uint_node(7);
+    tables.expressions.nodes[1] = make_uint_node(42);
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 2) };
+    tables.expressions.handle_count = 2;
+    tables.expressions.expression_handles[0] = make_handle(0);
+    tables.expressions.expression_handles[1] = make_handle(1);
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(2),.. }, array, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+
+    // Reuse all three handles. Only symbol constants cross the page boundary.
+    resolved.active_module = 2;
+    resolved.expr_syms[0] = array;
+    tables.expressions.nodes[0] = make_name_node();
+    tables.expressions.nodes[1] = make_uint_node(1);
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Indexed {
+        expression: |exprs|::TableIndexedExpression { collection: make_handle(0), index: make_handle(1) }
+    };
+    tables.expressions.handle_count = 0;
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    prepared.expr_const[0] = |pside|::const_none();
+    prepared.expr_const[1] = |pside|::const_none();
+    prepared.expr_const[2] = |pside|::const_none();
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(2),.. }, item, @mutable prepared);
+    let selected: |pside|::ConstValue = |pside|::get_sym_const(@prepared, item);
+    require_ok(|prep|::is_ok(@prepared) && selected.kind == |pside|::CONST_UINT && selected.u64_val == 42);
+    let saved: |pside|::ConstValue = |pside|::get_sym_const(@prepared, array);
+    require_ok(|pside|::array_element(@prepared, saved, |pside|::const_uint(2)).kind == |pside|::CONST_NONE);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::array_element(@prepared, saved, |pside|::const_uint(0)).kind == |pside|::CONST_NONE);
+}
+
 public machine test_const_projection_substitution_and_folding()
     satisfies PrepareSyntaxTests::run
     crashes? Trap {
@@ -5285,19 +5334,17 @@ public machine test_canonical_type_symbol_unwraps_type_aliases()
         39u64,
         43u64
     );
-    require_ok(inner_sym != 0u32 && alias_sym != 0u32 && gen_alias_sym != 0u32 && empty_alias_sym != 0u32 && u64_sym != 0u32 && u64_alias_sym != 0u32);
-    require_ok((gen_alias_sym as u64) <= resolved.type_parameters.length);
-    resolved.type_parameters[(gen_alias_sym - 1u32) as u64] = make_span(0u64, 1u64);
+    resolved.type_parameters[symbol_slot(gen_alias_sym)] = make_span(0u64, 1u64);
 
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let inner_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
-    typed.sym_types[(inner_sym - 1u32) as u64] = inner_ty;
-    typed.sym_types[(alias_sym - 1u32) as u64] = inner_ty;
-    typed.sym_types[(gen_alias_sym - 1u32) as u64] = inner_ty;
-    typed.sym_types[(empty_alias_sym - 1u32) as u64] = |tside|::TYPE_NONE;
-    typed.sym_types[(u64_sym - 1u32) as u64] = |tside|::TYPE_U64;
-    typed.sym_types[(u64_alias_sym - 1u32) as u64] = |tside|::TYPE_U64;
+    typed.sym_types[symbol_slot(inner_sym)] = inner_ty;
+    typed.sym_types[symbol_slot(alias_sym)] = inner_ty;
+    typed.sym_types[symbol_slot(gen_alias_sym)] = inner_ty;
+    typed.sym_types[symbol_slot(empty_alias_sym)] = |tside|::TYPE_NONE;
+    typed.sym_types[symbol_slot(u64_sym)] = |tside|::TYPE_U64;
+    typed.sym_types[symbol_slot(u64_alias_sym)] = |tside|::TYPE_U64;
 
     // Positive twins: non-generic nominal & builtin aliases resolve to their canonical concrete symbol.
     require_ok(|static_args|::canonical_type_symbol(@resolved, @typed, inner_sym) == inner_sym);
@@ -5306,4 +5353,14 @@ public machine test_canonical_type_symbol_unwraps_type_aliases()
     // Negative twins: generic alias and untyped alias fail closed to SYMBOL_NONE.
     require_ok(|static_args|::canonical_type_symbol(@resolved, @typed, gen_alias_sym) == |rside|::SYMBOL_NONE);
     require_ok(|static_args|::canonical_type_symbol(@resolved, @typed, empty_alias_sym) == |rside|::SYMBOL_NONE);
+
+    machine symbol_slot(
+        symbol: u32
+    ) -> u64
+        crashes? Trap
+        ensures result < |rside|::MAX_SYMBOLS {
+        let slot: u64 = (symbol as u64) -| 1;
+        require_ok(symbol > 0 && slot < |rside|::MAX_SYMBOLS);
+        slot
+    }
 }
