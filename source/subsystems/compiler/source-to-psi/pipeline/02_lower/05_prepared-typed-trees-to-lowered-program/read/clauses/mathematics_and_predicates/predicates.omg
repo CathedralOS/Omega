@@ -1,6 +1,5 @@
 // Stage 05 domain predicate collection, ancestor refinement chains,
-// O(N) formal subject matching, and reused subject-binding plans
-// (mirroring read/clauses/predicates.rs).
+// O(N) formal subject matching, and validated domain expansion.
 
 public const PRED_OK: u64 = 0u64;
 public const PRED_REJECT: u64 = 1u64;
@@ -11,13 +10,6 @@ public const FACT_EXPR: u64 = 0u64;
 public const FACT_SELF_MEMBERSHIP: u64 = 1u64;
 public const FACT_FIELD_MEMBERSHIP: u64 = 2u64;
 public const FACT_PROPOSITION: u64 = 3u64;
-
-public const MAX_PREDICATE_FRAMES: u64 = 65536u64;
-public const MAX_PREDICATE_FACTS: u64 = 65536u64;
-public const MAX_PREDICATE_DEFS: u64 = 65536u64;
-const MAX_PREDICATE_UNPUSHED: u64 = 131072u64;
-const MAX_PREDICATE_STACK_FACTS: u64 = 4294967296u64;
-const PREDICATE_UNPUSHED_WEIGHT: u64 = 65538u64;
 
 public data FormalSlot [copy] {
     erased: bool8;
@@ -56,11 +48,6 @@ public data CollectResult [copy] {
     status: u64;
     out_len: u64;
     expanded_len: u64;
-}
-
-public data OfValuePlan [copy] {
-    bound_allocations: u64;
-    enclosing_clones: u64;
 }
 
 machine formal_scalar_loop(
@@ -234,7 +221,7 @@ machine ancestor_members_loop(
     }
 }
 
-// Mirrors predicates.rs::ancestor_domains with empty fast path and reused chain scratch.
+// Reuse chain scratch across members.
 public machine collect_ancestor_domains(
     defs: @[DomainDef],
     members: @[u64],
@@ -248,464 +235,218 @@ public machine collect_ancestor_domains(
     }
 }
 
-machine contains_expanded(
-    expanded_dom: @[u64],
-    expanded_nested: @[bool8],
-    len: u64,
-    dom: u64,
-    nested: bool8,
-    idx: u64
-) -> bool8
-    requires len <= expanded_dom.length
-    requires len <= expanded_nested.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
-        false -> false,
-        true ->
-            match expanded_dom[idx] == dom && expanded_nested[idx] == nested {
-                true -> true,
-                false -> contains_expanded(expanded_dom, expanded_nested, len, dom, nested, idx + 1u64)
-            }
-    }
+public data Expansion [copy] {
+    dom: u64;
+    nested: bool8;
 }
 
 public data CollectFrame [copy] {
-    dom: u64;
-    nested: bool8;
-    f_idx: u64;
-    f_end: u64;
+    key: Expansion;
+    next: u64;
+    end: u64;
 }
 
-machine visiting_has_dom(
-    frames: @[CollectFrame],
-    sp: u64,
-    dom: u64,
+data FactAction [copy] {
+    case Skip;
+    case Emit;
+    case Enter(frame: CollectFrame);
+    case Fail(status: u64);
+}
+
+// Completed expansions distinguish root and nested reads. An active domain
+// cannot be entered again, even across the root-to-nested boundary.
+machine completed(
+    expanded: @[Expansion],
+    key: Expansion,
     idx: u64
 ) -> bool8
-    requires sp <= frames.length
-    requires idx <= sp
-    terminates by sp - idx {
-    match idx < sp {
+    requires idx <= expanded.length
+    terminates by expanded.length - idx {
+    match idx < expanded.length {
         false -> false,
         true ->
-            match frames[idx].dom == dom {
+            match expanded[idx].dom == key.dom && expanded[idx].nested == key.nested {
                 true -> true,
-                false -> visiting_has_dom(frames, sp, dom, idx + 1u64)
+                false -> completed(expanded, key, idx + 1u64)
             }
     }
 }
 
-machine collect_stack_loop(
+machine visiting(
+    frames: @[CollectFrame],
+    dom: u64,
+    idx: u64
+) -> bool8
+    requires idx <= frames.length
+    terminates by frames.length - idx {
+    match idx < frames.length {
+        false -> false,
+        true ->
+            match frames[idx].key.dom == dom {
+                true -> true,
+                false -> visiting(frames, dom, idx + 1u64)
+            }
+    }
+}
+
+machine enter_domain(
+    key: Expansion,
+    def: DomainDef,
+    fact_count: u64,
+    frames: @[CollectFrame],
+    expanded: @[Expansion]
+) -> FactAction {
+    match {
+        completed(expanded, key, 0u64) -> FactAction::Skip,
+        visiting(frames, key.dom, 0u64) -> FactAction::Fail { status: PRED_REJECT },
+        !def.has_predicates -> FactAction::Skip,
+        def.facts_start > fact_count -> FactAction::Fail { status: PRED_FOREIGN },
+        def.facts_len > fact_count - def.facts_start -> FactAction::Fail { status: PRED_FOREIGN },
+        _ -> FactAction::Enter {
+                frame: CollectFrame {
+                    key: key,
+                    next: def.facts_start,
+                    end: def.facts_start + def.facts_len
+                }
+            }
+    }
+}
+
+machine read_fact(
     defs: @[DomainDef],
-    facts: @[DomainFact],
-    frames: @mutable [CollectFrame],
-    sp: u64,
-    expanded_dom: @mutable [u64],
-    expanded_nested: @mutable [bool8],
-    exp_len: u64,
-    out_facts: @mutable [u64],
-    out_len: u64,
-    rem_unpushed: u64,
-    rem_stack_facts: u64
-) -> CollectResult
-    requires facts.length <= MAX_PREDICATE_FACTS
-    requires frames.length <= MAX_PREDICATE_FRAMES
-    requires sp <= frames.length
-    requires sp <= MAX_PREDICATE_FRAMES
-    requires exp_len <= expanded_dom.length
-    requires exp_len <= expanded_nested.length
-    requires out_len <= out_facts.length
-    requires rem_unpushed <= MAX_PREDICATE_UNPUSHED
-    requires rem_stack_facts <= MAX_PREDICATE_STACK_FACTS
-    ensures result.out_len <= out_facts.length
-    ensures result.expanded_len <= expanded_dom.length
-    ensures result.expanded_len <= expanded_nested.length
-    terminates by PREDICATE_UNPUSHED_WEIGHT * rem_unpushed + rem_stack_facts + sp {
-    match sp == 0u64 {
-        true -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
-        false -> {
-            let top: u64 = sp - 1u64;
-            let fr: CollectFrame = frames[top];
-            match fr.f_idx < fr.f_end && fr.f_idx < facts.length && fr.dom < defs.length {
-                false ->
-                    match exp_len < expanded_dom.length && exp_len < expanded_nested.length {
-                        false -> CollectResult {
-                                status: PRED_FOREIGN,
-                                out_len: out_len,
-                                expanded_len: exp_len
-                            },
-                        true -> {
-                            expanded_dom[exp_len] = fr.dom;
-                            expanded_nested[exp_len] = fr.nested;
-                            collect_stack_loop(
-                                defs,
-                                facts,
-                                frames,
-                                top,
-                                expanded_dom,
-                                expanded_nested,
-                                exp_len + 1u64,
-                                out_facts,
-                                out_len,
-                                rem_unpushed,
-                                rem_stack_facts
-                            )
-                        }
-                    },
-                true ->
-                    match rem_stack_facts == 0u64 {
-                        true -> CollectResult {
-                                status: PRED_FOREIGN,
-                                out_len: out_len,
-                                expanded_len: exp_len
-                            },
-                        false -> {
-                            let f: DomainFact = facts[fr.f_idx];
-                            frames[top] = CollectFrame {
-                                dom: fr.dom,
-                                nested: fr.nested,
-                                f_idx: fr.f_idx + 1u64,
-                                f_end: fr.f_end
-                            };
-                            let after_fact: u64 = rem_stack_facts - 1u64;
-                            match f.kind {
-                                1u64 ->
-                                    match !fr.nested && f.is_parent_fact {
-                                        true ->
-                                            collect_stack_loop(
-                                                defs,
-                                                facts,
-                                                frames,
-                                                sp,
-                                                expanded_dom,
-                                                expanded_nested,
-                                                exp_len,
-                                                out_facts,
-                                                out_len,
-                                                rem_unpushed,
-                                                after_fact
-                                            ),
-                                        false ->
-                                            match f.target_domain < defs.length {
-                                                false -> CollectResult {
-                                                        status: PRED_FOREIGN,
-                                                        out_len: out_len,
-                                                        expanded_len: exp_len
-                                                    },
-                                                true -> {
-                                                    let theory: DomainDef = defs[f.target_domain];
-                                                    match theory.requires_result_membership || !theory.complete_theory {
-                                                        true -> CollectResult {
-                                                                status: PRED_UNSERVED,
-                                                                out_len: out_len,
-                                                                expanded_len: exp_len
-                                                            },
-                                                        false ->
-                                                            match defs[fr.dom].carrier_id != theory.carrier_id {
-                                                                true -> CollectResult { status: PRED_REJECT, out_len: out_len, expanded_len: exp_len },
-                                                                false ->
-                                                                    match contains_expanded(
-                                                                            @expanded_dom[..],
-                                                                            @expanded_nested[..],
-                                                                            exp_len,
-                                                                            f.target_domain,
-                                                                            true,
-                                                                            0u64
-                                                                        ) {
-                                                                        true ->
-                                                                            collect_stack_loop(
-                                                                                defs,
-                                                                                facts,
-                                                                                frames,
-                                                                                sp,
-                                                                                expanded_dom,
-                                                                                expanded_nested,
-                                                                                exp_len,
-                                                                                out_facts,
-                                                                                out_len,
-                                                                                rem_unpushed,
-                                                                                after_fact
-                                                                            ),
-                                                                        false ->
-                                                                            match visiting_has_dom(@frames[..], sp, f.target_domain, 0u64) {
-                                                                                true ->
-                                                                                    CollectResult {
-                                                                                        status: PRED_REJECT,
-                                                                                        out_len: out_len,
-                                                                                        expanded_len: exp_len
-                                                                                    },
-                                                                                false ->
-                                                                                    match !theory.has_predicates {
-                                                                                        true ->
-                                                                                            collect_stack_loop(
-                                                                                                defs,
-                                                                                                facts,
-                                                                                                frames,
-                                                                                                sp,
-                                                                                                expanded_dom,
-                                                                                                expanded_nested,
-                                                                                                exp_len,
-                                                                                                out_facts,
-                                                                                                out_len,
-                                                                                                rem_unpushed,
-                                                                                                after_fact
-                                                                                            ),
-                                                                                        false ->
-                                                                                            match sp < frames.length && rem_unpushed > 0u64 && theory.facts_start <= facts.length
-                                                                                                    && theory.facts_len <= facts.length - theory.facts_start
-                                                                                                    && theory.facts_len <= MAX_PREDICATE_STACK_FACTS - after_fact {
-                                                                                                false ->
-                                                                                                    CollectResult {
-                                                                                                        status: PRED_FOREIGN,
-                                                                                                        out_len: out_len,
-                                                                                                        expanded_len: exp_len
-                                                                                                    },
-                                                                                                true -> {
-                                                                                                    let next_facts: u64 = after_fact + theory.facts_len;
-                                                                                                    let next_sp: u64 = sp + 1u64;
-                                                                                                    let next_unpushed: u64 = rem_unpushed - 1u64;
-                                                                                                    match next_facts <= MAX_PREDICATE_STACK_FACTS
-                                                                                                            && (PREDICATE_UNPUSHED_WEIGHT * next_unpushed + next_facts + next_sp) < (PREDICATE_UNPUSHED_WEIGHT * rem_unpushed + rem_stack_facts + sp) {
-                                                                                                        false ->
-                                                                                                            CollectResult {
-                                                                                                                status: PRED_FOREIGN,
-                                                                                                                out_len: out_len,
-                                                                                                                expanded_len: exp_len
-                                                                                                            },
-                                                                                                        true -> {
-                                                                                                            frames[sp] = CollectFrame {
-                                                                                                                dom: f.target_domain,
-                                                                                                                nested: true,
-                                                                                                                f_idx: theory.facts_start,
-                                                                                                                f_end: theory.facts_start + theory.facts_len
-                                                                                                            };
-                                                                                                            collect_stack_loop(
-                                                                                                                defs,
-                                                                                                                facts,
-                                                                                                                frames,
-                                                                                                                next_sp,
-                                                                                                                expanded_dom,
-                                                                                                                expanded_nested,
-                                                                                                                exp_len,
-                                                                                                                out_facts,
-                                                                                                                out_len,
-                                                                                                                next_unpushed,
-                                                                                                                next_facts
-                                                                                                            )
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    },
-                                2u64 ->
-                                    match f.target_domain < defs.length {
-                                        false -> CollectResult {
-                                                status: PRED_FOREIGN,
-                                                out_len: out_len,
-                                                expanded_len: exp_len
-                                            },
-                                        true -> {
-                                            let theory: DomainDef = defs[f.target_domain];
-                                            match theory.requires_result_membership || !theory.complete_theory {
-                                                true -> CollectResult {
-                                                        status: PRED_UNSERVED,
-                                                        out_len: out_len,
-                                                        expanded_len: exp_len
-                                                    },
-                                                false ->
-                                                    match out_len < out_facts.length {
-                                                        false -> CollectResult {
-                                                                status: PRED_FOREIGN,
-                                                                out_len: out_len,
-                                                                expanded_len: exp_len
-                                                            },
-                                                        true -> {
-                                                            out_facts[out_len] = f.fact_id;
-                                                            collect_stack_loop(
-                                                                defs,
-                                                                facts,
-                                                                frames,
-                                                                sp,
-                                                                expanded_dom,
-                                                                expanded_nested,
-                                                                exp_len,
-                                                                out_facts,
-                                                                out_len + 1u64,
-                                                                rem_unpushed,
-                                                                after_fact
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    },
-                                3u64 ->
-                                    match out_len < out_facts.length {
-                                        false -> CollectResult {
-                                                status: PRED_FOREIGN,
-                                                out_len: out_len,
-                                                expanded_len: exp_len
-                                            },
-                                        true -> {
-                                            out_facts[out_len] = f.fact_id;
-                                            collect_stack_loop(
-                                                defs,
-                                                facts,
-                                                frames,
-                                                sp,
-                                                expanded_dom,
-                                                expanded_nested,
-                                                exp_len,
-                                                out_facts,
-                                                out_len + 1u64,
-                                                rem_unpushed,
-                                                after_fact
-                                            )
-                                        }
-                                    },
-                                _ ->
-                                    match f.states_nothing {
-                                        true ->
-                                            collect_stack_loop(
-                                                defs,
-                                                facts,
-                                                frames,
-                                                sp,
-                                                expanded_dom,
-                                                expanded_nested,
-                                                exp_len,
-                                                out_facts,
-                                                out_len,
-                                                rem_unpushed,
-                                                after_fact
-                                            ),
-                                        false ->
-                                            match out_len < out_facts.length {
-                                                false -> CollectResult {
-                                                        status: PRED_FOREIGN,
-                                                        out_len: out_len,
-                                                        expanded_len: exp_len
-                                                    },
-                                                true -> {
-                                                    out_facts[out_len] = f.fact_id;
-                                                    collect_stack_loop(
-                                                        defs,
-                                                        facts,
-                                                        frames,
-                                                        sp,
-                                                        expanded_dom,
-                                                        expanded_nested,
-                                                        exp_len,
-                                                        out_facts,
-                                                        out_len + 1u64,
-                                                        rem_unpushed,
-                                                        after_fact
-                                                    )
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
+    fact_count: u64,
+    source: Expansion,
+    fact: DomainFact,
+    frames: @[CollectFrame],
+    expanded: @[Expansion]
+) -> FactAction {
+    match {
+        fact.kind == FACT_EXPR && fact.states_nothing -> FactAction::Skip,
+        fact.kind == FACT_EXPR || fact.kind == FACT_PROPOSITION -> FactAction::Emit,
+        fact.kind != FACT_SELF_MEMBERSHIP && fact.kind != FACT_FIELD_MEMBERSHIP -> FactAction::Fail { status: PRED_FOREIGN },
+        fact.kind == FACT_SELF_MEMBERSHIP && !source.nested && fact.is_parent_fact -> FactAction::Skip,
+        fact.target_domain >= defs.length || source.dom >= defs.length -> FactAction::Fail { status: PRED_FOREIGN },
+        _ -> {
+            let target: DomainDef = defs[fact.target_domain];
+            match {
+                target.requires_result_membership || !target.complete_theory -> FactAction::Fail { status: PRED_UNSERVED },
+                fact.kind == FACT_FIELD_MEMBERSHIP -> FactAction::Emit,
+                defs[source.dom].carrier_id != target.carrier_id -> FactAction::Fail { status: PRED_REJECT },
+                _ -> enter_domain(Expansion { dom: fact.target_domain, nested: true }, target, fact_count, frames, expanded)
             }
         }
     }
 }
 
-// Mirrors predicates.rs::collect_predicates with an explicit tail-recursive frame stack.
+// Within one root traversal, each definition enters at most once. Count
+// each of its facts and one finish step, even if fact spans overlap.
+machine collect_stack_loop(
+    defs: @[DomainDef],
+    facts: @[DomainFact],
+    frames: @mutable [CollectFrame],
+    sp: u64,
+    expanded: @mutable [Expansion],
+    exp_len: u64,
+    out_facts: @mutable [u64],
+    out_len: u64,
+    steps: u128
+) -> CollectResult
+    requires sp <= frames.length
+    requires exp_len <= expanded.length
+    requires out_len <= out_facts.length
+    ensures result.out_len <= out_facts.length
+    ensures result.expanded_len <= expanded.length
+    terminates by steps {
+    let exhausted: CollectResult = CollectResult {
+        status: PRED_FOREIGN,
+        out_len: out_len,
+        expanded_len: exp_len
+    };
+    match {
+        sp == 0u64 -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
+        steps == 0u128 -> exhausted,
+        _ -> {
+            let top: u64 = sp - 1u64;
+            let current: CollectFrame = frames[top];
+            match {
+                current.next == current.end ->
+                    match exp_len < expanded.length {
+                        false -> exhausted,
+                        true -> {
+                            expanded[exp_len] = current.key;
+                            collect_stack_loop(defs, facts, frames, top, expanded, exp_len + 1u64, out_facts, out_len, steps - 1u128)
+                        }
+                    },
+                current.next >= facts.length -> exhausted,
+                _ -> {
+                    let fact: DomainFact = facts[current.next];
+                    frames[top] = CollectFrame {
+                        key: current.key,
+                        next: current.next + 1u64,
+                        end: current.end
+                    };
+                    match read_fact(defs, facts.length, current.key, fact, @frames[..sp], @expanded[..exp_len]) {
+                        FactAction::Fail { status } -> CollectResult { status: status, out_len: out_len, expanded_len: exp_len },
+                        FactAction::Skip -> collect_stack_loop(defs, facts, frames, sp, expanded, exp_len, out_facts, out_len, steps - 1u128),
+                        FactAction::Emit ->
+                            match out_len < out_facts.length {
+                                false -> exhausted,
+                                true -> {
+                                    out_facts[out_len] = fact.fact_id;
+                                    collect_stack_loop(defs, facts, frames, sp, expanded, exp_len, out_facts, out_len + 1u64, steps - 1u128)
+                                }
+                            },
+                        FactAction::Enter { frame } ->
+                            match sp < frames.length {
+                                false -> exhausted,
+                                true -> {
+                                    frames[sp] = frame;
+                                    collect_stack_loop(defs, facts, frames, sp + 1u64, expanded, exp_len, out_facts, out_len, steps - 1u128)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine collect_domain_one(
     defs: @[DomainDef],
     facts: @[DomainFact],
     dom: u64,
     nested: bool8,
     frames: @mutable [CollectFrame],
-    expanded_dom: @mutable [u64],
-    expanded_nested: @mutable [bool8],
+    expanded: @mutable [Expansion],
     exp_len: u64,
     out_facts: @mutable [u64],
     out_len: u64
 ) -> CollectResult
-    requires frames.length <= MAX_PREDICATE_FRAMES
-    requires exp_len <= expanded_dom.length
-    requires exp_len <= expanded_nested.length
+    requires exp_len <= expanded.length
     requires out_len <= out_facts.length
     ensures result.out_len <= out_facts.length
-    ensures result.expanded_len <= expanded_dom.length
-    ensures result.expanded_len <= expanded_nested.length {
-    match contains_expanded(@expanded_dom[..], @expanded_nested[..], exp_len, dom, nested, 0u64) {
-        true -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
-        false ->
-            match dom < defs.length {
-                false -> CollectResult {
-                        status: PRED_FOREIGN,
-                        out_len: out_len,
-                        expanded_len: exp_len
-                    },
-                true -> {
-                    let d: DomainDef = defs[dom];
-                    match !d.has_predicates {
-                        true -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
-                        false ->
-                            match frames.length > 0u64 && facts.length <= MAX_PREDICATE_FACTS && d.facts_start <= facts.length && d.facts_len <= facts.length - d.facts_start {
-                                false -> CollectResult {
-                                        status: PRED_FOREIGN,
-                                        out_len: out_len,
-                                        expanded_len: exp_len
-                                    },
-                                true -> {
-                                    let init_unpushed: u64 = match defs.length <= MAX_PREDICATE_DEFS {
-                                        true -> 2u64 * defs.length,
-                                        false -> MAX_PREDICATE_UNPUSHED
-                                    };
-                                    frames[0u64] = CollectFrame {
-                                        dom: dom,
-                                        nested: nested,
-                                        f_idx: d.facts_start,
-                                        f_end: d.facts_start + d.facts_len
-                                    };
-                                    collect_stack_loop(
-                                        defs,
-                                        facts,
-                                        frames,
-                                        1u64,
-                                        expanded_dom,
-                                        expanded_nested,
-                                        exp_len,
-                                        out_facts,
-                                        out_len,
-                                        init_unpushed,
-                                        d.facts_len
-                                    )
-                                }
-                            }
+    ensures result.expanded_len <= expanded.length {
+    let exhausted: CollectResult = CollectResult {
+        status: PRED_FOREIGN,
+        out_len: out_len,
+        expanded_len: exp_len
+    };
+    match dom < defs.length {
+        false -> exhausted,
+        true ->
+            match enter_domain(Expansion { dom: dom, nested: nested }, defs[dom], facts.length, @frames[..0u64], @expanded[..exp_len]) {
+                FactAction::Skip -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
+                FactAction::Fail { status } -> CollectResult { status: status, out_len: out_len, expanded_len: exp_len },
+                FactAction::Emit -> exhausted,
+                FactAction::Enter { frame } ->
+                    match frames.length > 0u64 {
+                        false -> exhausted,
+                        true -> {
+                            frames[0u64] = frame;
+                            let steps: u128 = (defs.length as u128) * (facts.length as u128) + (defs.length as u128);
+                            collect_stack_loop(defs, facts, frames, 1u64, expanded, exp_len, out_facts, out_len, steps)
+                        }
                     }
-                }
             }
     }
-}
-
-// Mirrors predicates.rs::of_value allocation plan:
-// 1 shared bound buffer across all ancestor & own predicates (0 when empty),
-// and skips cloning the final predicate into enclosing_requires.
-public machine plan_of_value_reads(
-    ancestor_count: u64,
-    own_count: u64
-) -> OfValuePlan {
-    let allocs: u64 = match ancestor_count == 0u64 && own_count == 0u64 {
-        true -> 0u64,
-        false -> 1u64
-    };
-    let clones: u64 = match own_count > 0u64 {
-        true -> own_count - 1u64,
-        false -> 0u64
-    };
-    OfValuePlan { bound_allocations: allocs, enclosing_clones: clones }
 }

@@ -1,6 +1,6 @@
 // Stage 05 transparent source mathematics: universe levels, sort checking,
 // mathematical term classification, leading level elision, and dependent
-// type-field checks (mirroring read/clauses/mathematics.rs).
+// type-field checks.
 
 public const UNIVERSAL_BINDER_PLACE: u64 = 9223372036854775807u64;
 
@@ -70,7 +70,7 @@ machine find_binder_index(
 ) -> LevelValue
     requires idx <= binders.length
     terminates by binders.length - idx {
-    match idx < binders.length {
+    match idx < binders.length && idx <= LEVEL_LIMIT {
         false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 },
         true ->
             match binders[idx] == symbol {
@@ -80,24 +80,162 @@ machine find_binder_index(
     }
 }
 
-public const MAX_MATH_WORKSTACK: u64 = 1048576u64;
-public const MAX_MATH_NODES: u64 = 1048576u64;
-const MATH_MEASURE_STRIDE: u64 = 1048577u64;
+// Stage 05 accepts a named level binder or a closed expression that folds
+// to zero as a type argument. Level constants have the kernel's u32 range.
+const LEVEL_LIMIT: u64 = 4294967295u64;
+const LEVEL_ACTIVE: u64 = 3u64;
 
-machine zero_u64_slice(
-    buf: @mutable [u64],
-    count: u64,
-    idx: u64
+public data LevelFrame [copy] {
+    index: u64;
+    finish: bool8;
+}
+
+machine invalid_level(
+) -> LevelValue {
+    LevelValue { kind: LEVEL_INVALID, value: 0u64 }
+}
+
+machine clear_levels(
+    vals: @mutable [LevelValue],
+    count: u64
 )
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
-        true -> {},
-        false -> {
-            buf[idx] = 0u64;
-            zero_u64_slice(buf, count, idx + 1u64)
+    requires count <= vals.length
+    terminates by count {
+    match count > 0u64 {
+        false -> {},
+        true -> {
+            vals[count - 1u64] = invalid_level();
+            clear_levels(vals, count - 1u64)
         }
+    }
+}
+
+machine fold_level(
+    node: LevelExpr,
+    binders: @[u64],
+    vals: @[LevelValue]
+) -> LevelValue {
+    match {
+        node.kind == LVL_EXPR_INT && node.arg0 <= LEVEL_LIMIT -> LevelValue { kind: LEVEL_CONSTANT, value: node.arg0 },
+        node.kind == LVL_EXPR_NAME -> find_binder_index(binders, node.arg0, 0u64),
+        node.kind == LVL_EXPR_SUCC && node.arg0 < vals.length -> {
+            let child: LevelValue = vals[node.arg0];
+            match child.kind == LEVEL_CONSTANT && child.value < LEVEL_LIMIT {
+                true -> LevelValue { kind: LEVEL_CONSTANT, value: child.value + 1u64 },
+                false -> invalid_level()
+            }
+        },
+        node.kind == LVL_EXPR_MAX && node.arg0 < vals.length && node.arg1 < vals.length -> {
+            let left: LevelValue = vals[node.arg0];
+            let right: LevelValue = vals[node.arg1];
+            match {
+                left.kind != LEVEL_CONSTANT || right.kind != LEVEL_CONSTANT -> invalid_level(),
+                left.value < right.value -> right,
+                _ -> left
+            }
+        },
+        _ -> invalid_level()
+    }
+}
+
+// Each node schedules at most two children and one finish frame, once.
+// Repeated edges reuse a completed value. Re-entering an active node fails.
+machine eval_level_stack(
+    exprs: @[LevelExpr],
+    binders: @[u64],
+    work: @mutable [LevelFrame],
+    sp: u64,
+    vals: @mutable [LevelValue],
+    steps: u128
+) -> bool8
+    requires sp <= work.length
+    requires exprs.length <= vals.length
+    terminates by steps {
+    match {
+        sp == 0u64 -> true,
+        steps == 0u128 -> false,
+        _ -> {
+            let top: u64 = sp - 1u64;
+            let frame: LevelFrame = work[top];
+            let idx: u64 = frame.index;
+            match idx < exprs.length {
+                false -> false,
+                true -> {
+                    let node: LevelExpr = exprs[idx];
+                    let kind: u64 = vals[idx].kind;
+                    match {
+                        !frame.finish && kind == LEVEL_ACTIVE -> false,
+                        !frame.finish && kind != LEVEL_INVALID -> eval_level_stack(exprs, binders, work, top, vals, steps - 1u128),
+                        !frame.finish && (node.kind == LVL_EXPR_MAX || node.kind == LVL_EXPR_SUCC) -> {
+                            match sp < work.length {
+                                false -> false,
+                                true -> {
+                                    vals[idx] = LevelValue { kind: LEVEL_ACTIVE, value: 0u64 };
+                                    work[top] = LevelFrame { index: idx, finish: true };
+                                    work[sp] = LevelFrame { index: node.arg0, finish: false };
+                                    let next: u64 = sp + 1u64;
+                                    match {
+                                        node.kind == LVL_EXPR_SUCC -> eval_level_stack(exprs, binders, work, next, vals, steps - 1u128),
+                                        next < work.length -> {
+                                            work[next] = LevelFrame { index: node.arg1, finish: false };
+                                            eval_level_stack(exprs, binders, work, next + 1u64, vals, steps - 1u128)
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let value: LevelValue = fold_level(node, binders, vals);
+                            vals[idx] = value;
+                            match value.kind == LEVEL_INVALID {
+                                true -> false,
+                                false -> eval_level_stack(exprs, binders, work, top, vals, steps - 1u128)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sort_level(
+    exprs: @[LevelExpr],
+    binders: @[u64],
+    is_named_arg: bool8,
+    arg_symbol_or_expr: u64,
+    work: @mutable [LevelFrame],
+    vals: @mutable [LevelValue]
+) -> LevelValue {
+    match {
+        is_named_arg -> find_binder_index(binders, arg_symbol_or_expr, 0u64),
+        arg_symbol_or_expr >= exprs.length || work.length == 0u64 || exprs.length > vals.length -> invalid_level(),
+        _ -> {
+            clear_levels(vals, exprs.length);
+            work[0u64] = LevelFrame { index: arg_symbol_or_expr, finish: false };
+            match eval_level_stack(exprs, binders, work, 1u64, vals, 1u128 + 3u128 * (exprs.length as u128)) {
+                true -> vals[arg_symbol_or_expr],
+                false -> invalid_level()
+            }
+        }
+    }
+}
+
+public machine type_reference_sort_with_levels(
+    exprs: @[LevelExpr],
+    level_binders: @[u64],
+    sort_kind: u64,
+    is_named_arg: bool8,
+    arg_symbol_or_expr: u64,
+    work: @mutable [LevelFrame],
+    vals: @mutable [LevelValue]
+) -> u64 {
+    let lv: LevelValue = sort_level(exprs, level_binders, is_named_arg, arg_symbol_or_expr, work, vals);
+    match {
+        is_named_arg && lv.kind == LEVEL_PARAMETER -> sort_kind,
+        !is_named_arg && lv.kind == LEVEL_CONSTANT && lv.value == 0u64 -> sort_kind,
+        _ -> SORT_NONE
     }
 }
 
@@ -118,362 +256,66 @@ machine zero_bool_slice(
     }
 }
 
-machine eval_level_stack(
-    exprs: @[LevelExpr],
-    binders: @[u64],
-    work_idx: @mutable [u64],
-    work_phase: @mutable [u64],
-    sp: u64,
-    vals: @mutable [LevelValue],
-    state: @mutable [u64],
-    rem_unvisited: u64
-) -> bool8
-    requires work_idx.length <= MAX_MATH_WORKSTACK
-    requires work_idx.length == work_phase.length
-    requires sp <= work_idx.length
-    requires vals.length == exprs.length
-    requires exprs.length <= MAX_MATH_NODES
-    requires exprs.length <= state.length
-    requires rem_unvisited <= exprs.length
-    terminates by MATH_MEASURE_STRIDE * rem_unvisited + sp {
-    match sp == 0u64 {
-        true -> true,
-        false -> {
-            let top: u64 = sp - 1u64;
-            let idx: u64 = work_idx[top];
-            let phase: u64 = work_phase[top];
-            match idx < exprs.length {
-                false -> false,
-                true -> {
-                    let node: LevelExpr = exprs[idx];
-                    match phase == 0u64 {
-                        true ->
-                            match state [idx] == 2u64 {
-                                true -> eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited),
-                                false ->
-                                    match state [idx] == 1u64 || rem_unvisited == 0u64 {
-                                        true -> false,
-                                        false ->
-                                            match node.kind {
-                                                0u64 -> {
-                                                    vals[idx] = LevelValue { kind: LEVEL_CONSTANT, value: node.arg0 };
-                                                    state [idx] = 2u64;
-                                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited - 1u64)
-                                                },
-                                                1u64 -> {
-                                                    vals[idx] = find_binder_index(binders, node.arg0, 0u64);
-                                                    state [idx] = 2u64;
-                                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited - 1u64)
-                                                },
-                                                2u64 ->
-                                                    match top + 3u64 <= work_idx.length {
-                                                        false -> false,
-                                                        true -> {
-                                                            state [idx] = 1u64;
-                                                            work_idx[top] = idx;
-                                                            work_phase[top] = 1u64;
-                                                            work_idx[top + 1u64] = node.arg1;
-                                                            work_phase[top + 1u64] = 0u64;
-                                                            work_idx[top + 2u64] = node.arg0;
-                                                            work_phase[top + 2u64] = 0u64;
-                                                            eval_level_stack(
-                                                                exprs,
-                                                                binders,
-                                                                work_idx,
-                                                                work_phase,
-                                                                top + 3u64,
-                                                                vals,
-                                                                state,
-                                                                rem_unvisited - 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                3u64 ->
-                                                    match top + 2u64 <= work_idx.length {
-                                                        false -> false,
-                                                        true -> {
-                                                            state [idx] = 1u64;
-                                                            work_idx[top] = idx;
-                                                            work_phase[top] = 1u64;
-                                                            work_idx[top + 1u64] = node.arg0;
-                                                            work_phase[top + 1u64] = 0u64;
-                                                            eval_level_stack(
-                                                                exprs,
-                                                                binders,
-                                                                work_idx,
-                                                                work_phase,
-                                                                top + 2u64,
-                                                                vals,
-                                                                state,
-                                                                rem_unvisited - 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                _ -> {
-                                                    vals[idx] = LevelValue { kind: LEVEL_INVALID, value: 0u64 };
-                                                    state [idx] = 2u64;
-                                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited - 1u64)
-                                                }
-                                            }
-                                    }
-                            },
-                        false ->
-                            match node.kind {
-                                2u64 ->
-                                    match node.arg0 < vals.length && node.arg1 < vals.length {
-                                        false -> false,
-                                        true -> {
-                                            let a: LevelValue = vals[node.arg0];
-                                            let b: LevelValue = vals[node.arg1];
-                                            let out_v: LevelValue = match a.kind == LEVEL_CONSTANT && b.kind == LEVEL_CONSTANT {
-                                                true ->
-                                                    match a.value >= b.value {
-                                                        true -> a,
-                                                        false -> b
-                                                    },
-                                                false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
-                                            };
-                                            vals[idx] = out_v;
-                                            state [idx] = 2u64;
-                                            eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited)
-                                        }
-                                    },
-                                3u64 ->
-                                    match node.arg0 < vals.length {
-                                        false -> false,
-                                        true -> {
-                                            let a: LevelValue = vals[node.arg0];
-                                            let out_v: LevelValue = match a.kind == LEVEL_CONSTANT && a.value < 1000000u64 {
-                                                true -> LevelValue { kind: LEVEL_CONSTANT, value: a.value + 1u64 },
-                                                false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
-                                            };
-                                            vals[idx] = out_v;
-                                            state [idx] = 2u64;
-                                            eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited)
-                                        }
-                                    },
-                                _ -> {
-                                    vals[idx] = LevelValue { kind: LEVEL_INVALID, value: 0u64 };
-                                    state [idx] = 2u64;
-                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited)
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors mathematics.rs::sort_level over caller-owned workstack and state slices.
-public machine sort_level_into(
-    exprs: @[LevelExpr],
-    binders: @[u64],
-    is_named_arg: bool8,
-    arg_symbol_or_expr: u64,
-    work_idx: @mutable [u64],
-    work_phase: @mutable [u64],
-    vals: @mutable [LevelValue],
-    state: @mutable [u64]
-) -> LevelValue
-    requires work_idx.length == work_phase.length
-    requires vals.length == exprs.length {
-    match is_named_arg {
-        true -> find_binder_index(binders, arg_symbol_or_expr, 0u64),
-        false ->
-            match arg_symbol_or_expr < exprs.length && work_idx.length > 0u64 && work_idx.length <= MAX_MATH_WORKSTACK && exprs.length <= MAX_MATH_NODES
-                    && exprs.length <= state.length {
-                false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 },
-                true -> {
-                    zero_u64_slice(state, exprs.length, 0u64);
-                    work_idx[0u64] = arg_symbol_or_expr;
-                    work_phase[0u64] = 0u64;
-                    let ok: bool8 = eval_level_stack(exprs, binders, work_idx, work_phase, 1u64, vals, state, exprs.length);
-                    match ok {
-                        true -> vals[arg_symbol_or_expr],
-                        false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
-                    }
-                }
-            }
-    }
-}
-
-// Legacy 64-stack / 128-node wrapper over `sort_level_into`.
-public machine sort_level(
-    exprs: @[LevelExpr],
-    binders: @[u64],
-    is_named_arg: bool8,
-    arg_symbol_or_expr: u64,
-    work_idx: @mutable [u64],
-    work_phase: @mutable [u64],
-    vals: @mutable [LevelValue]
-) -> LevelValue
-    requires work_idx.length <= 64u64
-    requires work_idx.length == work_phase.length
-    requires vals.length == exprs.length {
-    mutable state: [u64; 128];
-    sort_level_into(exprs, binders, is_named_arg, arg_symbol_or_expr, work_idx, work_phase, vals, @mutable state [..])
-}
-
-// Mirrors mathematics.rs::type_reference_sort_with_levels over caller-owned state scratch.
-public machine type_reference_sort_with_levels_into(
-    exprs: @[LevelExpr],
-    level_binders: @[u64],
-    sort_kind: u64,
-    is_named_arg: bool8,
-    arg_symbol_or_expr: u64,
-    work_idx: @mutable [u64],
-    work_phase: @mutable [u64],
-    vals: @mutable [LevelValue],
-    state: @mutable [u64]
-) -> u64
-    requires work_idx.length == work_phase.length
-    requires vals.length == exprs.length {
-    match sort_kind == SORT_NONE {
-        true -> SORT_NONE,
-        false ->
-            match is_named_arg {
-                true -> {
-                    let lv: LevelValue = find_binder_index(level_binders, arg_symbol_or_expr, 0u64);
-                    match lv.kind == LEVEL_PARAMETER {
-                        true -> sort_kind,
-                        false -> SORT_NONE
-                    }
-                },
-                false -> {
-                    let empty_binders: [u64; 0] = [];
-                    let lv: LevelValue = sort_level_into(exprs, @empty_binders[..], false, arg_symbol_or_expr, work_idx, work_phase, vals, state);
-                    match lv.kind == LEVEL_CONSTANT && lv.value == 0u64 {
-                        true -> sort_kind,
-                        false -> SORT_NONE
-                    }
-                }
-            }
-    }
-}
-
-// Legacy 64-stack / 128-node wrapper over `type_reference_sort_with_levels_into`.
-public machine type_reference_sort_with_levels(
-    exprs: @[LevelExpr],
-    level_binders: @[u64],
-    sort_kind: u64,
-    is_named_arg: bool8,
-    arg_symbol_or_expr: u64,
-    work_idx: @mutable [u64],
-    work_phase: @mutable [u64],
-    vals: @mutable [LevelValue]
-) -> u64
-    requires work_idx.length <= 64u64
-    requires work_idx.length == work_phase.length
-    requires vals.length == exprs.length {
-    mutable state: [u64; 128];
-    type_reference_sort_with_levels_into(exprs, level_binders, sort_kind, is_named_arg, arg_symbol_or_expr, work_idx, work_phase, vals, @mutable state [..])
-}
-
+// A node contributes at most two edges, even if multiple parents share it.
 machine is_math_term_loop(
     nodes: @[MathTermNode],
     stack: @mutable [u64],
     sp: u64,
     visited: @mutable [bool8],
-    rem_unvisited: u64
+    steps: u128
 ) -> bool8
-    requires stack.length <= MAX_MATH_WORKSTACK
     requires sp <= stack.length
-    requires nodes.length <= MAX_MATH_NODES
     requires nodes.length <= visited.length
-    requires rem_unvisited <= nodes.length
-    terminates by MATH_MEASURE_STRIDE * rem_unvisited + sp {
-    match sp == 0u64 {
-        true -> false,
-        false -> {
-            let next_sp: u64 = sp - 1u64;
-            let idx: u64 = stack[next_sp];
-            match idx < nodes.length {
-                false -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited),
-                true ->
-                    match visited[idx] {
-                        true -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited),
-                        false ->
-                            match rem_unvisited == 0u64 {
-                                true -> false,
-                                false -> {
-                                    visited[idx] = true;
-                                    let node: MathTermNode = nodes[idx];
-                                    // Single table lookup: fold AddressBound directly into Name & Member arms.
-                                    match node.kind {
-                                        0u64 ->
-                                            match node.is_address_bound || node.is_math_call_or_def {
-                                                true -> true,
-                                                false -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited - 1u64)
-                                            },
-                                        1u64 ->
-                                            match node.is_address_bound {
-                                                true -> true,
-                                                false -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited - 1u64)
-                                            },
-                                        2u64 ->
-                                            match node.is_math_call_or_def {
-                                                true -> true,
-                                                false -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited - 1u64)
-                                            },
-                                        3u64 -> {
-                                            stack[next_sp] = node.child0;
-                                            is_math_term_loop(nodes, stack, sp, visited, rem_unvisited - 1u64)
-                                        },
-                                        4u64 ->
-                                            match next_sp + 2u64 <= stack.length {
-                                                false -> false,
-                                                true -> {
-                                                    stack[next_sp] = node.child1;
-                                                    stack[next_sp + 1u64] = node.child0;
-                                                    is_math_term_loop(nodes, stack, next_sp + 2u64, visited, rem_unvisited - 1u64)
-                                                }
-                                            },
-                                        5u64 ->
-                                            match next_sp + 2u64 <= stack.length {
-                                                false -> false,
-                                                true -> {
-                                                    stack[next_sp] = node.child1;
-                                                    stack[next_sp + 1u64] = node.child0;
-                                                    is_math_term_loop(nodes, stack, next_sp + 2u64, visited, rem_unvisited - 1u64)
-                                                }
-                                            },
-                                        _ -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited - 1u64)
-                                    }
+    terminates by steps {
+    match sp > 0u64 && steps > 0u128 {
+        false -> false,
+        true -> {
+            let top: u64 = sp - 1u64;
+            let idx: u64 = stack[top];
+            match {
+                idx >= nodes.length -> is_math_term_loop(nodes, stack, top, visited, steps - 1u128),
+                visited[idx] -> is_math_term_loop(nodes, stack, top, visited, steps - 1u128),
+                _ -> {
+                    visited[idx] = true;
+                    let node: MathTermNode = nodes[idx];
+                    match {
+                        (node.kind == TERM_NAME || node.kind == TERM_MEMBER) && node.is_address_bound -> true,
+                        (node.kind == TERM_NAME || node.kind == TERM_CALL) && node.is_math_call_or_def -> true,
+                        node.kind == TERM_UNARY -> {
+                            stack[top] = node.child0;
+                            is_math_term_loop(nodes, stack, sp, visited, steps - 1u128)
+                        },
+                        node.kind == TERM_BINARY || node.kind == TERM_MATCH ->
+                            match sp < stack.length {
+                                false -> false,
+                                true -> {
+                                    stack[top] = node.child1;
+                                    stack[sp] = node.child0;
+                                    is_math_term_loop(nodes, stack, sp + 1u64, visited, steps - 1u128)
                                 }
-                            }
+                            },
+                        _ -> is_math_term_loop(nodes, stack, top, visited, steps - 1u128)
                     }
+                }
             }
         }
     }
 }
 
-// Mirrors mathematics.rs::is_mathematical_term over caller-owned stack and visited slices.
-public machine is_mathematical_term_into(
+public machine is_mathematical_term(
     nodes: @[MathTermNode],
     root: u64,
     stack: @mutable [u64],
     visited: @mutable [bool8]
 ) -> bool8 {
-    match root < nodes.length && stack.length > 0u64 && stack.length <= MAX_MATH_WORKSTACK && nodes.length <= MAX_MATH_NODES && nodes.length <= visited.length {
+    match root < nodes.length && stack.length > 0u64 && nodes.length <= visited.length {
         false -> false,
         true -> {
             zero_bool_slice(visited, nodes.length, 0u64);
             stack[0u64] = root;
-            is_math_term_loop(nodes, stack, 1u64, visited, nodes.length)
+            is_math_term_loop(nodes, stack, 1u64, visited, 1u128 + 2u128 * (nodes.length as u128))
         }
     }
-}
-
-// Legacy 64-stack / 128-node wrapper over `is_mathematical_term_into`.
-public machine is_mathematical_term(
-    nodes: @[MathTermNode],
-    root: u64,
-    stack: @mutable [u64]
-) -> bool8
-    requires stack.length <= 64u64 {
-    mutable visited: [bool8; 128];
-    is_mathematical_term_into(nodes, root, stack, @mutable visited[..])
 }
 
 machine count_leading_levels(
