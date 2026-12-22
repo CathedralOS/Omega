@@ -212,6 +212,7 @@ public machine ensure_called_prelude_machines(
                                     symbol: field_sym,
                                     type_id: field_ty,
                                     erased: false,
+                                    permits_payload_default: false,
                                     explicit_identity: false,
                                     identity: 0u64
                                 };

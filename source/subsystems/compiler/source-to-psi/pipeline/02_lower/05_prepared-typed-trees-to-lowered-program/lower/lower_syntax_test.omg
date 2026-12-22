@@ -1524,6 +1524,84 @@ public machine test_nested_array_default_preserves_the_element_declaration()
     require_ok(!|lowerer|::is_ok(@program));
 }
 
+public machine test_omitted_case_field_uses_its_declaring_page()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let symbol: u32 = declare_symbol(@mutable resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MACHINE, "f", 0);
+    let owner: u32 = declare_symbol(@mutable resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_DATA, "Node", 0);
+    let variant: u32 = declare_symbol(@mutable resolved, owner, |rside|::KIND_VARIANT, "Name", 0);
+    let child: u32 = declare_symbol(@mutable resolved, variant, |rside|::KIND_FIELD, "application", 0);
+    let nested: u32 = declare_symbol(@mutable resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_DATA, "Application", 1);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
+    let result: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, owner, 0, 0);
+    let field_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, nested, 0, 0);
+    set_sym_type(@mutable typed, symbol, signature);
+    set_sym_type(@mutable typed, owner, result);
+    set_sym_type(@mutable typed, child, field_type);
+    require_ok(variant > 0 && variant <= typed.variant_owner.length && nested > 0 && nested <= |lpir|::MAX_RECORD_SYMBOLS);
+    typed.variant_owner[variant - 1] = owner;
+    typed.variant_arity[variant - 1] = 1;
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, symbol, 0, false) != |pside|::SPEC_NONE);
+    require_ok(variant <= prepared.sym_field_count.length);
+    prepared.sym_field_count[variant - 1] = 1;
+    set_field_offset(@mutable prepared, child, 0);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.data_member_count = 1;
+    tables.data_members[0] = |declarations|::DataMember::Variant { payload: make_span(0, 1), .. };
+    tables.payload_field_count = 1;
+    tables.payload_fields[0] = |declarations|::DataField { type_reference: make_handle(0), .. };
+    tables.type_references.count = 1;
+    tables.type_references.nodes[0] = |references|::TypeReferenceNode::Named { name: |references|::StaticName { .. } };
+    resolved.type_syms[0] = nested;
+    typed.type_ref_types[0] = field_type;
+    let definition: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+        members: make_span(0, 1),
+        ..
+    };
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |storage|::lower(@tables, @resolved, @typed, @prepared, definition, owner, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.field_count == 1 && program.fields[0].permits_payload_default);
+    require_ok(!|storage|::can_default_payload(@typed, @program, variant, child, field_type));
+    program.records[nested - 1] = |lpir|::SourceRecord::Fields { first: 0, count: 0 };
+    program.zeroable_records[nested - 1] = true;
+    require_ok(!|storage|::can_default_payload(@typed, @program, variant, child, |tside|::TYPE_U64));
+    require_ok(!|storage|::can_default_payload(@typed, @program, variant, owner, field_type));
+    program.fields[0].permits_payload_default = false;
+    require_ok(!|storage|::can_default_payload(@typed, @program, variant, child, field_type));
+    program.fields[0].permits_payload_default = true;
+
+    // The consuming page has no payload declaration or type reference.
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { zero_omitted_fields: true, .. }
+    };
+    tables.expressions.count = 1;
+    typed.expr_types[0] = result;
+    resolved.expr_syms[0] = variant;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1;
+    tables.statements.handle_count = 1;
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    |fixtures|::prepare(@mutable tables.spellings, "");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count == 2 && program.arg_count == 1);
+    require_ok(program.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL && program.insts[0].type_id == field_type);
+    require_ok(program.insts[1].op == |lpir|::OP_CASE_INIT && program.args[0] == 1);
+}
+
 public machine test_declared_scalar_zero_is_a_local_store()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
