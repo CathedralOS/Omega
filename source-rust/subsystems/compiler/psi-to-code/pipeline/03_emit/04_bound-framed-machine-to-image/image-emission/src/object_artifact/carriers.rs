@@ -31,7 +31,7 @@ pub struct ObjectArtifact {
     pub(crate) target: NativeTarget,
     pub(crate) profile: Option<target::TargetProfile>,
     pub(crate) entry: MachineId, // Active entry (may be switched via `select_hosted_cohort_entry`).
-    pub(crate) cohort_primary_entry: Option<MachineId>, // Original root entry preserved when `entry` is redirected to a cohort member.
+    pub(crate) cohort_primary_entry: Option<MachineId>, // Compiled root for every selected cohort member, including the root itself.
     // Placed object sections, symbols, relocations, and derived lookup indices.
     pub(crate) object: ObjectPlan,
     pub(crate) relocations: RelocationPlan,
@@ -289,9 +289,9 @@ impl ObjectArtifact {
                 "cohort entry selection requires a pre-hosted object containing the requested function",
             ));
         }
-        if self.cohort_primary_entry.is_none() && self.entry != entry {
-            self.cohort_primary_entry = Some(self.entry);
-        }
+        // Stack planning distinguishes a cohort member from a standalone
+        // entry even when both machine IDs are the compiled root.
+        self.cohort_primary_entry.get_or_insert(self.entry);
         self.entry = entry;
         if !self.has_free_unit_entry()? {
             return Err(invalid("cohort entry must be a free Unit machine"));

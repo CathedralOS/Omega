@@ -161,10 +161,16 @@ public machine test_fault_closure_cohort_entry_and_terminal_validation(
         cohort_primary_entry: 0u64,
         current_entry: 10u64
     };
-    let switched: |ocf|::CohortSelectionResult = |ocf|::select_hosted_cohort_entry(initial, 20u64, true, true);
+    let primary: |ocf|::CohortSelectionResult = |ocf|::select_hosted_cohort_entry(initial, 10u64, true, true);
+    require_true(primary.status == |ocf|::COHORT_OK && primary.updated_state.has_cohort_primary_entry);
+    require_true(primary.updated_state.current_entry == 10u64 && |ocf|::compiled_root_entry(primary.updated_state) == 10u64);
+    let switched: |ocf|::CohortSelectionResult = |ocf|::select_hosted_cohort_entry(primary.updated_state, 20u64, true, true);
     require_true(switched.status == |ocf|::COHORT_OK);
     require_true(switched.updated_state.current_entry == 20u64);
     require_true(|ocf|::compiled_root_entry(switched.updated_state) == 10u64);
+    let returned: |ocf|::CohortSelectionResult = |ocf|::select_hosted_cohort_entry(switched.updated_state, 10u64, true, true);
+    require_true(returned.status == |ocf|::COHORT_OK && returned.updated_state.has_cohort_primary_entry);
+    require_true(returned.updated_state.current_entry == 10u64 && |ocf|::compiled_root_entry(returned.updated_state) == 10u64);
 
     // Negative twin: non-free-unit entry and post-hosted objects are refused.
     let bad_unit: |ocf|::CohortSelectionResult = |ocf|::select_hosted_cohort_entry(initial, 20u64, true, false);
