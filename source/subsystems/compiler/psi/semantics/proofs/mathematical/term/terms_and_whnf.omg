@@ -429,7 +429,9 @@ machine rebuild_node(
 }
 
 machine remember(
-    memo: @mutable |remap|::RemapMemo,
+    memo: @mutable |remap|::RemapMemoHeader,
+    slots: @mutable [|remap|::RemapSlot],
+    overflow: @mutable [|remap|::RemapOverflowEntry],
     key: |handles|::GenHandle,
     scope: |remap|::Scope,
     values: @[u32],
@@ -439,18 +441,49 @@ machine remember(
         true -> {
             let result: |handles|::GenHandle = |handles|::GenHandle { index: values[depth - 1u64], generation: 0u32 };
             // If all overflow slots are taken the next visit simply recomputes.
-            _ = |remap|::rm_put(memo, key, scope, result, |remap|::RM_DENSE_CAP);
+            _ = |remap|::rm_put(memo, slots, overflow, key, scope, result);
         },
         _ -> {}
     }
 }
 
+public data TermSummary [copy] {
+    req_bind: u32;
+    has_lparam: bool8;
+    has_constants: bool8;
+}
+
+public const NO_SUMMARIES: [TermSummary; 0] = [];
+
+public machine bindings_preserved(
+    summary: TermSummary,
+    depth: u32
+) -> bool8 {
+    summary.req_bind != |lv|::U32_MAX && summary.req_bind <= depth
+}
+
+machine preserved(
+    summary: TermSummary,
+    frame: RemapFrame
+) -> bool8 {
+    match frame.operation {
+        Remapping::Relocate { .. } -> !summary.has_constants,
+        _ -> bindings_preserved(summary, frame.depth)
+    }
+}
+
+// Only the initialized prefix of summaries for this input arena is
+// supplied. An unsummarized node follows the same postorder traversal.
 public machine remap_term(
+    summaries: @[TermSummary],
     nodes: @mutable [TermNode],
     len: u32,
     root: u32,
     depth: u32,
     operation: Remapping,
+    memo: @mutable |remap|::RemapMemoHeader,
+    slots: @mutable [|remap|::RemapSlot],
+    overflow: @mutable [|remap|::RemapOverflowEntry],
     work: @mutable [RemapFrame],
     values: @mutable [u32],
     max_steps: u64
@@ -480,15 +513,16 @@ public machine remap_term(
                 operation: operation,
                 rebuild: false
             };
-            mutable memo: |remap|::RemapMemo;
-            |remap|::rm_init(@mutable memo);
-            |remap|::rm_begin(@mutable memo);
-            step(@mutable memo, len, nodes, len, work, 1, values, 0, max_steps)
+            |remap|::rm_begin(memo, slots);
+            step(summaries, memo, slots, overflow, len, nodes, len, work, 1, values, 0, max_steps)
         }
     }
 
     machine step(
-        memo: @mutable |remap|::RemapMemo,
+        summaries: @[TermSummary],
+        memo: @mutable |remap|::RemapMemoHeader,
+        slots: @mutable [|remap|::RemapSlot],
+        overflow: @mutable [|remap|::RemapOverflowEntry],
         input_len: u32,
         nodes: @mutable [TermNode],
         len: u32,
@@ -524,7 +558,7 @@ public machine remap_term(
                             _ -> 0u32
                         };
                         let scope: |remap|::Scope = |remap|::Scope { depth: frame.depth, lift: lift };
-                        let cached: |remap|::RemapLookup = |remap|::rm_get(memo, key, scope);
+                        let cached: |remap|::RemapLookup = |remap|::rm_get($memo, slots, overflow, key, scope);
                         let arity: u64 = term_child_count(node.tag);
                         transition {
                             frame.rebuild -> {
@@ -532,22 +566,39 @@ public machine remap_term(
                                 transition result.status != KERNEL_OK {
                                     true -> remap_failure(result.status, result.next_len),
                                     false -> {
-                                        remember(memo, key, scope, values, result.next_vsp);
-                                        step(memo, input_len, nodes, result.next_len, work, top, values, result.next_vsp, remaining - 1)
+                                        remember(memo, slots, overflow, key, scope, values, result.next_vsp);
+                                        step(
+                                            summaries,
+                                            memo,
+                                            slots,
+                                            overflow,
+                                            input_len,
+                                            nodes,
+                                            result.next_len,
+                                            work,
+                                            top,
+                                            values,
+                                            result.next_vsp,
+                                            remaining - 1
+                                        )
                                     }
                                 }
                             },
                             vsp >= values.length -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, len),
+                            (h as u64) < summaries.length && preserved(summaries[h as u64], frame) -> {
+                                values[vsp] = h;
+                                step(summaries, memo, slots, overflow, input_len, nodes, len, work, top, values, vsp + 1, remaining - 1)
+                            },
                             cached.found -> {
                                 values[vsp] = cached.result.index;
-                                step(memo, input_len, nodes, len, work, top, values, vsp + 1, remaining - 1)
+                                step(summaries, memo, slots, overflow, input_len, nodes, len, work, top, values, vsp + 1, remaining - 1)
                             },
                             arity > 0 -> {
                                 work[top].rebuild = true;
                                 let pushed: WorkPushResult = push_children(node, frame, arity, work, sp);
                                 transition pushed.status == KERNEL_OK {
                                     false -> remap_failure(pushed.status, len),
-                                    true -> step(memo, input_len, nodes, len, work, pushed.next_sp, values, vsp, remaining - 1)
+                                    true -> step(summaries, memo, slots, overflow, input_len, nodes, len, work, pushed.next_sp, values, vsp, remaining - 1)
                                 }
                             },
                             node.tag == TERM_VARIABLE && node.payload == frame.depth && frame.depth > 0 && frame.operation in Remapping::Substitute -> {
@@ -561,7 +612,7 @@ public machine remap_term(
                                             operation: Remapping::Shift { amount: frame.depth },
                                             rebuild: false
                                         };
-                                        step(memo, input_len, nodes, len, work, sp, values, vsp, remaining - 1)
+                                        step(summaries, memo, slots, overflow, input_len, nodes, len, work, sp, values, vsp, remaining - 1)
                                     },
                                     _ -> remap_failure(KERNEL_ERR_INVALID_HANDLE, len)
                                 }
@@ -572,8 +623,8 @@ public machine remap_term(
                                     true -> leaf,
                                     false -> {
                                         values[vsp] = leaf.handle;
-                                        remember(memo, key, scope, values, vsp + 1);
-                                        step(memo, input_len, nodes, leaf.next_len, work, top, values, vsp + 1, remaining - 1)
+                                        remember(memo, slots, overflow, key, scope, values, vsp + 1);
+                                        step(summaries, memo, slots, overflow, input_len, nodes, leaf.next_len, work, top, values, vsp + 1, remaining - 1)
                                     }
                                 }
                             }
@@ -592,9 +643,26 @@ public machine term_shift(
     cutoff: u32,
     amount: u32
 ) -> TermOpResult {
+    mutable memo_header: |remap|::RemapMemoHeader;
+    mutable memo_slots: [|remap|::RemapSlot; 64];
+    mutable memo_overflow: [|remap|::RemapOverflowEntry; 32];
+    |remap|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [RemapFrame; 64];
     mutable values: [u32; 64];
-    remap_term(nodes, len, root, cutoff, Remapping::Shift { amount: amount }, @mutable work[..], @mutable values[..], 65536)
+    remap_term(
+        @NO_SUMMARIES[..],
+        nodes,
+        len,
+        root,
+        cutoff,
+        Remapping::Shift { amount: amount },
+        @mutable memo_header,
+        @mutable memo_slots[..],
+        @mutable memo_overflow[..],
+        @mutable work[..],
+        @mutable values[..],
+        65536
+    )
 }
 
 public machine term_substitute(
@@ -603,9 +671,26 @@ public machine term_substitute(
     body: u32,
     argument: u32
 ) -> TermOpResult {
+    mutable memo_header: |remap|::RemapMemoHeader;
+    mutable memo_slots: [|remap|::RemapSlot; 64];
+    mutable memo_overflow: [|remap|::RemapOverflowEntry; 32];
+    |remap|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [RemapFrame; 64];
     mutable values: [u32; 64];
-    remap_term(nodes, len, body, 0, Remapping::Substitute { argument: argument }, @mutable work[..], @mutable values[..], 65536)
+    remap_term(
+        @NO_SUMMARIES[..],
+        nodes,
+        len,
+        body,
+        0,
+        Remapping::Substitute { argument: argument },
+        @mutable memo_header,
+        @mutable memo_slots[..],
+        @mutable memo_overflow[..],
+        @mutable work[..],
+        @mutable values[..],
+        65536
+    )
 }
 
 machine weak_head_focus_slot(
@@ -634,6 +719,9 @@ public machine weak_head_normalize_slice(
     budget: Budget,
     f_parent: @mutable [u32],
     f_slot: @mutable [u64],
+    memo: @mutable |remap|::RemapMemoHeader,
+    slots: @mutable [|remap|::RemapSlot],
+    overflow: @mutable [|remap|::RemapOverflowEntry],
     subst_work: @mutable [RemapFrame],
     subst_vals: @mutable [u32],
     max_subst_steps: u64
@@ -652,7 +740,7 @@ public machine weak_head_normalize_slice(
                 _ -> 4294967292u64
             };
             let work_budget: u64 = steps_p1 * per_step;
-            focus_loop(nodes, len, decls, root, budget, f_parent, f_slot, 0u64, subst_work, subst_vals, max_subst_steps, work_budget)
+            focus_loop(nodes, len, decls, root, budget, f_parent, f_slot, 0u64, memo, slots, overflow, subst_work, subst_vals, max_subst_steps, work_budget)
         }
     }
 
@@ -665,6 +753,9 @@ public machine weak_head_normalize_slice(
         f_parent: @mutable [u32],
         f_slot: @mutable [u64],
         fsp: u64,
+        memo: @mutable |remap|::RemapMemoHeader,
+        slots: @mutable [|remap|::RemapSlot],
+        overflow: @mutable [|remap|::RemapOverflowEntry],
         subst_work: @mutable [RemapFrame],
         subst_vals: @mutable [u32],
         max_subst_steps: u64,
@@ -709,6 +800,9 @@ public machine weak_head_normalize_slice(
                                                             f_parent,
                                                             f_slot,
                                                             fsp,
+                                                            memo,
+                                                            slots,
+                                                            overflow,
                                                             subst_work,
                                                             subst_vals,
                                                             max_subst_steps,
@@ -725,6 +819,9 @@ public machine weak_head_normalize_slice(
                                                     f_parent,
                                                     f_slot,
                                                     fsp,
+                                                    memo,
+                                                    slots,
+                                                    overflow,
                                                     subst_work,
                                                     subst_vals,
                                                     max_subst_steps,
@@ -757,6 +854,9 @@ public machine weak_head_normalize_slice(
                                                     f_parent,
                                                     f_slot,
                                                     fsp + 1u64,
+                                                    memo,
+                                                    slots,
+                                                    overflow,
                                                     subst_work,
                                                     subst_vals,
                                                     max_subst_steps,
@@ -780,6 +880,9 @@ public machine weak_head_normalize_slice(
                                             f_parent,
                                             f_slot,
                                             fsp,
+                                            memo,
+                                            slots,
+                                            overflow,
                                             subst_work,
                                             subst_vals,
                                             max_subst_steps,
@@ -809,6 +912,9 @@ public machine weak_head_normalize_slice(
         f_parent: @mutable [u32],
         f_slot: @mutable [u64],
         fsp: u64,
+        memo: @mutable |remap|::RemapMemoHeader,
+        slots: @mutable [|remap|::RemapSlot],
+        overflow: @mutable [|remap|::RemapOverflowEntry],
         subst_work: @mutable [RemapFrame],
         subst_vals: @mutable [u32],
         max_subst_steps: u64,
@@ -847,11 +953,15 @@ public machine weak_head_normalize_slice(
                                             _ -> {
                                                 let nb: Budget = Budget { remaining_steps: budget.remaining_steps - 1u32 };
                                                 let sub: TermOpResult = remap_term(
+                                                    @NO_SUMMARIES[..],
                                                     nodes,
                                                     len,
                                                     c.c1,
                                                     0,
                                                     Remapping::Substitute { argument: p.c1 },
+                                                    memo,
+                                                    slots,
+                                                    overflow,
                                                     subst_work,
                                                     subst_vals,
                                                     max_subst_steps
@@ -873,6 +983,9 @@ public machine weak_head_normalize_slice(
                                                             f_parent,
                                                             f_slot,
                                                             nfsp,
+                                                            memo,
+                                                            slots,
+                                                            overflow,
                                                             subst_work,
                                                             subst_vals,
                                                             max_subst_steps,
@@ -915,6 +1028,9 @@ public machine weak_head_normalize_slice(
                                                             f_parent,
                                                             f_slot,
                                                             nfsp,
+                                                            memo,
+                                                            slots,
+                                                            overflow,
                                                             subst_work,
                                                             subst_vals,
                                                             max_subst_steps,
@@ -965,6 +1081,9 @@ public machine weak_head_normalize_slice(
                                                                             f_parent,
                                                                             f_slot,
                                                                             nfsp,
+                                                                            memo,
+                                                                            slots,
+                                                                            overflow,
                                                                             subst_work,
                                                                             subst_vals,
                                                                             max_subst_steps,
@@ -986,6 +1105,9 @@ public machine weak_head_normalize_slice(
                                                                     f_parent,
                                                                     f_slot,
                                                                     nfsp,
+                                                                    memo,
+                                                                    slots,
+                                                                    overflow,
                                                                     subst_work,
                                                                     subst_vals,
                                                                     max_subst_steps,
@@ -1011,6 +1133,9 @@ public machine weak_head_normalize_slice(
                                                                             f_parent,
                                                                             f_slot,
                                                                             nfsp,
+                                                                            memo,
+                                                                            slots,
+                                                                            overflow,
                                                                             subst_work,
                                                                             subst_vals,
                                                                             max_subst_steps,
@@ -1055,6 +1180,10 @@ public machine weak_head_normalize(
 ) -> TermOpResult {
     mutable f_parent: [u32; 64];
     mutable f_slot: [u64; 64];
+    mutable memo_header: |remap|::RemapMemoHeader;
+    mutable memo_slots: [|remap|::RemapSlot; 64];
+    mutable memo_overflow: [|remap|::RemapOverflowEntry; 32];
+    |remap|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable subst_work: [RemapFrame; 64];
     mutable subst_vals: [u32; 64];
     weak_head_normalize_slice(
@@ -1065,6 +1194,9 @@ public machine weak_head_normalize(
         budget,
         @mutable f_parent[..],
         @mutable f_slot[..],
+        @mutable memo_header,
+        @mutable memo_slots[..],
+        @mutable memo_overflow[..],
         @mutable subst_work[..],
         @mutable subst_vals[..],
         65536u64

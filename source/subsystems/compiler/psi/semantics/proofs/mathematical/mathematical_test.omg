@@ -15,7 +15,6 @@ use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as 
 use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as ieee_ord;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core;
 use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as quot_laws;
-use dag_subst_cache.omg as dsc;
 use remap_memo.omg as rm;
 use term/structural_equality.omg as seq_eq;
 use term_syntax_table.omg as tst;
@@ -340,6 +339,10 @@ public machine test_assumption_closure_and_binding_position()
     mutable decl_marks: [u64; 1];
     mutable pending_terms: [u32; 16];
     mutable pending_decls: [u32; 8];
+    mutable memo_header: |rm|::RemapMemoHeader;
+    mutable memo_slots: [|rm|::RemapSlot; 16];
+    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
+    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable remap_values: [u32; 16];
     mutable arena: [|tw|::TermNode; 64];
@@ -473,11 +476,15 @@ public machine test_assumption_closure_and_binding_position()
 
     // Relocate constants shifts c0 -> Constant(5).
     let reloc: |tw|::TermOpResult = |tw|::remap_term(
+        @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
         len,
         c0.handle,
         0,
         |tw|::Remapping::Relocate { offset: 5u32 },
+        @mutable memo_header,
+        @mutable memo_slots[..],
+        @mutable memo_overflow[..],
         @mutable remap_work[..],
         @mutable remap_values[..],
         4096
@@ -2551,6 +2558,10 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     mutable decl_marks: [u64; 1];
     mutable pending_terms: [u32; 16];
     mutable pending_decls: [u32; 8];
+    mutable memo_header: |rm|::RemapMemoHeader;
+    mutable memo_slots: [|rm|::RemapSlot; 16];
+    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
+    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable remap_values: [u32; 16];
     mutable arena: [|tw|::TermNode; 32];
@@ -2616,11 +2627,15 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     let sh0_oob: |tw|::TermOpResult = |tw|::term_shift(@mutable arena[..], len, 29u32, 0u32, 0u32);
     require_true(sh0_oob.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
     let rel0_oob: |tw|::TermOpResult = |tw|::remap_term(
+        @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
         len,
         29u32,
         0,
         |tw|::Remapping::Relocate { offset: 0u32 },
+        @mutable memo_header,
+        @mutable memo_slots[..],
+        @mutable memo_overflow[..],
         @mutable remap_work[..],
         @mutable remap_values[..],
         4096
@@ -2629,11 +2644,15 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
 
     // 2. `term_relocate_constants` preserves `c0`/`c1` universe level handles on `TERM_CONSTANT`.
     let rel_lv: |tw|::TermOpResult = |tw|::remap_term(
+        @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
         len,
         r_c0_lv.handle,
         0,
         |tw|::Remapping::Relocate { offset: 3u32 },
+        @mutable memo_header,
+        @mutable memo_slots[..],
+        @mutable memo_overflow[..],
         @mutable remap_work[..],
         @mutable remap_values[..],
         4096
@@ -2859,11 +2878,11 @@ public machine test_arithmetic_and_term_operations()
     let ic: |plain_idx|::PlainIndexResult = |plain_idx|::indexed_constructor_decl(10u32, 1u32, 2u32);
     require_true(ic.ok && ic.index == 12u32);
 
-    // 9. whnf_budget_and_focus, dag_subst_cache, term_syntax_table, inductive, strict_and_conversion
+    // 9. whnf_budget_and_focus, term_syntax_table, inductive, strict_and_conversion
     require_true(|whnf_bf|::weak_head_focus(|whnf_bf|::TermNode { tag: 3u8, a: 1u32, b: 2u32, c: 0u32, d: 0u32 }).has_focus);
     require_true(!|whnf_bf|::weak_head_focus(|whnf_bf|::TermNode { tag: 0u8, a: 0u32, b: 0u32, c: 0u32, d: 0u32 }).has_focus);
-    require_true(|dsc|::term_summary_skip_shift(|dsc|::TermSummary { req_bind: 2u32,.. }, 3u32));
-    require_true(!|dsc|::term_summary_skip_shift(|dsc|::TermSummary { req_bind: 4u32,.. }, 3u32));
+    require_true(|tw|::bindings_preserved(|tw|::TermSummary { req_bind: 2u32,.. }, 3u32));
+    require_true(!|tw|::bindings_preserved(|tw|::TermSummary { req_bind: 4u32,.. }, 3u32));
     let n_two: |tw|::TermNode = |tw|::TermNode {
         tag: |tw|::TERM_TWO,
         payload: 0u32,
@@ -3301,13 +3320,22 @@ public machine test_remap_memo_distinguishes_scopes()
     crashes? Trap {
     let term_ok: |it|::GenHandle = |it|::GenHandle { index: 3u32, generation: 1u32 };
     let mapped_ok: |it|::GenHandle = |it|::GenHandle { index: 9u32, generation: 2u32 };
-    mutable memo: |rm|::RemapMemo;
-    |rm|::rm_init(@mutable memo);
-    |rm|::rm_begin(@mutable memo);
-    require_true(|rm|::rm_put(@mutable memo, term_ok, |rm|::Scope { depth: 1u32, lift: 0 }, mapped_ok, 64u64) == |rm|::RM_OK);
-    let hit: |rm|::RemapLookup = |rm|::rm_get(@memo, term_ok, |rm|::Scope { depth: 1u32, lift: 0 });
+    mutable memo_header: |rm|::RemapMemoHeader;
+    mutable memo_slots: [|rm|::RemapSlot; 4];
+    mutable memo_overflow: [|rm|::RemapOverflowEntry; 2];
+    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
+    |rm|::rm_begin(@mutable memo_header, @mutable memo_slots[..]);
+    require_true(|rm|::rm_put(
+        @mutable memo_header,
+        @mutable memo_slots[..],
+        @mutable memo_overflow[..],
+        term_ok,
+        |rm|::Scope { depth: 1u32, lift: 0 },
+        mapped_ok
+    ) == |rm|::RM_OK);
+    let hit: |rm|::RemapLookup = |rm|::rm_get(memo_header, @memo_slots[..], @memo_overflow[..], term_ok, |rm|::Scope { depth: 1u32, lift: 0 });
     require_true(hit.found && hit.result.index == mapped_ok.index && hit.result.generation == mapped_ok.generation);
-    let miss: |rm|::RemapLookup = |rm|::rm_get(@memo, term_ok, |rm|::Scope { depth: 2u32, lift: 0 });
+    let miss: |rm|::RemapLookup = |rm|::rm_get(memo_header, @memo_slots[..], @memo_overflow[..], term_ok, |rm|::Scope { depth: 2u32, lift: 0 });
     require_true(!miss.found);
 }
 
