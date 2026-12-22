@@ -737,6 +737,7 @@ data OmegaDataSyntax {
     first_case: i32;
     case_count: i32;
     multiplicity: OmegaDataMultiplicity;
+    is_erased: i32;
     is_opaque: i32;
     is_public: i32;
     start: i32;
@@ -1903,6 +1904,7 @@ data OmegaParser {
     data_is_opaque: i32;
     data_multiplicity: OmegaDataMultiplicity;
     data_asserts_multiplicity: i32;
+    data_is_erased: i32;
     type_operand_start: i32;
     field_erased: i32;
     type_subject_start: i32;

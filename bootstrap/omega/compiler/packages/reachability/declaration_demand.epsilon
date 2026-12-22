@@ -1041,10 +1041,19 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     }
     machine load_data(index: i32) {
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Data, index)) {
-            1 -> data_fields(index, self.parser.data_items[index], 0)
+            1 -> data_relevance(self.parser.data_items[index], index)
             _ -> 0
         }
     }
+    // Even an empty erased declaration can carry proof obligations.
+    // Keep it out of runtime layout until those obligations are checked.
+    machine data_relevance(row: OmegaDataSyntax, index: i32) {
+        transition row.is_erased {
+            0 -> data_fields(index, row, 0)
+            _ -> unsupported_data(row.name.start)
+        }
+    }
+    machine unsupported_data(start: i32) { self.record_incomplete(4, start); return 0; }
     machine data_fields(index: i32, row: OmegaDataSyntax, offset: i32) {
         transition offset < row.field_count {
             true -> data_field(index, row, offset)
