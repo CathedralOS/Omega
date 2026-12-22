@@ -1,0 +1,4 @@
+data Token [copy, erased] {}
+data Items = [Token; 2];
+machine inspect(tokens: @Items) -> u8 { 42 }
+machine main() -> u8 { 42 }

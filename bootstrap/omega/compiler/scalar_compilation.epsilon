@@ -9191,6 +9191,12 @@ machine OmegaScalarCompiler::indexable_array_row(@mutable self, kind: i32, remov
     }
 }
 
+// A record identity may name an erased witness. Check its relevance
+// before forming a value, referent or element of an array or slice.
+machine OmegaScalarCompiler::runtime_record(@mutable self, index: i32) -> i32 {
+    return (index >= 0) && (self.parser.data_items[index].is_erased == 0);
+}
+
 machine OmegaScalarCompiler::scalar_type(
     @mutable self, source: @[u8], type_index: i32
 ) -> i32 {
@@ -9213,7 +9219,7 @@ machine OmegaScalarCompiler::scalar_type(
     }
     machine record(row: OmegaTypeReferenceSyntax) {
         let index: i32 = self.resolve_data(source, row.payload0, row.payload1);
-        transition index >= 0 {
+        transition self.runtime_record(index) == 1 {
             true -> 1000000 + index
             _ -> array_alias(row)
         }
@@ -9332,7 +9338,7 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
         }
     }
     machine record_name(row: OmegaTypeReferenceSyntax, index: i32) {
-        transition (index >= 0) && (self.parser.data_items[index].is_erased == 0) {
+        transition self.runtime_record(index) == 1 {
             true -> 4000000 + row.payload1 * 1000000 + index
             _ -> 0
         }

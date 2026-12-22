@@ -1825,7 +1825,7 @@ assigning it or creating an owned instance.
 The [multiplicity controls](../../../tests/fixtures/bootstrap/compiler_cases/data_multiplicity)
 exercise a copyable record, both linear shapes and conflicting properties.
 An empty `[erased]` marker retains its multiplicity and checked static
-parameters. It supplies neither a runtime extent nor a referent for a loan.
+parameters. It supplies no runtime extent or referent, including through a slice or fixed-array alias.
 Erased fields, nonempty erased declarations, predicates on erased markers
 and construction or transfer of witnesses still require proof checking.
 

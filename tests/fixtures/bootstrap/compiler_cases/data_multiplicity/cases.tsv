@@ -11,3 +11,6 @@ erased-construction	refuse	2
 erased-borrow	refuse	2
 erased-storage	refuse	2
 erased-field	refuse	2
+erased-slice	refuse	2
+erased-array	refuse	2
+erased-alias	refuse	2
