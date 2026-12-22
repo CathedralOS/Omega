@@ -371,7 +371,8 @@ machine finish_node(
 public data TermSummary [copy] {
     req_bind: u32;
     has_lparam: bool8;
-    has_constants: bool8;
+    // One past the highest constant index. Zero means no relocation is needed.
+    required_declarations: u64;
 }
 
 public const NO_SUMMARIES: [TermSummary; 0] = [];
@@ -388,7 +389,7 @@ machine preserved(
     frame: RemapFrame
 ) -> bool8 {
     match frame.operation {
-        Remapping::Relocate { .. } -> !summary.has_constants,
+        Remapping::Relocate { .. } -> summary.required_declarations == 0,
         _ -> bindings_preserved(summary, frame.depth)
     }
 }

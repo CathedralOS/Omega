@@ -8,6 +8,7 @@
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use {psi_mathematical_term_arena}/levels.omg;
+use {psi_mathematical_term_arena}/term_summaries.omg as summary;
 use binary_numerals.omg as bn;
 use binary_and_div_laws.omg as badl;
 
@@ -16,7 +17,7 @@ public data BinaryAndDivTestBufs {
     memo: [|rm|::RemapSlot; 512];
     work: [|tw|::RemapFrame; 512];
     decls: [|tw|::Declaration; 160];
-    free_bounds: [u32; 16384];
+    summaries: [|tw|::TermSummary; 16384];
     bin_nodes: [|bn|::BinPosNode; 512];
 }
 
@@ -35,6 +36,18 @@ machine require_true(
         _ -> {
             crash Trap;
         }
+    }
+}
+
+machine scope_status(
+    state: |badl|::ProofArenaState,
+    bufs: @mutable BinaryAndDivTestBufs
+) -> u8 {
+    let terms: u64 = state.term_count as u64;
+    let declarations: u64 = state.decl_count;
+    transition {
+        !state.succeeded || terms > bufs.terms.length || declarations > bufs.decls.length -> |tw|::KERNEL_ERR_ARENA_FULL,
+        _ -> |summary|::check_declarations(@bufs.terms[..terms], @bufs.decls[..declarations], @mutable bufs.summaries[..])
     }
 }
 
@@ -275,19 +288,10 @@ public machine test_emit_binary_ops_and_literals_closed()
     let term_int_zero: u32 = |badl|::build_bin_int_term(@mutable bufs.terms[..], @mutable state, ops, false, 0u64);
     let term_int_neg6: u32 = |badl|::build_bin_int_term(@mutable bufs.terms[..], @mutable state, ops, true, 6u64);
     require_true(state.succeeded);
-    let term_count_ok: u64 = (state.term_count as u64);
-    let decl_count_ok: u64 = state.decl_count;
-    require_true((term_pos_13 as u64) < term_count_ok);
-    require_true((term_int_zero as u64) < term_count_ok);
-    require_true((term_int_neg6 as u64) < term_count_ok);
-    require_true(|badl|::proof_signature_is_closed_and_valid(
-        @bufs.terms[..],
-        @bufs.decls[..],
-        term_count_ok,
-        decl_count_ok,
-        decl_count_ok,
-        @mutable bufs.free_bounds[..]
-    ));
+    require_true(term_pos_13 < state.term_count);
+    require_true(term_int_zero < state.term_count);
+    require_true(term_int_neg6 < state.term_count);
+    require_true(scope_status(state, bufs) == |tw|::KERNEL_OK);
 
     // Negative: build_bin_pos_term(0) must fail closed
     mutable bad_state: |badl|::ProofArenaState = state;
@@ -333,16 +337,7 @@ public machine test_emit_binary_arith_ops_closed()
     require_true(state.decl_count == 51u64);
     require_true(arith.pos_succ == 26u32 && arith.pos_add_pair == 29u32 && arith.pos_sub_add_cancel == 50u32);
 
-    let term_count_ok: u64 = (state.term_count as u64);
-    let decl_count_ok: u64 = state.decl_count;
-    require_true(|badl|::proof_signature_is_closed_and_valid(
-        @bufs.terms[..],
-        @bufs.decls[..],
-        term_count_ok,
-        decl_count_ok,
-        decl_count_ok,
-        @mutable bufs.free_bounds[..]
-    ));
+    require_true(scope_status(state, bufs) == |tw|::KERNEL_OK);
 
     // Verify `pos_sub_add_cancel` has Pi type and Lambda body
     let cancel_decl: |tw|::Declaration = bufs.decls[50u64];
@@ -387,16 +382,7 @@ public machine test_emit_binary_order_laws_closed()
     require_true(order_laws.bin_le_trans == 46u32);
     require_true(order_laws.bin_neg_ne_zero == 51u32);
 
-    let term_count_ok: u64 = (state.term_count as u64);
-    let decl_count_ok: u64 = state.decl_count;
-    require_true(|badl|::proof_signature_is_closed_and_valid(
-        @bufs.terms[..],
-        @bufs.decls[..],
-        term_count_ok,
-        decl_count_ok,
-        decl_count_ok,
-        @mutable bufs.free_bounds[..]
-    ));
+    require_true(scope_status(state, bufs) == |tw|::KERNEL_OK);
 }
 
 public machine test_emit_wrap_and_floor_div_laws_closed()
@@ -513,30 +499,12 @@ public machine test_emit_wrap_and_floor_div_laws_closed()
     require_true(floor_laws.int_floor_div_lower == 64u32);
     require_true(floor_laws.int_floor_div_upper == 65u32);
 
-    let term_count_ok: u64 = (state.term_count as u64);
-    let decl_count_ok: u64 = state.decl_count;
-    require_true(|badl|::proof_signature_is_closed_and_valid(
-        @bufs.terms[..],
-        @bufs.decls[..],
-        term_count_ok,
-        decl_count_ok,
-        decl_count_ok,
-        @mutable bufs.free_bounds[..]
-    ));
+    require_true(scope_status(state, bufs) == |tw|::KERNEL_OK);
 
     // Negative verifier test: an unbound free variable in a declaration body must be rejected
     let free_var_term: u32 = |badl|::proof_var(@mutable bufs.terms[..], @mutable state, 0u32);
     _ = |badl|::proof_push_definition(@mutable bufs.decls[..], @mutable state, type_zero, free_var_term);
-    let term_count_bad: u64 = (state.term_count as u64);
-    let decl_count_bad: u64 = state.decl_count;
-    require_true(!|badl|::proof_signature_is_closed_and_valid(
-        @bufs.terms[..],
-        @bufs.decls[..],
-        term_count_bad,
-        decl_count_bad,
-        decl_count_bad,
-        @mutable bufs.free_bounds[..]
-    ));
+    require_true(scope_status(state, bufs) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
 }
 
 public machine test_wide_binpos_and_deep_kernel_shift()
