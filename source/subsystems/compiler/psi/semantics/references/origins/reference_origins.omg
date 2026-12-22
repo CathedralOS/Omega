@@ -65,15 +65,40 @@ machine find_type_loop(
     id: u64,
     idx: u64
 ) -> LookupU64
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx < types.length {
-        false -> LookupU64 { found: false, value: 0u64 },
-        true ->
-            match types[idx].id == id {
-                true -> LookupU64 { found: true, value: idx },
-                false -> find_type_loop(types, id, idx + 1u64)
+    requires idx <= types.length {
+    transition idx == 0u64 && types.length > 0u64 {
+        true -> {
+            let first_id: u64 = types[0u64].id;
+            transition {
+                id > 0u64 && id <= types.length && types[id - 1u64].id == id -> LookupU64 { found: true, value: id - 1u64 },
+                id >= first_id -> {
+                    let delta: u64 = id - first_id;
+                    transition delta < types.length && types[delta].id == id {
+                        true -> LookupU64 { found: true, value: delta },
+                        false -> scan(types, id, 0u64)
+                    }
+                },
+                _ -> scan(types, id, 0u64)
             }
+        },
+        false -> scan(types, id, idx)
+    }
+
+    machine scan(
+        types: @[OriginTypeRow],
+        id: u64,
+        cursor: u64
+    ) -> LookupU64
+        requires cursor <= types.length
+        terminates by types.length - cursor {
+        transition cursor < types.length {
+            false -> LookupU64 { found: false, value: 0u64 },
+            true ->
+                match types[cursor].id == id {
+                    true -> LookupU64 { found: true, value: cursor },
+                    false -> scan(types, id, cursor + 1u64)
+                }
+        }
     }
 }
 
@@ -84,15 +109,47 @@ machine find_field_child_loop(
     target_id: u64,
     off: u64
 ) -> LookupU64
-    requires start <= fields.length && len <= fields.length - start && off <= len
-    terminates by len - off {
-    match off < len {
-        false -> LookupU64 { found: false, value: 0u64 },
+    requires start <= fields.length && len <= fields.length - start && off <= len {
+    transition off == 0u64 && len > 0u64 && start < fields.length {
         true -> {
-            let fi: u64 = start + off;
-            match fields[fi].identity == target_id {
-                true -> LookupU64 { found: true, value: fields[fi].child_type },
-                false -> find_field_child_loop(fields, start, len, target_id, off + 1u64)
+            let first_id: u64 = fields[start].identity;
+            transition target_id >= first_id {
+                true -> {
+                    let delta: u64 = target_id - first_id;
+                    transition delta < len && delta < fields.length - start {
+                        true -> {
+                            let fi: u64 = start + delta;
+                            transition fi < fields.length && fields[fi].identity == target_id {
+                                true -> LookupU64 { found: true, value: fields[fi].child_type },
+                                false -> scan(fields, start, len, target_id, 0u64)
+                            }
+                        },
+                        false -> scan(fields, start, len, target_id, 0u64)
+                    }
+                },
+                false -> scan(fields, start, len, target_id, 0u64)
+            }
+        },
+        false -> scan(fields, start, len, target_id, off)
+    }
+
+    machine scan(
+        fields: @[OriginFieldRow],
+        start: u64,
+        len: u64,
+        target_id: u64,
+        cursor: u64
+    ) -> LookupU64
+        requires start <= fields.length && len <= fields.length - start && cursor <= len
+        terminates by len - cursor {
+        transition cursor < len {
+            false -> LookupU64 { found: false, value: 0u64 },
+            true -> {
+                let fi: u64 = start + cursor;
+                match fields[fi].identity == target_id {
+                    true -> LookupU64 { found: true, value: fields[fi].child_type },
+                    false -> scan(fields, start, len, target_id, cursor + 1u64)
+                }
             }
         }
     }

@@ -79,15 +79,40 @@ machine find_type_idx(
     target_id: u64,
     idx: u64
 ) -> u64
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx == types.length {
-        true -> types.length,
-        false ->
-            match types[idx].id == target_id {
-                true -> idx,
-                false -> find_type_idx(types, target_id, idx + 1u64)
+    requires idx <= types.length {
+    transition idx == 0u64 && types.length > 0u64 {
+        true -> {
+            let first_id: u64 = types[0u64].id;
+            transition {
+                target_id > 0u64 && target_id <= types.length && types[target_id - 1u64].id == target_id -> target_id - 1u64,
+                target_id >= first_id -> {
+                    let delta: u64 = target_id - first_id;
+                    transition delta < types.length && types[delta].id == target_id {
+                        true -> delta,
+                        false -> scan(types, target_id, 0u64)
+                    }
+                },
+                _ -> scan(types, target_id, 0u64)
             }
+        },
+        false -> scan(types, target_id, idx)
+    }
+
+    machine scan(
+        types: @[TypeDecl],
+        target_id: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= types.length
+        terminates by types.length - cursor {
+        transition cursor == types.length {
+            true -> types.length,
+            false ->
+                match types[cursor].id == target_id {
+                    true -> cursor,
+                    false -> scan(types, target_id, cursor + 1u64)
+                }
+        }
     }
 }
 
