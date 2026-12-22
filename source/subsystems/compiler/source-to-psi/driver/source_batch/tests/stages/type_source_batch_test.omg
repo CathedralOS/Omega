@@ -42,6 +42,55 @@ machine file(
     }
 }
 
+public machine test_typed_page_reuse_across_blocks()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable blocks: [|type_batch|::TypedPage; 2];
+    mutable page: |type_batch|::TypedPage;
+    let last: u64 = |types|::MAX_EXPR_TYPES - 1;
+    blocks[0].ranges[0].start = last;
+    blocks[0].ranges[0].len = 2;
+    blocks[0].ranges[0].generation = 1;
+    blocks[0].expr_types[last] = |types|::TYPE_U32;
+    page.expr_types[last] = 11;
+    blocks[1].expr_types[0] = 3;
+    blocks[1].member_fields[0] = 4;
+    blocks[1].selection_ids[0] = 5;
+    blocks[1].call_targets[0] = 6;
+    blocks[1].inferred_calls[0] = 7;
+    blocks[1].default_trait_applications[0] = 8;
+    blocks[1].membership_domains[0] = 9;
+    blocks[1].expr_meaning_kinds[0] = 10;
+    blocks[1].expr_result_routes[0] = 11;
+    check(!|type_batch|::unpack(@blocks[..1], 0, last, 2, @mutable page));
+    check(|type_batch|::unpack(@blocks[..], 0, last, 2, @mutable page));
+    check(page.expr_count == 2 && page.expr_types[0] == |types|::TYPE_U32 && page.expr_types[last] == 0);
+    check(page.expr_types[1] == 3);
+    check(page.member_fields[1] == 4);
+    check(page.selection_ids[1] == 5);
+    check(page.call_targets[1] == 6);
+    check(page.inferred_calls[1] == 7);
+    check(page.default_trait_applications[1] == 8);
+    check(page.membership_domains[1] == 9);
+    check(page.expr_meaning_kinds[1] == 10);
+    check(page.expr_result_routes[1] == 11);
+    blocks[0].ranges[0].len = 1;
+    check(|type_batch|::unpack(@blocks[..], 0, last, 1, @mutable page));
+    check(page.expr_count == 1 && page.expr_types[0] == |types|::TYPE_U32);
+    check(page.expr_types[1] == 0);
+    check(page.member_fields[1] == 0);
+    check(page.selection_ids[1] == 0);
+    check(page.call_targets[1] == 0);
+    check(page.inferred_calls[1] == 0);
+    check(page.default_trait_applications[1] == 0);
+    check(page.membership_domains[1] == 0);
+    check(page.expr_meaning_kinds[1] == 0);
+    check(page.expr_result_routes[1] == 0);
+    blocks[0].ranges[0].len = 0;
+    check(|type_batch|::unpack(@blocks[..], 0, last, 0, @mutable page));
+    check(page.expr_count == 0 && page.expr_types[0] == 0);
+}
+
 public machine test_type_shared_aliases_and_independent_roots()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
