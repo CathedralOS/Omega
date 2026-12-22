@@ -4856,7 +4856,7 @@ machine OmegaScalarCompiler::demorgan_disj_ceiling(
         transition row.operator {
             OmegaBinaryOperatorKind::And -> check_and(row)
             OmegaBinaryOperatorKind::Or -> check_or(row)
-            _ -> 0
+            _ -> self.demorgan_cmp_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, g, t)
         }
     }
     machine check_and(row: OmegaBinaryExpressionSyntax) {
@@ -4866,9 +4866,11 @@ machine OmegaScalarCompiler::demorgan_disj_ceiling(
                  (self.demorgan_disj_ceiling(source, state_index, before, root, offset, maximum, cap_high,
                     guard, truth, row.right, 1, depth - 1) == 1)
             _ -> ((self.demorgan_pred_known(row.left, 1, guard, truth) == 1) &&
-                  (self.demorgan_cmp_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.right, 0) == 1)) ||
+                  ((self.demorgan_disj_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.right, 0, depth - 1) == 1) ||
+                   (self.demorgan_cmp_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.right, 0) == 1))) ||
                  ((self.demorgan_pred_known(row.right, 1, guard, truth) == 1) &&
-                  (self.demorgan_cmp_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.left, 0) == 1))
+                  ((self.demorgan_disj_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.left, 0, depth - 1) == 1) ||
+                   (self.demorgan_cmp_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.left, 0) == 1)))
         }
     }
     machine check_or(row: OmegaBinaryExpressionSyntax) {
@@ -4878,9 +4880,11 @@ machine OmegaScalarCompiler::demorgan_disj_ceiling(
                  (self.demorgan_disj_ceiling(source, state_index, before, root, offset, maximum, cap_high,
                     guard, truth, row.right, 0, depth - 1) == 1)
             _ -> ((self.demorgan_pred_known(row.left, 0, guard, truth) == 1) &&
-                  (self.demorgan_cmp_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.right, 1) == 1)) ||
+                  ((self.demorgan_disj_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.right, 1, depth - 1) == 1) ||
+                   (self.demorgan_cmp_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.right, 1) == 1))) ||
                  ((self.demorgan_pred_known(row.right, 0, guard, truth) == 1) &&
-                  (self.demorgan_cmp_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.left, 1) == 1))
+                  ((self.demorgan_disj_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.left, 1, depth - 1) == 1) ||
+                   (self.demorgan_cmp_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth, row.left, 1) == 1)))
         }
     }
 }
@@ -4932,6 +4936,20 @@ machine OmegaScalarCompiler::demorgan_pred_matches(
         transition self.value_kinds[g] {
             OmegaCheckedValueKind::LogicalNot -> self.demorgan_pred_matches(p, want, self.value_payloads[g], 1 - gt, depth - 1)
             OmegaCheckedValueKind::BooleanBinary -> gbin(self.parser.binary_expressions[self.value_payloads[g]])
+            OmegaCheckedValueKind::Place -> pbool(p, want)
+            _ -> 0
+        }
+    }
+    machine pbool(pe: i32, pw: i32) {
+        transition self.value_kinds[pe] {
+            OmegaCheckedValueKind::LogicalNot -> pbool(self.value_payloads[pe], 1 - pw)
+            OmegaCheckedValueKind::Place -> (pw == gt) &&
+                (self.cell_types[294912 + pe] == 1) &&
+                (self.cell_types[294912 + g] == 1) &&
+                (self.place_indirect[pe] == 0) && (self.place_indirect[g] == 0) &&
+                (self.place_offsets[pe] >= 0) &&
+                (self.place_roots[pe] == self.place_roots[g]) &&
+                (self.place_offsets[pe] == self.place_offsets[g])
             _ -> 0
         }
     }
