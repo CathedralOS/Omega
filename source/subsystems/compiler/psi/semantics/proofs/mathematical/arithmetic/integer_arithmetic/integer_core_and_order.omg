@@ -555,6 +555,44 @@ public data IeeeNarrowWidenLaw [copy] {
     ieee_narrow_widen_32: u32;
 }
 
+public data IeeeArithOps [copy] {
+    fmt_ty: u32;
+    fmt_32: u32;
+    fmt_64: u32;
+    fmt_rec: u32;
+    dir_ty: u32;
+    dir_rne: u32;
+    dir_rtz: u32;
+    dir_rtp: u32;
+    dir_rtn: u32;
+    dir_rec: u32;
+    dec_ty: u32;
+    dec_mk: u32;
+    dec_rec: u32;
+    ieee_decode: u32;
+    ieee_round_dyadic: u32;
+    ieee_add: u32;
+    ieee_sub: u32;
+    ieee_mul: u32;
+    ieee_fma: u32;
+    ieee_from_bin_int: u32;
+    pos_bit_len: u32;
+    pos_to_count: u32;
+}
+
+public data IeeeDivSqrtOps [copy] {
+    div_num: u32;
+    div_den: u32;
+    div_exp: u32;
+    sqrt_rad: u32;
+    sqrt_exp: u32;
+    ieee_div_from_qr: u32;
+    ieee_div: u32;
+    ieee_div_fin_eq: u32;
+    ieee_sqrt: u32;
+    ieee_sqrt_fin_eq: u32;
+}
+
 public data IntegerTheory [copy] {
     has_core: bool8;
     core: IntegerCore;
@@ -586,6 +624,10 @@ public data IntegerTheory [copy] {
     ieee_basic_ops: IeeeBasicOps;
     has_ieee_narrow_widen_law: bool8;
     ieee_narrow_widen_law: IeeeNarrowWidenLaw;
+    has_ieee_arith_ops: bool8;
+    ieee_arith_ops: IeeeArithOps;
+    has_ieee_div_sqrt_ops: bool8;
+    ieee_div_sqrt_ops: IeeeDivSqrtOps;
     has_binary_arith_ops: bool8;
     binary_arith_ops: BinaryArithOps;
     has_binary_order_laws: bool8;
@@ -662,6 +704,8 @@ public machine integer_theory_reset(
     theory.has_ieee_order_laws = false;
     theory.has_ieee_basic_ops = false;
     theory.has_ieee_narrow_widen_law = false;
+    theory.has_ieee_arith_ops = false;
+    theory.has_ieee_div_sqrt_ops = false;
     theory.has_binary_arith_ops = false;
     theory.has_binary_order_laws = false;
     theory.has_binary_int_bridge = false;
