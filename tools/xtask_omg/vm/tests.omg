@@ -1,0 +1,1584 @@
+use orchestrate.omg;
+use protocol.omg;
+use vm.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/host_io.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+
+// Native + Psi unit tests for `xtask_vm` (`tools/xtask/src/vm/tests.rs` parity):
+// covers label/relative-path validation (empty segments, trailing slashes),
+// CRLF-safe fetch stream validation (`SIZE 0`, trailing bytes, truncation, traversal),
+// real `REMOTE_PRELUDE` space-separated report parsing + status list rendering,
+// log summary (`\r` rewrite, `test ... ok/FAILED/ignored`, `DIVERGENCE`, `error:`),
+// strict complexity outcome classification, `prepare_worktree` script safety,
+// `vm-heavy` wrapper + Win32 priority start script, disk `unpack_fetch_stream`, and CLI option parsing.
+
+public trait VmTests {
+    machine run()
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Trap
+        crashes? Abort;
+}
+
+public trait HostSuite {
+    machine run()
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition {
+    transition !condition {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    }
+}
+
+machine expect_relative_path_valid(
+    path_bytes: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |protocol|::validate_relative_path(path_bytes) {
+        |protocol|::RelativePathOutcome::OutOfMemory -> false,
+        |protocol|::RelativePathOutcome::Valid -> true,
+        |protocol|::RelativePathOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        }
+    }
+}
+
+machine expect_relative_path_rejected(
+    path_bytes: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |protocol|::validate_relative_path(path_bytes) {
+        |protocol|::RelativePathOutcome::OutOfMemory -> false,
+        |protocol|::RelativePathOutcome::Valid -> false,
+        |protocol|::RelativePathOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        }
+    }
+}
+
+machine expect_fetch_rejected(
+    stream_bytes: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |protocol|::validate_fetch_stream(stream_bytes) {
+        |protocol|::FetchOutcome::OutOfMemory -> false,
+        |protocol|::FetchOutcome::Ready { summary as _unused_summary } -> false,
+        |protocol|::FetchOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        }
+    }
+}
+
+machine push_token(
+    state: |page_arena|::TextListOutcome,
+    token: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+        |page_arena|::TextListOutcome::Ready { list as ready } -> |page_arena|::text_list_push(move ready, token)
+    }
+}
+
+public machine test_vm_labels_paths_quoting_and_heredoc()
+    satisfies VmTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let label_ok: bool8 = |protocol|::validate_label("omega-linux") && |protocol|::validate_label("pr_14757.v2") && |protocol|::validate_label("_lead_underscore")
+        && !|protocol|::validate_label("") && !|protocol|::validate_label("-bad") && !|protocol|::validate_label(".bad") && !|protocol|::validate_label("bad/slash");
+    assert_true(label_ok);
+
+    let paths_ok: bool8 = expect_relative_path_valid("nested/a.exit") && expect_relative_path_rejected("../escape.txt") && expect_relative_path_rejected("a//b.txt")
+        && expect_relative_path_rejected("dir/") && expect_relative_path_rejected("/abs/path") && expect_relative_path_rejected("win\\sep") && expect_relative_path_rejected("./dot")
+        && expect_relative_path_rejected("C:foo");
+    assert_true(paths_ok);
+
+    let quoted_ok: bool8 = match |page_arena|::open_arena(64u64) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |protocol|::append_sh_quote(move arena, "a'b") {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                    let equals_ok: bool8 = |page_arena|::arena_bytes_equal(@ready, "'a'\\''b'");
+                    |page_arena|::arena_close(move ready);
+                    equals_ok
+                }
+            }
+    };
+    assert_true(quoted_ok);
+
+    let delimiter_ok: bool8 = match |protocol|::pick_heredoc_delimiter("echo hi\nOMEGA_VM_JOB_0\n") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as delimiter } -> {
+            let equals_ok: bool8 = |page_arena|::arena_bytes_equal(@delimiter, "OMEGA_VM_JOB_1");
+            |page_arena|::arena_close(move delimiter);
+            equals_ok
+        }
+    };
+    assert_true(delimiter_ok);
+}
+
+public machine test_vm_report_log_and_complexity_parsers()
+    satisfies VmTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let report_text: @[u8] = "label sample-canary\npath /home/j/omega-agent/jobs/sample-canary\nnow 1000\nstarted 100\nrunning 110\nexit -1 900\n";
+    let report_ok: bool8 = match |protocol|::parse_report_status(report_text) {
+        |protocol|::ReportParseOutcome::OutOfMemory -> false,
+        |protocol|::ReportParseOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |protocol|::ReportParseOutcome::Ready { summary } -> {
+            let state_ok: bool8 = match |protocol|::report_summary_state(@summary) {
+                |protocol|::JobState::Finished { exit_code } -> exit_code == -1i32,
+                |protocol|::JobState::Refused -> false,
+                |protocol|::JobState::Starting -> false,
+                |protocol|::JobState::Running -> false,
+                |protocol|::JobState::Lost -> false
+            };
+            let report_fields_matched: bool8 = state_ok && summary.has_now && summary.now_seconds == 1000u64 && summary.has_started && summary.started_seconds == 100u64
+                && summary.has_running && summary.running_seconds == 110u64 && summary.has_exit && summary.exit_code == -1i32 && summary.exit_ended_seconds == 900u64
+                && |page_arena|::arena_bytes_equal(@summary.label_arena, "sample-canary") && |page_arena|::arena_bytes_equal(
+                @summary.path_arena,
+                "/home/j/omega-agent/jobs/sample-canary"
+            );
+            |protocol|::report_summary_close(move summary);
+            report_fields_matched
+        }
+    };
+    assert_true(report_ok);
+
+    let refused_text: @[u8] = "label busy\npath /home/j/omega-agent/jobs/busy\nnow 200\nstarted 100\nexit 75 104\n";
+    let refused_ok: bool8 = match |protocol|::parse_report_status(refused_text) {
+        |protocol|::ReportParseOutcome::OutOfMemory -> false,
+        |protocol|::ReportParseOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |protocol|::ReportParseOutcome::Ready { summary } -> {
+            let is_refused: bool8 = match |protocol|::report_summary_state(@summary) {
+                |protocol|::JobState::Refused -> true,
+                |protocol|::JobState::Starting -> false,
+                |protocol|::JobState::Running -> false,
+                |protocol|::JobState::Finished { exit_code as _unused_exit } -> false,
+                |protocol|::JobState::Lost -> false
+            };
+            let rendered_ok: bool8 = match |protocol|::render_report_text("omega-linux", @summary, 0u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as rendered } -> {
+                    let rendered_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@rendered.run);
+                    let used: u64 = |page_arena|::minimum_u64(rendered.used_bytes, rendered_slice.length);
+                    let text_slice: @[u8] = @rendered_slice[0..used];
+                    let has_expected: bool8 = |byte_text|::contains_bytes(text_slice, "refused") && |byte_text|::contains_bytes(text_slice, "omega-linux busy");
+                    |page_arena|::arena_close(move rendered);
+                    has_expected
+                }
+            };
+            |protocol|::report_summary_close(move summary);
+            is_refused && rendered_ok
+        }
+    };
+    assert_true(refused_ok);
+
+    let bad_order_ok: bool8 = match |protocol|::parse_report_status("now 1\n") {
+        |protocol|::ReportParseOutcome::OutOfMemory -> false,
+        |protocol|::ReportParseOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        },
+        |protocol|::ReportParseOutcome::Ready { summary } -> {
+            |protocol|::report_summary_close(move summary);
+            false
+        }
+    };
+    assert_true(bad_order_ok);
+
+    let bad_exit_ok: bool8 = match |protocol|::parse_report_status("label x\npath /tmp/x\nexit zero 1\n") {
+        |protocol|::ReportParseOutcome::OutOfMemory -> false,
+        |protocol|::ReportParseOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        },
+        |protocol|::ReportParseOutcome::Ready { summary } -> {
+            |protocol|::report_summary_close(move summary);
+            false
+        }
+    };
+    assert_true(bad_exit_ok);
+
+    let list_ok: bool8 = match |protocol|::parse_and_render_status_list(
+            "omega-linux",
+            "lock owner 4242\nlabel sample-a\npath /tmp/a\nnow 10\nstarted 5\nrunning 6\nalive 1\n"
+        ) {
+        |protocol|::StatusRenderOutcome::OutOfMemory -> false,
+        |protocol|::StatusRenderOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |protocol|::StatusRenderOutcome::Ready { rendered } -> {
+            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@rendered.run);
+            let used: u64 = |page_arena|::minimum_u64(rendered.used_bytes, full.length);
+            let slice: @[u8] = @full[0..used];
+            let list_lines_matched: bool8 = |byte_text|::contains_bytes(slice, "omega-linux: heavy lock held by owner 4242") && |byte_text|::contains_bytes(
+                slice,
+                "  omega-linux sample-a: running"
+            );
+            |page_arena|::arena_close(move rendered);
+            list_lines_matched
+        }
+    };
+    assert_true(list_ok);
+
+    let log_text: @[u8] = "test a ... ok\ntest b ... FAILED\ntest c ... ignored, slow\nprogress 10%\rtest d ... ok\nerror: sample failure\nDIVERGENCE test_a\nDIVERGENCE test_a\n";
+    let log_ok: bool8 = match |protocol|::summarize_log_bytes(log_text) {
+        |protocol|::LogSummaryOutcome::OutOfMemory -> false,
+        |protocol|::LogSummaryOutcome::Ready { summary } -> {
+            let counts_matched: bool8 = summary.ok_count == 2u64 && summary.failed_count == 1u64 && summary.ignored_count == 1u64 && summary.divergence_total == 2u64
+                && summary.error_total == 1u64 && |page_arena|::text_list_count(@summary.failed_tests) == 1u64 && |page_arena|::text_list_count(@summary.divergence_lines) == 1u64
+                && |page_arena|::text_list_count(@summary.error_lines) == 1u64;
+            |protocol|::log_summary_close(move summary);
+            counts_matched
+        }
+    };
+    assert_true(log_ok);
+
+    let refuse_with_running_ok: bool8 = match |protocol|::parse_report_status("label busy2\npath /tmp/b2\nnow 200\nstarted 100\nrunning 105\nexit 75 106\n") {
+        |protocol|::ReportParseOutcome::OutOfMemory -> false,
+        |protocol|::ReportParseOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |protocol|::ReportParseOutcome::Ready { summary } -> {
+            let is_finished_75: bool8 = match |protocol|::report_summary_state(@summary) {
+                |protocol|::JobState::Finished { exit_code } -> exit_code == 75i32,
+                |protocol|::JobState::Refused -> false,
+                |protocol|::JobState::Starting -> false,
+                |protocol|::JobState::Running -> false,
+                |protocol|::JobState::Lost -> false
+            };
+            |protocol|::report_summary_close(move summary);
+            is_finished_75
+        }
+    };
+    assert_true(refuse_with_running_ok);
+
+    let legacy_exit_ok: bool8 = match |protocol|::parse_report_status("label legacy\npath /tmp/legacy\nnow 200\nstarted 100\nrunning 100\nexit 143\n") {
+        |protocol|::ReportParseOutcome::OutOfMemory -> false,
+        |protocol|::ReportParseOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |protocol|::ReportParseOutcome::Ready { summary } -> {
+            let code_ok: bool8 = match |protocol|::report_summary_state(@summary) {
+                |protocol|::JobState::Finished { exit_code } -> exit_code == 143i32,
+                |protocol|::JobState::Refused -> false,
+                |protocol|::JobState::Starting -> false,
+                |protocol|::JobState::Running -> false,
+                |protocol|::JobState::Lost -> false
+            };
+            let exit_matched: bool8 = code_ok && summary.has_exit && summary.exit_code == 143i32 && summary.exit_ended_seconds == 200u64;
+            |protocol|::report_summary_close(move summary);
+            exit_matched
+        }
+    };
+    assert_true(legacy_exit_ok);
+
+    let empty_metadata_ok: bool8 = match |protocol|::parse_report_status("label empty\npath /tmp/empty\nnow 200\nstarted \nrunning \nexit \n") {
+        |protocol|::ReportParseOutcome::OutOfMemory -> false,
+        |protocol|::ReportParseOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |protocol|::ReportParseOutcome::Ready { summary } -> {
+            let state_ok: bool8 = match |protocol|::report_summary_state(@summary) {
+                |protocol|::JobState::Starting -> false,
+                |protocol|::JobState::Running -> false,
+                |protocol|::JobState::Finished { exit_code as _unused_exit } -> false,
+                |protocol|::JobState::Refused -> false,
+                |protocol|::JobState::Lost -> true
+            };
+            let absent_fields_matched: bool8 = state_ok && summary.has_now && !summary.has_started && !summary.has_running && !summary.has_exit;
+            |protocol|::report_summary_close(move summary);
+            absent_fields_matched
+        }
+    };
+    assert_true(empty_metadata_ok);
+
+    let log_preserved_ok: bool8 = match |protocol|::parse_report_status("label j\npath /tmp/j\nnow 142\nstarted 100\nrunning 100\nlog\n  keep leading\nline2\n") {
+        |protocol|::ReportParseOutcome::OutOfMemory -> false,
+        |protocol|::ReportParseOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |protocol|::ReportParseOutcome::Ready { summary } -> {
+            let has_elapsed: bool8 = |protocol|::report_summary_has_elapsed(@summary);
+            let elapsed_seconds: u64 = |protocol|::report_summary_elapsed(@summary);
+            let log_preserved_matched: bool8 = summary.has_log && |page_arena|::arena_bytes_equal(@summary.log_arena, "  keep leading\nline2\n")
+                && has_elapsed && elapsed_seconds == 42u64;
+            |protocol|::report_summary_close(move summary);
+            log_preserved_matched
+        }
+    };
+    assert_true(log_preserved_ok);
+
+    let classification_ok: bool8 = |byte_text|::bytes_equal(|protocol|::classify_complexity_outcome(0i32, "Unchanged advisory evidence\n"), "Unchanged")
+        && |byte_text|::bytes_equal(|protocol|::classify_complexity_outcome(0i32, "other\n"), "Unavailable") && |byte_text|::bytes_equal(
+        |protocol|::classify_complexity_outcome(1i32, "Review required Â· work ceiling increased\n"),
+        "Increased"
+    ) && |byte_text|::bytes_equal(|protocol|::classify_complexity_outcome(1i32, "work ceiling increased\n"), "Unavailable") && |byte_text|::bytes_equal(
+        |protocol|::classify_complexity_outcome(1i32, "Review required Â· work ceiling decreased\n"),
+        "Decreased"
+    ) && |byte_text|::bytes_equal(|protocol|::classify_complexity_outcome(1i32, "Review required Â· incomplete analysis\n"), "Incomplete") && |byte_text|::bytes_equal(
+        |protocol|::classify_complexity_outcome(1i32, "Review required Â· numeric coverage changed\n"),
+        "Coverage changed"
+    ) && |byte_text|::bytes_equal(
+        |protocol|::classify_complexity_outcome(1i32, "Review required Â· entry, attribution or expression changed\n"),
+        "Evidence changed"
+    ) && |byte_text|::bytes_equal(|protocol|::classify_complexity_outcome(75i32, ""), "Runner busy") && |byte_text|::bytes_equal(
+        |protocol|::classify_complexity_outcome(124i32, ""),
+        "Timed out"
+    ) && |byte_text|::bytes_equal(|protocol|::classify_complexity_outcome(137i32, ""), "Timed out");
+    assert_true(classification_ok);
+
+    let short_ok_ignored: bool8 = match |protocol|::summarize_log_bytes("test ... ok\ntest real_case ... ok\n") {
+        |protocol|::LogSummaryOutcome::OutOfMemory -> false,
+        |protocol|::LogSummaryOutcome::Ready { summary } -> {
+            let ok_only_real: bool8 = summary.ok_count == 1u64;
+            |protocol|::log_summary_close(move summary);
+            ok_only_real
+        }
+    };
+    assert_true(short_ok_ignored);
+}
+
+public machine test_vm_fetch_unpack_and_scripts()
+    satisfies VmTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let directory_stream: @[u8] = "TYPE dir\r\nFILE summary.md\r\nSIZE 4\r\n# okFILE nested/a.exit\nSIZE 2\n0\nFILE nested/empty.err\nSIZE 0\n";
+    let directory_ok: bool8 = match |protocol|::validate_fetch_stream(directory_stream) {
+        |protocol|::FetchOutcome::OutOfMemory -> false,
+        |protocol|::FetchOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |protocol|::FetchOutcome::Ready { summary } -> summary.file_count == 3u64 && summary.byte_count == 6u64
+    };
+    assert_true(directory_ok);
+
+    assert_true(expect_fetch_rejected("TYPE dir\nFILE ../escape.txt\nSIZE 3\nbad"));
+    assert_true(expect_fetch_rejected("TYPE file\nSIZE 10\nshort"));
+    assert_true(expect_fetch_rejected("TYPE file\nSIZE 2\nhiEXTRA"));
+
+    let complexity_ok: bool8 = match |orchestrate|::build_complexity_job_script("1111", "2222", "refs/pull/14757/head", "linux_x86_64", 250000u64, 90u64, "") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
+            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+            let used: u64 = |page_arena|::minimum_u64(script.used_bytes, full.length);
+            let slice: @[u8] = @full[0..used];
+            let valid: bool8 = |byte_text|::starts_with(slice, "#!/bin/sh\n") && !|byte_text|::contains_bytes(slice, "\r") && |byte_text|::contains_bytes(
+                slice,
+                "prepare_worktree complexity-base"
+            ) && |byte_text|::contains_bytes(slice, "$HOME/omega-agent/worktrees/complexity-base") && |byte_text|::contains_bytes(
+                slice,
+                "mbx build --release --locked -p omega"
+            ) && |byte_text|::contains_bytes(slice, "source-rust/application/tests/fixtures/complexity/valid/traversal:pairs") && !|byte_text|::contains_bytes(
+                slice,
+                "--budget"
+            ) && !|byte_text|::contains_bytes(slice, "cd \"$head_wt\"") && |byte_text|::contains_bytes(slice, "refs/pull/14757/head");
+            |page_arena|::arena_close(move script);
+            valid
+        }
+    };
+    assert_true(complexity_ok);
+
+    let refresh_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as empty_arguments } -> {
+            let parsed: |orchestrate|::RefreshParseOutcome = |orchestrate|::parse_refresh_arguments("status-refresh", @empty_arguments);
+            |page_arena|::text_list_close(move empty_arguments);
+            match parsed {
+                |orchestrate|::RefreshParseOutcome::OutOfMemory -> false,
+                |orchestrate|::RefreshParseOutcome::Error { message } -> {
+                    |page_arena|::arena_close(move message);
+                    false
+                },
+                |orchestrate|::RefreshParseOutcome::Ready { options } -> {
+                    let valid: bool8 = match |orchestrate|::build_status_refresh_job_script("0123456789abcdef", @options, "") {
+                        |page_arena|::ArenaOpenOutcome::Failed -> false,
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
+                            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+                            let used: u64 = |page_arena|::minimum_u64(script.used_bytes, full.length);
+                            let slice: @[u8] = @full[0..used];
+                            let worktree_script_matched: bool8 = |byte_text|::contains_bytes(slice, "prepare_worktree orchestrator") && |byte_text|::contains_bytes(
+                                slice,
+                                "worktree_dir=\"$HOME/omega-agent/worktrees/orchestrator\""
+                            ) && |byte_text|::contains_bytes(slice, "mbx xtask sample-gate") && !|byte_text|::contains_bytes(slice, "$HOME/omega-agent/work/");
+                            |page_arena|::arena_close(move script);
+                            worktree_script_matched
+                        }
+                    };
+                    |orchestrate|::refresh_options_close(move options);
+                    valid
+                }
+            }
+        }
+    };
+    assert_true(refresh_ok);
+
+    let bench_script_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_arguments } ->
+            match push_token(
+                    push_token(
+                        push_token(
+                            push_token(
+                                push_token(
+                                    push_token(
+                                        push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_arguments }, "--host"), "omega-linux"),
+                                        "--data-file"
+                                    ),
+                                    "wiki/benchmarks/data/linux_x86_64.json"
+                                ),
+                                "--build-wall-s"
+                            ),
+                            "42.5"
+                        ),
+                        "--only"
+                    ),
+                    "json"
+                ) {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as ready_arguments } -> {
+                    let parsed: |orchestrate|::RefreshParseOutcome = |orchestrate|::parse_refresh_arguments("bench-refresh", @ready_arguments);
+                    |page_arena|::text_list_close(move ready_arguments);
+                    match parsed {
+                        |orchestrate|::RefreshParseOutcome::OutOfMemory -> false,
+                        |orchestrate|::RefreshParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            false
+                        },
+                        |orchestrate|::RefreshParseOutcome::Ready { options } -> {
+                            let fields_ok: bool8 = options.has_build_wall_seconds && |page_arena|::arena_bytes_equal(@options.build_wall_seconds, "42.5")
+                                && |page_arena|::arena_bytes_equal(@options.only_filter, "json");
+                            let script_ok: bool8 = match |orchestrate|::build_bench_refresh_job_script("0123456789abcdef", @options) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
+                                    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+                                    let used: u64 = |page_arena|::minimum_u64(script.used_bytes, full.length);
+                                    let slice: @[u8] = @full[0..used];
+                                    let bench_script_matched: bool8 = |byte_text|::contains_bytes(slice, "mbx xtask bench all") && |byte_text|::contains_bytes(
+                                        slice,
+                                        "--build-wall-s"
+                                    ) && !|byte_text|::contains_bytes(slice, "bench all --target");
+                                    |page_arena|::arena_close(move script);
+                                    bench_script_matched
+                                }
+                            };
+                            |orchestrate|::refresh_options_close(move options);
+                            fields_ok && script_ok
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(bench_script_ok);
+
+    let start_ok: bool8 = match |vm|::build_remote_start_script("sample-job", "echo hi\n") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
+            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+            let used: u64 = |page_arena|::minimum_u64(script.used_bytes, full.length);
+            let slice: @[u8] = @full[0..used];
+            let valid: bool8 = |byte_text|::contains_bytes(slice, "\"$HOME/omega-agent/bin/vm-heavy\" \"$label\"") && |byte_text|::contains_bytes(
+                slice,
+                "PriorityClass = [uint32]64"
+            ) && |byte_text|::contains_bytes(slice, "report \"$dir\" full") && |byte_text|::contains_bytes(slice, "label='sample-job'") && !|byte_text|::contains_bytes(
+                slice,
+                "vm-heavy start"
+            );
+            |page_arena|::arena_close(move script);
+            valid
+        }
+    };
+    assert_true(start_ok);
+
+    let normalize_lf_ok: bool8 = match |vm|::normalize_job_lf_alloc("echo one\r\necho a\rb") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as normalized } -> {
+            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@normalized.run);
+            let used: u64 = |page_arena|::minimum_u64(normalized.used_bytes, full.length);
+            let slice: @[u8] = @full[0..used];
+            let valid: bool8 = |byte_text|::starts_with(slice, "#!/bin/sh\n") && |byte_text|::bytes_equal(slice, "#!/bin/sh\necho one\necho a\rb\n");
+            |page_arena|::arena_close(move normalized);
+            valid
+        }
+    };
+    let empty_normalize_ok: bool8 = match |vm|::normalize_job_lf_alloc("") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as normalized } -> {
+            let valid: bool8 = |page_arena|::arena_bytes_equal(@normalized, "#!/bin/sh\n");
+            |page_arena|::arena_close(move normalized);
+            valid
+        }
+    };
+    assert_true(normalize_lf_ok && empty_normalize_ok);
+
+    let command_body_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_command } ->
+            match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_command }, "echo"), "a'b") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as command_tokens } -> {
+                    let body_open: |page_arena|::ArenaOpenOutcome = |vm|::build_command_job_body(@command_tokens);
+                    |page_arena|::text_list_close(move command_tokens);
+                    match body_open {
+                        |page_arena|::ArenaOpenOutcome::Failed -> false,
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as body } -> {
+                            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@body.run);
+                            let used: u64 = |page_arena|::minimum_u64(body.used_bytes, full.length);
+                            let slice: @[u8] = @full[0..used];
+                            let body_matched: bool8 = |byte_text|::starts_with(slice, "#!/bin/sh\n") && |byte_text|::contains_bytes(
+                                slice,
+                                "exec 'echo' 'a'\\''b'\n"
+                            );
+                            |page_arena|::arena_close(move body);
+                            body_matched
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(command_body_ok);
+}
+
+public machine test_vm_cli_validation_and_orchestration_help()
+    satisfies VmTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let empty_rejected: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as empty_arguments } -> {
+            let parsed: |vm|::VmParseOutcome = |vm|::parse_vm_arguments(@empty_arguments);
+            |page_arena|::text_list_close(move empty_arguments);
+            match parsed {
+                |vm|::VmParseOutcome::OutOfMemory -> false,
+                |vm|::VmParseOutcome::UsageError { message } -> {
+                    |page_arena|::arena_close(move message);
+                    true
+                },
+                |vm|::VmParseOutcome::Ready { options } -> {
+                    |vm|::vm_options_close(move options);
+                    false
+                }
+            }
+        }
+    };
+    assert_true(empty_rejected);
+
+    let missing_fetch_rejected: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "fetch"), "omega-linux") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as fetch_arguments } -> {
+                    let parsed: |vm|::VmParseOutcome = |vm|::parse_vm_arguments(@fetch_arguments);
+                    |page_arena|::text_list_close(move fetch_arguments);
+                    match parsed {
+                        |vm|::VmParseOutcome::OutOfMemory -> false,
+                        |vm|::VmParseOutcome::UsageError { message } -> {
+                            |page_arena|::arena_close(move message);
+                            true
+                        },
+                        |vm|::VmParseOutcome::Ready { options } -> {
+                            |vm|::vm_options_close(move options);
+                            false
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(missing_fetch_rejected);
+
+    let valid_fetch_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } -> {
+            let built: |page_arena|::TextListOutcome = push_token(
+                push_token(
+                    push_token(push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "fetch"), "omega-linux"), "job1"),
+                    "artifacts/report.json"
+                ),
+                "local/report.json"
+            );
+            match built {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as fetch_arguments } -> {
+                    let parsed: |vm|::VmParseOutcome = |vm|::parse_vm_arguments(@fetch_arguments);
+                    |page_arena|::text_list_close(move fetch_arguments);
+                    match parsed {
+                        |vm|::VmParseOutcome::OutOfMemory -> false,
+                        |vm|::VmParseOutcome::UsageError { message } -> {
+                            |page_arena|::arena_close(move message);
+                            false
+                        },
+                        |vm|::VmParseOutcome::Ready { options } -> {
+                            let fetch_fields_matched: bool8 = |page_arena|::arena_bytes_equal(@options.host, "omega-linux") && |page_arena|::arena_bytes_equal(
+                                @options.job_name,
+                                "job1"
+                            ) && |page_arena|::arena_bytes_equal(@options.remote_relative, "artifacts/report.json") && |page_arena|::arena_bytes_equal(
+                                @options.output_directory,
+                                "local/report.json"
+                            );
+                            |vm|::vm_options_close(move options);
+                            fetch_fields_matched
+                        }
+                    }
+                }
+            }
+        }
+    };
+    assert_true(valid_fetch_ok);
+
+    let status_help_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match |page_arena|::text_list_push(move open_list, "--help") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as help_arguments } -> {
+                    let parsed: |orchestrate|::RefreshParseOutcome = |orchestrate|::parse_refresh_arguments("status-refresh", @help_arguments);
+                    |page_arena|::text_list_close(move help_arguments);
+                    match parsed {
+                        |orchestrate|::RefreshParseOutcome::OutOfMemory -> false,
+                        |orchestrate|::RefreshParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            false
+                        },
+                        |orchestrate|::RefreshParseOutcome::Ready { options } -> {
+                            let help_flag_matched: bool8 = options.show_help;
+                            |orchestrate|::refresh_options_close(move options);
+                            help_flag_matched
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(status_help_ok);
+
+    let bench_missing_required: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "--only"), "foo") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as invalid_arguments } -> {
+                    let parsed: |orchestrate|::RefreshParseOutcome = |orchestrate|::parse_refresh_arguments("bench-refresh", @invalid_arguments);
+                    |page_arena|::text_list_close(move invalid_arguments);
+                    match parsed {
+                        |orchestrate|::RefreshParseOutcome::OutOfMemory -> false,
+                        |orchestrate|::RefreshParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            true
+                        },
+                        |orchestrate|::RefreshParseOutcome::Ready { options } -> {
+                            |orchestrate|::refresh_options_close(move options);
+                            false
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(bench_missing_required);
+
+    let budget_rejected: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "--budget"), "100") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as invalid_arguments } -> {
+                    let parsed: |orchestrate|::ComplexityParseOutcome = |orchestrate|::parse_complexity_arguments(@invalid_arguments);
+                    |page_arena|::text_list_close(move invalid_arguments);
+                    match parsed {
+                        |orchestrate|::ComplexityParseOutcome::OutOfMemory -> false,
+                        |orchestrate|::ComplexityParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            true
+                        },
+                        |orchestrate|::ComplexityParseOutcome::Ready { options } -> {
+                            |orchestrate|::complexity_options_close(move options);
+                            false
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(budget_rejected);
+
+    let qualify_wasm_defaults: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "--target"), "wasm32_wasi") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as wasm_arguments } -> {
+                    let parsed: |orchestrate|::RefreshParseOutcome = |orchestrate|::parse_refresh_arguments("qualify", @wasm_arguments);
+                    |page_arena|::text_list_close(move wasm_arguments);
+                    match parsed {
+                        |orchestrate|::RefreshParseOutcome::OutOfMemory -> false,
+                        |orchestrate|::RefreshParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            false
+                        },
+                        |orchestrate|::RefreshParseOutcome::Ready { options } -> {
+                            let host_ok: bool8 = |page_arena|::text_list_count(@options.hosts) == 1u64;
+                            let samples_ok: bool8 = |page_arena|::text_list_count(@options.samples_list) == 1u64;
+                            let suite_ok: bool8 = options.wasm_suite;
+                            let script_ok: bool8 = match |orchestrate|::build_qualify_job_script("0123456789abcdef", @options) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
+                                    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+                                    let used: u64 = |page_arena|::minimum_u64(script.used_bytes, full.length);
+                                    let slice: @[u8] = @full[0..used];
+                                    let has_wasm: bool8 = |byte_text|::contains_bytes(slice, "mbx xtask qualify --target 'wasm32_wasi'") && |byte_text|::contains_bytes(
+                                        slice,
+                                        "mbx test -p omega --test wasm_compare_tests"
+                                    ) && !|byte_text|::contains_bytes(slice, "qualify all");
+                                    |page_arena|::arena_close(move script);
+                                    has_wasm
+                                }
+                            };
+                            |orchestrate|::refresh_options_close(move options);
+                            host_ok && samples_ok && suite_ok && script_ok
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(qualify_wasm_defaults);
+
+    let qualify_native_missing: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "--host"), "omega-linux") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as native_arguments } -> {
+                    let parsed: |orchestrate|::RefreshParseOutcome = |orchestrate|::parse_refresh_arguments("qualify", @native_arguments);
+                    |page_arena|::text_list_close(move native_arguments);
+                    match parsed {
+                        |orchestrate|::RefreshParseOutcome::OutOfMemory -> false,
+                        |orchestrate|::RefreshParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            true
+                        },
+                        |orchestrate|::RefreshParseOutcome::Ready { options } -> {
+                            |orchestrate|::refresh_options_close(move options);
+                            false
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(qualify_native_missing);
+
+    let status_user_host_and_lines_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(
+                    push_token(push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "status"), "--lines"), "3"),
+                    "user@omega-linux"
+                ) {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as status_arguments } -> {
+                    let parsed: |vm|::VmParseOutcome = |vm|::parse_vm_arguments(@status_arguments);
+                    |page_arena|::text_list_close(move status_arguments);
+                    match parsed {
+                        |vm|::VmParseOutcome::OutOfMemory -> false,
+                        |vm|::VmParseOutcome::UsageError { message } -> {
+                            |page_arena|::arena_close(move message);
+                            false
+                        },
+                        |vm|::VmParseOutcome::Ready { options } -> {
+                            let status_fields_matched: bool8 = |page_arena|::arena_bytes_equal(@options.host, "user@omega-linux") && options.has_lines_limit
+                                && options.lines_limit == 3u64;
+                            |vm|::vm_options_close(move options);
+                            status_fields_matched
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(status_user_host_and_lines_ok);
+
+    let follow_all_accepted: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(
+                    push_token(push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "follow"), "--all"), "user@omega-linux"),
+                    "job1"
+                ) {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as follow_arguments } -> {
+                    let parsed: |vm|::VmParseOutcome = |vm|::parse_vm_arguments(@follow_arguments);
+                    |page_arena|::text_list_close(move follow_arguments);
+                    match parsed {
+                        |vm|::VmParseOutcome::OutOfMemory -> false,
+                        |vm|::VmParseOutcome::UsageError { message } -> {
+                            |page_arena|::arena_close(move message);
+                            false
+                        },
+                        |vm|::VmParseOutcome::Ready { options } -> {
+                            let follow_fields_matched: bool8 = options.show_all_lines && |page_arena|::arena_bytes_equal(@options.host, "user@omega-linux")
+                                && |page_arena|::arena_bytes_equal(@options.job_name, "job1");
+                            |vm|::vm_options_close(move options);
+                            follow_fields_matched
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(follow_all_accepted);
+
+    let status_all_rejected: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "status"), "--all") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as bad_status } -> {
+                    let parsed: |vm|::VmParseOutcome = |vm|::parse_vm_arguments(@bad_status);
+                    |page_arena|::text_list_close(move bad_status);
+                    match parsed {
+                        |vm|::VmParseOutcome::OutOfMemory -> false,
+                        |vm|::VmParseOutcome::UsageError { message } -> {
+                            |page_arena|::arena_close(move message);
+                            true
+                        },
+                        |vm|::VmParseOutcome::Ready { options } -> {
+                            |vm|::vm_options_close(move options);
+                            false
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(status_all_rejected);
+
+    assert_true(check_wasm_target_qualify("wasm32_wasi", true));
+    assert_true(check_wasm_target_qualify("wasm32_freestanding", true));
+    assert_true(check_wasm_target_qualify("wasm32_wasi_p2", true));
+    assert_true(check_wasm_target_qualify("wasm64_wasi", true));
+    assert_true(check_wasm_target_qualify("wasm64_freestanding", true));
+    assert_true(check_wasm_target_qualify("wasm32", false));
+
+    machine check_wasm_target_qualify(
+        target_name: @[u8],
+        expect_accepted: bool8
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+                match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "--target"), target_name) {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        false
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as target_arguments } -> {
+                        let parsed: |orchestrate|::RefreshParseOutcome = |orchestrate|::parse_refresh_arguments("qualify", @target_arguments);
+                        |page_arena|::text_list_close(move target_arguments);
+                        match parsed {
+                            |orchestrate|::RefreshParseOutcome::OutOfMemory -> false,
+                            |orchestrate|::RefreshParseOutcome::Error { message } -> {
+                                |page_arena|::arena_close(move message);
+                                !expect_accepted
+                            },
+                            |orchestrate|::RefreshParseOutcome::Ready { options } -> {
+                                let wasm_suite_matched: bool8 = expect_accepted && options.wasm_suite;
+                                |orchestrate|::refresh_options_close(move options);
+                                wasm_suite_matched
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine test_vm_unpack_fetch_stream_on_disk()
+    satisfies HostSuite::run
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let root_slice: @[u8] = "omega_vm_test_unpack_r2";
+    blocks? cleanup_unpack_fixture(root_slice);
+    let single_ok: bool8 = blocks? verify_single_binary_unpack(root_slice);
+    let directory_ok: bool8 = blocks? verify_nested_directory_unpack(root_slice);
+    let empty_directory_ok: bool8 = blocks? verify_empty_directory_unpack(root_slice);
+    blocks? cleanup_unpack_fixture(root_slice);
+    let dry_file_ok: bool8 = match blocks? |protocol|::unpack_fetch_stream("TYPE file\nSIZE 4\nabcd", "unused/file.bin", false) {
+        |protocol|::FetchOutcome::OutOfMemory -> false,
+        |protocol|::FetchOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |protocol|::FetchOutcome::Ready { summary } -> summary.file_count == 1u64 && summary.byte_count == 4u64
+    };
+    let dry_directory_ok: bool8 = match blocks? |protocol|::unpack_fetch_stream("TYPE dir\nFILE a.txt\nSIZE 2\nhi", "unused/dir", false) {
+        |protocol|::FetchOutcome::OutOfMemory -> false,
+        |protocol|::FetchOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |protocol|::FetchOutcome::Ready { summary } -> summary.file_count == 1u64 && summary.byte_count == 2u64
+    };
+    let dry_trailing_rejected: bool8 = match blocks? |protocol|::unpack_fetch_stream("TYPE file\nSIZE 2\nabEXTRA", "unused/file.bin", false) {
+        |protocol|::FetchOutcome::OutOfMemory -> false,
+        |protocol|::FetchOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        },
+        |protocol|::FetchOutcome::Ready { summary as _unused_summary } -> false
+    };
+    assert_true(single_ok && directory_ok && empty_directory_ok && dry_file_ok && dry_directory_ok && dry_trailing_rejected);
+
+    machine cleanup_unpack_fixture(
+        root_slice: @[u8]
+    )
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        blocks? remove_leaf(root_slice, "single.bin", false);
+        blocks? remove_leaf(root_slice, "nested_out/summary.md", false);
+        blocks? remove_leaf(root_slice, "nested_out/nested/a.exit", false);
+        blocks? remove_leaf(root_slice, "nested_out/nested/empty.err", false);
+        blocks? remove_leaf(root_slice, "nested_out/nested", true);
+        blocks? remove_leaf(root_slice, "nested_out", true);
+        blocks? remove_leaf(root_slice, "empty_dir_out", true);
+        blocks? remove_checked_path(root_slice, true);
+
+        machine remove_checked_path(
+            path: @[u8],
+            is_directory: bool8
+        )
+            blocks?
+            reaches |filesystem_authority|::FilesystemNamespaceMutation {
+            match |byte_observation|::no_nul(path) {
+                false -> {},
+                true -> {
+                    let typed_path: @[u8] in |filesystem_host|::Path = path as + |filesystem_host|::Path;
+                    let _removed: |filesystem|::UnitResult = match is_directory {
+                        true -> blocks? |filesystem|::Filesystem::remove_dir(typed_path),
+                        false -> blocks? |filesystem|::Filesystem::remove(typed_path)
+                    };
+                }
+            }
+        }
+
+        machine remove_leaf(
+            base: @[u8],
+            leaf: @[u8],
+            is_directory: bool8
+        )
+            blocks?
+            reaches |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            match join_two_paths_test(base, leaf) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {},
+                |page_arena|::ArenaOpenOutcome::Ready { arena as joined } -> {
+                    blocks? remove_checked_path(arena_slice(@joined), is_directory);
+                    |page_arena|::arena_close(move joined);
+                }
+            }
+        }
+    }
+
+    machine arena_slice(
+        arena: @|page_arena|::PageArena
+    ) -> @[u8]
+        reaches none {
+        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+        let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
+        @full[0..used]
+    }
+
+    machine join_two_paths_test(
+        base: @[u8],
+        leaf: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let reserve: u64 = |page_arena|::checked_add_u64(base.length, |page_arena|::checked_add_u64(leaf.length, 16u64));
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |host_io|::path_join_into(move arena, base, leaf) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine verify_single_binary_unpack(
+        root_slice: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition join_two_paths_test(root_slice, "single.bin") {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as file_path_arena } -> {
+                let file_path_slice: @[u8] = arena_slice(@file_path_arena);
+                let binary_payload: [u8; 4] = [0u8, 1u8, 255u8, 10u8];
+                let binary_payload_slice: @[u8] = @binary_payload[..];
+                let unpack_stream_matched: bool8 = match |page_arena|::open_arena(64u64) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> false,
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as stream_arena } -> {
+                        let header_state: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move stream_arena, "TYPE file\nSIZE 4\n");
+                        let binary_state: |page_arena|::ArenaGrowOutcome = push_slice_outcome(move header_state, binary_payload_slice);
+                        match move binary_state {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move kept);
+                                false
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready_stream } -> {
+                                let unpacked: bool8 = match blocks? |protocol|::unpack_fetch_stream(arena_slice(@ready_stream), file_path_slice, true) {
+                                    |protocol|::FetchOutcome::OutOfMemory -> false,
+                                    |protocol|::FetchOutcome::Error { message } -> {
+                                        |page_arena|::arena_close(move message);
+                                        false
+                                    },
+                                    |protocol|::FetchOutcome::Ready { summary } -> summary.file_count == 1u64 && summary.byte_count == 4u64
+                                };
+                                |page_arena|::arena_close(move ready_stream);
+                                match unpacked {
+                                    false -> false,
+                                    true ->
+                                        match blocks? |host_io|::read_file_exact(file_path_slice) {
+                                            |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> false,
+                                            |host_io|::FileReadOutcome::Ready { arena as disk_arena } -> {
+                                                let matches_bytes: bool8 = |page_arena|::arena_bytes_equal(@disk_arena, binary_payload_slice);
+                                                |page_arena|::arena_close(move disk_arena);
+                                                matches_bytes
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                };
+                |page_arena|::arena_close(move file_path_arena);
+                unpack_stream_matched
+            }
+        }
+
+        machine push_slice_outcome(
+            state: |page_arena|::ArenaGrowOutcome,
+            bytes: @[u8]
+        ) -> |page_arena|::ArenaGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition move state {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_slice(move ready, bytes)
+            }
+        }
+    }
+
+    machine verify_nested_directory_unpack(
+        root_slice: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition join_two_paths_test(root_slice, "nested_out") {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as directory_arena } -> {
+                let directory_slice: @[u8] = arena_slice(@directory_arena);
+                let payload: @[u8] = "TYPE dir\r\nFILE summary.md\r\nSIZE 4\r\n# okFILE nested/a.exit\nSIZE 2\n0\nFILE nested/empty.err\nSIZE 0\n";
+                let unpacked_ok: bool8 = match blocks? |protocol|::unpack_fetch_stream(payload, directory_slice, true) {
+                    |protocol|::FetchOutcome::OutOfMemory -> false,
+                    |protocol|::FetchOutcome::Error { message } -> {
+                        |page_arena|::arena_close(move message);
+                        false
+                    },
+                    |protocol|::FetchOutcome::Ready { summary } -> summary.file_count == 3u64 && summary.byte_count == 6u64
+                };
+                let contents_ok: bool8 = match unpacked_ok {
+                    false -> false,
+                    true ->
+                        blocks? check_disk_file_equals(directory_slice, "nested/a.exit", "0\n") && blocks? check_disk_file_equals(
+                            directory_slice,
+                            "nested/empty.err",
+                            ""
+                        )
+                };
+                |page_arena|::arena_close(move directory_arena);
+                contents_ok
+            }
+        }
+
+        machine check_disk_file_equals(
+            directory_slice: @[u8],
+            relative_path: @[u8],
+            expected: @[u8]
+        ) -> bool8
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition join_two_paths_test(directory_slice, relative_path) {
+                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } -> {
+                    let read_output: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(arena_slice(@path_arena));
+                    |page_arena|::arena_close(move path_arena);
+                    match read_output {
+                        |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> false,
+                        |host_io|::FileReadOutcome::Ready { arena as disk_arena } -> {
+                            let bytes_matched: bool8 = |page_arena|::arena_bytes_equal(@disk_arena, expected);
+                            |page_arena|::arena_close(move disk_arena);
+                            bytes_matched
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_empty_directory_unpack(
+        root_slice: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition join_two_paths_test(root_slice, "empty_dir_out") {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as directory_arena } -> {
+                let directory_slice: @[u8] = arena_slice(@directory_arena);
+                let unpacked_ok: bool8 = match blocks? |protocol|::unpack_fetch_stream("TYPE dir\n", directory_slice, true) {
+                    |protocol|::FetchOutcome::OutOfMemory -> false,
+                    |protocol|::FetchOutcome::Error { message } -> {
+                        |page_arena|::arena_close(move message);
+                        false
+                    },
+                    |protocol|::FetchOutcome::Ready { summary } -> summary.file_count == 0u64 && summary.byte_count == 0u64
+                };
+                let is_directory_ok: bool8 = match unpacked_ok {
+                    false -> false,
+                    true ->
+                        match blocks? |host_io|::symlink_stat(directory_slice) {
+                            |host_io|::FileStatInfo::Ok { kind, byte_count as _unused_bytes } ->
+                                match kind {
+                                    |filesystem|::FileKind::Directory -> true,
+                                    |filesystem|::FileKind::Other -> false,
+                                    |filesystem|::FileKind::File -> false,
+                                    |filesystem|::FileKind::Symlink -> false,
+                                    |filesystem|::FileKind::CharacterDevice -> false,
+                                    |filesystem|::FileKind::BlockDevice -> false,
+                                    |filesystem|::FileKind::Fifo -> false,
+                                    |filesystem|::FileKind::Socket -> false
+                                },
+                            |host_io|::FileStatInfo::Missing -> false,
+                            |host_io|::FileStatInfo::Error { kind as _unused_kind } -> false
+                        }
+                };
+                |page_arena|::arena_close(move directory_arena);
+                is_directory_ok
+            }
+        }
+    }
+}
+
+public machine test_vm_remote_scripts_flag_precedence_and_dry_unpack()
+    satisfies VmTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let prelude_matched: bool8 = match |protocol|::remote_workspace_prelude("") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as prelude_arena } -> {
+            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@prelude_arena.run);
+            let used: u64 = |page_arena|::minimum_u64(prelude_arena.used_bytes, full.length);
+            let slice: @[u8] = @full[0..used];
+            let matched: bool8 = |byte_text|::contains_bytes(slice, "$HOME/Omega") && |byte_text|::contains_bytes(
+                slice,
+                "$HOME/omega-agent/worktrees/$slot_name"
+            ) && |byte_text|::contains_bytes(slice, "prepare_worktree()") && !|byte_text|::contains_bytes(slice, "~/");
+            |page_arena|::arena_close(move prelude_arena);
+            matched
+        }
+    };
+    assert_true(prelude_matched);
+
+    let remote_scripts_matched: bool8 = match |vm|::build_remote_status_script("") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as status_list_arena } -> {
+            let list_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@status_list_arena.run);
+            let list_slice: @[u8] = @list_full[0..|page_arena|::minimum_u64(status_list_arena.used_bytes, list_full.length)];
+            let list_ok: bool8 = |byte_text|::contains_bytes(list_slice, "for d in \"$jobs\"/*/") && !|byte_text|::contains_bytes(list_slice, "~/");
+            |page_arena|::arena_close(move status_list_arena);
+            let single_ok: bool8 = match |vm|::build_remote_status_script("sample-job") {
+                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as single_arena } -> {
+                    let single_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@single_arena.run);
+                    let single_slice: @[u8] = @single_full[0..|page_arena|::minimum_u64(single_arena.used_bytes, single_full.length)];
+                    let matched: bool8 = |byte_text|::contains_bytes(single_slice, "report \"$dir\" full") && !|byte_text|::contains_bytes(single_slice, "~/");
+                    |page_arena|::arena_close(move single_arena);
+                    matched
+                }
+            };
+            let wait_ok: bool8 = match |vm|::build_remote_wait_quiet_script("sample-job") {
+                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as wait_arena } -> {
+                    let wait_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@wait_arena.run);
+                    let wait_slice: @[u8] = @wait_full[0..|page_arena|::minimum_u64(wait_arena.used_bytes, wait_full.length)];
+                    let matched: bool8 = |byte_text|::contains_bytes(wait_slice, "$HOME/omega-agent/jobs") && |byte_text|::contains_bytes(
+                        wait_slice,
+                        "report \"$dir\" brief"
+                    ) && !|byte_text|::contains_bytes(wait_slice, "~/");
+                    |page_arena|::arena_close(move wait_arena);
+                    matched
+                }
+            };
+            let follow_ok: bool8 = match |vm|::build_remote_follow_script("sample-job", 5u64, false) {
+                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as follow_arena } -> {
+                    let follow_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@follow_arena.run);
+                    let follow_slice: @[u8] = @follow_full[0..|page_arena|::minimum_u64(follow_arena.used_bytes, follow_full.length)];
+                    let matched: bool8 = |byte_text|::contains_bytes(follow_slice, "tail -n 5") && !|byte_text|::contains_bytes(follow_slice, "~/");
+                    |page_arena|::arena_close(move follow_arena);
+                    matched
+                }
+            };
+            let fetch_ok: bool8 = match |vm|::build_remote_fetch_script("sample-job", "artifacts/out.json") {
+                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as fetch_arena } -> {
+                    let fetch_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@fetch_arena.run);
+                    let fetch_slice: @[u8] = @fetch_full[0..|page_arena|::minimum_u64(fetch_arena.used_bytes, fetch_full.length)];
+                    let matched: bool8 = |byte_text|::contains_bytes(fetch_slice, "TYPE file") && |byte_text|::contains_bytes(fetch_slice, "TYPE dir");
+                    |page_arena|::arena_close(move fetch_arena);
+                    matched
+                }
+            };
+            list_ok && single_ok && wait_ok && follow_ok && fetch_ok
+        }
+    };
+    assert_true(remote_scripts_matched);
+
+    let follow_all_then_lines_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(
+                    push_token(
+                        push_token(push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "follow"), "--all"), "--lines"),
+                        "3"
+                    ),
+                    "omega-linux"
+                ) {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as partial_arguments } ->
+                    match |page_arena|::text_list_push(move partial_arguments, "job1") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as follow_arguments } -> {
+                            let parsed: |vm|::VmParseOutcome = |vm|::parse_vm_arguments(@follow_arguments);
+                            |page_arena|::text_list_close(move follow_arguments);
+                            match parsed {
+                                |vm|::VmParseOutcome::OutOfMemory -> false,
+                                |vm|::VmParseOutcome::UsageError { message } -> {
+                                    |page_arena|::arena_close(move message);
+                                    false
+                                },
+                                |vm|::VmParseOutcome::Ready { options } -> {
+                                    let matched: bool8 = !options.show_all_lines && options.has_lines_limit && options.lines_limit == 3u64;
+                                    |vm|::vm_options_close(move options);
+                                    matched
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    assert_true(follow_all_then_lines_ok);
+
+    let qualify_precedence_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } -> {
+            let step_one: |page_arena|::TextListOutcome = push_token(
+                push_token(
+                    push_token(push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "--target"), "wasm32_wasi"), "--samples"),
+                    "samples/a.omg"
+                ),
+                "--samples"
+            );
+            let step_two: |page_arena|::TextListOutcome = push_token(
+                push_token(push_token(move step_one, "samples/b.omg"), "--skip-wasm-suite"),
+                "--wasm-suite"
+            );
+            match move step_two {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as qualify_arguments } -> {
+                    let parsed: |orchestrate|::RefreshParseOutcome = |orchestrate|::parse_refresh_arguments("qualify", @qualify_arguments);
+                    |page_arena|::text_list_close(move qualify_arguments);
+                    match parsed {
+                        |orchestrate|::RefreshParseOutcome::OutOfMemory -> false,
+                        |orchestrate|::RefreshParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            false
+                        },
+                        |orchestrate|::RefreshParseOutcome::Ready { options } -> {
+                            let sample_count_one: bool8 = |page_arena|::text_list_count(@options.samples_list) == 1u64;
+                            let last_sample_kept: bool8 = match |orchestrate|::build_qualify_job_script("0123456789abcdef", @options) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
+                                    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+                                    let slice: @[u8] = @full[0..|page_arena|::minimum_u64(script.used_bytes, full.length)];
+                                    let matched: bool8 = |byte_text|::contains_bytes(slice, "samples/b.omg") && !|byte_text|::contains_bytes(
+                                        slice,
+                                        "samples/a.omg"
+                                    );
+                                    |page_arena|::arena_close(move script);
+                                    matched
+                                }
+                            };
+                            let suite_last_wins: bool8 = options.wasm_suite;
+                            |orchestrate|::refresh_options_close(move options);
+                            sample_count_one && last_sample_kept && suite_last_wins
+                        }
+                    }
+                }
+            }
+        }
+    };
+    assert_true(qualify_precedence_ok);
+
+    let complexity_usage_error_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "--budget"), "1") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as invalid_arguments } -> {
+                    let parsed: |orchestrate|::ComplexityParseOutcome = |orchestrate|::parse_complexity_arguments(@invalid_arguments);
+                    |page_arena|::text_list_close(move invalid_arguments);
+                    match parsed {
+                        |orchestrate|::ComplexityParseOutcome::OutOfMemory -> false,
+                        |orchestrate|::ComplexityParseOutcome::Error { message } -> {
+                            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@message.run);
+                            let slice: @[u8] = @full[0..|page_arena|::minimum_u64(message.used_bytes, full.length)];
+                            let matched: bool8 = |byte_text|::contains_bytes(slice, "unknown option `--budget`") && |byte_text|::contains_bytes(
+                                slice,
+                                "usage: mbx xtask vm complexity"
+                            );
+                            |page_arena|::arena_close(move message);
+                            matched
+                        },
+                        |orchestrate|::ComplexityParseOutcome::Ready { options } -> {
+                            |orchestrate|::complexity_options_close(move options);
+                            false
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(complexity_usage_error_ok);
+
+    let bench_missing_host_usage_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as empty_arguments } -> {
+            let parsed: |orchestrate|::RefreshParseOutcome = |orchestrate|::parse_refresh_arguments("bench-refresh", @empty_arguments);
+            |page_arena|::text_list_close(move empty_arguments);
+            match parsed {
+                |orchestrate|::RefreshParseOutcome::OutOfMemory -> false,
+                |orchestrate|::RefreshParseOutcome::Error { message } -> {
+                    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@message.run);
+                    let slice: @[u8] = @full[0..|page_arena|::minimum_u64(message.used_bytes, full.length)];
+                    let matched: bool8 = |byte_text|::contains_bytes(slice, "--host is required") && |byte_text|::contains_bytes(
+                        slice,
+                        "usage: mbx xtask vm bench-refresh"
+                    );
+                    |page_arena|::arena_close(move message);
+                    matched
+                },
+                |orchestrate|::RefreshParseOutcome::Ready { options } -> {
+                    |orchestrate|::refresh_options_close(move options);
+                    false
+                }
+            }
+        }
+    };
+    assert_true(bench_missing_host_usage_ok);
+
+    let empty_status_job_tracked: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "status"), "omega-linux"), "") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as status_arguments } -> {
+                    let parsed: |vm|::VmParseOutcome = |vm|::parse_vm_arguments(@status_arguments);
+                    |page_arena|::text_list_close(move status_arguments);
+                    match parsed {
+                        |vm|::VmParseOutcome::OutOfMemory -> false,
+                        |vm|::VmParseOutcome::UsageError { message } -> {
+                            |page_arena|::arena_close(move message);
+                            false
+                        },
+                        |vm|::VmParseOutcome::Ready { options } -> {
+                            let matched: bool8 = options.has_job_name && |page_arena|::arena_bytes_equal(@options.job_name, "");
+                            |vm|::vm_options_close(move options);
+                            matched
+                        }
+                    }
+                }
+            }
+    };
+    let empty_complexity_label_tracked: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
+            match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "--label"), "") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as label_arguments } -> {
+                    let parsed: |orchestrate|::ComplexityParseOutcome = |orchestrate|::parse_complexity_arguments(@label_arguments);
+                    |page_arena|::text_list_close(move label_arguments);
+                    match parsed {
+                        |orchestrate|::ComplexityParseOutcome::OutOfMemory -> false,
+                        |orchestrate|::ComplexityParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            false
+                        },
+                        |orchestrate|::ComplexityParseOutcome::Ready { options } -> {
+                            let matched: bool8 = options.has_label && |page_arena|::arena_bytes_equal(@options.label, "");
+                            |orchestrate|::complexity_options_close(move options);
+                            matched
+                        }
+                    }
+                }
+            }
+    };
+    assert_true(empty_status_job_tracked && empty_complexity_label_tracked);
+
+    machine push_token(
+        list_state: |page_arena|::TextListOutcome,
+        token: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition move list_state {
+            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+            |page_arena|::TextListOutcome::Ready { list } -> |page_arena|::text_list_push(move list, token)
+        }
+    }
+}

@@ -1,0 +1,1285 @@
+use arithmetic.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/host_io.omg;
+use {xtask_samples}/foundation/json_codec.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+use {xtask_samples}/foundation/process_runner.omg;
+
+// Bridge qualification suites (`tools/xtask/src/qualification/bridge.rs`):
+// runs `arithmetic` differential verification plus all 15 Omega compiler/optimizer
+// `--compare-tests` suites, verifying every planned and passed test against its
+// pinned roster with native/Psi agreement.
+
+public const BRIDGE_SUITE_COUNT: u64 = 15u64;
+
+public data OmegaCompareSuite [copy] {
+    label: @[u8];
+    build_path: @[u8];
+    primary_group: @[u8];
+    secondary_group: @[u8];
+    filter_group: bool8;
+}
+
+public machine bridge_suite_at(
+    suite_index: u64
+) -> OmegaCompareSuite
+    requires suite_index < BRIDGE_SUITE_COUNT
+    reaches none {
+    transition suite_index {
+        0u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-scalar-proofs",
+                build_path: "source/subsystems/compiler/psi/semantics/scalars/proof-bearing-scalar/build.omg",
+                primary_group: "PsiSemanticsProofBearingScalarTests::run",
+                secondary_group: "FormationTests::run",
+                filter_group: false
+            },
+        1u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-integer-publication",
+                build_path: "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg",
+                primary_group: "PublishCanonicalPsiartTests::integer_evidence",
+                secondary_group: "",
+                filter_group: true
+            },
+        2u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-integer-seals",
+                build_path: "source/subsystems/compiler/psi/artifact/codec/build.omg",
+                primary_group: "CanonicalPublishSealTests::run",
+                secondary_group: "",
+                filter_group: true
+            },
+        3u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-scalar-wire",
+                build_path: "source/subsystems/compiler/psi/artifact/wire/build.omg",
+                primary_group: "codecs::machines::ScalarMachineBodyTests::run",
+                secondary_group: "",
+                filter_group: true
+            },
+        4u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-selections",
+                build_path: "source/subsystems/compiler/foundation/build.omg",
+                primary_group: "optimization-selections::OptSelTests::run",
+                secondary_group: "",
+                filter_group: true
+            },
+        5u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-bridge",
+                build_path: "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/build.omg",
+                primary_group: "AegraphBridgeTests::run",
+                secondary_group: "",
+                filter_group: false
+            },
+        6u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-extraction",
+                build_path: "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/build.omg",
+                primary_group: "AegraphDpExtractTests::run",
+                secondary_group: "",
+                filter_group: false
+            },
+        7u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-selected-instructions",
+                build_path: "source/subsystems/compiler/psi-to-code/representations/selected-instructions/build.omg",
+                primary_group: "SelectedInstructionsTests::run",
+                secondary_group: "",
+                filter_group: false
+            },
+        8u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-selector",
+                build_path: "source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline/build.omg",
+                primary_group: "SelectPipelineTests::run",
+                secondary_group: "",
+                filter_group: false
+            },
+        9u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-rewrite-pipeline",
+                build_path: "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline/build.omg",
+                primary_group: "RewritePipelineTests::run",
+                secondary_group: "",
+                filter_group: false
+            },
+        10u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-aegraph-egraph",
+                build_path: "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph/build.omg",
+                primary_group: "AegraphEgraphTests::run",
+                secondary_group: "",
+                filter_group: false
+            },
+        11u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-aegraph-rewrites",
+                build_path: "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/rewrites/build.omg",
+                primary_group: "AegraphRewritesTests::run",
+                secondary_group: "",
+                filter_group: false
+            },
+        12u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-allocation",
+                build_path: "source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/build.omg",
+                primary_group: "AllocatePipelineTests::run",
+                secondary_group: "",
+                filter_group: false
+            },
+        13u64 ->
+            OmegaCompareSuite {
+                label: "optimizer-shift-images",
+                build_path: "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline/build.omg",
+                primary_group: "ShiftImageTests::run",
+                secondary_group: "",
+                filter_group: true
+            },
+        _ ->
+            OmegaCompareSuite {
+                label: "optimizer-published-object-evidence",
+                build_path: "source/subsystems/compiler/psi-to-code/verification/published-objects/build.omg",
+                primary_group: "PublishedObjectsTests::run",
+                secondary_group: "ObjVerifyTests::run",
+                filter_group: false
+            }
+    }
+}
+
+public machine suite_roster_count(
+    suite_index: u64
+) -> u64
+    requires suite_index < BRIDGE_SUITE_COUNT
+    reaches none {
+    transition suite_index {
+        0u64 -> 4u64,
+        1u64 -> 3u64,
+        2u64 -> 6u64,
+        3u64 -> 11u64,
+        4u64 -> 5u64,
+        5u64 -> 29u64,
+        6u64 -> 18u64,
+        7u64 -> 4u64,
+        8u64 -> 8u64,
+        9u64 -> 57u64,
+        10u64 -> 15u64,
+        11u64 -> 10u64,
+        12u64 -> 18u64,
+        13u64 -> 2u64,
+        _ -> 12u64
+    }
+}
+
+public machine suite_roster_group(
+    suite_index: u64,
+    test_index: u64
+) -> @[u8]
+    requires suite_index < BRIDGE_SUITE_COUNT
+    reaches none {
+    transition suite_index {
+        0u64 ->
+            match test_index < 3u64 {
+                true -> "PsiSemanticsProofBearingScalarTests::run",
+                false -> "FormationTests::run"
+            },
+        14u64 ->
+            match test_index < 9u64 {
+                true -> "PublishedObjectsTests::run",
+                false -> "ObjVerifyTests::run"
+            },
+        _ -> bridge_suite_at(suite_index).primary_group
+    }
+}
+
+public machine suite_roster_test(
+    suite_index: u64,
+    test_index: u64
+) -> @[u8]
+    requires suite_index < BRIDGE_SUITE_COUNT
+    reaches none {
+    transition suite_index {
+        0u64 -> scalar_proofs_test(test_index),
+        1u64 -> integer_pub_test(test_index),
+        2u64 -> integer_seals_test(test_index),
+        3u64 -> scalar_wire_test(test_index),
+        4u64 -> selections_test(test_index),
+        5u64 -> bridge_test(test_index),
+        6u64 -> extraction_test(test_index),
+        7u64 -> selected_instr_test(test_index),
+        8u64 -> selector_test(test_index),
+        9u64 -> rewrite_pipeline_test(test_index),
+        10u64 -> aegraph_egraph_test(test_index),
+        11u64 -> aegraph_rewrites_test(test_index),
+        12u64 -> allocation_test(test_index),
+        13u64 -> shift_images_test(test_index),
+        _ -> published_objects_test(test_index)
+    }
+
+    machine scalar_proofs_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_canonical_goal_arith_and_cast_shapes",
+            1u64 -> "test_canonical_goal_shift_and_division_shapes",
+            2u64 -> "test_proof_bearing_cohort_and_trapping_dispatch",
+            _ -> "proof_bearing_scalar_cohort_and_policy_test"
+        }
+    }
+
+    machine integer_pub_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_division_seal_uses_checked_divisor",
+            1u64 -> "test_exact_shift_obligations",
+            _ -> "test_publish_trapping_shift_sites"
+        }
+    }
+
+    machine integer_seals_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_arithmetic_evidence_matches_rust",
+            1u64 -> "test_canonical_publish_psioevd_seals_roundtrip_and_tamper",
+            2u64 -> "test_division_goal_matches_rust_and_requires_a_witness",
+            3u64 -> "test_exact_cast_evidence",
+            4u64 -> "test_mixed_width_shift_seals",
+            _ -> "test_shift_and_index_goals"
+        }
+    }
+
+    machine scalar_wire_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "codecs::machines::test_checked_rust_machine",
+            1u64 -> "codecs::machines::test_dispatch_arrival",
+            2u64 -> "codecs::machines::test_guarded_crash_requires_visible_boolean_values",
+            3u64 -> "codecs::machines::test_integer_constant_wire_bounds",
+            4u64 -> "codecs::machines::test_integer_operations_keep_their_safety_obligations",
+            5u64 -> "codecs::machines::test_rust_folded_mutual_call",
+            6u64 -> "codecs::machines::test_rust_folded_self_call",
+            7u64 -> "codecs::machines::test_rust_termination_opt_out",
+            8u64 -> "codecs::machines::test_rust_trapping_shift_preserves_the_primitive",
+            9u64 -> "codecs::machines::test_scalar_operand_types",
+            _ -> "codecs::machines::test_unit_result_matches_the_terminator"
+        }
+    }
+
+    machine selections_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "optimization-selections::test_authoritative_vocabulary",
+            1u64 -> "optimization-selections::test_catalog_order_duplicates_and_identity",
+            2u64 -> "optimization-selections::test_every_rule_phase_projection",
+            3u64 -> "optimization-selections::test_phase_psi_and_post_terminal_projections",
+            _ -> "optimization-selections::test_psi_selections_codec_and_errors"
+        }
+    }
+
+    machine bridge_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_algebra_values_polynomials_bounds_and_rewrites",
+            1u64 -> "test_bindings_and_arguments_audit",
+            2u64 -> "test_byte_capture_and_dag_profile",
+            3u64 -> "test_byte_matrix_and_report",
+            4u64 -> "test_byte_sites_and_invocations",
+            5u64 -> "test_collect_region_live_units_and_clobber_check",
+            6u64 -> "test_copy_transfer_replay_pricing_identities_and_dataflow",
+            7u64 -> "test_correspondence_binary_facts_and_single_packed",
+            8u64 -> "test_flow_dominates_and_branch_bounds",
+            9u64 -> "test_flow_erased_unsigned_sum_and_increment_bounds",
+            10u64 -> "test_foreign_pointer_exports_and_masked_array_direct_stores",
+            11u64 -> "test_foreign_result_chain_and_known_bits_bounds_fail_closed",
+            12u64 -> "test_indexed_masked_arithmetic",
+            13u64 -> "test_known_bits_and_entry_ranges",
+            14u64 -> "test_known_bits_contradictory_masks_fail_closed",
+            15u64 -> "test_live_implicit_units_and_region_partitioning",
+            16u64 -> "test_packed_isolated_replay_banks_pricing_and_disjointness",
+            17u64 -> "test_packed_regions_and_literal_transfers_replay",
+            18u64 -> "test_peak_live_regs_and_acceptance_and_ext_overlap",
+            19u64 -> "test_placement_rematerialization_mixed_vector_and_home_upgrade",
+            20u64 -> "test_placement_reorders_and_breaks_overwrite_cycles",
+            21u64 -> "test_replay_outputs_and_origins_audit",
+            22u64 -> "test_sealed_invocations_audit",
+            23u64 -> "test_shared_literal_group_witness_and_placement",
+            24u64 -> "test_shift_catalog_and_dominating_call_literal",
+            25u64 -> "test_sync_vreg_origins_and_entry_fixed_view_reanchor",
+            26u64 -> "test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazards",
+            27u64 -> "test_visits_and_arm_inputs_audit",
+            _ -> "test_vreg_range_csr_worklist_propagation"
+        }
+    }
+
+    machine extraction_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_bounded_budget_and_shared_literal_extraction",
+            1u64 -> "test_byte_cost_baseline_key_and_operand_binding",
+            2u64 -> "test_byte_oracle_solve_verify_and_errors",
+            3u64 -> "test_byte_placement_minimum_and_replay_verifier",
+            4u64 -> "test_cover_forest_koenig_matching_and_certificate",
+            5u64 -> "test_dag_oracle_and_cost_calibrator",
+            6u64 -> "test_dag_oracle_rejects_invalid_arity_and_non_topological_children",
+            7u64 -> "test_dp_3ary_sethi_ullman_exact_fail_closed_and_oracle_guards",
+            8u64 -> "test_dp_extract_fail_closed_pricing_stale_costs_and_schedule",
+            9u64 -> "test_dp_solve_madd_fusion_and_external_opt",
+            10u64 -> "test_exact_preference_beats_equal_cost_wrapping_alternative",
+            11u64 -> "test_isa_cost_tables_const_materialize_and_sethi_ullman",
+            12u64 -> "test_mul_imm_extract_bits_and_solve_roots_for_bytes",
+            13u64 -> "test_noltis_and_bipartite_cover_certificate",
+            14u64 -> "test_packed_extraction_byte_minima",
+            15u64 -> "test_sethi_ullman_schedule_orders_heavy_child_first",
+            16u64 -> "test_three_roots_share_a_single_product",
+            _ -> "test_trial_copy_chain_matcher_and_eight_site_pairs"
+        }
+    }
+
+    machine selected_instr_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_effect_catalog_roster_validation",
+            1u64 -> "test_foreign_argument_register_ordering",
+            2u64 -> "test_shifted_alu_results",
+            _ -> "test_vreg_and_local_slot_compaction"
+        }
+    }
+
+    machine selector_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_branch_keeps_cross_block_boolean",
+            1u64 -> "test_fused_inclusive_comparison_keeps_rewritten_operands",
+            2u64 -> "test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64",
+            3u64 -> "test_refuses_unadmitted_and_invalid_operand_or_reg_class",
+            4u64 -> "test_select_crash_terminator",
+            5u64 -> "test_select_min_max_to_cmp_and_csel",
+            6u64 -> "test_select_saturating_arithmetic_and_signed_div",
+            _ -> "test_select_zext_and_sext_widths"
+        }
+    }
+
+    machine rewrite_pipeline_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index < 30u64 {
+            true -> rewrite_first_half(test_index),
+            false -> rewrite_second_half(test_index - 30u64)
+        }
+
+        machine rewrite_first_half(
+            offset_index: u64
+        ) -> @[u8]
+            reaches none {
+            transition offset_index {
+                0u64 -> "test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith",
+                1u64 -> "test_cancels_rr_arithmetic_xor_and_bitwise_absorption_chains",
+                2u64 -> "test_constant_chain_folding_and_self_cancellation_identities",
+                3u64 -> "test_copy_propagation_chains_and_source_overwrite_invalidation",
+                4u64 -> "test_csel_preserves_right_operand_under_dce_and_skips_flag_dependent_cse",
+                5u64 -> "test_eliminates_redundant_extensions_and_masks_via_clean_bits",
+                6u64 -> "test_folds_and_reassociates_x86_64_sel_op_mul_ri",
+                7u64 -> "test_folds_complement_add_sub_all_ones_and_sub_cancel_neg",
+                8u64 -> "test_folds_constant_cmp_mat_bool_and_fused_cmp_branch",
+                9u64 -> "test_folds_constant_condition_branch_and_eliminates_dead_pure_ops",
+                10u64 -> "test_folds_mat_bool_boolean_not_and_fuses_inverted_branch",
+                11u64 -> "test_folds_ri_and_zero_shift_identities_and_mul_ri_neg",
+                12u64 -> "test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero",
+                13u64 -> "test_folds_sel_op_csel_same_operand_const_flags_and_clean_bits",
+                14u64 -> "test_folds_sext_constants",
+                15u64 -> "test_folds_signed_div_rem_identities_and_constant_shifted_alu",
+                16u64 -> "test_folds_twos_complement_neg_not_and_complement_cancellations",
+                17u64 -> "test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_not",
+                18u64 -> "test_fuses_aarch64_bic_orn_eon_bitwise_not_in_stage02",
+                19u64 -> "test_fuses_aarch64_csel_xzr_zero_one_all_ones_and_dces_consts",
+                20u64 -> "test_fuses_aarch64_csneg_csinv_csinc_and_keeps_x64_plain",
+                21u64 -> "test_fuses_aarch64_extended_reg_add_sub_and_keeps_x64_unfused",
+                22u64 -> "test_fuses_aarch64_lsr_and_asr_shifted_alu_in_stage02",
+                23u64 -> "test_fuses_aarch64_ror_shifted_logical_and_ubfx_chains",
+                24u64 -> "test_fuses_aarch64_shifted_alu_and_folds_base_plus_offset_memory",
+                25u64 -> "test_fuses_aarch64_shifted_and_extended_cmp_rr",
+                26u64 -> "test_fuses_aarch64_shifted_extended_add_sub",
+                27u64 -> "test_fuses_aarch64_shifted_tst_and_bics_in_stage02",
+                28u64 -> "test_fuses_and_folds_aarch64_sel_op_mneg",
+                _ -> "test_fuses_and_folds_aarch64_ubfx_and_sbfx"
+            }
+        }
+
+        machine rewrite_second_half(
+            offset_index: u64
+        ) -> @[u8]
+            reaches none {
+            transition offset_index {
+                0u64 -> "test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates",
+                1u64 -> "test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri",
+                2u64 -> "test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_branch",
+                3u64 -> "test_fuses_shift_pairs_to_zext_sext_and_cancels_double_not_neg",
+                4u64 -> "test_fuses_shifted_bic_orn_eon_and_folds_disjoint_redundant_shift_masks",
+                5u64 -> "test_fuses_single_bit_and_branch_to_test_bit_branch",
+                6u64 -> "test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_bool",
+                7u64 -> "test_fuses_x86_64_scaled_index_lea_shifted_add",
+                8u64 -> "test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu",
+                9u64 -> "test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csinc",
+                10u64 -> "test_if_converts_aarch64_zero_one_all_ones_return_diamonds_to_xzr_csel",
+                11u64 -> "test_if_converts_constant_arm_return_diamonds_with_flag_safe_hoisting",
+                12u64 -> "test_if_converts_fused_cmp_return_diamond_to_branchless_csel",
+                13u64 -> "test_jump_threading_signed_shr_fold_and_absorbing_identities",
+                14u64 -> "test_local_value_numbering_cse_commutative_and_invalidation",
+                15u64 -> "test_lowers_and_folds_sel_op_neg_identities",
+                16u64 -> "test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool",
+                17u64 -> "test_preserves_flag_writing_ops_across_fold_and_strength_reduction",
+                18u64 -> "test_preserves_saturating_mul_without_strength_reduction",
+                19u64 -> "test_prunes_unreachable_blocks_and_threads_multifunc_block_ids",
+                20u64 -> "test_reassociates_imm_chains_and_cancels_inverse_pairs",
+                21u64 -> "test_reassociates_sext_and_mixed_zext_sext_chains",
+                22u64 -> "test_refuses_unadmitted_and_unencodable_direct_memory_offset",
+                23u64 -> "test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero",
+                24u64 -> "test_store_to_load_forward_load_cse_call_invalidation_and_self_cmp",
+                25u64 -> "test_strength_reduces_mul_folds_mask_and_removes_self_copy",
+                _ -> "test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_zero_identities"
+            }
+        }
+    }
+
+    machine aegraph_egraph_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_acyclic_union_and_cycle_rejection",
+            1u64 -> "test_add_equivalent_fast_path_and_cycle_guard",
+            2u64 -> "test_disjoint_add_and_redundant_mask",
+            3u64 -> "test_extract_bits_periodic_ranges_and_entry_ranges",
+            4u64 -> "test_fnv1a_fast_hash_bit_exact",
+            5u64 -> "test_hashcons_and_commutativity",
+            6u64 -> "test_inline_class_nodes_push_spill_and_compact",
+            7u64 -> "test_known_bits_contradictions_fail_closed",
+            8u64 -> "test_parameter_range_remapping_and_block_local_refinements",
+            9u64 -> "test_projection_widths_require_valid_known_bits",
+            10u64 -> "test_reachability_fails_closed_on_overflow_and_epoch_wrap",
+            11u64 -> "test_rebuild_keeps_one_action_per_owner_after_operands_become_equal",
+            12u64 -> "test_rebuild_ranges_and_topo",
+            13u64 -> "test_topo_shared_input_shifted_known_bits_and_fail_closed",
+            _ -> "test_truncation_range_wraps_at_byte_boundary"
+        }
+    }
+
+    machine aegraph_rewrites_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_aegraph_rewrites_parity_and_fail_closed",
+            1u64 -> "test_bitwise_shifts_ranges_and_select",
+            2u64 -> "test_flags_mul_strength_and_add_fusion",
+            3u64 -> "test_mul_imm_extract_bits_and_and_mask_zext",
+            4u64 -> "test_nested_extension_widths",
+            5u64 -> "test_nested_shift_counts",
+            6u64 -> "test_scalar_parity_folding_fusion_and_shifts",
+            7u64 -> "test_shifted_alu_constant_results",
+            8u64 -> "test_vector_fusion_and_range_narrowing",
+            _ -> "test_vector_parity_identities_and_mla_narrowing"
+        }
+    }
+
+    machine allocation_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_allocate_aarch64_darwin_registers_calls_and_custody",
+            1u64 -> "test_allocate_branch_with_crash_terminator",
+            2u64 -> "test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg",
+            3u64 -> "test_allocate_x86_64_sysv_and_win64_registers_and_frames",
+            4u64 -> "test_alpha_parameters_and_value_live_across_call",
+            5u64 -> "test_backedge_call_preserves_the_loop_input",
+            6u64 -> "test_copy_chain_exceeds_exact_search_capacity",
+            7u64 -> "test_copy_coalescing_respects_live_input",
+            8u64 -> "test_disjoint_call_crossings_share_one_saved_register",
+            9u64 -> "test_fixed_pair_preserves_only_live_incoming_divisor",
+            10u64 -> "test_out_of_order_dominating_definition_and_bypassed_definition",
+            11u64 -> "test_parameter_pressure_spills_distinct_incoming_values",
+            12u64 -> "test_parameter_survives_a_call",
+            13u64 -> "test_preserve_live_value_across_call",
+            14u64 -> "test_reverse_layout_keeps_add_operands_distinct",
+            15u64 -> "test_second_liveness_word_and_call_result",
+            16u64 -> "test_trapping_shift_preserves_psi_site_and_distinct_operand_carriers",
+            _ -> "test_unpinned_volatile_result_uses_return_register"
+        }
+    }
+
+    machine shift_images_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_aarch64_shifted_alu_image_words",
+            _ -> "test_aarch64_trapping_shift_image_words"
+        }
+    }
+
+    machine published_objects_test(
+        test_index: u64
+    ) -> @[u8]
+        reaches none {
+        transition test_index {
+            0u64 -> "test_allocation_and_source_sites",
+            1u64 -> "test_backing_geometry_and_cleanup_sites",
+            2u64 -> "test_exact_word_operations_preserve_signedness",
+            3u64 -> "test_fact_transport_classification_and_exact_tokens",
+            4u64 -> "test_fact_transport_entry_lengths_and_widening",
+            5u64 -> "test_fact_transport_provenance_and_sealed_index_orders",
+            6u64 -> "test_fact_transport_reused_field_reads_and_slice_lengths",
+            7u64 -> "test_replay_archive_and_opt_policy",
+            8u64 -> "test_verify_published_objects_abis_and_gates",
+            9u64 -> "test_verify_elf64_positive_and_tamper_twins",
+            10u64 -> "test_verify_macho64_positive_and_tamper_twins",
+            _ -> "test_verify_pe64_positive_and_tamper_twins"
+        }
+    }
+}
+
+public machine count_non_empty_lines(
+    text: @[u8]
+) -> u64
+    reaches none {
+    step_lines(text, 0u64, 0u64)
+
+    machine step_lines(
+        bytes: @[u8],
+        offset: u64,
+        count: u64
+    ) -> u64
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        reaches none {
+        transition offset >= bytes.length {
+            true -> count,
+            false -> {
+                let line_end: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                let next_offset: u64 = match line_end < bytes.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                let line_slice: @[u8] = @bytes[offset..line_end];
+                let trimmed_ok: bool8 = |byte_text|::is_trimmed_non_empty(line_slice);
+                let next_count: u64 = match trimmed_ok {
+                    true -> count +% 1u64,
+                    false -> count
+                };
+                step_lines(bytes, next_offset, next_count)
+            }
+        }
+    }
+}
+
+public machine compare_roster_report(
+    suite_index: u64,
+    report_bytes: @[u8],
+    host_name: @[u8]
+) -> bool8
+    requires suite_index < BRIDGE_SUITE_COUNT
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_count: u64 = suite_roster_count(suite_index);
+    let bit_bytes: u64 = |page_arena|::checked_add_u64(expected_count, 8u64);
+    transition |page_arena|::open_arena(bit_bytes) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as planned_arena } ->
+            match |page_arena|::open_arena(bit_bytes) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move planned_arena);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as passed_arena } -> {
+                    mutable planned_flags: |page_arena|::PageArena = move planned_arena;
+                    mutable passed_flags: |page_arena|::PageArena = move passed_arena;
+                    let complete: bool8 = check_flags_and_scan(
+                        suite_index,
+                        expected_count,
+                        report_bytes,
+                        host_name,
+                        @mutable planned_flags,
+                        @mutable passed_flags
+                    );
+                    |page_arena|::arena_close(move planned_flags);
+                    |page_arena|::arena_close(move passed_flags);
+                    complete
+                }
+            }
+    }
+
+    machine check_flags_and_scan(
+        suite_index: u64,
+        expected_count: u64,
+        report_bytes: @[u8],
+        host_name: @[u8],
+        planned_flags: @mutable |page_arena|::PageArena,
+        passed_flags: @mutable |page_arena|::PageArena
+    ) -> bool8
+        requires suite_index < BRIDGE_SUITE_COUNT
+        terminates?
+        reaches none {
+        transition fill_zero_flags(planned_flags, 0u64, expected_count) {
+            false -> false,
+            true ->
+                match fill_zero_flags(passed_flags, 0u64, expected_count) {
+                    false -> false,
+                    true ->
+                        match scan_report_lines(suite_index, expected_count, report_bytes, host_name, 0u64, false, false, planned_flags, passed_flags) {
+                            false -> false,
+                            true ->
+                                match all_flags_set(planned_flags, 0u64, expected_count) {
+                                    false -> false,
+                                    true -> all_flags_set(passed_flags, 0u64, expected_count)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine fill_zero_flags(
+        arena: @mutable |page_arena|::PageArena,
+        position: u64,
+        count: u64
+    ) -> bool8
+        requires position <= count
+        terminates by count - position
+        reaches none {
+        transition position >= count {
+            true -> true,
+            false -> {
+                let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable arena.run);
+                match position < slice.length {
+                    false -> false,
+                    true -> {
+                        slice[position] = 0u8;
+                        fill_zero_flags(arena, position + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_flags_set(
+        arena: @|page_arena|::PageArena,
+        position: u64,
+        count: u64
+    ) -> bool8
+        requires position <= count
+        terminates by count - position
+        reaches none {
+        transition position >= count {
+            true -> true,
+            false -> {
+                let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+                match position < slice.length && slice[position] == 1u8 {
+                    false -> false,
+                    true -> all_flags_set(arena, position + 1u64, count)
+                }
+            }
+        }
+    }
+
+    machine find_roster_slot(
+        suite_index: u64,
+        expected_count: u64,
+        group_slice: @[u8],
+        test_slice: @[u8],
+        slot_index: u64
+    ) -> u64
+        requires suite_index < BRIDGE_SUITE_COUNT, slot_index <= expected_count
+        terminates by expected_count - slot_index
+        reaches none {
+        transition slot_index >= expected_count {
+            true -> expected_count,
+            false ->
+                match |byte_text|::bytes_equal(suite_roster_group(suite_index, slot_index), group_slice) && |byte_text|::bytes_equal(
+                        suite_roster_test(suite_index, slot_index),
+                        test_slice
+                    ) {
+                    true -> slot_index,
+                    false -> find_roster_slot(suite_index, expected_count, group_slice, test_slice, slot_index + 1u64)
+                }
+        }
+    }
+
+    machine scan_report_lines(
+        suite_index: u64,
+        expected_count: u64,
+        report: @[u8],
+        host_name: @[u8],
+        offset: u64,
+        saw_target: bool8,
+        target_matched: bool8,
+        planned_flags: @mutable |page_arena|::PageArena,
+        passed_flags: @mutable |page_arena|::PageArena
+    ) -> bool8
+        requires suite_index < BRIDGE_SUITE_COUNT, offset <= report.length
+        terminates by report.length - offset
+        reaches none {
+        transition offset >= report.length {
+            true -> saw_target && target_matched,
+            false -> {
+                let newline_pos: u64 = |byte_text|::find_byte(report, 10u8, offset);
+                let line_end: u64 = match newline_pos > offset && report[newline_pos - 1u64] == 13u8 {
+                    true -> newline_pos - 1u64,
+                    false -> newline_pos
+                };
+                let next_offset: u64 = match newline_pos < report.length {
+                    true -> newline_pos + 1u64,
+                    false -> newline_pos
+                };
+                let line: @[u8] = @report[offset..line_end];
+                match |byte_text|::starts_with(line, "target: ") && line.length >= 8u64 {
+                    true -> {
+                        let actual_target: @[u8] = @line[8..line.length];
+                        match saw_target || !|byte_text|::bytes_equal(actual_target, host_name) {
+                            true -> false,
+                            false -> scan_report_lines(suite_index, expected_count, report, host_name, next_offset, true, true, planned_flags, passed_flags)
+                        }
+                    },
+                    false ->
+                        match |byte_text|::starts_with(line, "test plan for `") && line.length >= 15u64 {
+                            true ->
+                                match record_roster_line(suite_index, expected_count, @line[15..line.length], host_name, true, planned_flags) {
+                                    false -> false,
+                                    true ->
+                                        scan_report_lines(
+                                            suite_index,
+                                            expected_count,
+                                            report,
+                                            host_name,
+                                            next_offset,
+                                            saw_target,
+                                            target_matched,
+                                            planned_flags,
+                                            passed_flags
+                                        )
+                                },
+                            false ->
+                                match |byte_text|::starts_with(line, "test `") && line.length >= 6u64 {
+                                    true ->
+                                        match record_roster_line(suite_index, expected_count, @line[6..line.length], host_name, false, passed_flags) {
+                                            false -> false,
+                                            true ->
+                                                scan_report_lines(
+                                                    suite_index,
+                                                    expected_count,
+                                                    report,
+                                                    host_name,
+                                                    next_offset,
+                                                    saw_target,
+                                                    target_matched,
+                                                    planned_flags,
+                                                    passed_flags
+                                                )
+                                        },
+                                    false ->
+                                        scan_report_lines(
+                                            suite_index,
+                                            expected_count,
+                                            report,
+                                            host_name,
+                                            next_offset,
+                                            saw_target,
+                                            target_matched,
+                                            planned_flags,
+                                            passed_flags
+                                        )
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine record_roster_line(
+        suite_index: u64,
+        expected_count: u64,
+        rest: @[u8],
+        host_name: @[u8],
+        is_plan: bool8,
+        flags: @mutable |page_arena|::PageArena
+    ) -> bool8
+        requires suite_index < BRIDGE_SUITE_COUNT
+        reaches none {
+        let group_sep: u64 = |byte_text|::find_subslice(rest, "` in group `", 0u64);
+        transition group_sep >= rest.length || group_sep == 0u64 || rest.length - group_sep < 12u64 {
+            true -> false,
+            false -> {
+                let test_slice: @[u8] = @rest[0..group_sep];
+                let after_sep: u64 = group_sep + 12u64;
+                let rest_group: @[u8] = @rest[after_sep..rest.length];
+                let target_sep: u64 = |byte_text|::find_subslice(rest_group, "` (target `", 0u64);
+                record_roster_group(suite_index, expected_count, test_slice, rest_group, target_sep, host_name, is_plan, flags)
+            }
+        }
+    }
+
+    machine record_roster_group(
+        suite_index: u64,
+        expected_count: u64,
+        test_slice: @[u8],
+        rest_group: @[u8],
+        target_sep: u64,
+        host_name: @[u8],
+        is_plan: bool8,
+        flags: @mutable |page_arena|::PageArena
+    ) -> bool8
+        requires suite_index < BRIDGE_SUITE_COUNT
+        reaches none {
+        transition target_sep >= rest_group.length {
+            true -> false,
+            false -> {
+                transition rest_group.length < 11u64 {
+                    true -> false,
+                    false -> {
+                        transition target_sep > rest_group.length - 11u64 {
+                            true -> false,
+                            false -> {
+                                let group_slice: @[u8] = @rest_group[0..target_sep];
+                                let after_target_prefix: u64 = target_sep + 11u64;
+                                let tail: @[u8] = @rest_group[after_target_prefix..rest_group.length];
+                                let close_pos: u64 = |byte_text|::find_subslice(tail, "`): ", 0u64);
+                                record_roster_tail(suite_index, expected_count, test_slice, group_slice, tail, close_pos, host_name, is_plan, flags)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_roster_tail(
+        suite_index: u64,
+        expected_count: u64,
+        test_slice: @[u8],
+        group_slice: @[u8],
+        tail: @[u8],
+        close_pos: u64,
+        host_name: @[u8],
+        is_plan: bool8,
+        flags: @mutable |page_arena|::PageArena
+    ) -> bool8
+        requires suite_index < BRIDGE_SUITE_COUNT
+        reaches none {
+        transition close_pos >= tail.length {
+            true -> false,
+            false -> {
+                transition tail.length < 4u64 {
+                    true -> false,
+                    false -> {
+                        transition close_pos > tail.length - 4u64 {
+                            true -> false,
+                            false -> {
+                                let line_host: @[u8] = @tail[0..close_pos];
+                                let after_close: u64 = close_pos + 4u64;
+                                let status_slice: @[u8] = @tail[after_close..tail.length];
+                                let status_ok: bool8 = match is_plan {
+                                    true ->
+                                        |byte_text|::bytes_equal(
+                                            status_slice,
+                                            "Psi interpreter scheduled (required); native scheduled (required); bindings: none"
+                                        ),
+                                    false -> |byte_text|::bytes_equal(status_slice, "passed on Psi interpreter, native; native/Psi comparison agrees")
+                                };
+                                match !status_ok || !|byte_text|::bytes_equal(line_host, host_name) {
+                                    true -> false,
+                                    false -> {
+                                        let matched_slot: u64 = find_roster_slot(suite_index, expected_count, group_slice, test_slice, 0u64);
+                                        match matched_slot >= expected_count {
+                                            true -> false,
+                                            false -> {
+                                                let flag_bytes: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+                                                match matched_slot < flag_bytes.length && flag_bytes[matched_slot] == 0u8 {
+                                                    false -> false,
+                                                    true -> {
+                                                        flag_bytes[matched_slot] = 1u8;
+                                                        true
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine run_bridge_suites(
+    repo_root: @[u8],
+    omega_executable: @[u8],
+    library_root: @[u8],
+    output_directory: @[u8],
+    host_name: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let arithmetic_code: i32 = blocks? |arithmetic|::run_arithmetic_qualification(
+        omega_executable,
+        library_root,
+        output_directory,
+        |arithmetic|::DEFAULT_ARITHMETIC_SEED,
+        host_name
+    );
+    transition arithmetic_code != 0i32 {
+        true -> 1i32,
+        false -> blocks? run_suite_step(repo_root, omega_executable, library_root, output_directory, host_name, 0u64)
+    }
+
+    machine run_suite_step(
+        repo_root: @[u8],
+        omega_executable: @[u8],
+        library_root: @[u8],
+        output_directory: @[u8],
+        host_name: @[u8],
+        suite_index: u64
+    ) -> i32
+        requires suite_index <= BRIDGE_SUITE_COUNT
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition suite_index >= BRIDGE_SUITE_COUNT {
+            true -> {
+                |console|::Console::write_line("qualify bridge: all 15 Omega suites + arithmetic passed");
+                0i32
+            },
+            false -> {
+                let suite_passed: bool8 = blocks? invoke_omega_suite(repo_root, omega_executable, library_root, output_directory, host_name, suite_index);
+                match suite_passed {
+                    true -> blocks? run_suite_step(repo_root, omega_executable, library_root, output_directory, host_name, suite_index + 1u64),
+                    false -> 1i32
+                }
+            }
+        }
+    }
+
+    machine invoke_omega_suite(
+        repo_root: @[u8],
+        omega_executable: @[u8],
+        library_root: @[u8],
+        output_directory: @[u8],
+        host_name: @[u8],
+        suite_index: u64
+    ) -> bool8
+        requires suite_index < BRIDGE_SUITE_COUNT
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let suite: OmegaCompareSuite = bridge_suite_at(suite_index);
+        let path_reserve: u64 = |page_arena|::checked_add_u64(output_directory.length, |page_arena|::checked_add_u64(suite.label.length, 32u64));
+        transition |page_arena|::open_arena(path_reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as report_base_arena } ->
+                match |arithmetic|::push_arena_slice_checked(|host_io|::path_join_into(move report_base_arena, output_directory, suite.label), ".txt") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as report_arena } ->
+                        match |page_arena|::open_arena(path_reserve) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move report_arena);
+                                false
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as build_dir_base_arena } ->
+                                match |arithmetic|::push_arena_slice_checked(
+                                        |host_io|::path_join_into(move build_dir_base_arena, output_directory, suite.label),
+                                        "-build"
+                                    ) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        |page_arena|::arena_close(move report_arena);
+                                        false
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as build_dir_arena } -> {
+                                        let report_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@report_arena.run);
+                                        let report_used: u64 = |page_arena|::minimum_u64(report_arena.used_bytes, report_full.length);
+                                        let build_dir_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@build_dir_arena.run);
+                                        let build_dir_used: u64 = |page_arena|::minimum_u64(build_dir_arena.used_bytes, build_dir_full.length);
+                                        let suite_passed: bool8 = blocks? spawn_omega_suite(
+                                            repo_root,
+                                            omega_executable,
+                                            library_root,
+                                            output_directory,
+                                            host_name,
+                                            suite_index,
+                                            @report_full[0..report_used],
+                                            @build_dir_full[0..build_dir_used]
+                                        );
+                                        |page_arena|::arena_close(move report_arena);
+                                        |page_arena|::arena_close(move build_dir_arena);
+                                        suite_passed
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine spawn_omega_suite(
+        repo_root: @[u8],
+        omega_executable: @[u8],
+        library_root: @[u8],
+        output_directory: @[u8],
+        host_name: @[u8],
+        suite_index: u64,
+        report_path: @[u8],
+        build_dir_path: @[u8]
+    ) -> bool8
+        requires suite_index < BRIDGE_SUITE_COUNT
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let suite: OmegaCompareSuite = bridge_suite_at(suite_index);
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list as args } ->
+                match |page_arena|::text_list_open() {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move args);
+                        false
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as env_list } -> {
+                        let arg_build: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move args, "build");
+                        let arg_target_flag: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move arg_build, "--target");
+                        let arg_target_name: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move arg_target_flag, host_name);
+                        let arg_compare: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move arg_target_name, "--compare-tests");
+                        let arg_groups: |page_arena|::TextListOutcome = push_group_filters(
+                            move arg_compare,
+                            suite.filter_group,
+                            suite.primary_group,
+                            suite.secondary_group
+                        );
+                        let arg_report: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
+                            |arithmetic|::push_list_step(move arg_groups, "--report-file"),
+                            report_path
+                        );
+                        let build_dir_argument: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
+                            |arithmetic|::push_list_step(move arg_report, "--build-dir"),
+                            build_dir_path
+                        );
+                        let arg_entry: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move build_dir_argument, suite.build_path);
+                        match arg_entry {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                |page_arena|::text_list_close(move kept);
+                                |page_arena|::text_list_close(move env_list);
+                                false
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as ready_args } ->
+                                match |arithmetic|::make_lib_env(library_root, move env_list) {
+                                    |page_arena|::TextListOutcome::Failed { list as kept_env } -> {
+                                        |page_arena|::text_list_close(move kept_env);
+                                        |page_arena|::text_list_close(move ready_args);
+                                        false
+                                    },
+                                    |page_arena|::TextListOutcome::Ready { list as ready_env } -> {
+                                        let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
+                                            omega_executable,
+                                            @ready_args,
+                                            repo_root,
+                                            @ready_env,
+                                            "",
+                                            600000u64,
+                                            0u32
+                                        );
+                                        |page_arena|::text_list_close(move ready_args);
+                                        |page_arena|::text_list_close(move ready_env);
+                                        let process_succeeded: bool8 = |process_runner|::command_capture_succeeded(@capture);
+                                        |process_runner|::command_capture_close(move capture);
+                                        match !process_succeeded {
+                                            true -> {
+                                                |stderr|::ErrorConsole::write("qualify bridge suite failed: ");
+                                                |stderr|::ErrorConsole::write_line(suite.label);
+                                                false
+                                            },
+                                            false ->
+                                                match blocks? |host_io|::read_file_exact(report_path) {
+                                                    |host_io|::FileReadOutcome::Failed { kind as _unused_read } -> false,
+                                                    |host_io|::FileReadOutcome::Ready { arena as report_arena } -> {
+                                                        let report_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@report_arena.run);
+                                                        let report_used: u64 = |page_arena|::minimum_u64(report_arena.used_bytes, report_full.length);
+                                                        let matched: bool8 = compare_roster_report(suite_index, @report_full[0..report_used], host_name);
+                                                        |page_arena|::arena_close(move report_arena);
+                                                        match !matched {
+                                                            true -> {
+                                                                |stderr|::ErrorConsole::write("qualify bridge roster mismatch: ");
+                                                                |stderr|::ErrorConsole::write_line(suite.label);
+                                                                false
+                                                            },
+                                                            false -> blocks? write_suite_passed_receipt(output_directory, suite.label, host_name, suite_index)
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine write_suite_passed_receipt(
+        output_directory: @[u8],
+        label: @[u8],
+        host_name: @[u8],
+        suite_index: u64
+    ) -> bool8
+        requires suite_index < BRIDGE_SUITE_COUNT
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let filename_reserve: u64 = |page_arena|::checked_add_u64(label.length, 16u64);
+        transition |page_arena|::open_arena(filename_reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as name_arena } ->
+                match |arithmetic|::push_arena_slice_checked(|page_arena|::arena_push_slice(move name_arena, label), "-passed.json") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_filename } -> {
+                        let name_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_filename.run);
+                        let name_used: u64 = |page_arena|::minimum_u64(ready_filename.used_bytes, name_full.length);
+                        let wrote: bool8 = match |page_arena|::open_arena(1024u64) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> false,
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as body_arena } -> {
+                                let with_host_prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move body_arena, "{\"host\":");
+                                let with_host: |page_arena|::ArenaGrowOutcome = push_json_string_part(move with_host_prefix, host_name);
+                                let with_tests_open: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_host, ",\"tests\":[");
+                                let expected_count: u64 = suite_roster_count(suite_index);
+                                let with_tests: |page_arena|::ArenaGrowOutcome = push_roster_tests_json(move with_tests_open, suite_index, 0u64, expected_count);
+                                let completed: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_tests, "]}\n");
+                                match completed {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        false
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_body } -> {
+                                        let write_succeeded: bool8 = blocks? |arithmetic|::write_rel_file(
+                                            output_directory,
+                                            @name_full[0..name_used],
+                                            @ready_body
+                                        );
+                                        |page_arena|::arena_close(move ready_body);
+                                        write_succeeded
+                                    }
+                                }
+                            }
+                        };
+                        |page_arena|::arena_close(move ready_filename);
+                        wrote
+                    }
+                }
+        }
+
+        machine push_roster_tests_json(
+            outcome: |page_arena|::ArenaGrowOutcome,
+            suite_index: u64,
+            slot_index: u64,
+            expected_count: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires suite_index < BRIDGE_SUITE_COUNT, slot_index <= expected_count
+            terminates by expected_count - slot_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition slot_index >= expected_count {
+                true -> move outcome,
+                false -> {
+                    let test_name: @[u8] = suite_roster_test(suite_index, slot_index);
+                    let with_comma: |page_arena|::ArenaGrowOutcome = match slot_index > 0u64 {
+                        true -> |arithmetic|::push_arena_slice_checked(move outcome, ","),
+                        false -> |arithmetic|::push_arena_slice_checked(move outcome, "")
+                    };
+                    push_roster_tests_json(push_json_string_part(move with_comma, test_name), suite_index, slot_index + 1u64, expected_count)
+                }
+            }
+        }
+
+        machine push_json_string_part(
+            outcome: |page_arena|::ArenaGrowOutcome,
+            text_bytes: @[u8]
+        ) -> |page_arena|::ArenaGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition outcome {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |json_codec|::json_push_escaped_string(move ready, text_bytes)
+            }
+        }
+    }
+
+    machine push_group_filters(
+        outcome: |page_arena|::TextListOutcome,
+        filter_group: bool8,
+        primary_group: @[u8],
+        secondary_group: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition !filter_group {
+            true -> move outcome,
+            false -> {
+                let with_primary: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
+                    |arithmetic|::push_list_step(move outcome, "--group"),
+                    primary_group
+                );
+                match secondary_group.length > 0u64 {
+                    true -> |arithmetic|::push_list_step(|arithmetic|::push_list_step(move with_primary, "--group"), secondary_group),
+                    false -> move with_primary
+                }
+            }
+        }
+    }
+}

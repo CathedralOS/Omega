@@ -1,0 +1,2647 @@
+use application.omg;
+use cache.omg;
+use darwin_exit.omg;
+use discovery.omg;
+use file_outputs.omg;
+use foundation/byte_text.omg;
+use foundation/json_codec.omg;
+use foundation/page_arena.omg;
+use foundation/tests.omg as foundation_tests;
+use hosted.omg;
+use native_report.omg;
+use process_exit.omg;
+use rejection.omg;
+use samples.omg;
+use summary.omg;
+use wasm.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait SampleGateTests {
+    machine run()
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+public machine test_foundation_self_checks()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let foundation_passed: bool8 = |foundation_tests|::run_native_self_checks();
+    assert_true(foundation_passed);
+}
+
+public machine test_file_outputs_safety()
+    satisfies SampleGateTests::run
+    reaches none
+    crashes? Trap {
+    assert_true(verify_file_outputs_safety());
+}
+
+public machine test_wasm_shared_memory()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_wasm_shared_memory_scanner());
+}
+
+public machine test_rejection_matching()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_rejection_matching());
+}
+
+public machine test_discovery_helpers()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_discovery_helpers());
+}
+
+public machine test_darwin_record_formatting()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_darwin_record_formatting());
+}
+
+public machine test_native_report_parser()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_native_report_parser());
+}
+
+public machine test_summary_normalization()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_summary_normalization());
+}
+
+public machine test_cli_options_parser()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_cli_options_parser());
+}
+
+public machine test_incomplete_review_and_darwin_json()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_incomplete_and_review());
+    assert_true(verify_darwin_record_parsing());
+}
+
+public machine test_observation_agreement()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_observation_agreement());
+}
+
+public machine test_hosted_verdict_compare()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_hosted_verdict_compare());
+}
+
+public machine test_r2_gate2_fixes()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_r2_gate2_fixes());
+}
+
+public machine test_wasm_trap_and_cache_keys()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_wasm_trap_and_cache_keys());
+}
+
+public machine test_file_outputs_compare()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_file_outputs_compare());
+}
+
+public machine test_darwin_observer_args_and_signals()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_darwin_observer_args_and_signals());
+}
+
+public machine test_summary_report_validation()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_summary_report_validation());
+}
+
+public machine test_hosted_receipt_and_sha_refusal()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_hosted_receipt_and_sha_refusal());
+}
+
+public machine test_cache_streaming_sha256()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_cache_streaming_sha256());
+}
+
+public machine test_process_exit_strace_paths()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(verify_process_exit_strace_paths());
+}
+
+public machine test_fixture_host_fail_closed_paths()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(|application|::verify_fixture_host_fail_closed_paths());
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> noop(),
+        false -> {
+            crash Trap;
+        }
+    }
+
+    machine noop()
+        reaches none {
+    }
+}
+
+machine verify_file_outputs_safety(
+) -> bool8
+    reaches none {
+    |file_outputs|::is_safe_relative_path("out/hello.txt") && !|file_outputs|::is_safe_relative_path("") && !|file_outputs|::is_safe_relative_path("../secret")
+        && !|file_outputs|::is_safe_relative_path("a/../b") && !|file_outputs|::is_safe_relative_path("/etc/passwd") && !|file_outputs|::is_safe_relative_path("C:foo.txt")
+}
+
+machine verify_wasm_shared_memory_scanner(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    // Magic `\0asm\x01\0\0\0` + Memory section (id 5, len 4, count 1, flags 0x02 shared, min 1)
+    let with_shared: [u8; 14] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x05u8,
+        0x04u8,
+        0x01u8,
+        0x02u8,
+        0x01u8,
+        0x00u8
+    ];
+    let without_shared: [u8; 13] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x05u8,
+        0x03u8,
+        0x01u8,
+        0x00u8,
+        0x01u8
+    ];
+    |wasm|::wasm_uses_shared_memory(@with_shared[..]) && !|wasm|::wasm_uses_shared_memory(@without_shared[..])
+}
+
+machine verify_rejection_matching(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let refusal_hit: bool8 = |rejection|::is_unjudged_refusal("error: not supported yet") && |rejection|::is_unjudged_refusal("compiler defect: broken")
+        && !|rejection|::is_unjudged_refusal("error: transferred");
+    transition !refusal_hit {
+        true -> false,
+        false -> test_site_matching()
+    }
+
+    machine test_site_matching(
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list as required_open } ->
+                match |page_arena|::text_list_open() {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move required_open);
+                        false
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as any_open } ->
+                        match |page_arena|::text_list_push(move required_open, "transferred") {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                |page_arena|::text_list_close(move kept);
+                                |page_arena|::text_list_close(move any_open);
+                                false
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as required_list } -> {
+                                let verdict_in_package: |rejection|::RejectionVerdict = |rejection|::judge_site_rejection(
+                                    true,
+                                    1i32,
+                                    "/tmp/proj/main.omg",
+                                    34u64,
+                                    28u64,
+                                    "error: transferred\n    in package `probe`, /tmp/proj/main.omg:34:28",
+                                    @required_list,
+                                    @any_open,
+                                    false
+                                );
+                                let verdict_dot_path: |rejection|::RejectionVerdict = |rejection|::judge_site_rejection(
+                                    true,
+                                    1i32,
+                                    "/tmp/proj/main.omg",
+                                    34u64,
+                                    28u64,
+                                    "error: transferred\n    at /tmp/proj/./main.omg:34:28",
+                                    @required_list,
+                                    @any_open,
+                                    false
+                                );
+                                let verdict_wrong_reason: |rejection|::RejectionVerdict = |rejection|::judge_site_rejection(
+                                    true,
+                                    1i32,
+                                    "/tmp/proj/main.omg",
+                                    34u64,
+                                    28u64,
+                                    "error: unrelated\n    at /tmp/proj/main.omg:34:28\nwarning: transferred",
+                                    @required_list,
+                                    @any_open,
+                                    false
+                                );
+                                let verdict_wrong_note_site: |rejection|::RejectionVerdict = |rejection|::judge_site_rejection(
+                                    true,
+                                    1i32,
+                                    "/tmp/proj/main.omg",
+                                    34u64,
+                                    28u64,
+                                    "error: transferred\nnote: earlier use\n    at /tmp/proj/main.omg:34:28",
+                                    @required_list,
+                                    @any_open,
+                                    false
+                                );
+                                |page_arena|::text_list_close(move required_list);
+                                |page_arena|::text_list_close(move any_open);
+                                let blank_checks_passed: bool8 = test_blank_expectation_refusals();
+                                blank_checks_passed && is_accepted(verdict_in_package) && is_accepted(verdict_dot_path) && !is_accepted(verdict_wrong_reason)
+                                    && !is_accepted(verdict_wrong_note_site)
+                            }
+                        }
+                }
+        }
+    }
+
+    machine is_blank_expectation(
+        verdict: |rejection|::RejectionVerdict
+    ) -> bool8
+        reaches none {
+        transition verdict {
+            |rejection|::RejectionVerdict::BlankExpectation -> true,
+            |rejection|::RejectionVerdict::Accepted -> false,
+            |rejection|::RejectionVerdict::MissingExpectations -> false,
+            |rejection|::RejectionVerdict::WrongExitCode -> false,
+            |rejection|::RejectionVerdict::UnjudgedRefusal -> false,
+            |rejection|::RejectionVerdict::MissingFragment -> false,
+            |rejection|::RejectionVerdict::MissingSiteMatch -> false,
+            |rejection|::RejectionVerdict::AllocationFailed -> false
+        }
+    }
+
+    machine test_blank_expectation_refusals(
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list as blank_open } ->
+                match |page_arena|::text_list_open() {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move blank_open);
+                        false
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as empty_list } ->
+                        match |page_arena|::text_list_push(move blank_open, "  \t") {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                |page_arena|::text_list_close(move kept);
+                                |page_arena|::text_list_close(move empty_list);
+                                false
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as blank_list } ->
+                                match |page_arena|::text_list_open() {
+                                    |page_arena|::TextListOpenOutcome::Failed -> {
+                                        |page_arena|::text_list_close(move blank_list);
+                                        |page_arena|::text_list_close(move empty_list);
+                                        false
+                                    },
+                                    |page_arena|::TextListOpenOutcome::Ready { list as empty_string_open } ->
+                                        match |page_arena|::text_list_push(move empty_string_open, "") {
+                                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                |page_arena|::text_list_close(move kept);
+                                                |page_arena|::text_list_close(move blank_list);
+                                                |page_arena|::text_list_close(move empty_list);
+                                                false
+                                            },
+                                            |page_arena|::TextListOutcome::Ready { list as empty_string_list } -> {
+                                                let normal_req_blank: |rejection|::RejectionVerdict = |rejection|::judge_normal_rejection(
+                                                    true,
+                                                    1i32,
+                                                    "error: failure",
+                                                    @blank_list,
+                                                    @empty_list,
+                                                    false
+                                                );
+                                                let normal_any_empty: |rejection|::RejectionVerdict = |rejection|::judge_normal_rejection(
+                                                    true,
+                                                    1i32,
+                                                    "error: failure",
+                                                    @empty_list,
+                                                    @empty_string_list,
+                                                    false
+                                                );
+                                                let site_req_blank: |rejection|::RejectionVerdict = |rejection|::judge_site_rejection(
+                                                    true,
+                                                    1i32,
+                                                    "/tmp/proj/main.omg",
+                                                    1u64,
+                                                    1u64,
+                                                    "error: failure\n    at /tmp/proj/main.omg:1:1",
+                                                    @blank_list,
+                                                    @empty_list,
+                                                    false
+                                                );
+                                                let site_any_empty: |rejection|::RejectionVerdict = |rejection|::judge_site_rejection(
+                                                    true,
+                                                    1i32,
+                                                    "/tmp/proj/main.omg",
+                                                    1u64,
+                                                    1u64,
+                                                    "error: failure\n    at /tmp/proj/main.omg:1:1",
+                                                    @empty_list,
+                                                    @empty_string_list,
+                                                    false
+                                                );
+                                                |page_arena|::text_list_close(move blank_list);
+                                                |page_arena|::text_list_close(move empty_list);
+                                                |page_arena|::text_list_close(move empty_string_list);
+                                                is_blank_expectation(normal_req_blank) && is_blank_expectation(normal_any_empty) && is_blank_expectation(site_req_blank)
+                                                    && is_blank_expectation(site_any_empty)
+                                            }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine is_accepted(
+        verdict: |rejection|::RejectionVerdict
+    ) -> bool8
+        reaches none {
+        transition verdict {
+            |rejection|::RejectionVerdict::Accepted -> true,
+            |rejection|::RejectionVerdict::MissingExpectations -> false,
+            |rejection|::RejectionVerdict::BlankExpectation -> false,
+            |rejection|::RejectionVerdict::WrongExitCode -> false,
+            |rejection|::RejectionVerdict::UnjudgedRefusal -> false,
+            |rejection|::RejectionVerdict::MissingFragment -> false,
+            |rejection|::RejectionVerdict::MissingSiteMatch -> false,
+            |rejection|::RejectionVerdict::AllocationFailed -> false
+        }
+    }
+}
+
+machine verify_discovery_helpers(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let overlap_passed: bool8 = |discovery|::paths_overlap_ancestor_descendant("samples/spec/build", "samples/spec/build/sub") && !|discovery|::paths_overlap_ancestor_descendant(
+        "samples/spec/build",
+        "samples/spec/build_other"
+    );
+    let oracle: |discovery|::HeaderOracle = |discovery|::parse_header_oracle("// Expected exit: 154 = distance sum + hops\n// Expected output contains: done\n");
+    let oracle_passed: bool8 = oracle.has_exit && oracle.expected_exit == 154i32;
+    let oracle_prose: |discovery|::HeaderOracle = |discovery|::parse_header_oracle("// Expected exit: 1. runtime trap\n");
+    let oracle_trailing_dot: |discovery|::HeaderOracle = |discovery|::parse_header_oracle("// Expected exit: 42.\n");
+    let oracle_decimal_rejected: |discovery|::HeaderOracle = |discovery|::parse_header_oracle("// Expected exit: 0.5\n");
+    let extended_oracle_passed: bool8 = oracle_prose.has_exit && oracle_prose.expected_exit == 1i32 && oracle_trailing_dot.has_exit && oracle_trailing_dot.expected_exit == 42i32
+        && !oracle_decimal_rejected.has_exit;
+    let relative_windows: bool8 = verify_relative_path("C:\\repo\\samples\\foo", "C:\\repo", "samples/foo");
+    let relative_equal: bool8 = verify_relative_path("/repo", "/repo", "");
+    let relative_boundary: bool8 = verify_relative_path("/repo2/foo", "/repo", "/repo2/foo");
+    let lock_case_passed: bool8 = |discovery|::equals_ascii_case_insensitive("OMEGA.LOCK", "omega.lock") && !|discovery|::equals_ascii_case_insensitive(
+        "omega.lock",
+        "OMEGA.TXT"
+    );
+    let strip_passed: bool8 = match |page_arena|::open_arena(256u64) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |discovery|::strip_omega_comments("keep();\n// Build::dependency comment\nfinal();", move arena) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as stripped } -> {
+                    let comments_stripped_cleanly: bool8 = !|page_arena|::arena_contains_bytes(@stripped, "dependency");
+                    |page_arena|::arena_close(move stripped);
+                    comments_stripped_cleanly
+                }
+            }
+    };
+    let unmatched_exact_passed: bool8 = verify_unmatched_exact_formatting();
+    overlap_passed && oracle_passed && extended_oracle_passed && relative_windows && relative_equal && relative_boundary && lock_case_passed && strip_passed
+        && unmatched_exact_passed
+
+    machine verify_unmatched_exact_formatting(
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let filters_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+        let discovered_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+        transition filters_open {
+            |page_arena|::TextListOpenOutcome::Failed -> {
+                close_list_open_outcome(move discovered_open);
+                false
+            },
+            |page_arena|::TextListOpenOutcome::Ready { list as filters_initial } ->
+                match discovered_open {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move filters_initial);
+                        false
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as discovered_initial } -> {
+                        let filter_step_one: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move filters_initial, "samples/zebra");
+                        let filter_step_two: |page_arena|::TextListOutcome = push_list_item(move filter_step_one, "samples/alpha");
+                        let filter_step_three: |page_arena|::TextListOutcome = push_list_item(move filter_step_two, "samples/zebra");
+                        let filter_step_four: |page_arena|::TextListOutcome = push_list_item(move filter_step_three, "samples/present");
+                        let discovered_step: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move discovered_initial, "samples/present");
+                        match filter_step_four {
+                            |page_arena|::TextListOutcome::Failed { list as kept_filters } -> {
+                                |page_arena|::text_list_close(move kept_filters);
+                                close_list_outcome(move discovered_step);
+                                false
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as ready_filters } ->
+                                match discovered_step {
+                                    |page_arena|::TextListOutcome::Failed { list as kept_discovered } -> {
+                                        |page_arena|::text_list_close(move kept_discovered);
+                                        |page_arena|::text_list_close(move ready_filters);
+                                        false
+                                    },
+                                    |page_arena|::TextListOutcome::Ready { list as ready_discovered } -> {
+                                        let formatted_outcome: |page_arena|::ArenaOpenOutcome = |discovery|::format_unmatched_exact_paths(
+                                            @ready_filters,
+                                            @ready_discovered
+                                        );
+                                        |page_arena|::text_list_close(move ready_filters);
+                                        |page_arena|::text_list_close(move ready_discovered);
+                                        match formatted_outcome {
+                                            |page_arena|::ArenaOpenOutcome::Failed -> false,
+                                            |page_arena|::ArenaOpenOutcome::Ready { arena as unmatched_arena } -> {
+                                                let matched: bool8 = |page_arena|::arena_bytes_equal(@unmatched_arena, "samples/alpha, samples/zebra");
+                                                |page_arena|::arena_close(move unmatched_arena);
+                                                matched
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+
+        machine push_list_item(
+            state: |page_arena|::TextListOutcome,
+            text: @[u8]
+        ) -> |page_arena|::TextListOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition state {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+                |page_arena|::TextListOutcome::Ready { list as ready } -> |page_arena|::text_list_push(move ready, text)
+            }
+        }
+
+        machine close_list_open_outcome(
+            outcome: |page_arena|::TextListOpenOutcome
+        )
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition outcome {
+                |page_arena|::TextListOpenOutcome::Failed -> {},
+                |page_arena|::TextListOpenOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
+            }
+        }
+
+        machine close_list_outcome(
+            outcome: |page_arena|::TextListOutcome
+        )
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition outcome {
+                |page_arena|::TextListOutcome::Failed { list } -> |page_arena|::text_list_close(move list),
+                |page_arena|::TextListOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
+            }
+        }
+    }
+
+    machine verify_relative_path(
+        directory_path: @[u8],
+        repository_root: @[u8],
+        expected_posix: @[u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |discovery|::compute_relative_posix_path(directory_path, repository_root) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as resolved } -> {
+                let matched: bool8 = |page_arena|::arena_bytes_equal(@resolved, expected_posix);
+                |page_arena|::arena_close(move resolved);
+                matched
+            }
+        }
+    }
+}
+
+machine verify_darwin_record_formatting(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let exit_passed: bool8 = match |page_arena|::open_arena(128u64) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |darwin_exit|::format_darwin_record(
+                    move arena,
+                    |darwin_exit|::DarwinObserveOutcome::Exited { wait_status: 256i32, signed_code: 305419896i32 }
+                ) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                    let matched: bool8 = |page_arena|::arena_bytes_equal(@ready, "[256,305419896]\n");
+                    |page_arena|::arena_close(move ready);
+                    matched
+                }
+            }
+    };
+    let signal_passed: bool8 = match |page_arena|::open_arena(128u64) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |darwin_exit|::format_darwin_record(move arena, |darwin_exit|::DarwinObserveOutcome::Signaled { wait_status: 9i32, signal_number: 9i32 }) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                    let matched: bool8 = |page_arena|::arena_bytes_equal(@ready, "[9,null]\n");
+                    |page_arena|::arena_close(move ready);
+                    matched
+                }
+            }
+    };
+    exit_passed && signal_passed
+}
+
+machine verify_native_report_parser(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let json_parsed_valid: bool8 = match |native_report|::parse_native_publication("{\"status\":\"ok\",\"native\":{\"executable\":\"bin/omega-program\",\"process_exit\":\"excluded\",\"trap\":\"none\"}}") {
+        |native_report|::NativePublicationOutcome::Ready { publication } -> {
+            let matched: bool8 = |page_arena|::arena_bytes_equal(@publication.executable, "bin/omega-program");
+            |native_report|::native_publication_close(move publication);
+            matched
+        },
+        |native_report|::NativePublicationOutcome::Invalid -> false,
+        |native_report|::NativePublicationOutcome::OutOfMemory -> false
+    };
+    let text_parsed_valid: bool8 = match |native_report|::parse_native_publication("published native output to build/app\nprocess-exit-possible\ntrap-presentation: standard\n") {
+        |native_report|::NativePublicationOutcome::Ready { publication } -> {
+            let matched: bool8 = |page_arena|::arena_bytes_equal(@publication.executable, "build/app");
+            |native_report|::native_publication_close(move publication);
+            matched
+        },
+        |native_report|::NativePublicationOutcome::Invalid -> false,
+        |native_report|::NativePublicationOutcome::OutOfMemory -> false
+    };
+    let dup_rejected: bool8 = match |native_report|::parse_native_publication("{\"status\":\"ok\",\"status\":\"bad\",\"native\":{\"executable\":\"bin/omega-program\"}}") {
+        |native_report|::NativePublicationOutcome::Invalid -> true,
+        |native_report|::NativePublicationOutcome::OutOfMemory -> false,
+        |native_report|::NativePublicationOutcome::Ready { publication } -> {
+            |native_report|::native_publication_close(move publication);
+            false
+        }
+    };
+    json_parsed_valid && text_parsed_valid && dup_rejected
+}
+
+machine verify_summary_normalization(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let basic_matched: bool8 = match |page_arena|::open_arena(256u64) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |summary|::push_normalized_diagnostic(move arena, "error: binding `value_a` exited 42") {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as normalized } -> {
+                    let matched: bool8 = |page_arena|::arena_contains_bytes(@normalized, "binding <name> exited 42");
+                    |page_arena|::arena_close(move normalized);
+                    matched
+                }
+            }
+    };
+    let phase_grouped: bool8 = normalized_equals("update failed for package `x`\n  error: unknown type `X`\n  error: another cause", "unknown type <name>")
+        && normalized_equals("refused without a verdict: error: unknown type `Y`", "unknown type <name>");
+    let empty_error_line: bool8 = normalized_equals("error:   ", "");
+    basic_matched && phase_grouped && empty_error_line
+
+    machine normalized_equals(
+        detail: @[u8],
+        expected: @[u8]
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(256u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |summary|::push_normalized_diagnostic(move arena, detail) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as normalized } -> {
+                        let matched: bool8 = |page_arena|::arena_bytes_equal(@normalized, expected);
+                        |page_arena|::arena_close(move normalized);
+                        matched
+                    }
+                }
+        }
+    }
+}
+
+machine verify_cli_options_parser(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let canary_passed: bool8 = check_canary_args();
+    let conflict_passed: bool8 = check_canary_filter_conflict();
+    canary_passed && conflict_passed
+
+    machine check_canary_args(
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list } ->
+                match |page_arena|::text_list_push(move list, "--canary") {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        false
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
+                        let parsed: |samples|::SampleGateParseOutcome = |samples|::parse_sample_gate_options(@ready_args, 4u64, "windows_x86_64");
+                        |page_arena|::text_list_close(move ready_args);
+                        match parsed {
+                            |samples|::SampleGateParseOutcome::AllocationFailed -> false,
+                            |samples|::SampleGateParseOutcome::Error { message } -> {
+                                |page_arena|::arena_close(move message);
+                                false
+                            },
+                            |samples|::SampleGateParseOutcome::Ready { options } -> {
+                                let info: |samples|::CanaryOptionCheck = |samples|::inspect_sample_gate_options(@options);
+                                |samples|::sample_gate_options_close(move options);
+                                info.canary && info.exact && !info.use_cache && info.filter_count == 5u64
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine check_canary_filter_conflict(
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list } ->
+                match push_arg_step(|page_arena|::text_list_push(move list, "--canary"), "--facts") {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        false
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
+                        let parsed: |samples|::SampleGateParseOutcome = |samples|::parse_sample_gate_options(@ready_args, 4u64, "windows_x86_64");
+                        |page_arena|::text_list_close(move ready_args);
+                        match parsed {
+                            |samples|::SampleGateParseOutcome::AllocationFailed -> false,
+                            |samples|::SampleGateParseOutcome::Error { message } -> {
+                                |page_arena|::arena_close(move message);
+                                true
+                            },
+                            |samples|::SampleGateParseOutcome::Ready { options } -> {
+                                |samples|::sample_gate_options_close(move options);
+                                false
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine push_arg_step(
+        state: |page_arena|::TextListOutcome,
+        arg_text: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+            |page_arena|::TextListOutcome::Ready { list as accumulated } -> |page_arena|::text_list_push(move accumulated, arg_text)
+        }
+    }
+}
+
+machine verify_incomplete_and_review(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let inc_accepted: bool8 = match |rejection|::judge_incomplete_expectation(
+            true,
+            2i32,
+            "error: unmet bound [Incomplete code 10 (sample): obligation 10]\n",
+            10u64,
+            "sample",
+            "unmet bound"
+        ) {
+        |rejection|::RejectionVerdict::Accepted -> true,
+        |rejection|::RejectionVerdict::MissingExpectations -> false,
+        |rejection|::RejectionVerdict::BlankExpectation -> false,
+        |rejection|::RejectionVerdict::WrongExitCode -> false,
+        |rejection|::RejectionVerdict::UnjudgedRefusal -> false,
+        |rejection|::RejectionVerdict::MissingFragment -> false,
+        |rejection|::RejectionVerdict::MissingSiteMatch -> false,
+        |rejection|::RejectionVerdict::AllocationFailed -> false
+    };
+    let inc_wrong_code: bool8 = match |rejection|::judge_incomplete_expectation(true, 1i32, "error: unmet bound [sample@10]\n", 10u64, "sample", "unmet bound") {
+        |rejection|::RejectionVerdict::WrongExitCode -> true,
+        |rejection|::RejectionVerdict::Accepted -> false,
+        |rejection|::RejectionVerdict::MissingExpectations -> false,
+        |rejection|::RejectionVerdict::BlankExpectation -> false,
+        |rejection|::RejectionVerdict::UnjudgedRefusal -> false,
+        |rejection|::RejectionVerdict::MissingFragment -> false,
+        |rejection|::RejectionVerdict::MissingSiteMatch -> false,
+        |rejection|::RejectionVerdict::AllocationFailed -> false
+    };
+    let review_passed: bool8 = match |application|::accept_pending_row_decisions("decision row r0 pending\ndecision header h0 accepted\n") {
+        |application|::AcceptReviewResult::AllocationFailed -> false,
+        |application|::AcceptReviewResult::Ready { accepted_any, rewritten } -> {
+            let content_matched: bool8 = accepted_any && |page_arena|::arena_contains_bytes(@rewritten, "decision row r0 accept\n");
+            |page_arena|::arena_close(move rewritten);
+            content_matched
+        }
+    };
+    let review_refused: bool8 = match |application|::accept_pending_row_decisions("decision header h0 pending\n") {
+        |application|::AcceptReviewResult::AllocationFailed -> false,
+        |application|::AcceptReviewResult::Ready { accepted_any, rewritten } -> {
+            |page_arena|::arena_close(move rewritten);
+            !accepted_any
+        }
+    };
+    inc_accepted && inc_wrong_code && review_passed && review_refused
+}
+
+machine verify_darwin_record_parsing(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let signed_zero_passed: bool8 = match |darwin_exit|::parse_darwin_record_json("[0,0]\n") {
+        |darwin_exit|::DarwinRecordParsed::Ready { exited, exit_code, signaled, signal_number as _unused_signal_number, evidence } ->
+            exited && exit_code == 0u32 && !signaled && match evidence {
+                |darwin_exit|::DarwinExitEvidence::SignedZero -> true,
+                |darwin_exit|::DarwinExitEvidence::None -> false,
+                |darwin_exit|::DarwinExitEvidence::Explicit { code as _unused_code } -> false
+            },
+        |darwin_exit|::DarwinRecordParsed::Invalid -> false
+    };
+    let explicit_passed: bool8 = match |darwin_exit|::parse_darwin_record_json("[30720,305419896]\n") {
+        |darwin_exit|::DarwinRecordParsed::Ready { exited, exit_code, signaled, signal_number as _unused_signal_number, evidence } ->
+            exited && exit_code == 120u32 && !signaled && match evidence {
+                |darwin_exit|::DarwinExitEvidence::Explicit { code } -> code == 305419896i32,
+                |darwin_exit|::DarwinExitEvidence::None -> false,
+                |darwin_exit|::DarwinExitEvidence::SignedZero -> false
+            },
+        |darwin_exit|::DarwinRecordParsed::Invalid -> false
+    };
+    let signaled_passed: bool8 = match |darwin_exit|::parse_darwin_record_json("[9,null]\n") {
+        |darwin_exit|::DarwinRecordParsed::Ready { exited, exit_code as _unused_exit_code, signaled, signal_number, evidence } ->
+            !exited && signaled && signal_number == 9u32 && match evidence {
+                |darwin_exit|::DarwinExitEvidence::None -> true,
+                |darwin_exit|::DarwinExitEvidence::SignedZero -> false,
+                |darwin_exit|::DarwinExitEvidence::Explicit { code as _unused_code } -> false
+            },
+        |darwin_exit|::DarwinRecordParsed::Invalid -> false
+    };
+    let invalid_rejected: bool8 = match |darwin_exit|::parse_darwin_record_json("{}") {
+        |darwin_exit|::DarwinRecordParsed::Invalid -> true,
+        |darwin_exit|::DarwinRecordParsed::Ready { exited as _unused_exited, exit_code as _unused_exit_code, signaled as _unused_signaled, signal_number as _unused_signal_number, evidence as _unused_evidence } ->
+            false
+    };
+    signed_zero_passed && explicit_passed && signaled_passed && invalid_rejected
+}
+
+machine verify_observation_agreement(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    check_observation_pair(7i32, 7i32, true) && check_observation_pair(7i32, 8i32, false)
+
+    machine check_observation_pair(
+        native_code: i32,
+        psi_code: i32,
+        expect_match: bool8
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition open_sample_observation("hello\n", native_code, true) {
+            |application|::ParsedObservationOutcome::AllocationFailed -> false,
+            |application|::ParsedObservationOutcome::Ready { observation as native_observation } ->
+                match open_sample_observation("hello\n", psi_code, false) {
+                    |application|::ParsedObservationOutcome::AllocationFailed -> {
+                        |application|::parsed_observation_close(move native_observation);
+                        false
+                    },
+                    |application|::ParsedObservationOutcome::Ready { observation as psi_observation } -> {
+                        let agreed: bool8 = check_agree(@native_observation, @psi_observation);
+                        |application|::parsed_observation_close(move native_observation);
+                        |application|::parsed_observation_close(move psi_observation);
+                        agreed == expect_match
+                    }
+                }
+        }
+    }
+
+    machine check_agree(
+        native_observation: @|application|::ParsedObservation,
+        psi_observation: @|application|::ParsedObservation
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |application|::compare_observations_agreement(native_observation, psi_observation, true) {
+            |application|::ObservationAgreementOutcome::Ok -> true,
+            |application|::ObservationAgreementOutcome::AllocationFailed -> false,
+            |application|::ObservationAgreementOutcome::Mismatch { message } -> {
+                |page_arena|::arena_close(move message);
+                false
+            }
+        }
+    }
+
+    machine open_sample_observation(
+        stdout_text: @[u8],
+        exit_code_value: i32,
+        explicit_native: bool8
+    ) -> |application|::ParsedObservationOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(64u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |application|::ParsedObservationOutcome::AllocationFailed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as error_arena } -> step_termination(stdout_text, exit_code_value, explicit_native, move error_arena)
+        }
+
+        machine step_termination(
+            stdout_text: @[u8],
+            exit_code_value: i32,
+            explicit_native: bool8,
+            error_arena: |page_arena|::PageArena
+        ) -> |application|::ParsedObservationOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::open_arena(64u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move error_arena);
+                    |application|::ParsedObservationOutcome::AllocationFailed
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as term_arena } ->
+                    step_limitation(stdout_text, exit_code_value, explicit_native, move error_arena, move term_arena)
+            }
+        }
+
+        machine step_limitation(
+            stdout_text: @[u8],
+            exit_code_value: i32,
+            explicit_native: bool8,
+            error_arena: |page_arena|::PageArena,
+            term_arena: |page_arena|::PageArena
+        ) -> |application|::ParsedObservationOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::open_arena(64u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move error_arena);
+                    |page_arena|::arena_close(move term_arena);
+                    |application|::ParsedObservationOutcome::AllocationFailed
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as limitation_arena } ->
+                    step_stdout(stdout_text, exit_code_value, explicit_native, move error_arena, move term_arena, move limitation_arena)
+            }
+        }
+
+        machine step_stdout(
+            stdout_text: @[u8],
+            exit_code_value: i32,
+            explicit_native: bool8,
+            error_arena: |page_arena|::PageArena,
+            term_arena: |page_arena|::PageArena,
+            limitation_arena: |page_arena|::PageArena
+        ) -> |application|::ParsedObservationOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::open_arena(64u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move error_arena);
+                    |page_arena|::arena_close(move term_arena);
+                    |page_arena|::arena_close(move limitation_arena);
+                    |application|::ParsedObservationOutcome::AllocationFailed
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as stdout_init } ->
+                    match |page_arena|::arena_push_slice(move stdout_init, stdout_text) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept_stdout } -> {
+                            |page_arena|::arena_close(move error_arena);
+                            |page_arena|::arena_close(move term_arena);
+                            |page_arena|::arena_close(move limitation_arena);
+                            |page_arena|::arena_close(move kept_stdout);
+                            |application|::ParsedObservationOutcome::AllocationFailed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as stdout_arena } ->
+                            step_stderr(exit_code_value, explicit_native, move error_arena, move term_arena, move limitation_arena, move stdout_arena)
+                    }
+            }
+        }
+
+        machine step_stderr(
+            exit_code_value: i32,
+            explicit_native: bool8,
+            error_arena: |page_arena|::PageArena,
+            term_arena: |page_arena|::PageArena,
+            limitation_arena: |page_arena|::PageArena,
+            stdout_arena: |page_arena|::PageArena
+        ) -> |application|::ParsedObservationOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::open_arena(64u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move error_arena);
+                    |page_arena|::arena_close(move term_arena);
+                    |page_arena|::arena_close(move limitation_arena);
+                    |page_arena|::arena_close(move stdout_arena);
+                    |application|::ParsedObservationOutcome::AllocationFailed
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as stderr_arena } ->
+                    step_paths(exit_code_value, explicit_native, move error_arena, move term_arena, move limitation_arena, move stdout_arena, move stderr_arena)
+            }
+        }
+
+        machine step_paths(
+            exit_code_value: i32,
+            explicit_native: bool8,
+            error_arena: |page_arena|::PageArena,
+            term_arena: |page_arena|::PageArena,
+            limitation_arena: |page_arena|::PageArena,
+            stdout_arena: |page_arena|::PageArena,
+            stderr_arena: |page_arena|::PageArena
+        ) -> |application|::ParsedObservationOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::text_list_open() {
+                |page_arena|::TextListOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move error_arena);
+                    |page_arena|::arena_close(move term_arena);
+                    |page_arena|::arena_close(move limitation_arena);
+                    |page_arena|::arena_close(move stdout_arena);
+                    |page_arena|::arena_close(move stderr_arena);
+                    |application|::ParsedObservationOutcome::AllocationFailed
+                },
+                |page_arena|::TextListOpenOutcome::Ready { list as paths_list } ->
+                    step_present(
+                        exit_code_value,
+                        explicit_native,
+                        move error_arena,
+                        move term_arena,
+                        move limitation_arena,
+                        move stdout_arena,
+                        move stderr_arena,
+                        move paths_list
+                    )
+            }
+        }
+
+        machine step_present(
+            exit_code_value: i32,
+            explicit_native: bool8,
+            error_arena: |page_arena|::PageArena,
+            term_arena: |page_arena|::PageArena,
+            limitation_arena: |page_arena|::PageArena,
+            stdout_arena: |page_arena|::PageArena,
+            stderr_arena: |page_arena|::PageArena,
+            paths_list: |page_arena|::TextList
+        ) -> |application|::ParsedObservationOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::text_list_open() {
+                |page_arena|::TextListOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move error_arena);
+                    |page_arena|::arena_close(move term_arena);
+                    |page_arena|::arena_close(move limitation_arena);
+                    |page_arena|::arena_close(move stdout_arena);
+                    |page_arena|::arena_close(move stderr_arena);
+                    |page_arena|::text_list_close(move paths_list);
+                    |application|::ParsedObservationOutcome::AllocationFailed
+                },
+                |page_arena|::TextListOpenOutcome::Ready { list as present_list } ->
+                    |application|::ParsedObservationOutcome::Ready {
+                        observation: |application|::ParsedObservation {
+                            is_error: false,
+                            error_message: move error_arena,
+                            termination: move term_arena,
+                            returned_unit: false,
+                            explicit_native_exit: explicit_native,
+                            signed_native_zero: false,
+                            has_exit: true,
+                            exit_code: exit_code_value,
+                            has_trap: false,
+                            trap_is_true: false,
+                            exit_limitation: move limitation_arena,
+                            stdout: move stdout_arena,
+                            stderr: move stderr_arena,
+                            output_paths: move paths_list,
+                            output_present: move present_list
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine verify_hosted_verdict_compare(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let kind_cases: bool8 = compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::StatusOnly,
+        true,
+        "valid",
+        "ok",
+        "",
+        "",
+        "",
+        0i32,
+        |hosted|::HostedObservationKind::StatusOnly,
+        true,
+        "valid",
+        "ok",
+        "",
+        "",
+        "",
+        0i32,
+        true
+    ) && compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::StatusOnly,
+        true,
+        "valid",
+        "ok",
+        "",
+        "",
+        "",
+        0i32,
+        |hosted|::HostedObservationKind::Check,
+        true,
+        "valid",
+        "ok",
+        "",
+        "",
+        "",
+        0i32,
+        false
+    );
+    let status_and_failure_cases: bool8 = compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::StatusOnly,
+        true,
+        "valid",
+        "ok",
+        "",
+        "",
+        "",
+        0i32,
+        |hosted|::HostedObservationKind::StatusOnly,
+        true,
+        "refused",
+        "ok",
+        "",
+        "",
+        "",
+        0i32,
+        false
+    ) && compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::StatusOnly,
+        false,
+        "err",
+        "detail-a",
+        "",
+        "",
+        "",
+        1i32,
+        |hosted|::HostedObservationKind::StatusOnly,
+        true,
+        "err",
+        "detail-a",
+        "",
+        "",
+        "",
+        1i32,
+        false
+    ) && compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::StatusOnly,
+        true,
+        "ok",
+        "detail-a",
+        "",
+        "",
+        "",
+        0i32,
+        |hosted|::HostedObservationKind::StatusOnly,
+        false,
+        "ok",
+        "detail-a",
+        "",
+        "",
+        "",
+        0i32,
+        false
+    ) && compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::StatusOnly,
+        false,
+        "err",
+        "detail-a",
+        "",
+        "",
+        "",
+        1i32,
+        |hosted|::HostedObservationKind::StatusOnly,
+        false,
+        "err",
+        "detail-a",
+        "",
+        "",
+        "",
+        1i32,
+        false
+    );
+    let check_cases: bool8 = compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::Check,
+        true,
+        "valid",
+        "ok",
+        "",
+        "out-1",
+        "err-1",
+        0i32,
+        |hosted|::HostedObservationKind::Check,
+        true,
+        "valid",
+        "ok",
+        "",
+        "out-1",
+        "err-1",
+        0i32,
+        true
+    ) && compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::Check,
+        true,
+        "valid",
+        "ok",
+        "",
+        "out-1",
+        "err-1",
+        0i32,
+        |hosted|::HostedObservationKind::Check,
+        true,
+        "valid",
+        "ok",
+        "",
+        "out-1",
+        "err-1",
+        1i32,
+        false
+    ) && compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::Check,
+        true,
+        "valid",
+        "ok",
+        "",
+        "out-1",
+        "err-1",
+        0i32,
+        |hosted|::HostedObservationKind::Check,
+        true,
+        "valid",
+        "ok",
+        "",
+        "out-2",
+        "err-1",
+        0i32,
+        false
+    ) && compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::Check,
+        true,
+        "valid",
+        "ok",
+        "",
+        "out-1",
+        "err-1",
+        0i32,
+        |hosted|::HostedObservationKind::Check,
+        true,
+        "valid",
+        "ok",
+        "",
+        "out-1",
+        "err-2",
+        0i32,
+        false
+    );
+    let psi_cases: bool8 = compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::Psi,
+        true,
+        "valid",
+        "ok",
+        "Exit(0)",
+        "out-1",
+        "",
+        0i32,
+        |hosted|::HostedObservationKind::Psi,
+        true,
+        "valid",
+        "ok",
+        "Exit(0)",
+        "out-1",
+        "",
+        0i32,
+        true
+    ) && compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::Psi,
+        true,
+        "valid",
+        "ok",
+        "Exit(0)",
+        "out-1",
+        "",
+        0i32,
+        |hosted|::HostedObservationKind::Psi,
+        true,
+        "valid",
+        "ok",
+        "Trap",
+        "out-1",
+        "",
+        0i32,
+        false
+    ) && compare_custom_hosted_pair(
+        |hosted|::HostedObservationKind::Psi,
+        true,
+        "valid",
+        "ok",
+        "Exit(0)",
+        "out-1",
+        "",
+        0i32,
+        |hosted|::HostedObservationKind::Psi,
+        true,
+        "valid",
+        "ok",
+        "Exit(0)",
+        "out-2",
+        "",
+        0i32,
+        false
+    );
+    kind_cases && status_and_failure_cases && check_cases && psi_cases
+
+    machine make_filled_arena(
+        payload: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let reserve: u64 = match payload.length < 64u64 {
+            true -> 64u64,
+            false -> payload.length
+        };
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |page_arena|::arena_push_slice(move arena, payload) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine compare_custom_hosted_pair(
+        left_kind: |hosted|::HostedObservationKind,
+        left_succeeded: bool8,
+        left_status: @[u8],
+        left_detail: @[u8],
+        left_term: @[u8],
+        left_stdout: @[u8],
+        left_stderr: @[u8],
+        left_exit: i32,
+        right_kind: |hosted|::HostedObservationKind,
+        right_succeeded: bool8,
+        right_status: @[u8],
+        right_detail: @[u8],
+        right_term: @[u8],
+        right_stdout: @[u8],
+        right_stderr: @[u8],
+        right_exit: i32,
+        expect_match: bool8
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        open_left_status(
+            left_kind,
+            left_succeeded,
+            left_status,
+            left_detail,
+            left_term,
+            left_stdout,
+            left_stderr,
+            left_exit,
+            right_kind,
+            right_succeeded,
+            right_status,
+            right_detail,
+            right_term,
+            right_stdout,
+            right_stderr,
+            right_exit,
+            expect_match
+        )
+
+        machine finish_compare(
+            left_verdict: |hosted|::HostedVerdict,
+            right_verdict: |hosted|::HostedVerdict,
+            expect_match: bool8
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let matched: bool8 = |hosted|::compare_hosted_verdicts(@left_verdict, @right_verdict);
+            |hosted|::hosted_verdict_close(move left_verdict);
+            |hosted|::hosted_verdict_close(move right_verdict);
+            matched == expect_match
+        }
+
+        machine open_left_status(
+            left_kind: |hosted|::HostedObservationKind,
+            left_succeeded: bool8,
+            left_status: @[u8],
+            left_detail: @[u8],
+            left_term: @[u8],
+            left_stdout: @[u8],
+            left_stderr: @[u8],
+            left_exit: i32,
+            right_kind: |hosted|::HostedObservationKind,
+            right_succeeded: bool8,
+            right_status: @[u8],
+            right_detail: @[u8],
+            right_term: @[u8],
+            right_stdout: @[u8],
+            right_stderr: @[u8],
+            right_exit: i32,
+            expect_match: bool8
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition make_filled_arena(left_status) {
+                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as status_arena } ->
+                    open_left_detail(
+                        left_kind,
+                        left_succeeded,
+                        left_detail,
+                        left_term,
+                        left_stdout,
+                        left_stderr,
+                        left_exit,
+                        right_kind,
+                        right_succeeded,
+                        right_status,
+                        right_detail,
+                        right_term,
+                        right_stdout,
+                        right_stderr,
+                        right_exit,
+                        expect_match,
+                        move status_arena
+                    )
+            }
+        }
+
+        machine open_left_detail(
+            left_kind: |hosted|::HostedObservationKind,
+            left_succeeded: bool8,
+            left_detail: @[u8],
+            left_term: @[u8],
+            left_stdout: @[u8],
+            left_stderr: @[u8],
+            left_exit: i32,
+            right_kind: |hosted|::HostedObservationKind,
+            right_succeeded: bool8,
+            right_status: @[u8],
+            right_detail: @[u8],
+            right_term: @[u8],
+            right_stdout: @[u8],
+            right_stderr: @[u8],
+            right_exit: i32,
+            expect_match: bool8,
+            status_arena: |page_arena|::PageArena
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition make_filled_arena(left_detail) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move status_arena);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as detail_arena } ->
+                    open_left_term(
+                        left_kind,
+                        left_succeeded,
+                        left_term,
+                        left_stdout,
+                        left_stderr,
+                        left_exit,
+                        right_kind,
+                        right_succeeded,
+                        right_status,
+                        right_detail,
+                        right_term,
+                        right_stdout,
+                        right_stderr,
+                        right_exit,
+                        expect_match,
+                        move status_arena,
+                        move detail_arena
+                    )
+            }
+        }
+
+        machine open_left_term(
+            left_kind: |hosted|::HostedObservationKind,
+            left_succeeded: bool8,
+            left_term: @[u8],
+            left_stdout: @[u8],
+            left_stderr: @[u8],
+            left_exit: i32,
+            right_kind: |hosted|::HostedObservationKind,
+            right_succeeded: bool8,
+            right_status: @[u8],
+            right_detail: @[u8],
+            right_term: @[u8],
+            right_stdout: @[u8],
+            right_stderr: @[u8],
+            right_exit: i32,
+            expect_match: bool8,
+            status_arena: |page_arena|::PageArena,
+            detail_arena: |page_arena|::PageArena
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition make_filled_arena(left_term) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move status_arena);
+                    |page_arena|::arena_close(move detail_arena);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as term_arena } ->
+                    open_left_stdout(
+                        left_kind,
+                        left_succeeded,
+                        left_stdout,
+                        left_stderr,
+                        left_exit,
+                        right_kind,
+                        right_succeeded,
+                        right_status,
+                        right_detail,
+                        right_term,
+                        right_stdout,
+                        right_stderr,
+                        right_exit,
+                        expect_match,
+                        move status_arena,
+                        move detail_arena,
+                        move term_arena
+                    )
+            }
+        }
+
+        machine open_left_stdout(
+            left_kind: |hosted|::HostedObservationKind,
+            left_succeeded: bool8,
+            left_stdout: @[u8],
+            left_stderr: @[u8],
+            left_exit: i32,
+            right_kind: |hosted|::HostedObservationKind,
+            right_succeeded: bool8,
+            right_status: @[u8],
+            right_detail: @[u8],
+            right_term: @[u8],
+            right_stdout: @[u8],
+            right_stderr: @[u8],
+            right_exit: i32,
+            expect_match: bool8,
+            status_arena: |page_arena|::PageArena,
+            detail_arena: |page_arena|::PageArena,
+            term_arena: |page_arena|::PageArena
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition make_filled_arena(left_stdout) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move status_arena);
+                    |page_arena|::arena_close(move detail_arena);
+                    |page_arena|::arena_close(move term_arena);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as stdout_arena } ->
+                    open_left_stderr(
+                        left_kind,
+                        left_succeeded,
+                        left_stderr,
+                        left_exit,
+                        right_kind,
+                        right_succeeded,
+                        right_status,
+                        right_detail,
+                        right_term,
+                        right_stdout,
+                        right_stderr,
+                        right_exit,
+                        expect_match,
+                        move status_arena,
+                        move detail_arena,
+                        move term_arena,
+                        move stdout_arena
+                    )
+            }
+        }
+
+        machine open_left_stderr(
+            left_kind: |hosted|::HostedObservationKind,
+            left_succeeded: bool8,
+            left_stderr: @[u8],
+            left_exit: i32,
+            right_kind: |hosted|::HostedObservationKind,
+            right_succeeded: bool8,
+            right_status: @[u8],
+            right_detail: @[u8],
+            right_term: @[u8],
+            right_stdout: @[u8],
+            right_stderr: @[u8],
+            right_exit: i32,
+            expect_match: bool8,
+            status_arena: |page_arena|::PageArena,
+            detail_arena: |page_arena|::PageArena,
+            term_arena: |page_arena|::PageArena,
+            stdout_arena: |page_arena|::PageArena
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition make_filled_arena(left_stderr) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move status_arena);
+                    |page_arena|::arena_close(move detail_arena);
+                    |page_arena|::arena_close(move term_arena);
+                    |page_arena|::arena_close(move stdout_arena);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as stderr_arena } ->
+                    open_right_status(
+                        |hosted|::HostedVerdict {
+                            kind: left_kind,
+                            succeeded: left_succeeded,
+                            status_label: move status_arena,
+                            detail: move detail_arena,
+                            termination_text: move term_arena,
+                            stdout_arena: move stdout_arena,
+                            stderr_arena: move stderr_arena,
+                            exit_code: left_exit
+                        },
+                        right_kind,
+                        right_succeeded,
+                        right_status,
+                        right_detail,
+                        right_term,
+                        right_stdout,
+                        right_stderr,
+                        right_exit,
+                        expect_match
+                    )
+            }
+        }
+
+        machine open_right_status(
+            left_verdict: |hosted|::HostedVerdict,
+            right_kind: |hosted|::HostedObservationKind,
+            right_succeeded: bool8,
+            right_status: @[u8],
+            right_detail: @[u8],
+            right_term: @[u8],
+            right_stdout: @[u8],
+            right_stderr: @[u8],
+            right_exit: i32,
+            expect_match: bool8
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition make_filled_arena(right_status) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |hosted|::hosted_verdict_close(move left_verdict);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as status_arena } ->
+                    open_right_detail(
+                        move left_verdict,
+                        right_kind,
+                        right_succeeded,
+                        right_detail,
+                        right_term,
+                        right_stdout,
+                        right_stderr,
+                        right_exit,
+                        expect_match,
+                        move status_arena
+                    )
+            }
+        }
+
+        machine open_right_detail(
+            left_verdict: |hosted|::HostedVerdict,
+            right_kind: |hosted|::HostedObservationKind,
+            right_succeeded: bool8,
+            right_detail: @[u8],
+            right_term: @[u8],
+            right_stdout: @[u8],
+            right_stderr: @[u8],
+            right_exit: i32,
+            expect_match: bool8,
+            status_arena: |page_arena|::PageArena
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition make_filled_arena(right_detail) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |hosted|::hosted_verdict_close(move left_verdict);
+                    |page_arena|::arena_close(move status_arena);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as detail_arena } ->
+                    open_right_term(
+                        move left_verdict,
+                        right_kind,
+                        right_succeeded,
+                        right_term,
+                        right_stdout,
+                        right_stderr,
+                        right_exit,
+                        expect_match,
+                        move status_arena,
+                        move detail_arena
+                    )
+            }
+        }
+
+        machine open_right_term(
+            left_verdict: |hosted|::HostedVerdict,
+            right_kind: |hosted|::HostedObservationKind,
+            right_succeeded: bool8,
+            right_term: @[u8],
+            right_stdout: @[u8],
+            right_stderr: @[u8],
+            right_exit: i32,
+            expect_match: bool8,
+            status_arena: |page_arena|::PageArena,
+            detail_arena: |page_arena|::PageArena
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition make_filled_arena(right_term) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |hosted|::hosted_verdict_close(move left_verdict);
+                    |page_arena|::arena_close(move status_arena);
+                    |page_arena|::arena_close(move detail_arena);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as term_arena } ->
+                    open_right_stdout(
+                        move left_verdict,
+                        right_kind,
+                        right_succeeded,
+                        right_stdout,
+                        right_stderr,
+                        right_exit,
+                        expect_match,
+                        move status_arena,
+                        move detail_arena,
+                        move term_arena
+                    )
+            }
+        }
+
+        machine open_right_stdout(
+            left_verdict: |hosted|::HostedVerdict,
+            right_kind: |hosted|::HostedObservationKind,
+            right_succeeded: bool8,
+            right_stdout: @[u8],
+            right_stderr: @[u8],
+            right_exit: i32,
+            expect_match: bool8,
+            status_arena: |page_arena|::PageArena,
+            detail_arena: |page_arena|::PageArena,
+            term_arena: |page_arena|::PageArena
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition make_filled_arena(right_stdout) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |hosted|::hosted_verdict_close(move left_verdict);
+                    |page_arena|::arena_close(move status_arena);
+                    |page_arena|::arena_close(move detail_arena);
+                    |page_arena|::arena_close(move term_arena);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as stdout_arena } ->
+                    open_right_stderr(
+                        move left_verdict,
+                        right_kind,
+                        right_succeeded,
+                        right_stderr,
+                        right_exit,
+                        expect_match,
+                        move status_arena,
+                        move detail_arena,
+                        move term_arena,
+                        move stdout_arena
+                    )
+            }
+        }
+
+        machine open_right_stderr(
+            left_verdict: |hosted|::HostedVerdict,
+            right_kind: |hosted|::HostedObservationKind,
+            right_succeeded: bool8,
+            right_stderr: @[u8],
+            right_exit: i32,
+            expect_match: bool8,
+            status_arena: |page_arena|::PageArena,
+            detail_arena: |page_arena|::PageArena,
+            term_arena: |page_arena|::PageArena,
+            stdout_arena: |page_arena|::PageArena
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition make_filled_arena(right_stderr) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |hosted|::hosted_verdict_close(move left_verdict);
+                    |page_arena|::arena_close(move status_arena);
+                    |page_arena|::arena_close(move detail_arena);
+                    |page_arena|::arena_close(move term_arena);
+                    |page_arena|::arena_close(move stdout_arena);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as stderr_arena } ->
+                    finish_compare(
+                        move left_verdict,
+                        |hosted|::HostedVerdict {
+                            kind: right_kind,
+                            succeeded: right_succeeded,
+                            status_label: move status_arena,
+                            detail: move detail_arena,
+                            termination_text: move term_arena,
+                            stdout_arena: move stdout_arena,
+                            stderr_arena: move stderr_arena,
+                            exit_code: right_exit
+                        },
+                        expect_match
+                    )
+            }
+        }
+    }
+}
+
+machine verify_r2_gate2_fixes(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let invalid_cli_rejected: bool8 = verify_cli_flag_refusals();
+    let negative_darwin_valid: bool8 = match |darwin_exit|::parse_darwin_record_json("[65280,-1]\n") {
+        |darwin_exit|::DarwinRecordParsed::Ready { exited, exit_code, signaled, signal_number as _unused_signal_number, evidence } ->
+            exited && exit_code == 255u32 && !signaled && match evidence {
+                |darwin_exit|::DarwinExitEvidence::Explicit { code } -> code == -1i32,
+                |darwin_exit|::DarwinExitEvidence::None -> false,
+                |darwin_exit|::DarwinExitEvidence::SignedZero -> false
+            },
+        |darwin_exit|::DarwinRecordParsed::Invalid -> false
+    };
+    let traversal_refused: bool8 = !|file_outputs|::is_safe_relative_path("a\\..\\secret") && !|file_outputs|::is_safe_relative_path("a//b");
+    let wrong_resource: bool8 = match |rejection|::judge_incomplete_expectation(
+            true,
+            2i32,
+            "error: unmet bound [Incomplete code 10 (other): obligation 10]\n",
+            10u64,
+            "sample",
+            "unmet bound"
+        ) {
+        |rejection|::RejectionVerdict::Accepted -> false,
+        |rejection|::RejectionVerdict::MissingFragment -> true,
+        |rejection|::RejectionVerdict::WrongExitCode -> true,
+        |rejection|::RejectionVerdict::UnjudgedRefusal -> true,
+        |rejection|::RejectionVerdict::MissingExpectations -> true,
+        |rejection|::RejectionVerdict::BlankExpectation -> true,
+        |rejection|::RejectionVerdict::MissingSiteMatch -> true,
+        |rejection|::RejectionVerdict::AllocationFailed -> false
+    };
+    let check_only_valid: bool8 = check_only_flag_list();
+    invalid_cli_rejected && negative_darwin_valid && traversal_refused && wrong_resource && check_only_valid
+
+    machine verify_cli_flag_refusals(
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let refused_cli_flag: bool8 = check_single_flag_rejected("--cli");
+        let refused_zero_jobs: bool8 = check_pair_flag_rejected("--jobs", "0");
+        refused_cli_flag && refused_zero_jobs
+    }
+
+    machine check_single_flag_rejected(
+        flag_text: @[u8]
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list } ->
+                match |page_arena|::text_list_push(move list, flag_text) {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        false
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
+                        let parsed: |samples|::SampleGateParseOutcome = |samples|::parse_sample_gate_options(@ready_args, 4u64, "windows_x86_64");
+                        |page_arena|::text_list_close(move ready_args);
+                        match parsed {
+                            |samples|::SampleGateParseOutcome::AllocationFailed -> false,
+                            |samples|::SampleGateParseOutcome::Error { message } -> {
+                                |page_arena|::arena_close(move message);
+                                true
+                            },
+                            |samples|::SampleGateParseOutcome::Ready { options } -> {
+                                |samples|::sample_gate_options_close(move options);
+                                false
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine check_pair_flag_rejected(
+        flag_text: @[u8],
+        arg_text: @[u8]
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list } ->
+                match |page_arena|::text_list_push(move list, flag_text) {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        false
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as with_flag } ->
+                        match |page_arena|::text_list_push(move with_flag, arg_text) {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                |page_arena|::text_list_close(move kept);
+                                false
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
+                                let parsed: |samples|::SampleGateParseOutcome = |samples|::parse_sample_gate_options(@ready_args, 4u64, "windows_x86_64");
+                                |page_arena|::text_list_close(move ready_args);
+                                match parsed {
+                                    |samples|::SampleGateParseOutcome::AllocationFailed -> false,
+                                    |samples|::SampleGateParseOutcome::Error { message } -> {
+                                        |page_arena|::arena_close(move message);
+                                        true
+                                    },
+                                    |samples|::SampleGateParseOutcome::Ready { options } -> {
+                                        |samples|::sample_gate_options_close(move options);
+                                        false
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine check_only_flag_list(
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list } ->
+                match |page_arena|::text_list_push(move list, "--verify") {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        false
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready_list } -> {
+                        let found: bool8 = |application|::has_check_only_command_argument(@ready_list);
+                        |page_arena|::text_list_close(move ready_list);
+                        found
+                    }
+                }
+        }
+    }
+}
+
+machine verify_wasm_trap_and_cache_keys(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let trapped_valid: bool8 = match |wasm|::strip_trap_stderr("out\nError: failed to run foo.wasm\nCaused by:\n  wasm trap: unreachable", false) {
+        |wasm|::TrapStripOutcome::Trapped { truncated_length } -> truncated_length == 4u64,
+        |wasm|::TrapStripOutcome::NotTrapped { truncated_length as _unused_length } -> false,
+        |wasm|::TrapStripOutcome::HostError -> false
+    };
+    let host_error_valid: bool8 = match |wasm|::strip_trap_stderr("Error: failed to run foo.wasm\nCaused by:\n  no such file", false) {
+        |wasm|::TrapStripOutcome::HostError -> true,
+        |wasm|::TrapStripOutcome::Trapped { truncated_length as _unused_length } -> false,
+        |wasm|::TrapStripOutcome::NotTrapped { truncated_length as _unused_length } -> false
+    };
+    let keys_differ: bool8 = match |cache|::compute_sample_cache_key_hex("base", "samples/a.omg", "deadbeef", false, false, false, "") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as key_normal } ->
+            match |cache|::compute_sample_cache_key_hex("base", "samples/a.omg", "deadbeef", false, false, true, "") {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move key_normal);
+                    false
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as key_invalid } -> {
+                    let invalid_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@key_invalid.run);
+                    let invalid_used: u64 = |page_arena|::minimum_u64(key_invalid.used_bytes, invalid_full.length);
+                    let keys_differ_result: bool8 = !|page_arena|::arena_bytes_equal(@key_normal, @invalid_full[0..invalid_used]);
+                    |page_arena|::arena_close(move key_normal);
+                    |page_arena|::arena_close(move key_invalid);
+                    keys_differ_result
+                }
+            }
+    };
+    trapped_valid && host_error_valid && keys_differ
+}
+
+machine verify_file_outputs_compare(
+) -> bool8
+    reaches none {
+    let both_missing: bool8 = match |file_outputs|::compare_output_byte_slices("", false, "", false) {
+        |file_outputs|::OutputCompareOutcome::Matched -> true,
+        |file_outputs|::OutputCompareOutcome::PresentVsAbsent -> false,
+        |file_outputs|::OutputCompareOutcome::AbsentVsPresent -> false,
+        |file_outputs|::OutputCompareOutcome::DiffersAtByte { offset as _unused_offset } -> false,
+        |file_outputs|::OutputCompareOutcome::Failed -> false
+    };
+    let both_equal: bool8 = match |file_outputs|::compare_output_byte_slices("abc\n", true, "abc\n", true) {
+        |file_outputs|::OutputCompareOutcome::Matched -> true,
+        |file_outputs|::OutputCompareOutcome::PresentVsAbsent -> false,
+        |file_outputs|::OutputCompareOutcome::AbsentVsPresent -> false,
+        |file_outputs|::OutputCompareOutcome::DiffersAtByte { offset as _unused_offset } -> false,
+        |file_outputs|::OutputCompareOutcome::Failed -> false
+    };
+    let present_absent: bool8 = match |file_outputs|::compare_output_byte_slices("abc", true, "", false) {
+        |file_outputs|::OutputCompareOutcome::PresentVsAbsent -> true,
+        |file_outputs|::OutputCompareOutcome::Matched -> false,
+        |file_outputs|::OutputCompareOutcome::AbsentVsPresent -> false,
+        |file_outputs|::OutputCompareOutcome::DiffersAtByte { offset as _unused_offset } -> false,
+        |file_outputs|::OutputCompareOutcome::Failed -> false
+    };
+    let absent_present: bool8 = match |file_outputs|::compare_output_byte_slices("", false, "abc", true) {
+        |file_outputs|::OutputCompareOutcome::AbsentVsPresent -> true,
+        |file_outputs|::OutputCompareOutcome::Matched -> false,
+        |file_outputs|::OutputCompareOutcome::PresentVsAbsent -> false,
+        |file_outputs|::OutputCompareOutcome::DiffersAtByte { offset as _unused_offset } -> false,
+        |file_outputs|::OutputCompareOutcome::Failed -> false
+    };
+    let differs_mid: bool8 = match |file_outputs|::compare_output_byte_slices("abX", true, "abY", true) {
+        |file_outputs|::OutputCompareOutcome::DiffersAtByte { offset } -> offset == 2u64,
+        |file_outputs|::OutputCompareOutcome::Matched -> false,
+        |file_outputs|::OutputCompareOutcome::PresentVsAbsent -> false,
+        |file_outputs|::OutputCompareOutcome::AbsentVsPresent -> false,
+        |file_outputs|::OutputCompareOutcome::Failed -> false
+    };
+    let differs_len: bool8 = match |file_outputs|::compare_output_byte_slices("abc", true, "abcd", true) {
+        |file_outputs|::OutputCompareOutcome::DiffersAtByte { offset } -> offset == 3u64,
+        |file_outputs|::OutputCompareOutcome::Matched -> false,
+        |file_outputs|::OutputCompareOutcome::PresentVsAbsent -> false,
+        |file_outputs|::OutputCompareOutcome::AbsentVsPresent -> false,
+        |file_outputs|::OutputCompareOutcome::Failed -> false
+    };
+    both_missing && both_equal && present_absent && absent_present && differs_mid && differs_len
+}
+
+machine verify_darwin_observer_args_and_signals(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let observer_args_valid: bool8 = match |darwin_exit|::build_darwin_observer_arguments("/tmp/sample-bin", "/tmp/record.json") {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as arguments_list } -> {
+            let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arguments_list.payload.run);
+            let total_args: u64 = |page_arena|::text_list_count(@arguments_list);
+            let matched: bool8 = total_args == 4u64 && list_item_equals(@arguments_list, backing, 0u64, "sample-gate") && list_item_equals(
+                @arguments_list,
+                backing,
+                1u64,
+                "--observe-darwin-exit"
+            ) && list_item_equals(@arguments_list, backing, 2u64, "/tmp/sample-bin") && list_item_equals(@arguments_list, backing, 3u64, "/tmp/record.json");
+            |page_arena|::text_list_close(move arguments_list);
+            matched
+        }
+    };
+    let stopped_127_rejected: bool8 = is_invalid_darwin_record("[127,null]\n");
+    let stopped_sig_rejected: bool8 = is_invalid_darwin_record("[4991,null]\n");
+    let negative_wait_rejected: bool8 = is_invalid_darwin_record("[-1,null]\n");
+    let status_127_parsed: bool8 = match |darwin_exit|::parse_darwin_record_json("[32512,127]\n") {
+        |darwin_exit|::DarwinRecordParsed::Invalid -> false,
+        |darwin_exit|::DarwinRecordParsed::Ready { exited, exit_code, signaled, signal_number as _unused_signal_number, evidence } ->
+            exited && exit_code == 127u32 && !signaled && match evidence {
+                |darwin_exit|::DarwinExitEvidence::Explicit { code } -> code == 127i32,
+                |darwin_exit|::DarwinExitEvidence::None -> false,
+                |darwin_exit|::DarwinExitEvidence::SignedZero -> false
+            }
+    };
+    let sigabrt_parsed: bool8 = match |darwin_exit|::parse_darwin_record_json("[134,null]\n") {
+        |darwin_exit|::DarwinRecordParsed::Invalid -> false,
+        |darwin_exit|::DarwinRecordParsed::Ready { exited, exit_code as _unused_exit_code, signaled, signal_number, evidence } ->
+            !exited && signaled && signal_number == 6u32 && match evidence {
+                |darwin_exit|::DarwinExitEvidence::None -> true,
+                |darwin_exit|::DarwinExitEvidence::SignedZero -> false,
+                |darwin_exit|::DarwinExitEvidence::Explicit { code as _unused_code } -> false
+            }
+    };
+    let roundtrip_ok: bool8 = check_exit_roundtrip(0i32, 0i32, 0u32) && check_exit_roundtrip(65280i32, 255i32, 255u32) && check_exit_roundtrip(
+        0i32,
+        256i32,
+        0u32
+    ) && check_exit_roundtrip(65280i32, -1i32, 255u32) && check_exit_roundtrip(30720i32, 305419896i32, 120u32) && check_exit_roundtrip(
+        0i32,
+        -2147483648i32,
+        0u32
+    ) && check_exit_roundtrip(65280i32, 2147483647i32, 255u32);
+    observer_args_valid && stopped_127_rejected && stopped_sig_rejected && negative_wait_rejected && status_127_parsed && sigabrt_parsed && roundtrip_ok
+
+    machine list_item_equals(
+        list: @|page_arena|::TextList,
+        backing: @[u8],
+        item_index: u64,
+        expected: @[u8]
+    ) -> bool8
+        reaches none {
+        let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, item_index, backing.length);
+        let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+        let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+        |byte_text|::bytes_equal(@backing[item_start..item_end], expected)
+    }
+
+    machine is_invalid_darwin_record(
+        record_json: @[u8]
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |darwin_exit|::parse_darwin_record_json(record_json) {
+            |darwin_exit|::DarwinRecordParsed::Invalid -> true,
+            |darwin_exit|::DarwinRecordParsed::Ready { exited as _unused_exited, exit_code as _unused_exit_code, signaled as _unused_signaled, signal_number as _unused_signal_number, evidence as _unused_evidence } ->
+                false
+        }
+    }
+
+    machine check_exit_roundtrip(
+        wait_status: i32,
+        signed_code: i32,
+        expected_low_code: u32
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(128u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |darwin_exit|::format_darwin_record(
+                        move arena,
+                        |darwin_exit|::DarwinObserveOutcome::Exited { wait_status: wait_status, signed_code: signed_code }
+                    ) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as encoded } -> {
+                        let encoded_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@encoded.run);
+                        let encoded_used: u64 = |page_arena|::minimum_u64(encoded.used_bytes, encoded_full.length);
+                        let parsed: |darwin_exit|::DarwinRecordParsed = |darwin_exit|::parse_darwin_record_json(@encoded_full[0..encoded_used]);
+                        |page_arena|::arena_close(move encoded);
+                        match parsed {
+                            |darwin_exit|::DarwinRecordParsed::Invalid -> false,
+                            |darwin_exit|::DarwinRecordParsed::Ready { exited, exit_code, signaled, signal_number as _unused_signal_number, evidence } ->
+                                exited && exit_code == expected_low_code && !signaled && match evidence {
+                                    |darwin_exit|::DarwinExitEvidence::None -> false,
+                                    |darwin_exit|::DarwinExitEvidence::SignedZero -> signed_code == 0i32,
+                                    |darwin_exit|::DarwinExitEvidence::Explicit { code } -> code == signed_code
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine verify_summary_report_validation(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let valid_report: bool8 = |summary|::is_valid_report_json("{\"commit\":\"abc123\",\"target\":\"linux_x86_64\",\"mode\":\"full\",\"samples\":[{\"sample\":\"samples/a\",\"result\":\"pass\",\"detail\":\"ok\"}]}");
+    let missing_mode_rejected: bool8 = !|summary|::is_valid_report_json("{\"commit\":\"abc123\",\"target\":\"linux_x86_64\",\"samples\":[{\"sample\":\"samples/a\",\"result\":\"pass\",\"detail\":\"ok\"}]}");
+    let missing_detail_rejected: bool8 = !|summary|::is_valid_report_json("{\"commit\":\"abc123\",\"target\":\"linux_x86_64\",\"mode\":\"full\",\"samples\":[{\"sample\":\"samples/a\",\"result\":\"pass\"}]}");
+    let duplicate_root_key_rejected: bool8 = !|summary|::is_valid_report_json("{\"commit\":\"abc123\",\"commit\":\"def456\",\"target\":\"linux_x86_64\",\"mode\":\"full\",\"samples\":[]}");
+    let duplicate_row_key_rejected: bool8 = !|summary|::is_valid_report_json("{\"commit\":\"abc123\",\"target\":\"linux_x86_64\",\"mode\":\"full\",\"samples\":[{\"sample\":\"a\",\"sample\":\"b\",\"result\":\"pass\",\"detail\":\"ok\"}]}");
+    let wrong_samples_type_rejected: bool8 = !|summary|::is_valid_report_json("{\"commit\":\"abc123\",\"target\":\"linux_x86_64\",\"mode\":\"full\",\"samples\":{}}");
+    valid_report && missing_mode_rejected && missing_detail_rejected && duplicate_root_key_rejected && duplicate_row_key_rejected && wrong_samples_type_rejected
+}
+
+machine verify_hosted_receipt_and_sha_refusal(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let empty_sha_refused: bool8 = !|hosted|::verify_sha256_hex_match("abc", "");
+    let wrong_sha_refused: bool8 = !|hosted|::verify_sha256_hex_match("abc", "0000000000000000000000000000000000000000000000000000000000000000");
+    let right_sha_accepted: bool8 = |hosted|::verify_sha256_hex_match("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    let receipt_valid: bool8 = verify_receipt_formatting(
+        "C:\\bin\\omega\r\n",
+        "abc123",
+        "windows_x86_64",
+        "rev1",
+        "tree1",
+        "M\tfile\x01.omg\n",
+        true,
+        "deadbeef"
+    ) && verify_receipt_formatting("/bin/omega", "abc123", "linux_x86_64", "rev1", "tree1", "", false, "");
+    empty_sha_refused && wrong_sha_refused && right_sha_accepted && receipt_valid
+
+    machine verify_receipt_formatting(
+        executable_path: @[u8],
+        sha_hex: @[u8],
+        host_name: @[u8],
+        source_revision: @[u8],
+        source_tree: @[u8],
+        tracked_changes: @[u8],
+        is_dirty: bool8,
+        dirty_sha: @[u8]
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |hosted|::format_compiler_receipt_json(
+                executable_path,
+                sha_hex,
+                host_name,
+                source_revision,
+                source_tree,
+                tracked_changes,
+                is_dirty,
+                dirty_sha
+            ) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as receipt_arena } -> {
+                let receipt_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@receipt_arena.run);
+                let receipt_used: u64 = |page_arena|::minimum_u64(receipt_arena.used_bytes, receipt_full.length);
+                let parsed: |json_codec|::JsonParseOutcome = |json_codec|::json_parse(@receipt_full[0..receipt_used]);
+                |page_arena|::arena_close(move receipt_arena);
+                match parsed {
+                    |json_codec|::JsonParseOutcome::Error { offset as _unused_offset } -> false,
+                    |json_codec|::JsonParseOutcome::Ok { document } -> {
+                        let root: u64 = document.root_node;
+                        let source_node: u64 = |json_codec|::json_object_get(@document, root, "source");
+                        let revision_node: u64 = |json_codec|::json_object_get(@document, source_node, "revision");
+                        let tree_node: u64 = |json_codec|::json_object_get(@document, source_node, "tree");
+                        let changes_node: u64 = |json_codec|::json_object_get(@document, source_node, "tracked_changes");
+                        let dirty_node: u64 = |json_codec|::json_object_get(@document, source_node, "dirty");
+                        let dirty_sha_node: u64 = |json_codec|::json_object_get(@document, source_node, "dirty_inputs_sha256");
+                        let schema_ok: bool8 = |json_codec|::json_node_kind(@document, root) == |json_codec|::JSON_OBJECT && |json_codec|::json_node_kind(
+                            @document,
+                            source_node
+                        ) == |json_codec|::JSON_OBJECT && |json_codec|::json_node_kind(@document, revision_node) == |json_codec|::JSON_STRING
+                            && |json_codec|::json_node_kind(@document, tree_node) == |json_codec|::JSON_STRING && |json_codec|::json_node_kind(
+                            @document,
+                            changes_node
+                        ) == |json_codec|::JSON_STRING && |json_codec|::json_node_kind(@document, dirty_node) == |json_codec|::JSON_BOOL && match is_dirty {
+                            true -> |json_codec|::json_node_kind(@document, dirty_sha_node) == |json_codec|::JSON_STRING,
+                            false -> |json_codec|::json_node_kind(@document, dirty_sha_node) == |json_codec|::JSON_NULL
+                        };
+                        |json_codec|::json_document_close(move document);
+                        schema_ok
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_cache_streaming_sha256(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let empty_digest_ok: bool8 = check_sha256_vector("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    let abc_digest_ok: bool8 = check_sha256_vector("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    let multiblock_ok: bool8 = check_sha256_vector(
+        "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+    let rejection_at_differs: bool8 = cache_keys_differ(true, false, false, false, false, false);
+    let saved_psi_differs: bool8 = cache_keys_differ(false, true, false, false, false, false);
+    empty_digest_ok && abc_digest_ok && multiblock_ok && rejection_at_differs && saved_psi_differs
+
+    machine check_sha256_vector(
+        payload: @[u8],
+        expected_hex: @[u8]
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |cache|::sha256_bytes_streaming_hex(payload) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as digest_arena } -> {
+                let matched: bool8 = |page_arena|::arena_bytes_equal(@digest_arena, expected_hex);
+                |page_arena|::arena_close(move digest_arena);
+                matched
+            }
+        }
+    }
+
+    machine cache_keys_differ(
+        left_rejection_at: bool8,
+        left_saved_psi: bool8,
+        left_invalid: bool8,
+        right_rejection_at: bool8,
+        right_saved_psi: bool8,
+        right_invalid: bool8
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |cache|::compute_sample_cache_key_hex("base", "samples/a.omg", "deadbeef", left_rejection_at, left_saved_psi, left_invalid, "") {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as left_key } ->
+                match |cache|::compute_sample_cache_key_hex("base", "samples/a.omg", "deadbeef", right_rejection_at, right_saved_psi, right_invalid, "") {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::arena_close(move left_key);
+                        false
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as right_key } -> {
+                        let right_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@right_key.run);
+                        let right_used: u64 = |page_arena|::minimum_u64(right_key.used_bytes, right_full.length);
+                        let differs: bool8 = !|page_arena|::arena_bytes_equal(@left_key, @right_full[0..right_used]);
+                        |page_arena|::arena_close(move left_key);
+                        |page_arena|::arena_close(move right_key);
+                        differs
+                    }
+                }
+        }
+    }
+}
+
+machine verify_process_exit_strace_paths(
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    // Minimal ELF64 little-endian binary: 64-byte Ehdr (e_phoff=64, e_phentsize=56, e_phnum=1) +
+    // 56-byte PT_LOAD Phdr (p_type=1, p_offset=0, p_vaddr=0x400000, p_filesz=0x2000).
+    let minimal_elf: [u8; 120] = [
+        0x7fu8,
+        0x45u8,
+        0x4cu8,
+        0x46u8,
+        0x02u8,
+        0x01u8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x02u8,
+        0x00u8,
+        0x3eu8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x10u8,
+        0x40u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x40u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x40u8,
+        0x00u8,
+        0x38u8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x05u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x40u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x40u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x20u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x20u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x08u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8
+    ];
+    transition |process_exit|::parse_exit_sites_from_records("linux-exit-return 0x401000\n", @minimal_elf[..]) {
+        |process_exit|::ExitSiteTableOutcome::Invalid -> false,
+        |process_exit|::ExitSiteTableOutcome::OutOfMemory -> false,
+        |process_exit|::ExitSiteTableOutcome::Ready { table } -> {
+            let trace_matched: @[u8] = "123 [00007f0000000000] execve(\"/tmp/test(1)/app\", [\"/tmp/test(1)/app\"], 0x0) = 0\n123 [0000000000402000] exit_group(42) = ?\n > /tmp/test(1)/app(+0x1000) [0x1000]\n123 [0000000000000000] +++ exited with 42 +++\n";
+            let verdict: |process_exit|::ObservedExitOutcome = |process_exit|::judge_strace_observed_exit(
+                trace_matched,
+                @table,
+                "/tmp/test(1)/app",
+                true,
+                42i32
+            );
+            |process_exit|::exit_site_table_outcome_close(|process_exit|::ExitSiteTableOutcome::Ready { table: move table });
+            match verdict {
+                |process_exit|::ObservedExitOutcome::Explicit { code } -> code == 42i32,
+                |process_exit|::ObservedExitOutcome::Unattributed -> false,
+                |process_exit|::ObservedExitOutcome::Error -> false
+            }
+        }
+    }
+}

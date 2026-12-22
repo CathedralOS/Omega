@@ -1,0 +1,35 @@
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/console/stderr.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_samples}/foundation/host_io.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+use {xtask_status}/status.omg;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let exit_code: i32 = match |host_io|::collect_all_arguments() {
+        |host_io|::ArgListOutcome::OpenFailed -> {
+            |stderr|::ErrorConsole::write_line("status-pack: failed reading arguments");
+            2i32
+        },
+        |host_io|::ArgListOutcome::Failed { list as kept } -> {
+            |page_arena|::text_list_close(move kept);
+            |stderr|::ErrorConsole::write_line("status-pack: failed reading arguments");
+            2i32
+        },
+        |host_io|::ArgListOutcome::Ready { list as arguments } -> {
+            let status_code: u8 = blocks? |status|::run_status_pack_cli(@arguments);
+            |page_arena|::text_list_close(move arguments);
+            status_code as i32
+        }
+    };
+    |process_exit|::ProcessExit::exit_process(exit_code);
+}

@@ -1,0 +1,2734 @@
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_qualify}/arithmetic.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/host_io.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+
+// Wire and text protocol helpers for `xtask vm`:
+// - host/job label validation (`[A-Za-z0-9][A-Za-z0-9_.-]*`)
+// - relative-path validation (rejecting empty segments, leading/trailing `/`, `.`/`..`, `\r`/`\n`/`\\`/NUL)
+// - POSIX sh quoting and collision-free heredoc delimiter selection
+// - remote `REMOTE_PRELUDE` space-separated status parser, headline/detail/list renderer, and terminal log summarizer
+// - exact complexity outcome classification (`(exit_code, last_line)` matching `tools/xtask/src/vm/orchestrate.rs`)
+// - `TYPE file` / `TYPE dir` streaming fetch parser & disk unpacker (CRLF tolerant, strict no-trailing-bytes)
+// - canonical `REMOTE_PRELUDE`, `RUNNER`, and `remote_workspace_prelude` (`prepare_worktree` under `~/omega-agent/worktrees/`).
+
+public data JobState [copy] {
+    case Starting;
+    case Running;
+    case Finished(exit_code: i32);
+    case Refused;
+    case Lost;
+}
+
+public data ReportSummary [linear] {
+    has_now: bool8;
+    now_seconds: u64;
+    has_started: bool8;
+    started_seconds: u64;
+    has_running: bool8;
+    running_seconds: u64;
+    has_exit: bool8;
+    exit_code: i32;
+    exit_ended_seconds: u64;
+    alive: bool8;
+    has_log: bool8;
+    label_arena: |page_arena|::PageArena;
+    path_arena: |page_arena|::PageArena;
+    log_arena: |page_arena|::PageArena;
+}
+
+public data ReportParseOutcome {
+    case OutOfMemory;
+    case Error(message: |page_arena|::PageArena);
+    case Ready(summary: ReportSummary);
+}
+
+public data StatusRenderOutcome {
+    case OutOfMemory;
+    case Error(message: |page_arena|::PageArena);
+    case Ready(rendered: |page_arena|::PageArena);
+}
+
+public data LogSummary [linear] {
+    ok_count: u64;
+    failed_count: u64;
+    ignored_count: u64;
+    failed_tests: |page_arena|::TextList;
+    divergence_lines: |page_arena|::TextList;
+    divergence_total: u64;
+    error_lines: |page_arena|::TextList;
+    error_total: u64;
+}
+
+public data LogSummaryOutcome {
+    case OutOfMemory;
+    case Ready(summary: LogSummary);
+}
+
+public data FetchSummary [copy] {
+    file_count: u64;
+    byte_count: u64;
+}
+
+public data RelativePathOutcome {
+    case OutOfMemory;
+    case Valid;
+    case Error(message: |page_arena|::PageArena);
+}
+
+public data FetchOutcome {
+    case OutOfMemory;
+    case Error(message: |page_arena|::PageArena);
+    case Ready(summary: FetchSummary);
+}
+
+machine arena_slice(
+    arena: @|page_arena|::PageArena
+) -> @[u8]
+    reaches none {
+    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
+    @full[0..used]
+}
+
+machine list_item_slice(
+    list: @|page_arena|::TextList,
+    slot_index: u64
+) -> @[u8]
+    reaches none {
+    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot_index, backing.length);
+    let bounded_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+    let bounded_start: u64 = |page_arena|::minimum_u64(span.start, bounded_end);
+    @backing[bounded_start..bounded_end]
+}
+
+machine allocate_arena_text(
+    text: @[u8]
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let reserve: u64 = |page_arena|::checked_add_u64(text.length, 32u64);
+    transition |page_arena|::open_arena(reserve) {
+        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match text.length == 0u64 {
+                true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
+                false ->
+                    match |page_arena|::arena_push_slice(move arena, text) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            |page_arena|::ArenaOpenOutcome::Failed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                    }
+            }
+    }
+}
+
+machine replace_arena_text(
+    old_arena: |page_arena|::PageArena,
+    text: @[u8]
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |page_arena|::arena_close(move old_arena);
+    allocate_arena_text(text)
+}
+
+machine relative_path_error(
+    text: @[u8]
+) -> RelativePathOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_arena_text(text) {
+        |page_arena|::ArenaOpenOutcome::Failed -> RelativePathOutcome::OutOfMemory,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> RelativePathOutcome::Error { message: move arena }
+    }
+}
+
+machine fetch_error(
+    text: @[u8]
+) -> FetchOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_arena_text(text) {
+        |page_arena|::ArenaOpenOutcome::Failed -> FetchOutcome::OutOfMemory,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> FetchOutcome::Error { message: move arena }
+    }
+}
+
+machine report_parse_error(
+    text: @[u8]
+) -> ReportParseOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_arena_text(text) {
+        |page_arena|::ArenaOpenOutcome::Failed -> ReportParseOutcome::OutOfMemory,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> ReportParseOutcome::Error { message: move arena }
+    }
+}
+
+machine status_render_error(
+    text: @[u8]
+) -> StatusRenderOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_arena_text(text) {
+        |page_arena|::ArenaOpenOutcome::Failed -> StatusRenderOutcome::OutOfMemory,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> StatusRenderOutcome::Error { message: move arena }
+    }
+}
+
+machine trim_cr_end(
+    bytes: @[u8],
+    start: u64,
+    newline_offset: u64
+) -> u64
+    requires start <= newline_offset, newline_offset <= bytes.length
+    ensures start <= result, result <= newline_offset
+    reaches none {
+    transition newline_offset > start && bytes[newline_offset - 1u64] == 13u8 {
+        true -> newline_offset - 1u64,
+        false -> newline_offset
+    }
+}
+
+machine trim_ascii_slice(
+    bytes: @[u8]
+) -> @[u8]
+    reaches none {
+    let span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(bytes);
+    let end_offset: u64 = |page_arena|::minimum_u64(span.end, bytes.length);
+    let start_offset: u64 = |page_arena|::minimum_u64(span.start, end_offset);
+    @bytes[start_offset..end_offset]
+}
+
+data ParsedI32 [copy] {
+    case Invalid;
+    case Ok(value: i32);
+}
+
+machine is_ascii_alphabetic(
+    byte_value: u8
+) -> bool8
+    reaches none {
+    (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8)
+}
+
+machine is_ascii_alphanumeric(
+    byte_value: u8
+) -> bool8
+    reaches none {
+    (byte_value >= 48u8 && byte_value <= 57u8) || is_ascii_alphabetic(byte_value)
+}
+
+machine try_parse_i32_decimal(
+    bytes: @[u8]
+) -> ParsedI32
+    reaches none {
+    let trimmed: @[u8] = trim_ascii_slice(bytes);
+    transition trimmed.length == 0u64 {
+        true -> ParsedI32::Invalid,
+        false -> {
+            let is_negative: bool8 = trimmed[0] == 45u8;
+            let digits: @[u8] = match is_negative || trimmed[0] == 43u8 {
+                true -> @trimmed[1..trimmed.length],
+                false -> trimmed
+            };
+            match |byte_text|::parse_u64_decimal(digits) {
+                |byte_text|::ParsedU64::Invalid -> ParsedI32::Invalid,
+                |byte_text|::ParsedU64::Ok { value as magnitude } ->
+                    match is_negative {
+                        true ->
+                            match magnitude <= 2147483648u64 {
+                                true -> ParsedI32::Ok { value: (0i64 - (magnitude as i64)) as i32 },
+                                false -> ParsedI32::Invalid
+                            },
+                        false ->
+                            match magnitude <= 2147483647u64 {
+                                true -> ParsedI32::Ok { value: magnitude as i32 },
+                                false -> ParsedI32::Invalid
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine report_summary_state(
+    summary: @ReportSummary
+) -> JobState
+    reaches none {
+    transition summary.has_exit {
+        true ->
+            match summary.exit_code == 75i32 && !summary.has_running {
+                true -> JobState::Refused,
+                false -> JobState::Finished { exit_code: summary.exit_code }
+            },
+        false ->
+            match !summary.alive {
+                true -> JobState::Lost,
+                false ->
+                    match summary.has_running {
+                        true -> JobState::Running,
+                        false -> JobState::Starting
+                    }
+            }
+    }
+}
+
+public machine report_summary_has_elapsed(
+    summary: @ReportSummary
+) -> bool8
+    reaches none {
+    summary.has_running || summary.has_started
+}
+
+public machine report_summary_elapsed(
+    summary: @ReportSummary
+) -> u64
+    reaches none {
+    let start_seconds: u64 = match summary.has_running {
+        true -> summary.running_seconds,
+        false -> summary.started_seconds
+    };
+    let end_seconds: u64 = match summary.has_exit {
+        true -> summary.exit_ended_seconds,
+        false -> summary.now_seconds
+    };
+    transition end_seconds >= start_seconds {
+        true -> end_seconds - start_seconds,
+        false -> 0u64
+    }
+}
+
+public machine report_summary_close(
+    summary: ReportSummary
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ReportSummary {
+        has_now as _unused_has_now,
+        now_seconds as _unused_now,
+        has_started as _unused_has_started,
+        started_seconds as _unused_started,
+        has_running as _unused_has_running,
+        running_seconds as _unused_running,
+        has_exit as _unused_has_exit,
+        exit_code as _unused_exit,
+        exit_ended_seconds as _unused_ended,
+        alive as _unused_alive,
+        has_log as _unused_has_log,
+        label_arena,
+        path_arena,
+        log_arena
+    } = move summary;
+    |page_arena|::arena_close(move label_arena);
+    |page_arena|::arena_close(move path_arena);
+    |page_arena|::arena_close(move log_arena);
+}
+
+public machine report_parse_outcome_close(
+    outcome: ReportParseOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition move outcome {
+        ReportParseOutcome::OutOfMemory -> {},
+        ReportParseOutcome::Error { message } -> |page_arena|::arena_close(move message),
+        ReportParseOutcome::Ready { summary } -> report_summary_close(move summary)
+    }
+}
+
+public machine log_summary_close(
+    summary: LogSummary
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let LogSummary {
+        ok_count as _unused_ok,
+        failed_count as _unused_failed,
+        ignored_count as _unused_ignored,
+        failed_tests,
+        divergence_lines,
+        divergence_total as _unused_divergence_total,
+        error_lines,
+        error_total as _unused_error_total
+    } = move summary;
+    |page_arena|::text_list_close(move failed_tests);
+    |page_arena|::text_list_close(move divergence_lines);
+    |page_arena|::text_list_close(move error_lines);
+}
+
+public machine log_summary_outcome_close(
+    outcome: LogSummaryOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition move outcome {
+        LogSummaryOutcome::OutOfMemory -> {},
+        LogSummaryOutcome::Ready { summary } -> log_summary_close(move summary)
+    }
+}
+
+public machine validate_label(
+    label: @[u8]
+) -> bool8
+    reaches none {
+    transition label.length == 0u64 {
+        true -> false,
+        false -> (is_ascii_alphanumeric(label[0]) || label[0] == 95u8) && check_label_chars(label, 0u64)
+    }
+
+    machine check_label_chars(
+        bytes: @[u8],
+        position: u64
+    ) -> bool8
+        requires position <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        transition position >= bytes.length {
+            true -> true,
+            false -> {
+                let byte_value: u8 = bytes[position];
+                let ok_char: bool8 = is_ascii_alphanumeric(byte_value) || byte_value == 95u8 || byte_value == 45u8 || byte_value == 46u8;
+                match ok_char {
+                    true -> check_label_chars(bytes, position + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+public machine validate_relative_path(
+    path_bytes: @[u8]
+) -> RelativePathOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition path_bytes.length == 0u64 {
+        true -> relative_path_error("relative path cannot be empty"),
+        false ->
+            match path_bytes[0] == 47u8 {
+                true -> relative_path_error("relative path cannot start with `/`"),
+                false ->
+                    match path_bytes.length >= 2u64 && is_ascii_alphabetic(path_bytes[0]) && path_bytes[1] == 58u8 {
+                        true -> relative_path_error("relative path cannot start with a drive prefix"),
+                        false -> scan_segments(path_bytes, 0u64, 0u64)
+                    }
+            }
+    }
+
+    machine scan_segments(
+        bytes: @[u8],
+        position: u64,
+        segment_start: u64
+    ) -> RelativePathOutcome
+        requires segment_start <= position && position <= bytes.length
+        terminates by bytes.length - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= bytes.length {
+            true ->
+                match position == segment_start {
+                    true -> relative_path_error("relative path cannot end with `/` or have empty segments"),
+                    false -> {
+                        let segment: @[u8] = @bytes[segment_start..bytes.length];
+                        match is_dot_segment(segment) {
+                            true -> relative_path_error("relative path cannot contain `.` or `..`"),
+                            false -> RelativePathOutcome::Valid
+                        }
+                    }
+                },
+            false -> {
+                let byte_value: u8 = bytes[position];
+                match byte_value == 0u8 || byte_value == 10u8 || byte_value == 13u8 || byte_value == 92u8 {
+                    true -> relative_path_error("relative path cannot contain NUL, newline, or backslash"),
+                    false ->
+                        match byte_value == 47u8 {
+                            true ->
+                                match position == segment_start {
+                                    true -> relative_path_error("relative path cannot contain empty segments"),
+                                    false -> {
+                                        let segment: @[u8] = @bytes[segment_start..position];
+                                        match is_dot_segment(segment) {
+                                            true -> relative_path_error("relative path cannot contain `.` or `..`"),
+                                            false -> scan_segments(bytes, position + 1u64, position + 1u64)
+                                        }
+                                    }
+                                },
+                            false -> scan_segments(bytes, position + 1u64, segment_start)
+                        }
+                }
+            }
+        }
+    }
+
+    machine is_dot_segment(
+        segment: @[u8]
+    ) -> bool8
+        reaches none {
+        |byte_text|::bytes_equal(segment, ".") || |byte_text|::bytes_equal(segment, "..")
+    }
+}
+
+public machine append_sh_quote(
+    arena: |page_arena|::PageArena,
+    text: @[u8]
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let opened: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, "'");
+    let body: |page_arena|::ArenaGrowOutcome = step_quote(move opened, text, 0u64);
+    |arithmetic|::push_arena_slice_checked(move body, "'")
+
+    machine step_quote(
+        grow_state: |page_arena|::ArenaGrowOutcome,
+        bytes: @[u8],
+        position: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        requires position <= bytes.length
+        terminates by bytes.length - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= bytes.length {
+            true -> move grow_state,
+            false -> {
+                let tick: u64 = |byte_text|::find_byte(bytes, 39u8, position);
+                let chunk: @[u8] = @bytes[position..tick];
+                let step_chunk: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move grow_state, chunk);
+                match tick < bytes.length {
+                    true -> {
+                        let step_escape: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move step_chunk, "'\\''");
+                        step_quote(move step_escape, bytes, tick + 1u64)
+                    },
+                    false -> move step_chunk
+                }
+            }
+        }
+    }
+}
+
+public machine pick_heredoc_delimiter(
+    body: @[u8]
+) -> |page_arena|::ArenaOpenOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    try_candidate(body, 0u64)
+
+    machine try_candidate(
+        text: @[u8],
+        counter: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(64u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                let prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, "OMEGA_VM_JOB_");
+                let built: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_u64_checked(move prefix, counter);
+                match built {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as delimiter_arena } -> {
+                        let collision: bool8 = line_matches_delimiter(text, 0u64, arena_slice(@delimiter_arena));
+                        match collision {
+                            false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move delimiter_arena },
+                            true -> {
+                                |page_arena|::arena_close(move delimiter_arena);
+                                try_candidate(text, counter +% 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine line_matches_delimiter(
+            bytes: @[u8],
+            offset: u64,
+            candidate_slice: @[u8]
+        ) -> bool8
+            requires offset <= bytes.length
+            terminates by bytes.length - offset
+            reaches none {
+            transition offset >= bytes.length {
+                true -> false,
+                false -> {
+                    let newline_offset: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                    let line_end: u64 = trim_cr_end(bytes, offset, newline_offset);
+                    let matched: bool8 = |byte_text|::bytes_equal(@bytes[offset..line_end], candidate_slice);
+                    match matched {
+                        true -> true,
+                        false -> {
+                            let next_offset: u64 = match newline_offset < bytes.length {
+                                true -> newline_offset + 1u64,
+                                false -> newline_offset
+                            };
+                            line_matches_delimiter(bytes, next_offset, candidate_slice)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine remote_status_prelude_sh(
+) -> @[u8]
+    reaches none {
+    "set -u\njobs=\"$HOME/omega-agent/jobs\"\nreport() {\n  d=$1\n  printf 'label %s\\n' \"$(basename \"$d\")\"\n  printf 'path %s\\n' \"$d\"\n  printf 'now %s\\n' \"$(date +%s)\"\n  for f in started running exit; do\n    if [ -s \"$d/$f\" ]; then\n      value=$(cat \"$d/$f\" 2> /dev/null)\n      if [ -n \"$value\" ]; then printf '%s %s\\n' \"$f\" \"$value\"; fi\n    fi\n  done\n  r=$(cat \"$d/runner\" 2> /dev/null) && [ -n \"$r\" ] && kill -0 \"$r\" 2> /dev/null && printf 'alive\\n'\n  if [ \"$2\" = full ]; then printf 'log\\n'; cat \"$d/log\" 2> /dev/null; fi\n  return 0\n}\n"
+}
+
+public machine remote_runner_sh(
+) -> @[u8]
+    reaches none {
+    "#!/bin/sh\ndir=$(cd \"$(dirname \"$0\")\" && pwd)\nlabel=$(basename \"$dir\")\n. \"$dir/env\"\nulimit -n 10240 2> /dev/null || ulimit -n 4096 2> /dev/null || true\necho $$ > \"$dir/runner\"\ndate +%s > \"$dir/started\"\ncd \"$HOME\"\n\"$HOME/omega-agent/bin/vm-heavy\" \"$label\" sh -c 'date +%s > \"$1/running\"; exec \"$1/job.sh\"' vm-job \"$dir\" > \"$dir/log\" 2>&1 < /dev/null\necho \"$? $(date +%s)\" > \"$dir/exit\"\n"
+}
+
+public machine remote_prelude_sh(
+) -> @[u8]
+    reaches none {
+    "#!/bin/sh\nset -eu\njob_dir=$(cd \"$(dirname \"$0\")\" && pwd)\nartifacts=\"$job_dir/artifacts\"\nrm -rf \"$artifacts\"\nmkdir -p \"$artifacts\"\n\nexplicit_repo=''\nrepo=''\nif [ -n \"$explicit_repo\" ]; then\n  repo=\"$explicit_repo\"\nelif [ -n \"${OMEGA_VM_REPO:-}\" ] && [ -d \"$OMEGA_VM_REPO/.git\" ]; then\n  repo=\"$OMEGA_VM_REPO\"\nelse\n  agent_parent=$(dirname \"$(cd \"$HOME/omega-agent\" && pwd -P)\")\n  for candidate in \"$HOME/Omega\" \"$agent_parent/Omega\" \"$HOME/Development/Omega\"; do\n    if [ -d \"$candidate/.git\" ]; then\n      repo=\"$candidate\"\n      break\n    fi\n  done\nfi\nif [ -z \"$repo\" ] || [ ! -d \"$repo/.git\" ]; then\n  echo \"vm-orchestrate: cannot locate Omega git checkout on this VM (pass --repo or set OMEGA_VM_REPO)\" >&2\n  exit 3\nfi\n\nensure_commit() {\n  target_commit=$1\n  extra_ref=$2\n  if git -C \"$repo\" cat-file -e \"${target_commit}^{commit}\" 2>/dev/null; then\n    return 0\n  fi\n  if [ -n \"$extra_ref\" ]; then\n    git -C \"$repo\" fetch --quiet origin \"$extra_ref\" 2>/dev/null || true\n  fi\n  if ! git -C \"$repo\" cat-file -e \"${target_commit}^{commit}\" 2>/dev/null; then\n    git -C \"$repo\" fetch --quiet origin \"$target_commit\" 2>/dev/null || git -C \"$repo\" fetch --quiet origin main\n  fi\n  if ! git -C \"$repo\" cat-file -e \"${target_commit}^{commit}\" 2>/dev/null; then\n    echo \"vm-orchestrate: commit $target_commit is not reachable from origin in $repo\" >&2\n    exit 3\n  fi\n}\n\nprepare_worktree() {\n  slot_name=$1\n  target_commit=$2\n  worktree_dir=\"$HOME/omega-agent/worktrees/$slot_name\"\n  mkdir -p \"$HOME/omega-agent/worktrees\"\n  if [ -e \"$worktree_dir/.git\" ]; then\n    git -C \"$worktree_dir\" checkout --detach --force \"$target_commit\"\n    git -C \"$worktree_dir\" clean -fd\n    git -C \"$worktree_dir\" clean -fdx -- samples\n  else\n    rm -rf \"$worktree_dir\"\n    git -C \"$repo\" worktree prune 2>/dev/null || true\n    git -C \"$repo\" worktree add --detach \"$worktree_dir\" \"$target_commit\"\n  fi\n  actual_commit=$(git -C \"$worktree_dir\" rev-parse HEAD)\n  if [ \"$actual_commit\" != \"$target_commit\" ]; then\n    echo \"vm-orchestrate: worktree $worktree_dir is at $actual_commit, expected $target_commit\" >&2\n    exit 3\n  fi\n}\n"
+}
+
+public machine remote_workspace_prelude(
+    explicit_repo: @[u8]
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition explicit_repo.length == 0u64 {
+        true -> allocate_arena_text(remote_prelude_sh()),
+        false -> {
+            let reserve: u64 = |page_arena|::checked_add_u64(explicit_repo.length, 2048u64);
+            match |page_arena|::open_arena(reserve) {
+                |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+                |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                    let part_one: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
+                        move arena,
+                        "#!/bin/sh\nset -eu\njob_dir=$(cd \"$(dirname \"$0\")\" && pwd)\nartifacts=\"$job_dir/artifacts\"\nrm -rf \"$artifacts\"\nmkdir -p \"$artifacts\"\n\nexplicit_repo="
+                    );
+                    let quoted_repo: |page_arena|::ArenaGrowOutcome = push_sh_quote_outcome(move part_one, explicit_repo);
+                    let tail: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
+                        move quoted_repo,
+                        "\nrepo=''\nif [ -n \"$explicit_repo\" ]; then\n  repo=\"$explicit_repo\"\nelif [ -n \"${OMEGA_VM_REPO:-}\" ] && [ -d \"$OMEGA_VM_REPO/.git\" ]; then\n  repo=\"$OMEGA_VM_REPO\"\nelse\n  agent_parent=$(dirname \"$(cd \"$HOME/omega-agent\" && pwd -P)\")\n  for candidate in \"$HOME/Omega\" \"$agent_parent/Omega\" \"$HOME/Development/Omega\"; do\n    if [ -d \"$candidate/.git\" ]; then\n      repo=\"$candidate\"\n      break\n    fi\n  done\nfi\nif [ -z \"$repo\" ] || [ ! -d \"$repo/.git\" ]; then\n  echo \"vm-orchestrate: cannot locate Omega git checkout on this VM (pass --repo or set OMEGA_VM_REPO)\" >&2\n  exit 3\nfi\n\nensure_commit() {\n  target_commit=$1\n  extra_ref=$2\n  if git -C \"$repo\" cat-file -e \"${target_commit}^{commit}\" 2>/dev/null; then\n    return 0\n  fi\n  if [ -n \"$extra_ref\" ]; then\n    git -C \"$repo\" fetch --quiet origin \"$extra_ref\" 2>/dev/null || true\n  fi\n  if ! git -C \"$repo\" cat-file -e \"${target_commit}^{commit}\" 2>/dev/null; then\n    git -C \"$repo\" fetch --quiet origin \"$target_commit\" 2>/dev/null || git -C \"$repo\" fetch --quiet origin main\n  fi\n  if ! git -C \"$repo\" cat-file -e \"${target_commit}^{commit}\" 2>/dev/null; then\n    echo \"vm-orchestrate: commit $target_commit is not reachable from origin in $repo\" >&2\n    exit 3\n  fi\n}\n\nprepare_worktree() {\n  slot_name=$1\n  target_commit=$2\n  worktree_dir=\"$HOME/omega-agent/worktrees/$slot_name\"\n  mkdir -p \"$HOME/omega-agent/worktrees\"\n  if [ -e \"$worktree_dir/.git\" ]; then\n    git -C \"$worktree_dir\" checkout --detach --force \"$target_commit\"\n    git -C \"$worktree_dir\" clean -fd\n    git -C \"$worktree_dir\" clean -fdx -- samples\n  else\n    rm -rf \"$worktree_dir\"\n    git -C \"$repo\" worktree prune 2>/dev/null || true\n    git -C \"$repo\" worktree add --detach \"$worktree_dir\" \"$target_commit\"\n  fi\n  actual_commit=$(git -C \"$worktree_dir\" rev-parse HEAD)\n  if [ \"$actual_commit\" != \"$target_commit\" ]; then\n    echo \"vm-orchestrate: worktree $worktree_dir is at $actual_commit, expected $target_commit\" >&2\n    exit 3\n  fi\n}\n"
+                    );
+                    match tail {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            |page_arena|::ArenaOpenOutcome::Failed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_sh_quote_outcome(
+        grow_state: |page_arena|::ArenaGrowOutcome,
+        text: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition grow_state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> append_sh_quote(move ready, text)
+        }
+    }
+}
+
+machine open_empty_report_summary(
+) -> ReportParseOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    open_labeled_report_summary("")
+}
+
+machine open_labeled_report_summary(
+    label_slice: @[u8]
+) -> ReportParseOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_arena_text(label_slice) {
+        |page_arena|::ArenaOpenOutcome::Failed -> ReportParseOutcome::OutOfMemory,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as empty_label } ->
+            match |page_arena|::open_arena(128u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move empty_label);
+                    ReportParseOutcome::OutOfMemory
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as empty_path } ->
+                    match |page_arena|::open_arena(64u64) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::arena_close(move empty_label);
+                            |page_arena|::arena_close(move empty_path);
+                            ReportParseOutcome::OutOfMemory
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as empty_log } ->
+                            ReportParseOutcome::Ready {
+                                summary: ReportSummary {
+                                    has_now: false,
+                                    now_seconds: 0u64,
+                                    has_started: false,
+                                    started_seconds: 0u64,
+                                    has_running: false,
+                                    running_seconds: 0u64,
+                                    has_exit: false,
+                                    exit_code: 0i32,
+                                    exit_ended_seconds: 0u64,
+                                    alive: false,
+                                    has_log: false,
+                                    label_arena: move empty_label,
+                                    path_arena: move empty_path,
+                                    log_arena: move empty_log
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine slice_after_space(
+    line: @[u8],
+    space_offset: u64
+) -> @[u8]
+    requires space_offset <= line.length
+    reaches none {
+    transition space_offset < line.length {
+        true -> @line[(space_offset + 1u64)..line.length],
+        false -> @line[0..0]
+    }
+}
+
+machine apply_single_report_field(
+    summary: ReportSummary,
+    field_key: @[u8],
+    value_slice: @[u8],
+    remaining_log: @[u8]
+) -> ReportParseOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ReportSummary {
+        has_now,
+        now_seconds,
+        has_started,
+        started_seconds,
+        has_running,
+        running_seconds,
+        has_exit,
+        exit_code,
+        exit_ended_seconds,
+        alive,
+        has_log,
+        label_arena,
+        path_arena,
+        log_arena
+    } = move summary;
+    transition |byte_text|::bytes_equal(field_key, "path") {
+        true ->
+            match replace_arena_text(move path_arena, value_slice) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move label_arena);
+                    |page_arena|::arena_close(move log_arena);
+                    ReportParseOutcome::OutOfMemory
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as ready_path } ->
+                    ReportParseOutcome::Ready {
+                        summary: ReportSummary {
+                            has_now: has_now,
+                            now_seconds: now_seconds,
+                            has_started: has_started,
+                            started_seconds: started_seconds,
+                            has_running: has_running,
+                            running_seconds: running_seconds,
+                            has_exit: has_exit,
+                            exit_code: exit_code,
+                            exit_ended_seconds: exit_ended_seconds,
+                            alive: alive,
+                            has_log: has_log,
+                            label_arena: move label_arena,
+                            path_arena: move ready_path,
+                            log_arena: move log_arena
+                        }
+                    }
+            },
+        false ->
+            match |byte_text|::bytes_equal(field_key, "now") {
+                true ->
+                    match |byte_text|::parse_u64_decimal(trim_ascii_slice(value_slice)) {
+                        |byte_text|::ParsedU64::Invalid -> {
+                            |page_arena|::arena_close(move label_arena);
+                            |page_arena|::arena_close(move path_arena);
+                            |page_arena|::arena_close(move log_arena);
+                            report_parse_error("bad `now` value from the VM")
+                        },
+                        |byte_text|::ParsedU64::Ok { value as next_now } ->
+                            ReportParseOutcome::Ready {
+                                summary: ReportSummary {
+                                    has_now: true,
+                                    now_seconds: next_now,
+                                    has_started: has_started,
+                                    started_seconds: started_seconds,
+                                    has_running: has_running,
+                                    running_seconds: running_seconds,
+                                    has_exit: has_exit,
+                                    exit_code: exit_code,
+                                    exit_ended_seconds: exit_ended_seconds,
+                                    alive: alive,
+                                    has_log: has_log,
+                                    label_arena: move label_arena,
+                                    path_arena: move path_arena,
+                                    log_arena: move log_arena
+                                }
+                            }
+                    },
+                false ->
+                    match |byte_text|::bytes_equal(field_key, "started") {
+                        true -> {
+                            let trimmed_started: @[u8] = trim_ascii_slice(value_slice);
+                            match trimmed_started.length == 0u64 {
+                                true ->
+                                    ReportParseOutcome::Ready {
+                                        summary: ReportSummary {
+                                            has_now: has_now,
+                                            now_seconds: now_seconds,
+                                            has_started: has_started,
+                                            started_seconds: started_seconds,
+                                            has_running: has_running,
+                                            running_seconds: running_seconds,
+                                            has_exit: has_exit,
+                                            exit_code: exit_code,
+                                            exit_ended_seconds: exit_ended_seconds,
+                                            alive: alive,
+                                            has_log: has_log,
+                                            label_arena: move label_arena,
+                                            path_arena: move path_arena,
+                                            log_arena: move log_arena
+                                        }
+                                    },
+                                false ->
+                                    match |byte_text|::parse_u64_decimal(trimmed_started) {
+                                        |byte_text|::ParsedU64::Invalid -> {
+                                            |page_arena|::arena_close(move label_arena);
+                                            |page_arena|::arena_close(move path_arena);
+                                            |page_arena|::arena_close(move log_arena);
+                                            report_parse_error("bad `started` value from the VM")
+                                        },
+                                        |byte_text|::ParsedU64::Ok { value as next_started } ->
+                                            ReportParseOutcome::Ready {
+                                                summary: ReportSummary {
+                                                    has_now: has_now,
+                                                    now_seconds: now_seconds,
+                                                    has_started: true,
+                                                    started_seconds: next_started,
+                                                    has_running: has_running,
+                                                    running_seconds: running_seconds,
+                                                    has_exit: has_exit,
+                                                    exit_code: exit_code,
+                                                    exit_ended_seconds: exit_ended_seconds,
+                                                    alive: alive,
+                                                    has_log: has_log,
+                                                    label_arena: move label_arena,
+                                                    path_arena: move path_arena,
+                                                    log_arena: move log_arena
+                                                }
+                                            }
+                                    }
+                            }
+                        },
+                        false ->
+                            match |byte_text|::bytes_equal(field_key, "running") {
+                                true -> {
+                                    let trimmed_running: @[u8] = trim_ascii_slice(value_slice);
+                                    match trimmed_running.length == 0u64 {
+                                        true ->
+                                            ReportParseOutcome::Ready {
+                                                summary: ReportSummary {
+                                                    has_now: has_now,
+                                                    now_seconds: now_seconds,
+                                                    has_started: has_started,
+                                                    started_seconds: started_seconds,
+                                                    has_running: has_running,
+                                                    running_seconds: running_seconds,
+                                                    has_exit: has_exit,
+                                                    exit_code: exit_code,
+                                                    exit_ended_seconds: exit_ended_seconds,
+                                                    alive: alive,
+                                                    has_log: has_log,
+                                                    label_arena: move label_arena,
+                                                    path_arena: move path_arena,
+                                                    log_arena: move log_arena
+                                                }
+                                            },
+                                        false ->
+                                            match |byte_text|::parse_u64_decimal(trimmed_running) {
+                                                |byte_text|::ParsedU64::Invalid -> {
+                                                    |page_arena|::arena_close(move label_arena);
+                                                    |page_arena|::arena_close(move path_arena);
+                                                    |page_arena|::arena_close(move log_arena);
+                                                    report_parse_error("bad `running` value from the VM")
+                                                },
+                                                |byte_text|::ParsedU64::Ok { value as next_running } ->
+                                                    ReportParseOutcome::Ready {
+                                                        summary: ReportSummary {
+                                                            has_now: has_now,
+                                                            now_seconds: now_seconds,
+                                                            has_started: has_started,
+                                                            started_seconds: started_seconds,
+                                                            has_running: true,
+                                                            running_seconds: next_running,
+                                                            has_exit: has_exit,
+                                                            exit_code: exit_code,
+                                                            exit_ended_seconds: exit_ended_seconds,
+                                                            alive: alive,
+                                                            has_log: has_log,
+                                                            label_arena: move label_arena,
+                                                            path_arena: move path_arena,
+                                                            log_arena: move log_arena
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    apply_exit_alive_log_field(
+                                        has_now,
+                                        now_seconds,
+                                        has_started,
+                                        started_seconds,
+                                        has_running,
+                                        running_seconds,
+                                        has_exit,
+                                        exit_code,
+                                        exit_ended_seconds,
+                                        alive,
+                                        has_log,
+                                        move label_arena,
+                                        move path_arena,
+                                        move log_arena,
+                                        field_key,
+                                        value_slice,
+                                        remaining_log
+                                    )
+                            }
+                    }
+            }
+    }
+
+    machine apply_exit_alive_log_field(
+        has_now: bool8,
+        now_seconds: u64,
+        has_started: bool8,
+        started_seconds: u64,
+        has_running: bool8,
+        running_seconds: u64,
+        has_exit: bool8,
+        exit_code: i32,
+        exit_ended_seconds: u64,
+        alive: bool8,
+        has_log: bool8,
+        label_arena: |page_arena|::PageArena,
+        path_arena: |page_arena|::PageArena,
+        log_arena: |page_arena|::PageArena,
+        field_key: @[u8],
+        value_slice: @[u8],
+        remaining_log: @[u8]
+    ) -> ReportParseOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_text|::bytes_equal(field_key, "exit") {
+            true ->
+                apply_exit_field(
+                    has_now,
+                    now_seconds,
+                    has_started,
+                    started_seconds,
+                    has_running,
+                    running_seconds,
+                    has_exit,
+                    exit_code,
+                    exit_ended_seconds,
+                    alive,
+                    has_log,
+                    move label_arena,
+                    move path_arena,
+                    move log_arena,
+                    trim_ascii_slice(value_slice)
+                ),
+            false ->
+                match |byte_text|::bytes_equal(field_key, "alive") {
+                    true ->
+                        ReportParseOutcome::Ready {
+                            summary: ReportSummary {
+                                has_now: has_now,
+                                now_seconds: now_seconds,
+                                has_started: has_started,
+                                started_seconds: started_seconds,
+                                has_running: has_running,
+                                running_seconds: running_seconds,
+                                has_exit: has_exit,
+                                exit_code: exit_code,
+                                exit_ended_seconds: exit_ended_seconds,
+                                alive: true,
+                                has_log: has_log,
+                                label_arena: move label_arena,
+                                path_arena: move path_arena,
+                                log_arena: move log_arena
+                            }
+                        },
+                    false ->
+                        match |byte_text|::bytes_equal(field_key, "log") {
+                            true ->
+                                match replace_arena_text(move log_arena, remaining_log) {
+                                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                                        |page_arena|::arena_close(move label_arena);
+                                        |page_arena|::arena_close(move path_arena);
+                                        ReportParseOutcome::OutOfMemory
+                                    },
+                                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_log } ->
+                                        ReportParseOutcome::Ready {
+                                            summary: ReportSummary {
+                                                has_now: has_now,
+                                                now_seconds: now_seconds,
+                                                has_started: has_started,
+                                                started_seconds: started_seconds,
+                                                has_running: has_running,
+                                                running_seconds: running_seconds,
+                                                has_exit: has_exit,
+                                                exit_code: exit_code,
+                                                exit_ended_seconds: exit_ended_seconds,
+                                                alive: alive,
+                                                has_log: true,
+                                                label_arena: move label_arena,
+                                                path_arena: move path_arena,
+                                                log_arena: move ready_log
+                                            }
+                                        }
+                                },
+                            false -> {
+                                |page_arena|::arena_close(move label_arena);
+                                |page_arena|::arena_close(move path_arena);
+                                |page_arena|::arena_close(move log_arena);
+                                report_parse_error("unexpected line from the VM")
+                            }
+                        }
+                }
+        }
+    }
+
+    machine apply_exit_field(
+        has_now: bool8,
+        now_seconds: u64,
+        has_started: bool8,
+        started_seconds: u64,
+        has_running: bool8,
+        running_seconds: u64,
+        has_exit: bool8,
+        exit_code: i32,
+        exit_ended_seconds: u64,
+        alive: bool8,
+        has_log: bool8,
+        label_arena: |page_arena|::PageArena,
+        path_arena: |page_arena|::PageArena,
+        log_arena: |page_arena|::PageArena,
+        trimmed_exit: @[u8]
+    ) -> ReportParseOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition trimmed_exit.length == 0u64 {
+            true ->
+                ReportParseOutcome::Ready {
+                    summary: ReportSummary {
+                        has_now: has_now,
+                        now_seconds: now_seconds,
+                        has_started: has_started,
+                        started_seconds: started_seconds,
+                        has_running: has_running,
+                        running_seconds: running_seconds,
+                        has_exit: has_exit,
+                        exit_code: exit_code,
+                        exit_ended_seconds: exit_ended_seconds,
+                        alive: alive,
+                        has_log: has_log,
+                        label_arena: move label_arena,
+                        path_arena: move path_arena,
+                        log_arena: move log_arena
+                    }
+                },
+            false -> {
+                let space_offset: u64 = |byte_text|::find_byte(trimmed_exit, 32u8, 0u64);
+                let has_ended: bool8 = space_offset < trimmed_exit.length;
+                let code_slice: @[u8] = @trimmed_exit[0..space_offset];
+                match try_parse_i32_decimal(code_slice) {
+                    ParsedI32::Invalid -> {
+                        |page_arena|::arena_close(move label_arena);
+                        |page_arena|::arena_close(move path_arena);
+                        |page_arena|::arena_close(move log_arena);
+                        report_parse_error("bad exit code from the VM")
+                    },
+                    ParsedI32::Ok { value as parsed_code } ->
+                        match has_ended {
+                            false ->
+                                ReportParseOutcome::Ready {
+                                    summary: ReportSummary {
+                                        has_now: has_now,
+                                        now_seconds: now_seconds,
+                                        has_started: has_started,
+                                        started_seconds: started_seconds,
+                                        has_running: has_running,
+                                        running_seconds: running_seconds,
+                                        has_exit: true,
+                                        exit_code: parsed_code,
+                                        exit_ended_seconds: now_seconds,
+                                        alive: alive,
+                                        has_log: has_log,
+                                        label_arena: move label_arena,
+                                        path_arena: move path_arena,
+                                        log_arena: move log_arena
+                                    }
+                                },
+                            true -> {
+                                let ended_slice: @[u8] = trim_ascii_slice(@trimmed_exit[(space_offset + 1u64)..trimmed_exit.length]);
+                                match |byte_text|::parse_u64_decimal(ended_slice) {
+                                    |byte_text|::ParsedU64::Invalid -> {
+                                        |page_arena|::arena_close(move label_arena);
+                                        |page_arena|::arena_close(move path_arena);
+                                        |page_arena|::arena_close(move log_arena);
+                                        report_parse_error("bad `exit` timestamp from the VM")
+                                    },
+                                    |byte_text|::ParsedU64::Ok { value as ended_timestamp } ->
+                                        ReportParseOutcome::Ready {
+                                            summary: ReportSummary {
+                                                has_now: has_now,
+                                                now_seconds: now_seconds,
+                                                has_started: has_started,
+                                                started_seconds: started_seconds,
+                                                has_running: has_running,
+                                                running_seconds: running_seconds,
+                                                has_exit: true,
+                                                exit_code: parsed_code,
+                                                exit_ended_seconds: ended_timestamp,
+                                                alive: alive,
+                                                has_log: has_log,
+                                                label_arena: move label_arena,
+                                                path_arena: move path_arena,
+                                                log_arena: move log_arena
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine parse_report_status(
+    report_bytes: @[u8]
+) -> ReportParseOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition open_empty_report_summary() {
+        ReportParseOutcome::OutOfMemory -> ReportParseOutcome::OutOfMemory,
+        ReportParseOutcome::Error { message } -> ReportParseOutcome::Error { message: move message },
+        ReportParseOutcome::Ready { summary } -> scan_single_report(report_bytes, 0u64, 0u64, move summary)
+    }
+
+    machine scan_single_report(
+        bytes: @[u8],
+        offset: u64,
+        record_count: u64,
+        summary: ReportSummary
+    ) -> ReportParseOutcome
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition offset >= bytes.length {
+            true ->
+                match record_count == 1u64 {
+                    true -> ReportParseOutcome::Ready { summary: move summary },
+                    false -> {
+                        report_summary_close(move summary);
+                        report_parse_error("expected exactly one job record from the VM")
+                    }
+                },
+            false -> {
+                let newline_offset: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                let after_line: u64 = match newline_offset < bytes.length {
+                    true -> newline_offset + 1u64,
+                    false -> newline_offset
+                };
+                let line_end: u64 = trim_cr_end(bytes, offset, newline_offset);
+                let line: @[u8] = @bytes[offset..line_end];
+                let space_offset: u64 = |byte_text|::find_byte(line, 32u8, 0u64);
+                let field_key: @[u8] = @line[0..space_offset];
+                let value_slice: @[u8] = slice_after_space(line, space_offset);
+                match |byte_text|::bytes_equal(field_key, "lock") {
+                    true -> scan_single_report(bytes, after_line, record_count, move summary),
+                    false ->
+                        match |byte_text|::bytes_equal(field_key, "label") {
+                            true ->
+                                match record_count > 0u64 {
+                                    true -> {
+                                        report_summary_close(move summary);
+                                        report_parse_error("expected one job record, got multiple")
+                                    },
+                                    false -> {
+                                        let ReportSummary {
+                                            has_now,
+                                            now_seconds,
+                                            has_started,
+                                            started_seconds,
+                                            has_running,
+                                            running_seconds,
+                                            has_exit,
+                                            exit_code,
+                                            exit_ended_seconds,
+                                            alive,
+                                            has_log,
+                                            label_arena,
+                                            path_arena,
+                                            log_arena
+                                        } = move summary;
+                                        match replace_arena_text(move label_arena, value_slice) {
+                                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                                |page_arena|::arena_close(move path_arena);
+                                                |page_arena|::arena_close(move log_arena);
+                                                ReportParseOutcome::OutOfMemory
+                                            },
+                                            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_label } ->
+                                                scan_single_report(
+                                                    bytes,
+                                                    after_line,
+                                                    1u64,
+                                                    ReportSummary {
+                                                        has_now: has_now,
+                                                        now_seconds: now_seconds,
+                                                        has_started: has_started,
+                                                        started_seconds: started_seconds,
+                                                        has_running: has_running,
+                                                        running_seconds: running_seconds,
+                                                        has_exit: has_exit,
+                                                        exit_code: exit_code,
+                                                        exit_ended_seconds: exit_ended_seconds,
+                                                        alive: alive,
+                                                        has_log: has_log,
+                                                        label_arena: move ready_label,
+                                                        path_arena: move path_arena,
+                                                        log_arena: move log_arena
+                                                    }
+                                                )
+                                        }
+                                    }
+                                },
+                            false ->
+                                match record_count == 0u64 {
+                                    true -> {
+                                        report_summary_close(move summary);
+                                        report_parse_error("unexpected line before job record from the VM")
+                                    },
+                                    false -> {
+                                        let remaining_log: @[u8] = @bytes[after_line..bytes.length];
+                                        let is_log_key: bool8 = |byte_text|::bytes_equal(field_key, "log");
+                                        match apply_single_report_field(move summary, field_key, value_slice, remaining_log) {
+                                            ReportParseOutcome::OutOfMemory -> ReportParseOutcome::OutOfMemory,
+                                            ReportParseOutcome::Error { message } -> ReportParseOutcome::Error { message: move message },
+                                            ReportParseOutcome::Ready { summary as next_summary } ->
+                                                match is_log_key {
+                                                    true -> ReportParseOutcome::Ready { summary: move next_summary },
+                                                    false -> scan_single_report(bytes, after_line, record_count, move next_summary)
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine push_duration_text(
+    grow_state: |page_arena|::ArenaGrowOutcome,
+    seconds: u64
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let hours: u64 = seconds / 3600u64;
+    let minutes: u64 = (seconds / 60u64) % 60u64;
+    let remaining_seconds: u64 = seconds % 60u64;
+    transition hours > 0u64 {
+        true -> {
+            let with_h: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
+                |arithmetic|::push_arena_u64_checked(move grow_state, hours),
+                "h "
+            );
+            let with_m: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(push_two_digit_u64(move with_h, minutes), "m ");
+            |arithmetic|::push_arena_slice_checked(push_two_digit_u64(move with_m, remaining_seconds), "s")
+        },
+        false ->
+            match minutes > 0u64 {
+                true -> {
+                    let with_m: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
+                        |arithmetic|::push_arena_u64_checked(move grow_state, minutes),
+                        "m "
+                    );
+                    |arithmetic|::push_arena_slice_checked(push_two_digit_u64(move with_m, remaining_seconds), "s")
+                },
+                false -> |arithmetic|::push_arena_slice_checked(|arithmetic|::push_arena_u64_checked(move grow_state, remaining_seconds), "s")
+            }
+    }
+
+    machine push_two_digit_u64(
+        state: |page_arena|::ArenaGrowOutcome,
+        number: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let with_zero: |page_arena|::ArenaGrowOutcome = match number < 10u64 {
+            true -> |arithmetic|::push_arena_slice_checked(move state, "0"),
+            false -> move state
+        };
+        |arithmetic|::push_arena_u64_checked(move with_zero, number)
+    }
+}
+
+machine append_headline_into(
+    grow_state: |page_arena|::ArenaGrowOutcome,
+    host: @[u8],
+    summary: @ReportSummary
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let label_slice: @[u8] = arena_slice(@summary.label_arena);
+    let with_prefix: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
+        |arithmetic|::push_arena_slice_checked(|arithmetic|::push_arena_slice_checked(move grow_state, host), " "),
+        label_slice
+    );
+    let with_colon: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_prefix, ": ");
+    let has_elapsed: bool8 = report_summary_has_elapsed(summary);
+    let elapsed_seconds: u64 = report_summary_elapsed(summary);
+    transition report_summary_state(summary) {
+        JobState::Starting -> |arithmetic|::push_arena_slice_checked(move with_colon, "starting: vm-heavy has not taken the lock yet"),
+        JobState::Running ->
+            match has_elapsed {
+                true -> push_duration_text(|arithmetic|::push_arena_slice_checked(move with_colon, "running for "), elapsed_seconds),
+                false -> |arithmetic|::push_arena_slice_checked(move with_colon, "running")
+            },
+        JobState::Refused -> |arithmetic|::push_arena_slice_checked(move with_colon, "refused by vm-heavy: another heavy job holds this machine"),
+        JobState::Finished { exit_code } -> {
+            let outcome_word: @[u8] = match exit_code == 0i32 {
+                true -> "finished",
+                false -> "failed"
+            };
+            let ago_seconds: u64 = match summary.now_seconds >= summary.exit_ended_seconds {
+                true -> summary.now_seconds - summary.exit_ended_seconds,
+                false -> 0u64
+            };
+            let with_exit: |page_arena|::ArenaGrowOutcome = push_i32_decimal_checked(
+                |arithmetic|::push_arena_slice_checked(|arithmetic|::push_arena_slice_checked(move with_colon, outcome_word), ", exit "),
+                exit_code
+            );
+            let with_elapsed: |page_arena|::ArenaGrowOutcome = match has_elapsed {
+                true -> push_duration_text(|arithmetic|::push_arena_slice_checked(move with_exit, ", after "), elapsed_seconds),
+                false -> move with_exit
+            };
+            let with_ago: |page_arena|::ArenaGrowOutcome = push_duration_text(|arithmetic|::push_arena_slice_checked(move with_elapsed, ", "), ago_seconds);
+            |arithmetic|::push_arena_slice_checked(move with_ago, " ago")
+        },
+        JobState::Lost ->
+            match has_elapsed {
+                true ->
+                    |arithmetic|::push_arena_slice_checked(
+                        push_duration_text(|arithmetic|::push_arena_slice_checked(move with_colon, "lost after "), elapsed_seconds),
+                        ": its runner is gone without an exit record (VM restart or kill?)"
+                    ),
+                false -> |arithmetic|::push_arena_slice_checked(move with_colon, "lost: its runner is gone without an exit record (VM restart or kill?)")
+            }
+    }
+
+    machine push_i32_decimal_checked(
+        grow_state: |page_arena|::ArenaGrowOutcome,
+        signed_value: i32
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let wide: i64 = signed_value as i64;
+        transition wide < 0i64 {
+            true -> |arithmetic|::push_arena_u64_checked(|arithmetic|::push_arena_slice_checked(move grow_state, "-"), (0i64 - wide) as u64),
+            false -> |arithmetic|::push_arena_u64_checked(move grow_state, wide as u64)
+        }
+    }
+}
+
+public machine render_report_headline(
+    host: @[u8],
+    summary: @ReportSummary
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let reserve: u64 = |page_arena|::checked_add_u64(host.length, |page_arena|::checked_add_u64(summary.label_arena.used_bytes, 160u64));
+    transition |page_arena|::open_arena(reserve) {
+        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match append_headline_into(|page_arena|::ArenaGrowOutcome::Ready { arena: move arena }, host, summary) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    |page_arena|::ArenaOpenOutcome::Failed
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+            }
+    }
+}
+
+public machine render_report_text(
+    host: @[u8],
+    summary: @ReportSummary,
+    lines_limit: u64
+) -> |page_arena|::ArenaOpenOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let log_slice: @[u8] = arena_slice(@summary.log_arena);
+    let path_slice: @[u8] = arena_slice(@summary.path_arena);
+    match summarize_log_bytes(log_slice) {
+        LogSummaryOutcome::OutOfMemory -> |page_arena|::ArenaOpenOutcome::Failed,
+        LogSummaryOutcome::Ready { summary as log_summary } -> {
+            let reserve: u64 = |page_arena|::checked_add_u64(host.length, |page_arena|::checked_add_u64(log_slice.length, 512u64));
+            let rendered_arena: |page_arena|::ArenaOpenOutcome = build_report_body(host, summary, path_slice, log_slice, @log_summary, lines_limit, reserve);
+            log_summary_close(move log_summary);
+            move rendered_arena
+        }
+    }
+
+    machine build_report_body(
+        host: @[u8],
+        summary: @ReportSummary,
+        path_slice: @[u8],
+        log_slice: @[u8],
+        log_summary: @LogSummary,
+        lines_limit: u64,
+        reserve: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                let with_headline: |page_arena|::ArenaGrowOutcome = append_headline_into(
+                    |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+                    host,
+                    summary
+                );
+                let with_counts: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
+                    |arithmetic|::push_arena_u64_checked(
+                        |arithmetic|::push_arena_slice_checked(
+                            |arithmetic|::push_arena_u64_checked(
+                                |arithmetic|::push_arena_slice_checked(
+                                    |arithmetic|::push_arena_u64_checked(
+                                        |arithmetic|::push_arena_slice_checked(move with_headline, "\n  tests: "),
+                                        log_summary.ok_count
+                                    ),
+                                    " ok, "
+                                ),
+                                log_summary.failed_count
+                            ),
+                            " FAILED, "
+                        ),
+                        log_summary.ignored_count
+                    ),
+                    " ignored\n"
+                );
+                let with_failed: |page_arena|::ArenaGrowOutcome = append_failed_tests(move with_counts, @log_summary.failed_tests);
+                let with_divergence: |page_arena|::ArenaGrowOutcome = append_group_lines(
+                    move with_failed,
+                    "DIVERGENCE lines",
+                    @log_summary.divergence_lines,
+                    log_summary.divergence_total,
+                    log_slice,
+                    true
+                );
+                let with_error: |page_arena|::ArenaGrowOutcome = append_group_lines(
+                    move with_divergence,
+                    "error lines",
+                    @log_summary.error_lines,
+                    log_summary.error_total,
+                    log_slice,
+                    false
+                );
+                let with_tail: |page_arena|::ArenaGrowOutcome = append_tail_lines(move with_error, path_slice, log_slice, lines_limit);
+                match with_tail {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+            }
+        }
+    }
+
+    machine append_failed_tests(
+        grow_state: |page_arena|::ArenaGrowOutcome,
+        failed_tests: @|page_arena|::TextList
+    ) -> |page_arena|::ArenaGrowOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let count: u64 = |page_arena|::text_list_count(failed_tests);
+        transition count == 0u64 {
+            true -> move grow_state,
+            false -> step_failed(|arithmetic|::push_arena_slice_checked(move grow_state, "  FAILED:\n"), failed_tests, 0u64, count)
+        }
+
+        machine step_failed(
+            state: |page_arena|::ArenaGrowOutcome,
+            list: @|page_arena|::TextList,
+            position: u64,
+            total: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires position <= total
+            terminates by total - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition position >= total {
+                true -> move state,
+                false -> {
+                    let next: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
+                        |arithmetic|::push_arena_slice_checked(|arithmetic|::push_arena_slice_checked(move state, "    "), list_item_slice(list, position)),
+                        "\n"
+                    );
+                    step_failed(move next, list, position + 1u64, total)
+                }
+            }
+        }
+    }
+
+    machine append_group_lines(
+        grow_state: |page_arena|::ArenaGrowOutcome,
+        title: @[u8],
+        lines_list: @|page_arena|::TextList,
+        total_count: u64,
+        log_slice: @[u8],
+        trim_match: bool8
+    ) -> |page_arena|::ArenaGrowOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let unique_count: u64 = |page_arena|::text_list_count(lines_list);
+        transition unique_count == 0u64 {
+            true -> move grow_state,
+            false -> {
+                let header: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
+                    |arithmetic|::push_arena_u64_checked(
+                        |arithmetic|::push_arena_slice_checked(
+                            |arithmetic|::push_arena_slice_checked(|arithmetic|::push_arena_slice_checked(move grow_state, "  "), title),
+                            ": "
+                        ),
+                        total_count
+                    ),
+                    "\n"
+                );
+                step_group_items(move header, lines_list, 0u64, unique_count, log_slice, trim_match)
+            }
+        }
+
+        machine count_line_occurrences(
+            log_bytes: @[u8],
+            offset: u64,
+            needle: @[u8],
+            trim_match: bool8,
+            accumulated: u64
+        ) -> u64
+            requires offset <= log_bytes.length
+            terminates by log_bytes.length - offset
+            reaches none {
+            transition offset >= log_bytes.length {
+                true -> accumulated,
+                false -> {
+                    let newline_offset: u64 = |byte_text|::find_byte(log_bytes, 10u8, offset);
+                    let next_offset: u64 = match newline_offset < log_bytes.length {
+                        true -> newline_offset + 1u64,
+                        false -> newline_offset
+                    };
+                    let shown_line: @[u8] = terminal_shown_line(@log_bytes[offset..newline_offset]);
+                    let candidate_line: @[u8] = match trim_match {
+                        true -> trim_ascii_slice(shown_line),
+                        false -> shown_line
+                    };
+                    let added: u64 = match trim_match && |byte_text|::contains_bytes(shown_line, "DIVERGENCE") && |byte_text|::bytes_equal(
+                            candidate_line,
+                            needle
+                        ) {
+                        true -> 1u64,
+                        false ->
+                            match !trim_match && (|byte_text|::starts_with(shown_line, "error:") || |byte_text|::starts_with(shown_line, "error["))
+                                    && |byte_text|::bytes_equal(candidate_line, needle) {
+                                true -> 1u64,
+                                false -> 0u64
+                            }
+                    };
+                    count_line_occurrences(log_bytes, next_offset, needle, trim_match, accumulated +% added)
+                }
+            }
+        }
+
+        machine step_group_items(
+            state: |page_arena|::ArenaGrowOutcome,
+            lines_list: @|page_arena|::TextList,
+            position: u64,
+            total: u64,
+            log_slice: @[u8],
+            trim_match: bool8
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires position <= total
+            terminates by total - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition position >= total {
+                true -> move state,
+                false -> {
+                    let item_text: @[u8] = list_item_slice(lines_list, position);
+                    let count: u64 = count_line_occurrences(log_slice, 0u64, item_text, trim_match, 0u64);
+                    let next_state: |page_arena|::ArenaGrowOutcome = match count <= 1u64 {
+                        true -> |arithmetic|::push_arena_slice_checked(|arithmetic|::push_arena_slice_checked(move state, "    "), item_text),
+                        false ->
+                            |arithmetic|::push_arena_slice_checked(
+                                |arithmetic|::push_arena_slice_checked(
+                                    |arithmetic|::push_arena_u64_checked(|arithmetic|::push_arena_slice_checked(move state, "    "), count),
+                                    "x "
+                                ),
+                                item_text
+                            )
+                    };
+                    step_group_items(|arithmetic|::push_arena_slice_checked(move next_state, "\n"), lines_list, position + 1u64, total, log_slice, trim_match)
+                }
+            }
+        }
+    }
+
+    machine append_tail_lines(
+        grow_state: |page_arena|::ArenaGrowOutcome,
+        path_slice: @[u8],
+        log_slice: @[u8],
+        lines_limit: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total_lines: u64 = count_log_lines(log_slice, 0u64, 0u64);
+        let tail_count: u64 = match lines_limit < total_lines {
+            true -> lines_limit,
+            false -> total_lines
+        };
+        transition tail_count == 0u64 {
+            true ->
+                |arithmetic|::push_arena_slice_checked(
+                    |arithmetic|::push_arena_u64_checked(
+                        |arithmetic|::push_arena_slice_checked(
+                            |arithmetic|::push_arena_slice_checked(|arithmetic|::push_arena_slice_checked(move grow_state, "  log: "), path_slice),
+                            "/log ("
+                        ),
+                        total_lines
+                    ),
+                    " lines)\n"
+                ),
+            false -> {
+                let skip_count: u64 = total_lines - tail_count;
+                let with_header: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
+                    |arithmetic|::push_arena_slice_checked(
+                        |arithmetic|::push_arena_slice_checked(
+                            |arithmetic|::push_arena_u64_checked(
+                                |arithmetic|::push_arena_slice_checked(
+                                    |arithmetic|::push_arena_u64_checked(|arithmetic|::push_arena_slice_checked(move grow_state, "  last "), tail_count),
+                                    " of "
+                                ),
+                                total_lines
+                            ),
+                            " lines of "
+                        ),
+                        path_slice
+                    ),
+                    "/log:\n"
+                );
+                emit_tail_from(move with_header, log_slice, 0u64, 0u64, skip_count)
+            }
+        }
+
+        machine count_log_lines(
+            bytes: @[u8],
+            offset: u64,
+            accumulated: u64
+        ) -> u64
+            requires offset <= bytes.length
+            terminates by bytes.length - offset
+            reaches none {
+            transition offset >= bytes.length {
+                true -> accumulated,
+                false -> {
+                    let newline_offset: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                    let next_offset: u64 = match newline_offset < bytes.length {
+                        true -> newline_offset + 1u64,
+                        false -> newline_offset
+                    };
+                    count_log_lines(bytes, next_offset, accumulated +% 1u64)
+                }
+            }
+        }
+
+        machine emit_tail_from(
+            state: |page_arena|::ArenaGrowOutcome,
+            bytes: @[u8],
+            offset: u64,
+            line_index: u64,
+            skip_count: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires offset <= bytes.length
+            terminates by bytes.length - offset
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition offset >= bytes.length {
+                true -> move state,
+                false -> {
+                    let newline_offset: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                    let next_offset: u64 = match newline_offset < bytes.length {
+                        true -> newline_offset + 1u64,
+                        false -> newline_offset
+                    };
+                    let next_state: |page_arena|::ArenaGrowOutcome = match line_index >= skip_count {
+                        false -> move state,
+                        true ->
+                            |arithmetic|::push_arena_slice_checked(
+                                |arithmetic|::push_arena_slice_checked(
+                                    |arithmetic|::push_arena_slice_checked(move state, "    "),
+                                    terminal_shown_line(@bytes[offset..newline_offset])
+                                ),
+                                "\n"
+                            )
+                    };
+                    emit_tail_from(move next_state, bytes, next_offset, line_index +% 1u64, skip_count)
+                }
+            }
+        }
+    }
+}
+
+public machine parse_and_render_status_list(
+    host: @[u8],
+    report_bytes: @[u8]
+) -> StatusRenderOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let reserve: u64 = |page_arena|::checked_add_u64(host.length, |page_arena|::checked_add_u64(report_bytes.length, 512u64));
+    match |page_arena|::open_arena(reserve) {
+        |page_arena|::ArenaOpenOutcome::Failed -> StatusRenderOutcome::OutOfMemory,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as body_arena } ->
+            match open_empty_report_summary() {
+                ReportParseOutcome::OutOfMemory -> {
+                    |page_arena|::arena_close(move body_arena);
+                    StatusRenderOutcome::OutOfMemory
+                },
+                ReportParseOutcome::Error { message } -> {
+                    |page_arena|::arena_close(move body_arena);
+                    StatusRenderOutcome::Error { message: move message }
+                },
+                ReportParseOutcome::Ready { summary } ->
+                    match |page_arena|::open_arena(64u64) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::arena_close(move body_arena);
+                            report_summary_close(move summary);
+                            StatusRenderOutcome::OutOfMemory
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as lock_arena } ->
+                            scan_list_lines(host, report_bytes, 0u64, false, false, 0u64, move lock_arena, move summary, move body_arena)
+                    }
+            }
+    }
+
+    machine flush_report_into_body(
+        host: @[u8],
+        has_active: bool8,
+        summary: @ReportSummary,
+        body_arena: |page_arena|::PageArena
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition !has_active {
+            true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move body_arena },
+            false ->
+                |arithmetic|::push_arena_slice_checked(
+                    append_headline_into(
+                        |arithmetic|::push_arena_slice_checked(|page_arena|::ArenaGrowOutcome::Ready { arena: move body_arena }, "  "),
+                        host,
+                        summary
+                    ),
+                    "\n"
+                )
+        }
+    }
+
+    machine assemble_list_output(
+        host: @[u8],
+        has_lock: bool8,
+        lock_owner: @[u8],
+        record_count: u64,
+        body_slice: @[u8]
+    ) -> StatusRenderOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let reserve: u64 = |page_arena|::checked_add_u64(
+            host.length,
+            |page_arena|::checked_add_u64(lock_owner.length, |page_arena|::checked_add_u64(body_slice.length, 128u64))
+        );
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> StatusRenderOutcome::OutOfMemory,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                let with_host: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(|page_arena|::arena_push_slice(move arena, host), ": ");
+                let with_lock: |page_arena|::ArenaGrowOutcome = match has_lock {
+                    true ->
+                        |arithmetic|::push_arena_slice_checked(
+                            |arithmetic|::push_arena_slice_checked(|arithmetic|::push_arena_slice_checked(move with_host, "heavy lock held by "), lock_owner),
+                            "\n"
+                        ),
+                    false -> |arithmetic|::push_arena_slice_checked(move with_host, "heavy lock free\n")
+                };
+                let with_body: |page_arena|::ArenaGrowOutcome = match record_count == 0u64 {
+                    true -> |arithmetic|::push_arena_slice_checked(move with_lock, "  no jobs in ~/omega-agent/jobs\n"),
+                    false -> |arithmetic|::push_arena_slice_checked(move with_lock, body_slice)
+                };
+                match with_body {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        StatusRenderOutcome::OutOfMemory
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> StatusRenderOutcome::Ready { rendered: move ready }
+                }
+            }
+        }
+    }
+
+    machine scan_list_lines(
+        host: @[u8],
+        bytes: @[u8],
+        offset: u64,
+        has_lock: bool8,
+        has_active: bool8,
+        record_count: u64,
+        lock_arena: |page_arena|::PageArena,
+        summary: ReportSummary,
+        body_arena: |page_arena|::PageArena
+    ) -> StatusRenderOutcome
+        requires offset <= bytes.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition offset >= bytes.length {
+            true ->
+                match flush_report_into_body(host, has_active, @summary, move body_arena) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::arena_close(move lock_arena);
+                        report_summary_close(move summary);
+                        StatusRenderOutcome::OutOfMemory
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_body } -> {
+                        let rendered_outcome: StatusRenderOutcome = assemble_list_output(
+                            host,
+                            has_lock,
+                            arena_slice(@lock_arena),
+                            record_count,
+                            arena_slice(@ready_body)
+                        );
+                        |page_arena|::arena_close(move lock_arena);
+                        report_summary_close(move summary);
+                        |page_arena|::arena_close(move ready_body);
+                        move rendered_outcome
+                    }
+                },
+            false -> {
+                let newline_offset: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                let after_line: u64 = match newline_offset < bytes.length {
+                    true -> newline_offset + 1u64,
+                    false -> newline_offset
+                };
+                let line_end: u64 = trim_cr_end(bytes, offset, newline_offset);
+                let line: @[u8] = @bytes[offset..line_end];
+                let space_offset: u64 = |byte_text|::find_byte(line, 32u8, 0u64);
+                let field_key: @[u8] = @line[0..space_offset];
+                let value_slice: @[u8] = slice_after_space(line, space_offset);
+                match |byte_text|::bytes_equal(field_key, "lock") {
+                    true -> {
+                        let trimmed_lock: @[u8] = trim_ascii_slice(value_slice);
+                        let next_has_lock: bool8 = trimmed_lock.length > 0u64;
+                        match replace_arena_text(move lock_arena, trimmed_lock) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                report_summary_close(move summary);
+                                |page_arena|::arena_close(move body_arena);
+                                StatusRenderOutcome::OutOfMemory
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as next_lock } ->
+                                scan_list_lines(host, bytes, after_line, next_has_lock, has_active, record_count, move next_lock, move summary, move body_arena)
+                        }
+                    },
+                    false ->
+                        match |byte_text|::bytes_equal(field_key, "label") {
+                            true ->
+                                match flush_report_into_body(host, has_active, @summary, move body_arena) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        |page_arena|::arena_close(move lock_arena);
+                                        report_summary_close(move summary);
+                                        StatusRenderOutcome::OutOfMemory
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as flushed_body } -> {
+                                        report_summary_close(move summary);
+                                        match open_labeled_report_summary(value_slice) {
+                                            ReportParseOutcome::OutOfMemory -> {
+                                                |page_arena|::arena_close(move lock_arena);
+                                                |page_arena|::arena_close(move flushed_body);
+                                                StatusRenderOutcome::OutOfMemory
+                                            },
+                                            ReportParseOutcome::Error { message } -> {
+                                                |page_arena|::arena_close(move lock_arena);
+                                                |page_arena|::arena_close(move flushed_body);
+                                                StatusRenderOutcome::Error { message: move message }
+                                            },
+                                            ReportParseOutcome::Ready { summary as next_summary } ->
+                                                scan_list_lines(
+                                                    host,
+                                                    bytes,
+                                                    after_line,
+                                                    has_lock,
+                                                    true,
+                                                    record_count +% 1u64,
+                                                    move lock_arena,
+                                                    move next_summary,
+                                                    move flushed_body
+                                                )
+                                        }
+                                    }
+                                },
+                            false ->
+                                match !has_active {
+                                    true -> {
+                                        |page_arena|::arena_close(move lock_arena);
+                                        report_summary_close(move summary);
+                                        |page_arena|::arena_close(move body_arena);
+                                        status_render_error("unexpected line before job record from the VM")
+                                    },
+                                    false -> {
+                                        let remaining_log: @[u8] = @bytes[after_line..bytes.length];
+                                        let is_log_key: bool8 = |byte_text|::bytes_equal(field_key, "log");
+                                        match apply_single_report_field(move summary, field_key, value_slice, remaining_log) {
+                                            ReportParseOutcome::OutOfMemory -> {
+                                                |page_arena|::arena_close(move lock_arena);
+                                                |page_arena|::arena_close(move body_arena);
+                                                StatusRenderOutcome::OutOfMemory
+                                            },
+                                            ReportParseOutcome::Error { message } -> {
+                                                |page_arena|::arena_close(move lock_arena);
+                                                |page_arena|::arena_close(move body_arena);
+                                                StatusRenderOutcome::Error { message: move message }
+                                            },
+                                            ReportParseOutcome::Ready { summary as next_summary } -> {
+                                                let next_offset: u64 = match is_log_key {
+                                                    true -> bytes.length,
+                                                    false -> after_line
+                                                };
+                                                scan_list_lines(
+                                                    host,
+                                                    bytes,
+                                                    next_offset,
+                                                    has_lock,
+                                                    true,
+                                                    record_count,
+                                                    move lock_arena,
+                                                    move next_summary,
+                                                    move body_arena
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine terminal_shown_line(
+    source_line: @[u8]
+) -> @[u8]
+    reaches none {
+    let trimmed_end: u64 = trim_trailing_cr(source_line, source_line.length);
+    let trimmed: @[u8] = @source_line[0..trimmed_end];
+    let last_cr: u64 = find_last_cr(trimmed, 0u64, trimmed.length);
+    transition last_cr < trimmed.length {
+        true -> @trimmed[(last_cr + 1u64)..trimmed.length],
+        false -> trimmed
+    }
+
+    machine trim_trailing_cr(
+        bytes: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= bytes.length
+        ensures result <= bytes.length
+        terminates by position
+        reaches none {
+        transition position == 0u64 {
+            true -> 0u64,
+            false ->
+                match bytes[position - 1u64] == 13u8 {
+                    true -> trim_trailing_cr(bytes, position - 1u64),
+                    false -> position
+                }
+        }
+    }
+
+    machine find_last_cr(
+        bytes: @[u8],
+        position: u64,
+        found: u64
+    ) -> u64
+        requires position <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        transition position >= bytes.length {
+            true -> found,
+            false -> {
+                let next_found: u64 = match bytes[position] == 13u8 {
+                    true -> position,
+                    false -> found
+                };
+                find_last_cr(bytes, position + 1u64, next_found)
+            }
+        }
+    }
+}
+
+public machine summarize_log_bytes(
+    bytes: @[u8]
+) -> LogSummaryOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> LogSummaryOutcome::OutOfMemory,
+        |page_arena|::TextListOpenOutcome::Ready { list as failed_list } ->
+            match |page_arena|::text_list_open() {
+                |page_arena|::TextListOpenOutcome::Failed -> {
+                    |page_arena|::text_list_close(move failed_list);
+                    LogSummaryOutcome::OutOfMemory
+                },
+                |page_arena|::TextListOpenOutcome::Ready { list as divergence_list } ->
+                    match |page_arena|::text_list_open() {
+                        |page_arena|::TextListOpenOutcome::Failed -> {
+                            |page_arena|::text_list_close(move failed_list);
+                            |page_arena|::text_list_close(move divergence_list);
+                            LogSummaryOutcome::OutOfMemory
+                        },
+                        |page_arena|::TextListOpenOutcome::Ready { list as error_list } ->
+                            scan_log_lines(
+                                bytes,
+                                0u64,
+                                LogSummary {
+                                    ok_count: 0u64,
+                                    failed_count: 0u64,
+                                    ignored_count: 0u64,
+                                    failed_tests: move failed_list,
+                                    divergence_lines: move divergence_list,
+                                    divergence_total: 0u64,
+                                    error_lines: move error_list,
+                                    error_total: 0u64
+                                }
+                            )
+                    }
+            }
+    }
+
+    machine push_if_new_line(
+        list: |page_arena|::TextList,
+        line: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let count: u64 = |page_arena|::text_list_count(@list);
+        let already: bool8 = contains_item(@list, line, 0u64, count);
+        transition already {
+            true -> |page_arena|::TextListOutcome::Ready { list: move list },
+            false -> |page_arena|::text_list_push(move list, line)
+        }
+    }
+
+    machine contains_item(
+        list: @|page_arena|::TextList,
+        target: @[u8],
+        position: u64,
+        total: u64
+    ) -> bool8
+        requires position <= total
+        terminates by total - position
+        reaches none {
+        transition position >= total {
+            true -> false,
+            false ->
+                match |byte_text|::bytes_equal(list_item_slice(list, position), target) {
+                    true -> true,
+                    false -> contains_item(list, target, position + 1u64, total)
+                }
+        }
+    }
+
+    machine scan_log_lines(
+        bytes: @[u8],
+        offset: u64,
+        summary_accumulated: LogSummary
+    ) -> LogSummaryOutcome
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition offset >= bytes.length {
+            true -> LogSummaryOutcome::Ready { summary: move summary_accumulated },
+            false -> {
+                let newline_offset: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                let next_offset: u64 = match newline_offset < bytes.length {
+                    true -> newline_offset + 1u64,
+                    false -> newline_offset
+                };
+                let line: @[u8] = terminal_shown_line(@bytes[offset..newline_offset]);
+                let LogSummary {
+                    ok_count,
+                    failed_count,
+                    ignored_count,
+                    failed_tests,
+                    divergence_lines,
+                    divergence_total,
+                    error_lines,
+                    error_total
+                } = move summary_accumulated;
+                let has_test_prefix: bool8 = line.length >= 5u64 && |byte_text|::starts_with(line, "test ");
+                let is_test_ok: bool8 = has_test_prefix && line.length >= 12u64 && |byte_text|::ends_with(line, " ... ok");
+                let is_test_failed: bool8 = has_test_prefix && line.length >= 16u64 && |byte_text|::ends_with(line, " ... FAILED");
+                let is_test_ignored: bool8 = has_test_prefix && !is_test_ok && !is_test_failed && |byte_text|::contains_bytes(
+                    @line[5..line.length],
+                    " ... ignored"
+                );
+                let add_ok: u64 = match is_test_ok {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let add_failed: u64 = match is_test_failed {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let add_ignored: u64 = match is_test_ignored {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let next_failed_outcome: |page_arena|::TextListOutcome = push_failed_test_when(is_test_failed, move failed_tests, line);
+                match next_failed_outcome {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        |page_arena|::text_list_close(move divergence_lines);
+                        |page_arena|::text_list_close(move error_lines);
+                        LogSummaryOutcome::OutOfMemory
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready_failed } -> {
+                        let is_divergence: bool8 = |byte_text|::contains_bytes(line, "DIVERGENCE");
+                        let add_divergence_total: u64 = match is_divergence {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let next_divergence_outcome: |page_arena|::TextListOutcome = push_if_new_when(
+                            is_divergence,
+                            move divergence_lines,
+                            trim_ascii_slice(line)
+                        );
+                        match next_divergence_outcome {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                |page_arena|::text_list_close(move ready_failed);
+                                |page_arena|::text_list_close(move kept);
+                                |page_arena|::text_list_close(move error_lines);
+                                LogSummaryOutcome::OutOfMemory
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as ready_divergence } -> {
+                                let is_error: bool8 = |byte_text|::starts_with(line, "error:") || |byte_text|::starts_with(line, "error[");
+                                let add_error_total: u64 = match is_error {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                };
+                                let next_error_outcome: |page_arena|::TextListOutcome = push_if_new_when(is_error, move error_lines, line);
+                                match next_error_outcome {
+                                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                        |page_arena|::text_list_close(move ready_failed);
+                                        |page_arena|::text_list_close(move ready_divergence);
+                                        |page_arena|::text_list_close(move kept);
+                                        LogSummaryOutcome::OutOfMemory
+                                    },
+                                    |page_arena|::TextListOutcome::Ready { list as ready_error } ->
+                                        scan_log_lines(
+                                            bytes,
+                                            next_offset,
+                                            LogSummary {
+                                                ok_count: ok_count +% add_ok,
+                                                failed_count: failed_count +% add_failed,
+                                                ignored_count: ignored_count +% add_ignored,
+                                                failed_tests: move ready_failed,
+                                                divergence_lines: move ready_divergence,
+                                                divergence_total: divergence_total +% add_divergence_total,
+                                                error_lines: move ready_error,
+                                                error_total: error_total +% add_error_total
+                                            }
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_failed_test_when(
+        should_push: bool8,
+        list: |page_arena|::TextList,
+        line: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition should_push && line.length >= 16u64 {
+            true -> |page_arena|::text_list_push(move list, @line[5..(line.length - 11u64)]),
+            false -> |page_arena|::TextListOutcome::Ready { list: move list }
+        }
+    }
+
+    machine push_if_new_when(
+        should_push: bool8,
+        list: |page_arena|::TextList,
+        line: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition should_push {
+            true -> push_if_new_line(move list, line),
+            false -> |page_arena|::TextListOutcome::Ready { list: move list }
+        }
+    }
+}
+
+public machine validate_fetch_stream(
+    stream_bytes: @[u8]
+) -> FetchOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let first_newline: u64 = |byte_text|::find_byte(stream_bytes, 10u8, 0u64);
+    transition first_newline >= stream_bytes.length {
+        true -> fetch_error("empty or missing header line in fetch stream"),
+        false -> {
+            let header_end: u64 = trim_cr_end(stream_bytes, 0u64, first_newline);
+            let header: @[u8] = @stream_bytes[0..header_end];
+            match |byte_text|::bytes_equal(header, "TYPE file") {
+                true -> validate_single_file(stream_bytes, first_newline + 1u64),
+                false ->
+                    match |byte_text|::bytes_equal(header, "TYPE dir") {
+                        true -> validate_directory_records(stream_bytes, first_newline + 1u64, 0u64, 0u64),
+                        false -> fetch_error("unexpected TYPE header in fetch stream")
+                    }
+            }
+        }
+    }
+
+    machine parse_size_line(
+        line: @[u8]
+    ) -> |byte_text|::ParsedU64
+        reaches none {
+        match line.length >= 5u64 && |byte_text|::starts_with(line, "SIZE ") {
+            false -> |byte_text|::ParsedU64::Invalid,
+            true -> |byte_text|::parse_u64_decimal(trim_ascii_slice(@line[5..line.length]))
+        }
+    }
+
+    machine validate_single_file(
+        bytes: @[u8],
+        size_start: u64
+    ) -> FetchOutcome
+        requires size_start <= bytes.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let size_newline: u64 = |byte_text|::find_byte(bytes, 10u8, size_start);
+        transition size_newline >= bytes.length {
+            true -> fetch_error("missing SIZE line in fetch stream"),
+            false -> {
+                let size_end: u64 = trim_cr_end(bytes, size_start, size_newline);
+                match parse_size_line(@bytes[size_start..size_end]) {
+                    |byte_text|::ParsedU64::Invalid -> fetch_error("invalid SIZE header in fetch stream"),
+                    |byte_text|::ParsedU64::Ok { value as size_value } -> {
+                        let payload_start: u64 = size_newline + 1u64;
+                        let remaining: u64 = bytes.length - payload_start;
+                        match size_value == remaining {
+                            false -> fetch_error("truncated or trailing bytes in TYPE file fetch stream"),
+                            true -> FetchOutcome::Ready {
+                                    summary: FetchSummary { file_count: 1u64, byte_count: size_value }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_directory_records(
+        bytes: @[u8],
+        offset: u64,
+        files_count: u64,
+        bytes_total: u64
+    ) -> FetchOutcome
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition offset >= bytes.length {
+            true -> FetchOutcome::Ready {
+                    summary: FetchSummary { file_count: files_count, byte_count: bytes_total }
+                },
+            false -> {
+                let file_newline: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                match file_newline >= bytes.length {
+                    true -> fetch_error("incomplete FILE header in fetch dir stream"),
+                    false -> {
+                        let file_end: u64 = trim_cr_end(bytes, offset, file_newline);
+                        let file_line: @[u8] = @bytes[offset..file_end];
+                        match file_line.length >= 5u64 && |byte_text|::starts_with(file_line, "FILE ") {
+                            false -> fetch_error("expected FILE header in fetch dir stream"),
+                            true -> {
+                                let relative_path: @[u8] = @file_line[5..file_line.length];
+                                match validate_relative_path(relative_path) {
+                                    RelativePathOutcome::OutOfMemory -> FetchOutcome::OutOfMemory,
+                                    RelativePathOutcome::Error { message } -> FetchOutcome::Error { message: move message },
+                                    RelativePathOutcome::Valid -> {
+                                        let size_start: u64 = file_newline + 1u64;
+                                        let size_newline: u64 = |byte_text|::find_byte(bytes, 10u8, size_start);
+                                        match size_newline >= bytes.length {
+                                            true -> fetch_error("missing SIZE line in fetch dir stream"),
+                                            false -> {
+                                                let size_end: u64 = trim_cr_end(bytes, size_start, size_newline);
+                                                match parse_size_line(@bytes[size_start..size_end]) {
+                                                    |byte_text|::ParsedU64::Invalid -> fetch_error("invalid SIZE header in fetch dir stream"),
+                                                    |byte_text|::ParsedU64::Ok { value as size_value } -> {
+                                                        let payload_start: u64 = size_newline + 1u64;
+                                                        let remaining: u64 = bytes.length - payload_start;
+                                                        match size_value <= remaining {
+                                                            false -> fetch_error("truncated payload in fetch dir stream"),
+                                                            true -> {
+                                                                let next_offset: u64 = bytes.length - (remaining - size_value);
+                                                                match next_offset > offset && next_offset <= bytes.length {
+                                                                    true ->
+                                                                        validate_directory_records(
+                                                                            bytes,
+                                                                            next_offset,
+                                                                            files_count +% 1u64,
+                                                                            bytes_total +% size_value
+                                                                        ),
+                                                                    false -> fetch_error("invalid offset progression in fetch dir stream")
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unpack_fetch_stream(
+    stream_bytes: @[u8],
+    output_directory: @[u8],
+    write_to_disk: bool8
+) -> FetchOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let validation: FetchOutcome = validate_fetch_stream(stream_bytes);
+    transition move validation {
+        FetchOutcome::OutOfMemory -> FetchOutcome::OutOfMemory,
+        FetchOutcome::Error { message } -> FetchOutcome::Error { message: move message },
+        FetchOutcome::Ready { summary as validated_summary } ->
+            match !write_to_disk {
+                true -> FetchOutcome::Ready { summary: validated_summary },
+                false -> {
+                    let first_newline: u64 = |byte_text|::find_byte(stream_bytes, 10u8, 0u64);
+                    match first_newline >= stream_bytes.length {
+                        true -> fetch_error("empty fetch stream"),
+                        false -> {
+                            let header_end: u64 = trim_cr_end(stream_bytes, 0u64, first_newline);
+                            match |byte_text|::bytes_equal(@stream_bytes[0..header_end], "TYPE file") {
+                                true -> blocks? unpack_single_file(stream_bytes, first_newline + 1u64, output_directory),
+                                false ->
+                                    match !blocks? |host_io|::ensure_dir_all(output_directory) {
+                                        true -> fetch_error("cannot create destination directory"),
+                                        false -> blocks? unpack_directory_records(stream_bytes, first_newline + 1u64, output_directory, 0u64, 0u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine parse_exact_size_line(
+        line: @[u8]
+    ) -> |byte_text|::ParsedU64
+        reaches none {
+        match line.length >= 5u64 && |byte_text|::starts_with(line, "SIZE ") {
+            false -> |byte_text|::ParsedU64::Invalid,
+            true -> |byte_text|::parse_u64_decimal(trim_ascii_slice(@line[5..line.length]))
+        }
+    }
+
+    machine write_target_file(
+        destination_path: @[u8],
+        payload: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let last_slash: u64 = find_last_slash(destination_path, 0u64, destination_path.length);
+        let directory_ok: bool8 = match last_slash < destination_path.length && last_slash > 0u64 {
+            true -> blocks? |arithmetic|::ensure_directory_path(@destination_path[0..last_slash]),
+            false -> true
+        };
+        match directory_ok {
+            false -> false,
+            true -> blocks? |host_io|::write_file_exact(destination_path, payload)
+        }
+
+        machine find_last_slash(
+            bytes: @[u8],
+            position: u64,
+            found: u64
+        ) -> u64
+            requires position <= bytes.length
+            terminates by bytes.length - position
+            reaches none {
+            transition position >= bytes.length {
+                true -> found,
+                false -> {
+                    let is_separator: bool8 = bytes[position] == 47u8 || bytes[position] == 92u8;
+                    let next_found: u64 = match is_separator {
+                        true -> position,
+                        false -> found
+                    };
+                    find_last_slash(bytes, position + 1u64, next_found)
+                }
+            }
+        }
+    }
+
+    machine unpack_single_file(
+        bytes: @[u8],
+        size_start: u64,
+        out_path: @[u8]
+    ) -> FetchOutcome
+        requires size_start <= bytes.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let size_newline: u64 = |byte_text|::find_byte(bytes, 10u8, size_start);
+        transition size_newline >= bytes.length {
+            true -> fetch_error("missing SIZE line in fetch stream"),
+            false -> {
+                let size_end: u64 = trim_cr_end(bytes, size_start, size_newline);
+                match parse_exact_size_line(@bytes[size_start..size_end]) {
+                    |byte_text|::ParsedU64::Invalid -> fetch_error("invalid SIZE header"),
+                    |byte_text|::ParsedU64::Ok { value as size_value } -> {
+                        let payload_start: u64 = size_newline + 1u64;
+                        let remaining: u64 = bytes.length - payload_start;
+                        match size_value == remaining {
+                            false -> fetch_error("truncated or trailing bytes in TYPE file fetch stream"),
+                            true -> {
+                                let payload_end: u64 = payload_start + size_value;
+                                let write_ok: bool8 = blocks? write_target_file(out_path, @bytes[payload_start..payload_end]);
+                                match write_ok {
+                                    true -> FetchOutcome::Ready {
+                                            summary: FetchSummary { file_count: 1u64, byte_count: size_value }
+                                        },
+                                    false -> fetch_error("failed writing fetched file")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine unpack_directory_records(
+        bytes: @[u8],
+        offset: u64,
+        output_directory_path: @[u8],
+        files_count: u64,
+        bytes_total: u64
+    ) -> FetchOutcome
+        requires offset <= bytes.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition offset >= bytes.length {
+            true -> FetchOutcome::Ready {
+                    summary: FetchSummary { file_count: files_count, byte_count: bytes_total }
+                },
+            false -> {
+                let file_newline: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                match file_newline >= bytes.length {
+                    true -> fetch_error("incomplete FILE header in fetch dir stream"),
+                    false -> {
+                        let file_end: u64 = trim_cr_end(bytes, offset, file_newline);
+                        let file_line: @[u8] = @bytes[offset..file_end];
+                        match file_line.length >= 5u64 && |byte_text|::starts_with(file_line, "FILE ") {
+                            false -> fetch_error("expected FILE header in fetch dir stream"),
+                            true -> {
+                                let relative_path: @[u8] = @file_line[5..file_line.length];
+                                let size_start: u64 = file_newline + 1u64;
+                                let size_newline: u64 = |byte_text|::find_byte(bytes, 10u8, size_start);
+                                match size_newline >= bytes.length {
+                                    true -> fetch_error("missing SIZE line in fetch dir stream"),
+                                    false -> {
+                                        let size_end: u64 = trim_cr_end(bytes, size_start, size_newline);
+                                        match parse_exact_size_line(@bytes[size_start..size_end]) {
+                                            |byte_text|::ParsedU64::Invalid -> fetch_error("invalid SIZE header in fetch dir stream"),
+                                            |byte_text|::ParsedU64::Ok { value as size_value } -> {
+                                                let payload_start: u64 = size_newline + 1u64;
+                                                let remaining: u64 = bytes.length - payload_start;
+                                                match size_value <= remaining {
+                                                    false -> fetch_error("truncated payload in fetch dir stream"),
+                                                    true -> {
+                                                        let payload_end: u64 = bytes.length - (remaining - size_value);
+                                                        let write_ok: bool8 = blocks? write_directory_entry(
+                                                            output_directory_path,
+                                                            relative_path,
+                                                            @bytes[payload_start..payload_end]
+                                                        );
+                                                        match write_ok {
+                                                            false -> fetch_error("failed writing unpacked directory file"),
+                                                            true ->
+                                                                blocks? unpack_directory_records(
+                                                                    bytes,
+                                                                    payload_end,
+                                                                    output_directory_path,
+                                                                    files_count +% 1u64,
+                                                                    bytes_total +% size_value
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_directory_entry(
+        base_directory: @[u8],
+        relative_path: @[u8],
+        payload: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let reserve: u64 = |page_arena|::checked_add_u64(base_directory.length, |page_arena|::checked_add_u64(relative_path.length, 16u64));
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |host_io|::path_join_into(move arena, base_directory, relative_path) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as full_path } -> {
+                        let wrote_target_ok: bool8 = blocks? write_target_file(arena_slice(@full_path), payload);
+                        |page_arena|::arena_close(move full_path);
+                        wrote_target_ok
+                    }
+                }
+        }
+    }
+}
+
+public machine classify_complexity_outcome(
+    exit_code: i32,
+    stdout_bytes: @[u8]
+) -> @[u8]
+    reaches none {
+    transition exit_code == 75i32 {
+        true -> "Runner busy",
+        false ->
+            match exit_code == 124i32 || exit_code == 137i32 {
+                true -> "Timed out",
+                false -> {
+                    let last_line: @[u8] = extract_last_line(stdout_bytes);
+                    match exit_code == 0i32 {
+                        true ->
+                            match |byte_text|::bytes_equal(last_line, "Unchanged advisory evidence") {
+                                true -> "Unchanged",
+                                false -> "Unavailable"
+                            },
+                        false ->
+                            match exit_code == 1i32 {
+                                false -> "Unavailable",
+                                true ->
+                                    match |byte_text|::bytes_equal(last_line, "Review required Â· work ceiling increased") {
+                                        true -> "Increased",
+                                        false ->
+                                            match |byte_text|::bytes_equal(last_line, "Review required Â· work ceiling decreased") {
+                                                true -> "Decreased",
+                                                false ->
+                                                    match |byte_text|::bytes_equal(last_line, "Review required Â· incomplete analysis") {
+                                                        true -> "Incomplete",
+                                                        false ->
+                                                            match |byte_text|::bytes_equal(last_line, "Review required Â· numeric coverage changed") {
+                                                                true -> "Coverage changed",
+                                                                false ->
+                                                                    match |byte_text|::bytes_equal(
+                                                                            last_line,
+                                                                            "Review required Â· entry, attribution or expression changed"
+                                                                        ) {
+                                                                        true -> "Evidence changed",
+                                                                        false -> "Unavailable"
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine extract_last_line(
+        bytes: @[u8]
+    ) -> @[u8]
+        reaches none {
+        transition bytes.length == 0u64 {
+            true -> bytes,
+            false -> {
+                let without_lf: u64 = match bytes[bytes.length - 1u64] == 10u8 {
+                    true -> bytes.length - 1u64,
+                    false -> bytes.length
+                };
+                let line_start: u64 = find_prev_newline(bytes, without_lf);
+                let line_end: u64 = trim_cr_end(bytes, line_start, without_lf);
+                @bytes[line_start..line_end]
+            }
+        }
+
+        machine find_prev_newline(
+            data: @[u8],
+            position: u64
+        ) -> u64
+            requires position <= data.length
+            ensures result <= position && result <= data.length
+            terminates by position
+            reaches none {
+            transition position == 0u64 {
+                true -> 0u64,
+                false ->
+                    match data [position - 1u64] == 10u8 {
+                        true -> position,
+                        false -> find_prev_newline(data, position - 1u64)
+                    }
+            }
+        }
+    }
+}

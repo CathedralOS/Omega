@@ -1,0 +1,2252 @@
+use inventory_check.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_samples}/discovery.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/host_io.omg;
+use {xtask_samples}/foundation/json_codec.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+use {xtask_samples}/summary.omg;
+
+// Parses and validates `--sample-gate` JSON reports, tracks exact SHA-256 evidence
+// digests, computes per-host counts, sorted categories, failure clusters, and flagship
+// program matrices for `status-pack`.
+
+public data HostSummary [linear] {
+    target_name: |page_arena|::PageArena;
+    commit_name: |page_arena|::PageArena;
+    mode_name: |page_arena|::PageArena;
+    report_sha256: |page_arena|::PageArena;
+    clusters_json: |page_arena|::PageArena;
+    categories_json: |page_arena|::PageArena;
+    flagship_results: |page_arena|::TextList;
+    present: bool8;
+    dirty: bool8;
+    filtered: bool8;
+    covers_canonical: bool8;
+    total_count: u64;
+    pass_count: u64;
+    rejected_count: u64;
+    incomplete_count: u64;
+    checked_count: u64;
+    no_oracle_count: u64;
+    not_host_runnable_count: u64;
+    fail_count: u64;
+}
+
+public machine host_summary_counts(
+    summary: @HostSummary
+) -> |inventory_check|::OutcomeCounts
+    reaches none {
+    |inventory_check|::OutcomeCounts {
+        total_count: summary.total_count,
+        pass_count: summary.pass_count,
+        rejected_count: summary.rejected_count,
+        incomplete_count: summary.incomplete_count,
+        checked_count: summary.checked_count,
+        no_oracle_count: summary.no_oracle_count,
+        not_host_runnable_count: summary.not_host_runnable_count,
+        fail_count: summary.fail_count
+    }
+}
+
+public data ReportLoadOutcome {
+    case Failed(message: |page_arena|::PageArena);
+    case OutOfMemory;
+    case Ready(summary: HostSummary);
+}
+
+public data EmptyHostOutcome {
+    case OutOfMemory;
+    case Ready(summary: HostSummary);
+}
+
+data FailureClusterState [linear] {
+    keys: |page_arena|::TextList;
+    examples: |page_arena|::TextList;
+    counts_arena: |page_arena|::PageArena;
+}
+
+data CategoryState [linear] {
+    keys: |page_arena|::TextList;
+    groups: |page_arena|::TextList;
+    counts_arena: |page_arena|::PageArena;
+}
+
+data ClusterAccumulator [linear] {
+    clusters: FailureClusterState;
+    categories: CategoryState;
+    flagship_statuses: |page_arena|::TextList;
+    sample_names: |page_arena|::TextList;
+}
+
+data ClusterStepOutcome {
+    case OutOfMemory(state: ClusterAccumulator);
+    case Ready(state: ClusterAccumulator);
+}
+
+data RowWalkOutcome {
+    case Invalid(message: |page_arena|::PageArena);
+    case OutOfMemory;
+    case Ready(counts: |inventory_check|::OutcomeCounts, state: ClusterAccumulator);
+}
+
+public machine host_summary_close(
+    summary: HostSummary
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let HostSummary {
+        target_name,
+        commit_name,
+        mode_name,
+        report_sha256,
+        clusters_json,
+        categories_json,
+        flagship_results,
+        present as _unused_present,
+        dirty as _unused_dirty,
+        filtered as _unused_filtered,
+        covers_canonical as _unused_covers,
+        total_count as _unused_total,
+        pass_count as _unused_pass,
+        rejected_count as _unused_rejected,
+        incomplete_count as _unused_incomplete,
+        checked_count as _unused_checked,
+        no_oracle_count as _unused_no_oracle,
+        not_host_runnable_count as _unused_not_host_runnable,
+        fail_count as _unused_fail
+    } = move summary;
+    |page_arena|::arena_close(move target_name);
+    |page_arena|::arena_close(move commit_name);
+    |page_arena|::arena_close(move mode_name);
+    |page_arena|::arena_close(move report_sha256);
+    |page_arena|::arena_close(move clusters_json);
+    |page_arena|::arena_close(move categories_json);
+    |page_arena|::text_list_close(move flagship_results);
+}
+
+machine close_cluster_accumulator(
+    state: ClusterAccumulator
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ClusterAccumulator { clusters, categories, flagship_statuses, sample_names } = move state;
+    let FailureClusterState { keys, examples, counts_arena } = move clusters;
+    let CategoryState {
+        keys as category_keys,
+        groups as category_groups,
+        counts_arena as category_counts_arena
+    } = move categories;
+    |page_arena|::text_list_close(move keys);
+    |page_arena|::text_list_close(move examples);
+    |page_arena|::arena_close(move counts_arena);
+    |page_arena|::text_list_close(move category_keys);
+    |page_arena|::text_list_close(move category_groups);
+    |page_arena|::arena_close(move category_counts_arena);
+    |page_arena|::text_list_close(move flagship_statuses);
+    |page_arena|::text_list_close(move sample_names);
+}
+
+public machine hosted_target_name(
+    target_index: u64
+) -> @[u8]
+    requires target_index < 6u64
+    reaches none {
+    transition target_index {
+        0u64 -> "linux_x86_64",
+        1u64 -> "linux_arm64",
+        2u64 -> "macos_arm64",
+        3u64 -> "macos_x86_64",
+        4u64 -> "windows_x86_64",
+        _ -> "windows_arm64"
+    }
+}
+
+public machine hosted_target_index(
+    name: @[u8]
+) -> u64
+    reaches none {
+    transition |byte_text|::bytes_equal(name, "linux_x86_64") {
+        true -> 0u64,
+        false ->
+            match |byte_text|::bytes_equal(name, "linux_arm64") {
+                true -> 1u64,
+                false ->
+                    match |byte_text|::bytes_equal(name, "macos_arm64") {
+                        true -> 2u64,
+                        false ->
+                            match |byte_text|::bytes_equal(name, "macos_x86_64") {
+                                true -> 3u64,
+                                false ->
+                                    match |byte_text|::bytes_equal(name, "windows_x86_64") {
+                                        true -> 4u64,
+                                        false ->
+                                            match |byte_text|::bytes_equal(name, "windows_arm64") {
+                                                true -> 5u64,
+                                                false -> 99u64
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine flagship_path(
+    flagship_index: u64
+) -> @[u8]
+    requires flagship_index < 6u64
+    reaches none {
+    transition flagship_index {
+        0u64 -> "samples/programs/gui/window_demo",
+        1u64 -> "samples/programs/gui/dungeon_crawler",
+        2u64 -> "samples/programs/gui/windowed_calculator",
+        3u64 -> "samples/programs/gui/image_viewer",
+        4u64 -> "samples/programs/uefi/uefi_hello",
+        _ -> "samples/apps/squalr"
+    }
+}
+
+public machine allocate_exact_slice(
+    text: @[u8]
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let reserve_bytes: u64 = match text.length == 0u64 {
+        true -> 1u64,
+        false -> text.length
+    };
+    transition |page_arena|::open_arena(reserve_bytes) {
+        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |page_arena|::arena_push_slice(move arena, text) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    |page_arena|::ArenaOpenOutcome::Failed
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+            }
+    }
+}
+
+public machine make_empty_host_summary(
+    target_name: @[u8]
+) -> EmptyHostOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_exact_slice(target_name) {
+        |page_arena|::ArenaOpenOutcome::Failed -> EmptyHostOutcome::OutOfMemory,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as target_arena } ->
+            match allocate_exact_slice("") {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move target_arena);
+                    EmptyHostOutcome::OutOfMemory
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as commit_arena } ->
+                    match allocate_exact_slice("") {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::arena_close(move target_arena);
+                            |page_arena|::arena_close(move commit_arena);
+                            EmptyHostOutcome::OutOfMemory
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as mode_arena } ->
+                            match allocate_exact_slice("") {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |page_arena|::arena_close(move target_arena);
+                                    |page_arena|::arena_close(move commit_arena);
+                                    |page_arena|::arena_close(move mode_arena);
+                                    EmptyHostOutcome::OutOfMemory
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as digest_arena } ->
+                                    match allocate_exact_slice("[]") {
+                                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                                            |page_arena|::arena_close(move target_arena);
+                                            |page_arena|::arena_close(move commit_arena);
+                                            |page_arena|::arena_close(move mode_arena);
+                                            |page_arena|::arena_close(move digest_arena);
+                                            EmptyHostOutcome::OutOfMemory
+                                        },
+                                        |page_arena|::ArenaOpenOutcome::Ready { arena as clusters_arena } ->
+                                            match allocate_exact_slice("[]") {
+                                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                                    |page_arena|::arena_close(move target_arena);
+                                                    |page_arena|::arena_close(move commit_arena);
+                                                    |page_arena|::arena_close(move mode_arena);
+                                                    |page_arena|::arena_close(move digest_arena);
+                                                    |page_arena|::arena_close(move clusters_arena);
+                                                    EmptyHostOutcome::OutOfMemory
+                                                },
+                                                |page_arena|::ArenaOpenOutcome::Ready { arena as categories_arena } ->
+                                                    match make_default_flagships() {
+                                                        |page_arena|::TextListOpenOutcome::Failed -> {
+                                                            |page_arena|::arena_close(move target_arena);
+                                                            |page_arena|::arena_close(move commit_arena);
+                                                            |page_arena|::arena_close(move mode_arena);
+                                                            |page_arena|::arena_close(move digest_arena);
+                                                            |page_arena|::arena_close(move clusters_arena);
+                                                            |page_arena|::arena_close(move categories_arena);
+                                                            EmptyHostOutcome::OutOfMemory
+                                                        },
+                                                        |page_arena|::TextListOpenOutcome::Ready { list as flagships } ->
+                                                            EmptyHostOutcome::Ready {
+                                                                summary: HostSummary {
+                                                                    target_name: move target_arena,
+                                                                    commit_name: move commit_arena,
+                                                                    mode_name: move mode_arena,
+                                                                    report_sha256: move digest_arena,
+                                                                    clusters_json: move clusters_arena,
+                                                                    categories_json: move categories_arena,
+                                                                    flagship_results: move flagships,
+                                                                    present: false,
+                                                                    dirty: false,
+                                                                    filtered: true,
+                                                                    covers_canonical: false,
+                                                                    total_count: 0u64,
+                                                                    pass_count: 0u64,
+                                                                    rejected_count: 0u64,
+                                                                    incomplete_count: 0u64,
+                                                                    checked_count: 0u64,
+                                                                    no_oracle_count: 0u64,
+                                                                    not_host_runnable_count: 0u64,
+                                                                    fail_count: 0u64
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine make_default_flagships(
+) -> |page_arena|::TextListOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
+        |page_arena|::TextListOpenOutcome::Ready { list } -> push_six_not_run(move list, 0u64)
+    }
+
+    machine push_six_not_run(
+        list: |page_arena|::TextList,
+        slot_index: u64
+    ) -> |page_arena|::TextListOpenOutcome
+        requires slot_index <= 6u64
+        terminates by 6u64 - slot_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition slot_index >= 6u64 {
+            true -> |page_arena|::TextListOpenOutcome::Ready { list: move list },
+            false ->
+                match |page_arena|::text_list_push(move list, "not_run") {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        |page_arena|::TextListOpenOutcome::Failed
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as next_list } -> push_six_not_run(move next_list, slot_index + 1u64)
+                }
+        }
+    }
+}
+
+data AccumulatorOpenOutcome {
+    case Failed;
+    case Ready(state: ClusterAccumulator);
+}
+
+machine open_cluster_accumulator(
+) -> AccumulatorOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> AccumulatorOpenOutcome::Failed,
+        |page_arena|::TextListOpenOutcome::Ready { list as keys } ->
+            match |page_arena|::text_list_open() {
+                |page_arena|::TextListOpenOutcome::Failed -> {
+                    |page_arena|::text_list_close(move keys);
+                    AccumulatorOpenOutcome::Failed
+                },
+                |page_arena|::TextListOpenOutcome::Ready { list as examples } ->
+                    match |page_arena|::open_arena(4096u64) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::text_list_close(move keys);
+                            |page_arena|::text_list_close(move examples);
+                            AccumulatorOpenOutcome::Failed
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as counts_arena } ->
+                            open_category_and_flagships(move keys, move examples, move counts_arena)
+                    }
+            }
+    }
+
+    machine open_category_and_flagships(
+        keys: |page_arena|::TextList,
+        examples: |page_arena|::TextList,
+        counts_arena: |page_arena|::PageArena
+    ) -> AccumulatorOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> {
+                |page_arena|::text_list_close(move keys);
+                |page_arena|::text_list_close(move examples);
+                |page_arena|::arena_close(move counts_arena);
+                AccumulatorOpenOutcome::Failed
+            },
+            |page_arena|::TextListOpenOutcome::Ready { list as category_keys } ->
+                match |page_arena|::text_list_open() {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move keys);
+                        |page_arena|::text_list_close(move examples);
+                        |page_arena|::arena_close(move counts_arena);
+                        |page_arena|::text_list_close(move category_keys);
+                        AccumulatorOpenOutcome::Failed
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as category_groups } ->
+                        match |page_arena|::open_arena(4096u64) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::text_list_close(move keys);
+                                |page_arena|::text_list_close(move examples);
+                                |page_arena|::arena_close(move counts_arena);
+                                |page_arena|::text_list_close(move category_keys);
+                                |page_arena|::text_list_close(move category_groups);
+                                AccumulatorOpenOutcome::Failed
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as category_counts_arena } ->
+                                open_flagships_and_names(
+                                    move keys,
+                                    move examples,
+                                    move counts_arena,
+                                    move category_keys,
+                                    move category_groups,
+                                    move category_counts_arena
+                                )
+                        }
+                }
+        }
+    }
+
+    machine open_flagships_and_names(
+        keys: |page_arena|::TextList,
+        examples: |page_arena|::TextList,
+        counts_arena: |page_arena|::PageArena,
+        category_keys: |page_arena|::TextList,
+        category_groups: |page_arena|::TextList,
+        category_counts_arena: |page_arena|::PageArena
+    ) -> AccumulatorOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition make_default_flagships() {
+            |page_arena|::TextListOpenOutcome::Failed -> {
+                |page_arena|::text_list_close(move keys);
+                |page_arena|::text_list_close(move examples);
+                |page_arena|::arena_close(move counts_arena);
+                |page_arena|::text_list_close(move category_keys);
+                |page_arena|::text_list_close(move category_groups);
+                |page_arena|::arena_close(move category_counts_arena);
+                AccumulatorOpenOutcome::Failed
+            },
+            |page_arena|::TextListOpenOutcome::Ready { list as flagship_statuses } ->
+                match |page_arena|::text_list_open() {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move keys);
+                        |page_arena|::text_list_close(move examples);
+                        |page_arena|::arena_close(move counts_arena);
+                        |page_arena|::text_list_close(move category_keys);
+                        |page_arena|::text_list_close(move category_groups);
+                        |page_arena|::arena_close(move category_counts_arena);
+                        |page_arena|::text_list_close(move flagship_statuses);
+                        AccumulatorOpenOutcome::Failed
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as sample_names } -> {
+                        let initial_accumulator: ClusterAccumulator = ClusterAccumulator {
+                            clusters: FailureClusterState {
+                                keys: move keys,
+                                examples: move examples,
+                                counts_arena: move counts_arena
+                            },
+                            categories: CategoryState {
+                                keys: move category_keys,
+                                groups: move category_groups,
+                                counts_arena: move category_counts_arena
+                            },
+                            flagship_statuses: move flagship_statuses,
+                            sample_names: move sample_names
+                        };
+                        AccumulatorOpenOutcome::Ready { state: move initial_accumulator }
+                    }
+                }
+        }
+    }
+}
+
+machine make_load_error(
+    prefix: @[u8],
+    detail: @[u8]
+) -> ReportLoadOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let exact_bytes: u64 = |page_arena|::checked_add_u64(prefix.length, detail.length);
+    let reserve_bytes: u64 = match exact_bytes == 0u64 {
+        true -> 1u64,
+        false -> exact_bytes
+    };
+    transition |page_arena|::open_arena(reserve_bytes) {
+        |page_arena|::ArenaOpenOutcome::Failed -> ReportLoadOutcome::OutOfMemory,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |page_arena|::arena_push_slice(move arena, prefix) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    ReportLoadOutcome::OutOfMemory
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as prefixed } ->
+                    match |page_arena|::arena_push_slice(move prefixed, detail) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            ReportLoadOutcome::OutOfMemory
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as message } -> ReportLoadOutcome::Failed { message: move message }
+                    }
+            }
+    }
+}
+
+public machine load_and_summarize_report(
+    report_path: @[u8],
+    expected_commit: @[u8],
+    clean_revision: @[u8],
+    allow_dirty: bool8,
+    canonical: @|discovery|::SampleInventory
+) -> ReportLoadOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |host_io|::read_file_exact(report_path) {
+        |host_io|::FileReadOutcome::Failed { kind as _unused_read_kind } -> make_load_error("cannot read --sample-gate file: ", report_path),
+        |host_io|::FileReadOutcome::Ready { arena as file_arena } -> {
+            let file_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@file_arena.run);
+            let file_length: u64 = |page_arena|::minimum_u64(file_arena.used_bytes, file_bytes.length);
+            let outcome: ReportLoadOutcome = summarize_report_bytes(
+                @file_bytes[0..file_length],
+                report_path,
+                expected_commit,
+                clean_revision,
+                allow_dirty,
+                canonical
+            );
+            |page_arena|::arena_close(move file_arena);
+            outcome
+        }
+    }
+}
+
+public machine summarize_report_bytes(
+    file_slice: @[u8],
+    report_path: @[u8],
+    expected_commit: @[u8],
+    clean_revision: @[u8],
+    allow_dirty: bool8,
+    canonical: @|discovery|::SampleInventory
+) -> ReportLoadOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::open_arena(64u64) {
+        |page_arena|::ArenaOpenOutcome::Failed -> ReportLoadOutcome::OutOfMemory,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as digest_buffer } ->
+            match |host_io|::push_sha256_hex(move digest_buffer, file_slice) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    ReportLoadOutcome::OutOfMemory
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as digest_arena } ->
+                    match |json_codec|::json_parse(file_slice) {
+                        |json_codec|::JsonParseOutcome::Error { offset as _unused_parse_offset } -> {
+                            |page_arena|::arena_close(move digest_arena);
+                            make_load_error("invalid JSON in --sample-gate file: ", report_path)
+                        },
+                        |json_codec|::JsonParseOutcome::Ok { document } -> {
+                            let outcome: ReportLoadOutcome = parse_and_validate_document(
+                                @document,
+                                move digest_arena,
+                                report_path,
+                                expected_commit,
+                                clean_revision,
+                                allow_dirty,
+                                canonical
+                            );
+                            |json_codec|::json_document_close(move document);
+                            outcome
+                        }
+                    }
+            }
+    }
+
+    machine parse_and_validate_document(
+        document: @|json_codec|::JsonDocument,
+        report_sha256: |page_arena|::PageArena,
+        report_path: @[u8],
+        expected_commit: @[u8],
+        clean_revision: @[u8],
+        allow_dirty: bool8,
+        canonical: @|discovery|::SampleInventory
+    ) -> ReportLoadOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let root: u64 = document.root_node;
+        let document_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+        transition |json_codec|::json_node_kind(document, root) == |json_codec|::JSON_OBJECT {
+            false -> {
+                |page_arena|::arena_close(move report_sha256);
+                make_load_error("sample-gate report root must be a JSON object: ", report_path)
+            },
+            true -> {
+                let target_node: u64 = |json_codec|::json_object_get(document, root, "target");
+                let commit_node: u64 = |json_codec|::json_object_get(document, root, "commit");
+                let mode_node: u64 = |json_codec|::json_object_get(document, root, "mode");
+                let dirty_inputs_node: u64 = |json_codec|::json_object_get(document, root, "dirty_inputs_sha256");
+                let filtered_node: u64 = |json_codec|::json_object_get(document, root, "filtered");
+                let samples_node: u64 = |json_codec|::json_object_get(document, root, "samples");
+
+                let target_ok: bool8 = |json_codec|::json_node_kind(document, target_node) == |json_codec|::JSON_STRING && hosted_target_index(slice_span(
+                    |json_codec|::json_node_span(document, target_node),
+                    document_bytes
+                )) < 6u64;
+                let mode_ok: bool8 = |json_codec|::json_node_kind(document, mode_node) == |json_codec|::JSON_STRING && |byte_text|::is_trimmed_non_empty(slice_span(
+                    |json_codec|::json_node_span(document, mode_node),
+                    document_bytes
+                ));
+                let commit_ok: bool8 = |json_codec|::json_node_kind(document, commit_node) == |json_codec|::JSON_STRING && |byte_text|::is_trimmed_non_empty(slice_span(
+                    |json_codec|::json_node_span(document, commit_node),
+                    document_bytes
+                ));
+                let samples_ok: bool8 = |json_codec|::json_node_kind(document, samples_node) == |json_codec|::JSON_ARRAY;
+
+                let dirty_node_kind: u64 = |json_codec|::json_node_kind(document, dirty_inputs_node);
+                let dirty_type_ok: bool8 = dirty_inputs_node == |json_codec|::JSON_INVALID_NODE || dirty_node_kind == |json_codec|::JSON_NULL
+                    || dirty_node_kind == |json_codec|::JSON_STRING;
+                let has_dirty_inputs: bool8 = dirty_node_kind == |json_codec|::JSON_STRING && slice_span(
+                    |json_codec|::json_node_span(document, dirty_inputs_node),
+                    document_bytes
+                ).length > 0u64;
+
+                let filtered_kind: u64 = |json_codec|::json_node_kind(document, filtered_node);
+                let filtered_type_ok: bool8 = filtered_node == |json_codec|::JSON_INVALID_NODE || filtered_kind == |json_codec|::JSON_BOOL;
+                let is_filtered: bool8 = filtered_node != |json_codec|::JSON_INVALID_NODE && filtered_kind == |json_codec|::JSON_BOOL && |json_codec|::json_node_bool(
+                    document,
+                    filtered_node
+                );
+
+                let report_commit: @[u8] = slice_span(|json_codec|::json_node_span(document, commit_node), document_bytes);
+                let commit_matches: bool8 = expected_commit.length == 0u64 || |byte_text|::bytes_equal(report_commit, expected_commit);
+
+                match !target_ok {
+                    true -> {
+                        |page_arena|::arena_close(move report_sha256);
+                        make_load_error("sample-gate report missing or unknown `target`: ", report_path)
+                    },
+                    false ->
+                        match !mode_ok {
+                            true -> {
+                                |page_arena|::arena_close(move report_sha256);
+                                make_load_error("sample-gate report missing required `mode` string: ", report_path)
+                            },
+                            false ->
+                                match !commit_ok {
+                                    true -> {
+                                        |page_arena|::arena_close(move report_sha256);
+                                        make_load_error("sample-gate report missing required `commit` string: ", report_path)
+                                    },
+                                    false ->
+                                        match !commit_matches {
+                                            true -> {
+                                                |page_arena|::arena_close(move report_sha256);
+                                                make_load_error("mismatched commits across reports: ", report_path)
+                                            },
+                                            false ->
+                                                match !samples_ok || !dirty_type_ok || !filtered_type_ok {
+                                                    true -> {
+                                                        |page_arena|::arena_close(move report_sha256);
+                                                        make_load_error(
+                                                            "sample-gate report has invalid `samples`, `filtered`, or `dirty_inputs_sha256`: ",
+                                                            report_path
+                                                        )
+                                                    },
+                                                    false ->
+                                                        match has_dirty_inputs && !allow_dirty {
+                                                            true -> {
+                                                                |page_arena|::arena_close(move report_sha256);
+                                                                make_load_error(
+                                                                    "report was recorded on a dirty worktree (pass --allow-dirty to include it explicitly): ",
+                                                                    report_path
+                                                                )
+                                                            },
+                                                            false -> {
+                                                                let target_slice: @[u8] = slice_span(
+                                                                    |json_codec|::json_node_span(document, target_node),
+                                                                    document_bytes
+                                                                );
+                                                                let mode_slice: @[u8] = slice_span(
+                                                                    |json_codec|::json_node_span(document, mode_node),
+                                                                    document_bytes
+                                                                );
+                                                                build_validated_summary(
+                                                                    document,
+                                                                    document_bytes,
+                                                                    samples_node,
+                                                                    target_slice,
+                                                                    mode_slice,
+                                                                    expected_commit,
+                                                                    report_commit,
+                                                                    clean_revision,
+                                                                    has_dirty_inputs,
+                                                                    is_filtered,
+                                                                    move report_sha256,
+                                                                    canonical
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine build_validated_summary(
+        document: @|json_codec|::JsonDocument,
+        document_bytes: @[u8],
+        samples_node: u64,
+        target_slice: @[u8],
+        mode_slice: @[u8],
+        expected_commit: @[u8],
+        report_commit: @[u8],
+        clean_revision: @[u8],
+        report_dirty: bool8,
+        is_filtered: bool8,
+        report_sha256: |page_arena|::PageArena,
+        canonical: @|discovery|::SampleInventory
+    ) -> ReportLoadOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let row_count: u64 = |json_codec|::json_container_length(document, samples_node);
+        transition open_cluster_accumulator() {
+            AccumulatorOpenOutcome::Failed -> {
+                |page_arena|::arena_close(move report_sha256);
+                ReportLoadOutcome::OutOfMemory
+            },
+            AccumulatorOpenOutcome::Ready { state as initial_state } ->
+                walk_rows_and_finalize(
+                    document,
+                    document_bytes,
+                    samples_node,
+                    row_count,
+                    target_slice,
+                    mode_slice,
+                    expected_commit,
+                    report_commit,
+                    clean_revision,
+                    report_dirty,
+                    is_filtered,
+                    move report_sha256,
+                    canonical,
+                    move initial_state
+                )
+        }
+    }
+
+    machine walk_rows_and_finalize(
+        document: @|json_codec|::JsonDocument,
+        document_bytes: @[u8],
+        samples_node: u64,
+        row_count: u64,
+        target_slice: @[u8],
+        mode_slice: @[u8],
+        expected_commit: @[u8],
+        report_commit: @[u8],
+        clean_revision: @[u8],
+        report_dirty: bool8,
+        is_filtered: bool8,
+        report_sha256: |page_arena|::PageArena,
+        canonical: @|discovery|::SampleInventory,
+        accumulator: ClusterAccumulator
+    ) -> ReportLoadOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition step_sample_rows(document, document_bytes, samples_node, 0u64, row_count, |inventory_check|::empty_counts(), move accumulator) {
+            RowWalkOutcome::OutOfMemory -> {
+                |page_arena|::arena_close(move report_sha256);
+                ReportLoadOutcome::OutOfMemory
+            },
+            RowWalkOutcome::Invalid { message } -> {
+                |page_arena|::arena_close(move report_sha256);
+                ReportLoadOutcome::Failed { message: move message }
+            },
+            RowWalkOutcome::Ready { counts, state } -> {
+                let covers: bool8 = match expected_commit.length > 0u64 {
+                    true ->
+                        |inventory_check|::report_covers_inventory(canonical, @state.sample_names, expected_commit, report_commit, clean_revision, is_filtered),
+                    false ->
+                        |inventory_check|::report_covers_inventory(canonical, @state.sample_names, report_commit, report_commit, clean_revision, is_filtered)
+                };
+                finalize_host_summary(target_slice, report_commit, mode_slice, report_dirty, is_filtered, covers, counts, move report_sha256, move state)
+            }
+        }
+    }
+}
+
+machine finalize_host_summary(
+    target_slice: @[u8],
+    commit_slice: @[u8],
+    mode_slice: @[u8],
+    report_dirty: bool8,
+    is_filtered: bool8,
+    covers_canonical: bool8,
+    counts: |inventory_check|::OutcomeCounts,
+    report_sha256: |page_arena|::PageArena,
+    state: ClusterAccumulator
+) -> ReportLoadOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ClusterAccumulator { clusters, categories, flagship_statuses, sample_names } = move state;
+    let FailureClusterState { keys, examples, counts_arena } = move clusters;
+    let CategoryState {
+        keys as category_keys,
+        groups as category_groups,
+        counts_arena as category_counts_arena
+    } = move categories;
+    |page_arena|::text_list_close(move sample_names);
+    let clusters_outcome: |page_arena|::ArenaOpenOutcome = build_clusters_for_host_json(target_slice, @keys, @examples, @counts_arena);
+    |page_arena|::text_list_close(move keys);
+    |page_arena|::text_list_close(move examples);
+    |page_arena|::arena_close(move counts_arena);
+
+    transition move clusters_outcome {
+        |page_arena|::ArenaOpenOutcome::Failed -> {
+            |page_arena|::text_list_close(move category_keys);
+            |page_arena|::text_list_close(move category_groups);
+            |page_arena|::arena_close(move category_counts_arena);
+            |page_arena|::arena_close(move report_sha256);
+            |page_arena|::text_list_close(move flagship_statuses);
+            ReportLoadOutcome::OutOfMemory
+        },
+        |page_arena|::ArenaOpenOutcome::Ready { arena as clusters_json } -> {
+            let categories_outcome: |page_arena|::ArenaOpenOutcome = build_categories_json(@category_keys, @category_groups, @category_counts_arena);
+            |page_arena|::text_list_close(move category_keys);
+            |page_arena|::text_list_close(move category_groups);
+            |page_arena|::arena_close(move category_counts_arena);
+            match move categories_outcome {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move clusters_json);
+                    |page_arena|::arena_close(move report_sha256);
+                    |page_arena|::text_list_close(move flagship_statuses);
+                    ReportLoadOutcome::OutOfMemory
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as categories_json } ->
+                    match allocate_exact_slice(target_slice) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::arena_close(move clusters_json);
+                            |page_arena|::arena_close(move categories_json);
+                            |page_arena|::arena_close(move report_sha256);
+                            |page_arena|::text_list_close(move flagship_statuses);
+                            ReportLoadOutcome::OutOfMemory
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as target_arena } ->
+                            match allocate_exact_slice(commit_slice) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |page_arena|::arena_close(move target_arena);
+                                    |page_arena|::arena_close(move clusters_json);
+                                    |page_arena|::arena_close(move categories_json);
+                                    |page_arena|::arena_close(move report_sha256);
+                                    |page_arena|::text_list_close(move flagship_statuses);
+                                    ReportLoadOutcome::OutOfMemory
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as commit_arena } ->
+                                    match allocate_exact_slice(mode_slice) {
+                                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                                            |page_arena|::arena_close(move target_arena);
+                                            |page_arena|::arena_close(move commit_arena);
+                                            |page_arena|::arena_close(move clusters_json);
+                                            |page_arena|::arena_close(move categories_json);
+                                            |page_arena|::arena_close(move report_sha256);
+                                            |page_arena|::text_list_close(move flagship_statuses);
+                                            ReportLoadOutcome::OutOfMemory
+                                        },
+                                        |page_arena|::ArenaOpenOutcome::Ready { arena as mode_arena } ->
+                                            ReportLoadOutcome::Ready {
+                                                summary: HostSummary {
+                                                    target_name: move target_arena,
+                                                    commit_name: move commit_arena,
+                                                    mode_name: move mode_arena,
+                                                    report_sha256: move report_sha256,
+                                                    clusters_json: move clusters_json,
+                                                    categories_json: move categories_json,
+                                                    flagship_results: move flagship_statuses,
+                                                    present: true,
+                                                    dirty: report_dirty,
+                                                    filtered: is_filtered,
+                                                    covers_canonical: covers_canonical,
+                                                    total_count: counts.total_count,
+                                                    pass_count: counts.pass_count,
+                                                    rejected_count: counts.rejected_count,
+                                                    incomplete_count: counts.incomplete_count,
+                                                    checked_count: counts.checked_count,
+                                                    no_oracle_count: counts.no_oracle_count,
+                                                    not_host_runnable_count: counts.not_host_runnable_count,
+                                                    fail_count: counts.fail_count
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine step_sample_rows(
+    document: @|json_codec|::JsonDocument,
+    document_bytes: @[u8],
+    samples_node: u64,
+    row_index: u64,
+    row_count: u64,
+    counts: |inventory_check|::OutcomeCounts,
+    state: ClusterAccumulator
+) -> RowWalkOutcome
+    requires row_index <= row_count
+    terminates by row_count - row_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition row_index >= row_count {
+        true -> RowWalkOutcome::Ready { counts: counts, state: move state },
+        false -> {
+            let row_node: u64 = |json_codec|::json_array_get(document, samples_node, row_index);
+            match |json_codec|::json_node_kind(document, row_node) == |json_codec|::JSON_OBJECT {
+                false -> {
+                    close_cluster_accumulator(move state);
+                    match allocate_exact_slice("sample row must be a JSON object") {
+                        |page_arena|::ArenaOpenOutcome::Failed -> RowWalkOutcome::OutOfMemory,
+                        |page_arena|::ArenaOpenOutcome::Ready { arena } -> RowWalkOutcome::Invalid { message: move arena }
+                    }
+                },
+                true -> {
+                    let sample_node: u64 = |json_codec|::json_object_get(document, row_node, "sample");
+                    let result_node: u64 = |json_codec|::json_object_get(document, row_node, "result");
+                    let detail_node: u64 = |json_codec|::json_object_get(document, row_node, "detail");
+                    let fields_valid: bool8 = |json_codec|::json_node_kind(document, sample_node) == |json_codec|::JSON_STRING && |json_codec|::json_node_kind(
+                        document,
+                        result_node
+                    ) == |json_codec|::JSON_STRING && (detail_node == |json_codec|::JSON_INVALID_NODE || |json_codec|::json_node_kind(document, detail_node) == |json_codec|::JSON_STRING);
+                    match fields_valid {
+                        false -> {
+                            close_cluster_accumulator(move state);
+                            match allocate_exact_slice("sample row missing string `sample` or `result`, or non-string `detail`") {
+                                |page_arena|::ArenaOpenOutcome::Failed -> RowWalkOutcome::OutOfMemory,
+                                |page_arena|::ArenaOpenOutcome::Ready { arena } -> RowWalkOutcome::Invalid { message: move arena }
+                            }
+                        },
+                        true -> {
+                            let sample_name: @[u8] = slice_span(|json_codec|::json_node_span(document, sample_node), document_bytes);
+                            let result_label: @[u8] = slice_span(|json_codec|::json_node_span(document, result_node), document_bytes);
+                            let detail_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, detail_node);
+                            let kind: |inventory_check|::OutcomeKind = |inventory_check|::classify_outcome_kind(result_label);
+                            let next_counts: |inventory_check|::OutcomeCounts = |inventory_check|::increment_outcome_counts(counts, kind);
+
+                            match record_sample_row(document_bytes, sample_name, result_label, detail_span, kind, move state) {
+                                ClusterStepOutcome::OutOfMemory { state as leftover } -> {
+                                    close_cluster_accumulator(move leftover);
+                                    RowWalkOutcome::OutOfMemory
+                                },
+                                ClusterStepOutcome::Ready { state as next_state } ->
+                                    step_sample_rows(document, document_bytes, samples_node, row_index + 1u64, row_count, next_counts, move next_state)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record_sample_row(
+    document_bytes: @[u8],
+    sample_name: @[u8],
+    result_label: @[u8],
+    detail_span: |byte_text|::ByteSpan,
+    kind: |inventory_check|::OutcomeKind,
+    state: ClusterAccumulator
+) -> ClusterStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ClusterAccumulator { clusters, categories, flagship_statuses, sample_names } = move state;
+    transition |page_arena|::text_list_push(move sample_names, sample_name) {
+        |page_arena|::TextListOutcome::Failed { list as kept_names } ->
+            ClusterStepOutcome::OutOfMemory {
+                state: ClusterAccumulator {
+                    clusters: move clusters,
+                    categories: move categories,
+                    flagship_statuses: move flagship_statuses,
+                    sample_names: move kept_names
+                }
+            },
+        |page_arena|::TextListOutcome::Ready { list as next_names } ->
+            match update_flagship_statuses(move flagship_statuses, sample_name, result_label, 0u64) {
+                |page_arena|::TextListOutcome::Failed { list as kept_flagships } ->
+                    ClusterStepOutcome::OutOfMemory {
+                        state: ClusterAccumulator {
+                            clusters: move clusters,
+                            categories: move categories,
+                            flagship_statuses: move kept_flagships,
+                            sample_names: move next_names
+                        }
+                    },
+                |page_arena|::TextListOutcome::Ready { list as next_flags } -> {
+                    let intermediate: ClusterAccumulator = ClusterAccumulator {
+                        clusters: move clusters,
+                        categories: move categories,
+                        flagship_statuses: move next_flags,
+                        sample_names: move next_names
+                    };
+                    match record_category_sample(sample_name, kind, move intermediate) {
+                        ClusterStepOutcome::OutOfMemory { state as kept_after_categories } ->
+                            ClusterStepOutcome::OutOfMemory { state: move kept_after_categories },
+                        ClusterStepOutcome::Ready { state as after_categories } ->
+                            match |byte_text|::bytes_equal(result_label, "fail") {
+                                true -> record_failure_cluster(document_bytes, detail_span, sample_name, move after_categories),
+                                false -> ClusterStepOutcome::Ready { state: move after_categories }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine update_flagship_statuses(
+    existing_statuses: |page_arena|::TextList,
+    sample_name: @[u8],
+    result_label: @[u8],
+    slot_index: u64
+) -> |page_arena|::TextListOutcome
+    requires slot_index <= 6u64
+    terminates by 6u64 - slot_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition slot_index >= 6u64 {
+        true -> |page_arena|::TextListOutcome::Ready { list: move existing_statuses },
+        false -> {
+            let prefix: @[u8] = flagship_path(slot_index);
+            let matches_prefix: bool8 = |byte_text|::bytes_equal(sample_name, prefix) || (sample_name.length > prefix.length && |byte_text|::starts_with(
+                sample_name,
+                prefix
+            ) && sample_name[prefix.length] == 47u8);
+            match matches_prefix {
+                false -> update_flagship_statuses(move existing_statuses, sample_name, result_label, slot_index + 1u64),
+                true -> {
+                    let current_status: @[u8] = list_item_view(@existing_statuses, slot_index);
+                    let next_status: @[u8] = match |byte_text|::bytes_equal(current_status, "fail") {
+                        true -> "fail",
+                        false -> result_label
+                    };
+                    match rebuild_flagships_at_slot(move existing_statuses, slot_index, next_status) {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+                        |page_arena|::TextListOutcome::Ready { list as updated_list } ->
+                            update_flagship_statuses(move updated_list, sample_name, result_label, slot_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine rebuild_flagships_at_slot(
+        old_list: |page_arena|::TextList,
+        target_slot: u64,
+        replacement: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        requires target_slot < 6u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOutcome::Failed { list: move old_list },
+            |page_arena|::TextListOpenOutcome::Ready { list as fresh_list } ->
+                match copy_with_replacement(@old_list, move fresh_list, 0u64, target_slot, replacement) {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move old_list);
+                        |page_arena|::TextListOutcome::Failed { list: move kept }
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready_list } -> {
+                        |page_arena|::text_list_close(move old_list);
+                        |page_arena|::TextListOutcome::Ready { list: move ready_list }
+                    }
+                }
+        }
+    }
+
+    machine copy_with_replacement(
+        old_list: @|page_arena|::TextList,
+        new_list: |page_arena|::TextList,
+        slot_index: u64,
+        target_slot: u64,
+        replacement: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        requires slot_index <= 6u64
+        terminates by 6u64 - slot_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition slot_index >= 6u64 {
+            true -> |page_arena|::TextListOutcome::Ready { list: move new_list },
+            false ->
+                match slot_index == target_slot {
+                    true ->
+                        match |page_arena|::text_list_push(move new_list, replacement) {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+                            |page_arena|::TextListOutcome::Ready { list as next_list } ->
+                                copy_with_replacement(old_list, move next_list, slot_index + 1u64, target_slot, replacement)
+                        },
+                    false ->
+                        match |page_arena|::text_list_push(move new_list, list_item_view(old_list, slot_index)) {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+                            |page_arena|::TextListOutcome::Ready { list as next_list } ->
+                                copy_with_replacement(old_list, move next_list, slot_index + 1u64, target_slot, replacement)
+                        }
+                }
+        }
+    }
+}
+
+machine extract_sub_segment_span(
+    sample_name: @[u8]
+) -> |byte_text|::ByteSpan
+    ensures result.start <= result.end, result.end <= sample_name.length
+    reaches none {
+    let base_start: u64 = match |byte_text|::starts_with(sample_name, "samples/") && sample_name.length >= 8u64 {
+        true -> 8u64,
+        false -> 0u64
+    };
+    let first_slash: u64 = |byte_text|::find_byte(sample_name, 47u8, base_start);
+    transition first_slash >= sample_name.length {
+        true -> |inventory_check|::extract_inventory_group_span(sample_name),
+        false -> {
+            let after_first: u64 = first_slash + 1u64;
+            let second_slash: u64 = |byte_text|::find_byte(sample_name, 47u8, after_first);
+            |byte_text|::ByteSpan { start: after_first, end: second_slash }
+        }
+    }
+}
+
+machine build_category_arena(
+    group_slice: @[u8],
+    subcategory_slice: @[u8]
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let exact_bytes: u64 = |page_arena|::checked_add_u64(group_slice.length, |page_arena|::checked_add_u64(subcategory_slice.length, 1u64));
+    transition |page_arena|::open_arena(exact_bytes) {
+        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |page_arena|::arena_push_slice(move arena, group_slice) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    |page_arena|::ArenaOpenOutcome::Failed
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as with_group } ->
+                    match |page_arena|::arena_push_byte(move with_group, 47u8) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            |page_arena|::ArenaOpenOutcome::Failed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as with_slash } ->
+                            match |page_arena|::arena_push_slice(move with_slash, subcategory_slice) {
+                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                    |page_arena|::arena_close(move kept);
+                                    |page_arena|::ArenaOpenOutcome::Failed
+                                },
+                                |page_arena|::ArenaGrowOutcome::Ready { arena as complete } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move complete }
+                            }
+                    }
+            }
+    }
+}
+
+machine record_category_sample(
+    sample_name: @[u8],
+    kind: |inventory_check|::OutcomeKind,
+    state: ClusterAccumulator
+) -> ClusterStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let group_span: |byte_text|::ByteSpan = |inventory_check|::extract_inventory_group_span(sample_name);
+    let subcategory_span: |byte_text|::ByteSpan = extract_sub_segment_span(sample_name);
+    transition group_span.end > group_span.start {
+        true ->
+            match subcategory_span.end > subcategory_span.start {
+                true ->
+                    record_category_with_slices(
+                        @sample_name[group_span.start..group_span.end],
+                        @sample_name[subcategory_span.start..subcategory_span.end],
+                        kind,
+                        move state
+                    ),
+                false ->
+                    record_category_with_slices(
+                        @sample_name[group_span.start..group_span.end],
+                        @sample_name[group_span.start..group_span.end],
+                        kind,
+                        move state
+                    )
+            },
+        false ->
+            match subcategory_span.end > subcategory_span.start {
+                true -> record_category_with_slices("other", @sample_name[subcategory_span.start..subcategory_span.end], kind, move state),
+                false -> record_category_with_slices("other", "other", kind, move state)
+            }
+    }
+
+    machine record_category_with_slices(
+        group_slice: @[u8],
+        subcategory_slice: @[u8],
+        kind: |inventory_check|::OutcomeKind,
+        state: ClusterAccumulator
+    ) -> ClusterStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition build_category_arena(group_slice, subcategory_slice) {
+            |page_arena|::ArenaOpenOutcome::Failed -> ClusterStepOutcome::OutOfMemory { state: move state },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as category_arena } -> {
+                let category_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@category_arena.run);
+                let category_length: u64 = |page_arena|::minimum_u64(category_arena.used_bytes, category_bytes.length);
+                let category_slice: @[u8] = @category_bytes[0..category_length];
+                let total_categories: u64 = |page_arena|::text_list_count(@state.categories.keys);
+                let existing_slot: u64 = find_text_slot(@state.categories.keys, category_slice, 0u64, total_categories);
+                let stepped: ClusterStepOutcome = match existing_slot < total_categories {
+                    true -> update_existing_category(move state, existing_slot, kind),
+                    false -> insert_new_category(move state, category_slice, group_slice, kind)
+                };
+                |page_arena|::arena_close(move category_arena);
+                stepped
+            }
+        }
+    }
+
+    machine update_existing_category(
+        state: ClusterAccumulator,
+        slot_index: u64,
+        kind: |inventory_check|::OutcomeKind
+    ) -> ClusterStepOutcome
+        reaches none {
+        let ClusterAccumulator { clusters, categories, flagship_statuses, sample_names } = move state;
+        let CategoryState {
+            keys as category_keys,
+            groups as category_groups,
+            counts_arena as category_counts_arena
+        } = move categories;
+        mutable work_counts: |page_arena|::PageArena = move category_counts_arena;
+        let current: |inventory_check|::OutcomeCounts = read_category_counts(@work_counts, slot_index);
+        let incremented: |inventory_check|::OutcomeCounts = |inventory_check|::increment_outcome_counts(current, kind);
+        write_category_counts(@mutable work_counts, slot_index, incremented);
+        ClusterStepOutcome::Ready {
+            state: ClusterAccumulator {
+                clusters: move clusters,
+                categories: CategoryState {
+                    keys: move category_keys,
+                    groups: move category_groups,
+                    counts_arena: move work_counts
+                },
+                flagship_statuses: move flagship_statuses,
+                sample_names: move sample_names
+            }
+        }
+    }
+
+    machine insert_new_category(
+        state: ClusterAccumulator,
+        category_slice: @[u8],
+        group_slice: @[u8],
+        kind: |inventory_check|::OutcomeKind
+    ) -> ClusterStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ClusterAccumulator { clusters, categories, flagship_statuses, sample_names } = move state;
+        let CategoryState {
+            keys as category_keys,
+            groups as category_groups,
+            counts_arena as category_counts_arena
+        } = move categories;
+        transition |page_arena|::text_list_push(move category_keys, category_slice) {
+            |page_arena|::TextListOutcome::Failed { list as kept_keys } ->
+                ClusterStepOutcome::OutOfMemory {
+                    state: ClusterAccumulator {
+                        clusters: move clusters,
+                        categories: CategoryState {
+                            keys: move kept_keys,
+                            groups: move category_groups,
+                            counts_arena: move category_counts_arena
+                        },
+                        flagship_statuses: move flagship_statuses,
+                        sample_names: move sample_names
+                    }
+                },
+            |page_arena|::TextListOutcome::Ready { list as next_category_keys } ->
+                match |page_arena|::text_list_push(move category_groups, group_slice) {
+                    |page_arena|::TextListOutcome::Failed { list as kept_groups } ->
+                        ClusterStepOutcome::OutOfMemory {
+                            state: ClusterAccumulator {
+                                clusters: move clusters,
+                                categories: CategoryState {
+                                    keys: move next_category_keys,
+                                    groups: move kept_groups,
+                                    counts_arena: move category_counts_arena
+                                },
+                                flagship_statuses: move flagship_statuses,
+                                sample_names: move sample_names
+                            }
+                        },
+                    |page_arena|::TextListOutcome::Ready { list as next_groups } -> {
+                        let initial_counts: |inventory_check|::OutcomeCounts = |inventory_check|::increment_outcome_counts(
+                            |inventory_check|::empty_counts(),
+                            kind
+                        );
+                        match append_category_counts(move category_counts_arena, initial_counts) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept_counts } ->
+                                ClusterStepOutcome::OutOfMemory {
+                                    state: ClusterAccumulator {
+                                        clusters: move clusters,
+                                        categories: CategoryState {
+                                            keys: move next_category_keys,
+                                            groups: move next_groups,
+                                            counts_arena: move kept_counts
+                                        },
+                                        flagship_statuses: move flagship_statuses,
+                                        sample_names: move sample_names
+                                    }
+                                },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as next_category_counts } ->
+                                ClusterStepOutcome::Ready {
+                                    state: ClusterAccumulator {
+                                        clusters: move clusters,
+                                        categories: CategoryState {
+                                            keys: move next_category_keys,
+                                            groups: move next_groups,
+                                            counts_arena: move next_category_counts
+                                        },
+                                        flagship_statuses: move flagship_statuses,
+                                        sample_names: move sample_names
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine record_failure_cluster(
+    document_bytes: @[u8],
+    detail_span: |byte_text|::ByteSpan,
+    sample_name: @[u8],
+    state: ClusterAccumulator
+) -> ClusterStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let detail_slice: @[u8] = slice_span(detail_span, document_bytes);
+    let diagnostic_reserve: u64 = |page_arena|::checked_add_u64(detail_slice.length, 256u64);
+    transition |page_arena|::open_arena(diagnostic_reserve) {
+        |page_arena|::ArenaOpenOutcome::Failed -> ClusterStepOutcome::OutOfMemory { state: move state },
+        |page_arena|::ArenaOpenOutcome::Ready { arena as empty_diagnostic } ->
+            match |summary|::push_normalized_diagnostic(move empty_diagnostic, detail_slice) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    ClusterStepOutcome::OutOfMemory { state: move state }
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as diagnostic_arena } -> {
+                    let diagnostic_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@diagnostic_arena.run);
+                    let diagnostic_length: u64 = |page_arena|::minimum_u64(diagnostic_arena.used_bytes, diagnostic_bytes.length);
+                    let outcome: ClusterStepOutcome = record_normalized_cluster(@diagnostic_bytes[0..diagnostic_length], sample_name, move state);
+                    |page_arena|::arena_close(move diagnostic_arena);
+                    outcome
+                }
+            }
+    }
+
+    machine record_normalized_cluster(
+        diagnostic_slice: @[u8],
+        sample_name: @[u8],
+        state: ClusterAccumulator
+    ) -> ClusterStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total_clusters: u64 = |page_arena|::text_list_count(@state.clusters.keys);
+        let existing_slot: u64 = find_text_slot(@state.clusters.keys, diagnostic_slice, 0u64, total_clusters);
+        let ClusterAccumulator { clusters, categories, flagship_statuses, sample_names } = move state;
+        let FailureClusterState { keys, examples, counts_arena } = move clusters;
+        transition existing_slot < total_clusters {
+            true -> {
+                mutable work_counts: |page_arena|::PageArena = move counts_arena;
+                let existing_hits: u64 = read_order_u64(@work_counts, existing_slot);
+                write_order_u64(@mutable work_counts, existing_slot, |inventory_check|::saturating_increment_u64(existing_hits));
+                ClusterStepOutcome::Ready {
+                    state: ClusterAccumulator {
+                        clusters: FailureClusterState {
+                            keys: move keys,
+                            examples: move examples,
+                            counts_arena: move work_counts
+                        },
+                        categories: move categories,
+                        flagship_statuses: move flagship_statuses,
+                        sample_names: move sample_names
+                    }
+                }
+            },
+            false ->
+                match |page_arena|::text_list_push(move keys, diagnostic_slice) {
+                    |page_arena|::TextListOutcome::Failed { list as kept_keys } ->
+                        ClusterStepOutcome::OutOfMemory {
+                            state: ClusterAccumulator {
+                                clusters: FailureClusterState {
+                                    keys: move kept_keys,
+                                    examples: move examples,
+                                    counts_arena: move counts_arena
+                                },
+                                categories: move categories,
+                                flagship_statuses: move flagship_statuses,
+                                sample_names: move sample_names
+                            }
+                        },
+                    |page_arena|::TextListOutcome::Ready { list as next_keys } ->
+                        match |page_arena|::text_list_push(move examples, sample_name) {
+                            |page_arena|::TextListOutcome::Failed { list as kept_examples } ->
+                                ClusterStepOutcome::OutOfMemory {
+                                    state: ClusterAccumulator {
+                                        clusters: FailureClusterState {
+                                            keys: move next_keys,
+                                            examples: move kept_examples,
+                                            counts_arena: move counts_arena
+                                        },
+                                        categories: move categories,
+                                        flagship_statuses: move flagship_statuses,
+                                        sample_names: move sample_names
+                                    }
+                                },
+                            |page_arena|::TextListOutcome::Ready { list as next_examples } -> {
+                                mutable one_bytes: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+                                match |page_arena|::arena_push_slice(move counts_arena, @one_bytes[..]) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept_counts } ->
+                                        ClusterStepOutcome::OutOfMemory {
+                                            state: ClusterAccumulator {
+                                                clusters: FailureClusterState {
+                                                    keys: move next_keys,
+                                                    examples: move next_examples,
+                                                    counts_arena: move kept_counts
+                                                },
+                                                categories: move categories,
+                                                flagship_statuses: move flagship_statuses,
+                                                sample_names: move sample_names
+                                            }
+                                        },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_counts } ->
+                                        ClusterStepOutcome::Ready {
+                                            state: ClusterAccumulator {
+                                                clusters: FailureClusterState {
+                                                    keys: move next_keys,
+                                                    examples: move next_examples,
+                                                    counts_arena: move next_counts
+                                                },
+                                                categories: move categories,
+                                                flagship_statuses: move flagship_statuses,
+                                                sample_names: move sample_names
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+public machine list_item_view<'list>(
+    list: @'list |page_arena|::TextList,
+    position: u64
+) -> @'list [u8]
+    reaches none {
+    let total: u64 = |page_arena|::text_list_count(list);
+    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    transition position < total {
+        false -> @backing[0..0],
+        true -> {
+            let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, position, backing.length);
+            let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+            let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+            @backing[item_start..item_end]
+        }
+    }
+}
+
+machine find_text_slot(
+    list: @|page_arena|::TextList,
+    needle: @[u8],
+    position: u64,
+    total: u64
+) -> u64
+    requires position <= total
+    terminates by total - position
+    reaches none {
+    transition position >= total {
+        true -> total,
+        false ->
+            match |page_arena|::text_list_item_equals(list, position, needle) {
+                true -> position,
+                false -> find_text_slot(list, needle, position + 1u64, total)
+            }
+    }
+}
+
+machine read_order_u64(
+    arena: @|page_arena|::PageArena,
+    slot_index: u64
+) -> u64
+    reaches none {
+    let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 1152921504606846975u64);
+    let byte_offset: u64 = safe_slot * 8u64;
+    transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
+        true -> |page_arena|::read_u64_le_at(slice, byte_offset),
+        false -> 0u64
+    }
+}
+
+machine write_order_u64(
+    arena: @mutable |page_arena|::PageArena,
+    slot_index: u64,
+    number_value: u64
+)
+    reaches none {
+    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable arena.run);
+    let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 1152921504606846975u64);
+    let byte_offset: u64 = safe_slot * 8u64;
+    match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
+        true -> |page_arena|::write_u64_le_at(slice, byte_offset, number_value),
+        false -> {}
+    }
+}
+
+machine read_category_counts(
+    arena: @|page_arena|::PageArena,
+    slot_index: u64
+) -> |inventory_check|::OutcomeCounts
+    reaches none {
+    let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 144115188075855871u64);
+    let base_slot: u64 = safe_slot * 8u64;
+    |inventory_check|::OutcomeCounts {
+        total_count: read_order_u64(arena, base_slot),
+        pass_count: read_order_u64(arena, base_slot +! 1u64),
+        rejected_count: read_order_u64(arena, base_slot +! 2u64),
+        incomplete_count: read_order_u64(arena, base_slot +! 3u64),
+        checked_count: read_order_u64(arena, base_slot +! 4u64),
+        no_oracle_count: read_order_u64(arena, base_slot +! 5u64),
+        not_host_runnable_count: read_order_u64(arena, base_slot +! 6u64),
+        fail_count: read_order_u64(arena, base_slot +! 7u64)
+    }
+}
+
+machine write_category_counts(
+    arena: @mutable |page_arena|::PageArena,
+    slot_index: u64,
+    counts: |inventory_check|::OutcomeCounts
+)
+    reaches none {
+    let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 144115188075855871u64);
+    let base_slot: u64 = safe_slot * 8u64;
+    write_order_u64(arena, base_slot, counts.total_count);
+    write_order_u64(arena, base_slot +! 1u64, counts.pass_count);
+    write_order_u64(arena, base_slot +! 2u64, counts.rejected_count);
+    write_order_u64(arena, base_slot +! 3u64, counts.incomplete_count);
+    write_order_u64(arena, base_slot +! 4u64, counts.checked_count);
+    write_order_u64(arena, base_slot +! 5u64, counts.no_oracle_count);
+    write_order_u64(arena, base_slot +! 6u64, counts.not_host_runnable_count);
+    write_order_u64(arena, base_slot +! 7u64, counts.fail_count);
+}
+
+machine append_category_counts(
+    arena: |page_arena|::PageArena,
+    counts: |inventory_check|::OutcomeCounts
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable block: [u8; 64] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    |page_arena|::write_u64_le_at(@mutable block[..], 0u64, counts.total_count);
+    |page_arena|::write_u64_le_at(@mutable block[..], 8u64, counts.pass_count);
+    |page_arena|::write_u64_le_at(@mutable block[..], 16u64, counts.rejected_count);
+    |page_arena|::write_u64_le_at(@mutable block[..], 24u64, counts.incomplete_count);
+    |page_arena|::write_u64_le_at(@mutable block[..], 32u64, counts.checked_count);
+    |page_arena|::write_u64_le_at(@mutable block[..], 40u64, counts.no_oracle_count);
+    |page_arena|::write_u64_le_at(@mutable block[..], 48u64, counts.not_host_runnable_count);
+    |page_arena|::write_u64_le_at(@mutable block[..], 56u64, counts.fail_count);
+    |page_arena|::arena_push_slice(move arena, @block[..])
+}
+
+public machine emit_counts_json(
+    arena: |page_arena|::PageArena,
+    counts: |inventory_check|::OutcomeCounts
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::arena_push_slice(move arena, "{\"total\":") {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as after_total_key } ->
+            match |page_arena|::arena_push_u64_decimal(move after_total_key, counts.total_count) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as after_total } ->
+                    match |page_arena|::arena_push_slice(move after_total, ",\"pass\":") {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as after_pass_key } ->
+                            match |page_arena|::arena_push_u64_decimal(move after_pass_key, counts.pass_count) {
+                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                |page_arena|::ArenaGrowOutcome::Ready { arena as after_pass } ->
+                                    match |page_arena|::arena_push_slice(move after_pass, ",\"rejected\":") {
+                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                        |page_arena|::ArenaGrowOutcome::Ready { arena as after_rejected_key } ->
+                                            match |page_arena|::arena_push_u64_decimal(move after_rejected_key, counts.rejected_count) {
+                                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                    |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                                |page_arena|::ArenaGrowOutcome::Ready { arena as after_rejected } ->
+                                                    match |page_arena|::arena_push_slice(move after_rejected, ",\"incomplete\":") {
+                                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                            |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                                        |page_arena|::ArenaGrowOutcome::Ready { arena as after_incomplete_key } ->
+                                                            match |page_arena|::arena_push_u64_decimal(move after_incomplete_key, counts.incomplete_count) {
+                                                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                                                |page_arena|::ArenaGrowOutcome::Ready { arena as after_incomplete } ->
+                                                                    emit_counts_tail(move after_incomplete, counts)
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine emit_counts_tail(
+        arena: |page_arena|::PageArena,
+        counts: |inventory_check|::OutcomeCounts
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::arena_push_slice(move arena, ",\"checked\":") {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as after_checked_key } ->
+                match |page_arena|::arena_push_u64_decimal(move after_checked_key, counts.checked_count) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_checked } ->
+                        match |page_arena|::arena_push_slice(move after_checked, ",\"no_oracle\":") {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_oracle_key } ->
+                                match |page_arena|::arena_push_u64_decimal(move after_oracle_key, counts.no_oracle_count) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_oracle } ->
+                                        match |page_arena|::arena_push_slice(move after_oracle, ",\"not_host_runnable\":") {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_host_key } ->
+                                                match |page_arena|::arena_push_u64_decimal(move after_host_key, counts.not_host_runnable_count) {
+                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_host } ->
+                                                        match |page_arena|::arena_push_slice(move after_host, ",\"fail\":") {
+                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_fail_key } ->
+                                                                match |page_arena|::arena_push_u64_decimal(move after_fail_key, counts.fail_count) {
+                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_fail } ->
+                                                                        |page_arena|::arena_push_slice(move after_fail, "}")
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine build_clusters_for_host_json(
+    target_name: @[u8],
+    keys: @|page_arena|::TextList,
+    examples: @|page_arena|::TextList,
+    counts_arena: @|page_arena|::PageArena
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let count: u64 = |page_arena|::text_list_count(keys);
+    transition count == 0u64 {
+        true -> allocate_exact_slice("[]"),
+        false -> {
+            let order_bytes: u64 = match count <= 1152921504606846975u64 {
+                true -> count * 8u64,
+                false -> 0u64
+            };
+            match order_bytes == 0u64 {
+                true -> |page_arena|::ArenaOpenOutcome::Failed,
+                false ->
+                    match |page_arena|::open_arena(order_bytes) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as empty_order } -> {
+                            mutable order_arena: |page_arena|::PageArena = move empty_order;
+                            fill_order_indices(@mutable order_arena, 0u64, count);
+                            sort_cluster_indices(keys, counts_arena, @mutable order_arena, 0u64, count);
+                            let top_count: u64 = |page_arena|::minimum_u64(count, 20u64);
+                            let rendered_json: |page_arena|::ArenaOpenOutcome = render_clusters_array(
+                                target_name,
+                                keys,
+                                examples,
+                                counts_arena,
+                                @order_arena,
+                                top_count
+                            );
+                            |page_arena|::arena_close(move order_arena);
+                            rendered_json
+                        }
+                    }
+            }
+        }
+    }
+
+    machine fill_order_indices(
+        arena: @mutable |page_arena|::PageArena,
+        position: u64,
+        total: u64
+    )
+        requires position <= total
+        terminates by total - position
+        reaches none {
+        transition position >= total {
+            true -> {},
+            false -> {
+                write_order_u64(arena, position, position);
+                fill_order_indices(arena, position + 1u64, total)
+            }
+        }
+    }
+
+    machine sort_cluster_indices(
+        keys: @|page_arena|::TextList,
+        counts_arena: @|page_arena|::PageArena,
+        order_arena: @mutable |page_arena|::PageArena,
+        outer_index: u64,
+        total: u64
+    )
+        requires outer_index <= total
+        terminates by total - outer_index
+        reaches none {
+        transition outer_index >= total {
+            true -> {},
+            false -> {
+                let key_slot: u64 = read_order_u64(order_arena, outer_index);
+                sift_cluster_down(keys, counts_arena, order_arena, outer_index, key_slot);
+                sort_cluster_indices(keys, counts_arena, order_arena, outer_index + 1u64, total)
+            }
+        }
+    }
+
+    machine sift_cluster_down(
+        keys: @|page_arena|::TextList,
+        counts_arena: @|page_arena|::PageArena,
+        order_arena: @mutable |page_arena|::PageArena,
+        hole: u64,
+        key_slot: u64
+    )
+        terminates by hole
+        reaches none {
+        transition hole == 0u64 {
+            true -> write_order_u64(order_arena, 0u64, key_slot),
+            false -> {
+                let previous_slot: u64 = read_order_u64(order_arena, hole - 1u64);
+                match cluster_comes_before(keys, counts_arena, previous_slot, key_slot) {
+                    true -> write_order_u64(order_arena, hole, key_slot),
+                    false -> {
+                        write_order_u64(order_arena, hole, previous_slot);
+                        sift_cluster_down(keys, counts_arena, order_arena, hole - 1u64, key_slot)
+                    }
+                }
+            }
+        }
+    }
+
+    machine cluster_comes_before(
+        keys: @|page_arena|::TextList,
+        counts_arena: @|page_arena|::PageArena,
+        left_slot: u64,
+        right_slot: u64
+    ) -> bool8
+        reaches none {
+        let left_hits: u64 = read_order_u64(counts_arena, left_slot);
+        let right_hits: u64 = read_order_u64(counts_arena, right_slot);
+        transition left_hits != right_hits {
+            true -> left_hits > right_hits,
+            false -> |byte_text|::compare_lex(list_item_view(keys, left_slot), list_item_view(keys, right_slot)) <= 0i8
+        }
+    }
+
+    machine render_clusters_array(
+        target_name: @[u8],
+        keys: @|page_arena|::TextList,
+        examples: @|page_arena|::TextList,
+        counts_arena: @|page_arena|::PageArena,
+        order_arena: @|page_arena|::PageArena,
+        render_count: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition allocate_exact_slice("[") {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as open_array } ->
+                render_cluster_loop(target_name, keys, examples, counts_arena, order_arena, 0u64, render_count, move open_array)
+        }
+    }
+
+    machine render_cluster_loop(
+        target_name: @[u8],
+        keys: @|page_arena|::TextList,
+        examples: @|page_arena|::TextList,
+        counts_arena: @|page_arena|::PageArena,
+        order_arena: @|page_arena|::PageArena,
+        position: u64,
+        render_count: u64,
+        accumulator: |page_arena|::PageArena
+    ) -> |page_arena|::ArenaOpenOutcome
+        requires position <= render_count
+        terminates by render_count - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= render_count {
+            true ->
+                match |page_arena|::arena_push_slice(move accumulator, "]") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                },
+            false -> {
+                let slot_index: u64 = read_order_u64(order_arena, position);
+                let hits: u64 = read_order_u64(counts_arena, slot_index);
+                let diagnostic_text: @[u8] = list_item_view(keys, slot_index);
+                let example_text: @[u8] = list_item_view(examples, slot_index);
+                let prefix_literal: @[u8] = match position > 0u64 {
+                    true -> ",{\"target\":",
+                    false -> "{\"target\":"
+                };
+                match |page_arena|::arena_push_slice(move accumulator, prefix_literal) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_target_key } ->
+                        match |json_codec|::json_push_escaped_string(move after_target_key, target_name) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move kept);
+                                |page_arena|::ArenaOpenOutcome::Failed
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_target } ->
+                                match |page_arena|::arena_push_slice(move after_target, ",\"count\":") {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        |page_arena|::ArenaOpenOutcome::Failed
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_count_key } ->
+                                        match |page_arena|::arena_push_u64_decimal(move after_count_key, hits) {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                |page_arena|::arena_close(move kept);
+                                                |page_arena|::ArenaOpenOutcome::Failed
+                                            },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_count } ->
+                                                match |page_arena|::arena_push_slice(move after_count, ",\"diagnostic\":") {
+                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                        |page_arena|::arena_close(move kept);
+                                                        |page_arena|::ArenaOpenOutcome::Failed
+                                                    },
+                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_diagnostic_key } ->
+                                                        match |json_codec|::json_push_escaped_string(move after_diagnostic_key, diagnostic_text) {
+                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                                |page_arena|::arena_close(move kept);
+                                                                |page_arena|::ArenaOpenOutcome::Failed
+                                                            },
+                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_diagnostic } ->
+                                                                match |page_arena|::arena_push_slice(move after_diagnostic, ",\"example\":") {
+                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                                        |page_arena|::arena_close(move kept);
+                                                                        |page_arena|::ArenaOpenOutcome::Failed
+                                                                    },
+                                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_example_key } ->
+                                                                        match |json_codec|::json_push_escaped_string(move after_example_key, example_text) {
+                                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                                                |page_arena|::arena_close(move kept);
+                                                                                |page_arena|::ArenaOpenOutcome::Failed
+                                                                            },
+                                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_example } ->
+                                                                                match |page_arena|::arena_push_slice(move after_example, "}") {
+                                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                                                        |page_arena|::arena_close(move kept);
+                                                                                        |page_arena|::ArenaOpenOutcome::Failed
+                                                                                    },
+                                                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as item_done } ->
+                                                                                        render_cluster_loop(
+                                                                                            target_name,
+                                                                                            keys,
+                                                                                            examples,
+                                                                                            counts_arena,
+                                                                                            order_arena,
+                                                                                            position + 1u64,
+                                                                                            render_count,
+                                                                                            move item_done
+                                                                                        )
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine build_categories_json(
+    category_keys: @|page_arena|::TextList,
+    category_groups: @|page_arena|::TextList,
+    category_counts_arena: @|page_arena|::PageArena
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let count: u64 = |page_arena|::text_list_count(category_keys);
+    transition count == 0u64 {
+        true -> allocate_exact_slice("[]"),
+        false -> {
+            let order_bytes: u64 = match count <= 1152921504606846975u64 {
+                true -> count * 8u64,
+                false -> 0u64
+            };
+            match order_bytes == 0u64 {
+                true -> |page_arena|::ArenaOpenOutcome::Failed,
+                false ->
+                    match |page_arena|::open_arena(order_bytes) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as empty_order } -> {
+                            mutable order_arena: |page_arena|::PageArena = move empty_order;
+                            fill_category_indices(@mutable order_arena, 0u64, count);
+                            sort_category_indices(category_keys, @mutable order_arena, 0u64, count);
+                            let rendered_json: |page_arena|::ArenaOpenOutcome = render_categories_array(
+                                category_keys,
+                                category_groups,
+                                category_counts_arena,
+                                @order_arena,
+                                count
+                            );
+                            |page_arena|::arena_close(move order_arena);
+                            rendered_json
+                        }
+                    }
+            }
+        }
+    }
+
+    machine fill_category_indices(
+        arena: @mutable |page_arena|::PageArena,
+        position: u64,
+        total: u64
+    )
+        requires position <= total
+        terminates by total - position
+        reaches none {
+        transition position >= total {
+            true -> {},
+            false -> {
+                write_order_u64(arena, position, position);
+                fill_category_indices(arena, position + 1u64, total)
+            }
+        }
+    }
+
+    machine sort_category_indices(
+        category_keys: @|page_arena|::TextList,
+        order_arena: @mutable |page_arena|::PageArena,
+        outer_index: u64,
+        total: u64
+    )
+        requires outer_index <= total
+        terminates by total - outer_index
+        reaches none {
+        transition outer_index >= total {
+            true -> {},
+            false -> {
+                let key_slot: u64 = read_order_u64(order_arena, outer_index);
+                sift_category_down(category_keys, order_arena, outer_index, key_slot);
+                sort_category_indices(category_keys, order_arena, outer_index + 1u64, total)
+            }
+        }
+    }
+
+    machine sift_category_down(
+        category_keys: @|page_arena|::TextList,
+        order_arena: @mutable |page_arena|::PageArena,
+        hole: u64,
+        key_slot: u64
+    )
+        terminates by hole
+        reaches none {
+        transition hole == 0u64 {
+            true -> write_order_u64(order_arena, 0u64, key_slot),
+            false -> {
+                let previous_slot: u64 = read_order_u64(order_arena, hole - 1u64);
+                let previous_comes_before: bool8 = |byte_text|::compare_lex(
+                    list_item_view(category_keys, previous_slot),
+                    list_item_view(category_keys, key_slot)
+                ) <= 0i8;
+                match previous_comes_before {
+                    true -> write_order_u64(order_arena, hole, key_slot),
+                    false -> {
+                        write_order_u64(order_arena, hole, previous_slot);
+                        sift_category_down(category_keys, order_arena, hole - 1u64, key_slot)
+                    }
+                }
+            }
+        }
+    }
+
+    machine render_categories_array(
+        category_keys: @|page_arena|::TextList,
+        category_groups: @|page_arena|::TextList,
+        category_counts_arena: @|page_arena|::PageArena,
+        order_arena: @|page_arena|::PageArena,
+        count: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition allocate_exact_slice("[") {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as open_array } ->
+                render_category_loop(category_keys, category_groups, category_counts_arena, order_arena, 0u64, count, move open_array)
+        }
+    }
+
+    machine render_category_loop(
+        category_keys: @|page_arena|::TextList,
+        category_groups: @|page_arena|::TextList,
+        category_counts_arena: @|page_arena|::PageArena,
+        order_arena: @|page_arena|::PageArena,
+        position: u64,
+        count: u64,
+        accumulator: |page_arena|::PageArena
+    ) -> |page_arena|::ArenaOpenOutcome
+        requires position <= count
+        terminates by count - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= count {
+            true ->
+                match |page_arena|::arena_push_slice(move accumulator, "]") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                },
+            false -> {
+                let slot_index: u64 = read_order_u64(order_arena, position);
+                let category_text: @[u8] = list_item_view(category_keys, slot_index);
+                let group_text: @[u8] = list_item_view(category_groups, slot_index);
+                let category_counts: |inventory_check|::OutcomeCounts = read_category_counts(category_counts_arena, slot_index);
+                let prefix_literal: @[u8] = match position > 0u64 {
+                    true -> ",{\"category\":",
+                    false -> "{\"category\":"
+                };
+                match |page_arena|::arena_push_slice(move accumulator, prefix_literal) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_category_key } ->
+                        match |json_codec|::json_push_escaped_string(move after_category_key, category_text) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move kept);
+                                |page_arena|::ArenaOpenOutcome::Failed
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_category } ->
+                                match |page_arena|::arena_push_slice(move after_category, ",\"group\":") {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        |page_arena|::ArenaOpenOutcome::Failed
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_group_key } ->
+                                        match |json_codec|::json_push_escaped_string(move after_group_key, group_text) {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                |page_arena|::arena_close(move kept);
+                                                |page_arena|::ArenaOpenOutcome::Failed
+                                            },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_group } ->
+                                                match |page_arena|::arena_push_slice(move after_group, ",\"counts\":") {
+                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                        |page_arena|::arena_close(move kept);
+                                                        |page_arena|::ArenaOpenOutcome::Failed
+                                                    },
+                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_counts_key } ->
+                                                        match emit_counts_json(move after_counts_key, category_counts) {
+                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                                |page_arena|::arena_close(move kept);
+                                                                |page_arena|::ArenaOpenOutcome::Failed
+                                                            },
+                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_counts } ->
+                                                                match |page_arena|::arena_push_slice(move after_counts, "}") {
+                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                                        |page_arena|::arena_close(move kept);
+                                                                        |page_arena|::ArenaOpenOutcome::Failed
+                                                                    },
+                                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as item_done } ->
+                                                                        render_category_loop(
+                                                                            category_keys,
+                                                                            category_groups,
+                                                                            category_counts_arena,
+                                                                            order_arena,
+                                                                            position + 1u64,
+                                                                            count,
+                                                                            move item_done
+                                                                        )
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine slice_span(
+    span: |byte_text|::ByteSpan,
+    document_bytes: @[u8]
+) -> @[u8]
+    reaches none {
+    let clamped_end: u64 = |page_arena|::minimum_u64(span.end, document_bytes.length);
+    let clamped_start: u64 = |page_arena|::minimum_u64(span.start, clamped_end);
+    @document_bytes[clamped_start..clamped_end]
+}

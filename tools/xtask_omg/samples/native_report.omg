@@ -1,0 +1,372 @@
+use foundation/byte_text.omg;
+use foundation/json_codec.omg;
+use foundation/page_arena.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Parses native publication build reports (both JSON and line-oriented formats)
+// into verified executable path, `process_exit` admission (`excluded` / `possible`
+// / `unknown`), trap presentation, and Linux exit-site ranges.
+
+public data ProcessExitAdmission [copy] {
+    case Invalid;
+    case Excluded;
+    case Possible;
+    case Unknown;
+}
+
+public data NativePublication {
+    admission: ProcessExitAdmission;
+    executable: |page_arena|::PageArena;
+    trap_text: |page_arena|::PageArena;
+    records: |page_arena|::PageArena;
+}
+
+public data NativePublicationOutcome {
+    case Invalid;
+    case OutOfMemory;
+    case Ready(publication: NativePublication);
+}
+
+public machine native_publication_close(
+    publication: NativePublication
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |page_arena|::arena_close(move publication.executable);
+    |page_arena|::arena_close(move publication.trap_text);
+    |page_arena|::arena_close(move publication.records);
+}
+
+public machine native_publication_outcome_close(
+    outcome: NativePublicationOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        NativePublicationOutcome::Invalid -> {},
+        NativePublicationOutcome::OutOfMemory -> {},
+        NativePublicationOutcome::Ready { publication } -> native_publication_close(move publication)
+    }
+}
+
+public machine parse_native_publication(
+    report_bytes: @[u8]
+) -> NativePublicationOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let trim_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(report_bytes);
+    let safe_end: u64 = |page_arena|::minimum_u64(trim_span.end, report_bytes.length);
+    let safe_start: u64 = |page_arena|::minimum_u64(trim_span.start, safe_end);
+    let trimmed: @[u8] = @report_bytes[safe_start..safe_end];
+    transition trimmed.length > 0u64 && trimmed[0] == 123u8 {
+        true -> parse_json_publication(report_bytes),
+        false -> parse_line_publication(report_bytes)
+    }
+
+    machine parse_admission(
+        text: @[u8]
+    ) -> ProcessExitAdmission
+        reaches none {
+        transition |byte_text|::bytes_equal(text, "excluded") {
+            true -> ProcessExitAdmission::Excluded,
+            false ->
+                match |byte_text|::bytes_equal(text, "possible") {
+                    true -> ProcessExitAdmission::Possible,
+                    false ->
+                        match |byte_text|::bytes_equal(text, "unknown") {
+                            true -> ProcessExitAdmission::Unknown,
+                            false -> ProcessExitAdmission::Invalid
+                        }
+                }
+        }
+    }
+
+    machine parse_json_publication(
+        report_bytes: @[u8]
+    ) -> NativePublicationOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |json_codec|::json_parse(report_bytes) {
+            |json_codec|::JsonParseOutcome::Error { offset as parse_error_offset } -> {
+                let _unused_offset: u64 = parse_error_offset;
+                NativePublicationOutcome::Invalid
+            },
+            |json_codec|::JsonParseOutcome::Ok { document } -> {
+                let root_node: u64 = document.root_node;
+                let status_node: u64 = |json_codec|::json_object_get(@document, root_node, "status");
+                let native_node: u64 = |json_codec|::json_object_get(@document, root_node, "native");
+                let exec_node: u64 = |json_codec|::json_object_get(@document, native_node, "executable");
+                let trap_node: u64 = |json_codec|::json_object_get(@document, native_node, "trap");
+                let exit_node: u64 = |json_codec|::json_object_get(@document, native_node, "process_exit");
+                let has_duplicates: bool8 = |json_codec|::json_object_has_duplicate_keys(@document, root_node) || |json_codec|::json_object_has_duplicate_keys(
+                    @document,
+                    native_node
+                );
+                let valid_shape: bool8 = !has_duplicates && |json_codec|::json_node_equals(@document, status_node, "ok") && |json_codec|::json_node_kind(
+                    @document,
+                    exec_node
+                ) == |json_codec|::JSON_STRING && |json_codec|::json_node_kind(@document, trap_node) == |json_codec|::JSON_STRING && |json_codec|::json_node_kind(
+                    @document,
+                    exit_node
+                ) == |json_codec|::JSON_STRING;
+                transition valid_shape {
+                    false -> {
+                        |json_codec|::json_document_close(move document);
+                        NativePublicationOutcome::Invalid
+                    },
+                    true -> build_from_json_nodes(move document, exec_node, trap_node, exit_node)
+                }
+            }
+        }
+    }
+
+    machine build_from_json_nodes(
+        document: |json_codec|::JsonDocument,
+        exec_node: u64,
+        trap_node: u64,
+        exit_node: u64
+    ) -> NativePublicationOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let exit_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(@document, exit_node);
+        let bytes_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+        let exit_end: u64 = |page_arena|::minimum_u64(exit_span.end, bytes_full.length);
+        let exit_start: u64 = |page_arena|::minimum_u64(exit_span.start, exit_end);
+        let admission: ProcessExitAdmission = parse_admission(@bytes_full[exit_start..exit_end]);
+        let exec_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(@document, exec_node);
+        let trap_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(@document, trap_node);
+        let non_empty: bool8 = exec_span.end > exec_span.start && trap_span.end > trap_span.start;
+        let is_valid_admission: bool8 = match admission {
+            ProcessExitAdmission::Invalid -> false,
+            ProcessExitAdmission::Excluded -> true,
+            ProcessExitAdmission::Possible -> true,
+            ProcessExitAdmission::Unknown -> true
+        };
+        transition non_empty && is_valid_admission {
+            false -> {
+                |json_codec|::json_document_close(move document);
+                NativePublicationOutcome::Invalid
+            },
+            true -> build_json_publication_arenas(move document, exec_node, trap_node, admission)
+        }
+    }
+
+    machine build_json_publication_arenas(
+        document: |json_codec|::JsonDocument,
+        exec_node: u64,
+        trap_node: u64,
+        admission: ProcessExitAdmission
+    ) -> NativePublicationOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition copy_json_text_exact(@document, exec_node) {
+            |page_arena|::ArenaOpenOutcome::Failed -> {
+                |json_codec|::json_document_close(move document);
+                NativePublicationOutcome::OutOfMemory
+            },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as exec_arena } ->
+                match copy_json_text_exact(@document, trap_node) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |json_codec|::json_document_close(move document);
+                        |page_arena|::arena_close(move exec_arena);
+                        NativePublicationOutcome::OutOfMemory
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as trap_arena } -> {
+                        |json_codec|::json_document_close(move document);
+                        match |page_arena|::open_arena(4096u64) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move exec_arena);
+                                |page_arena|::arena_close(move trap_arena);
+                                NativePublicationOutcome::OutOfMemory
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as empty_records } ->
+                                NativePublicationOutcome::Ready {
+                                    publication: NativePublication {
+                                        admission: admission,
+                                        executable: move exec_arena,
+                                        trap_text: move trap_arena,
+                                        records: move empty_records
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine copy_json_text_exact(
+        document: @|json_codec|::JsonDocument,
+        node_id: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, node_id);
+        let reserved_bytes: u64 = match span.end >= span.start {
+            true -> span.end - span.start,
+            false -> 0u64
+        };
+        let initial_bytes: u64 = match reserved_bytes == 0u64 {
+            true -> 4096u64,
+            false -> reserved_bytes
+        };
+        transition |page_arena|::open_arena(initial_bytes) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |json_codec|::json_node_push_text(document, node_id, move arena) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine find_unique_prefixed_line(
+        text: @[u8],
+        prefix: @[u8]
+    ) -> |byte_text|::ByteSpan
+        reaches none {
+        step_line(text, prefix, 0u64, 0u64, |byte_text|::ByteSpan { start: 0u64, end: 0u64 })
+
+        machine step_line(
+            text: @[u8],
+            prefix: @[u8],
+            offset: u64,
+            hits: u64,
+            found: |byte_text|::ByteSpan
+        ) -> |byte_text|::ByteSpan
+            requires offset <= text.length
+            terminates by text.length - offset
+            reaches none {
+            transition offset >= text.length {
+                true ->
+                    match hits == 1u64 {
+                        true -> found,
+                        false -> |byte_text|::ByteSpan { start: 0u64, end: 0u64 }
+                    },
+                false -> {
+                    let line_end: u64 = |byte_text|::find_byte(text, 10u8, offset);
+                    let content_end: u64 = match line_end > offset && text[line_end - 1u64] == 13u8 {
+                        true -> line_end - 1u64,
+                        false -> line_end
+                    };
+                    let line_slice: @[u8] = @text[offset..content_end];
+                    let next_offset: u64 = match line_end < text.length {
+                        true -> line_end + 1u64,
+                        false -> line_end
+                    };
+                    match content_end >= prefix.length && offset <= content_end - prefix.length && |byte_text|::starts_with(line_slice, prefix) {
+                        false -> step_line(text, prefix, next_offset, hits, found),
+                        true -> {
+                            let matched_span: |byte_text|::ByteSpan = |byte_text|::ByteSpan { start: offset + prefix.length, end: content_end };
+                            match hits == 0u64 {
+                                true -> step_line(text, prefix, next_offset, 1u64, matched_span),
+                                false -> |byte_text|::ByteSpan { start: 0u64, end: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_line_publication(
+        report_bytes: @[u8]
+    ) -> NativePublicationOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let exec_span: |byte_text|::ByteSpan = find_unique_prefixed_line(report_bytes, "published native output to ");
+        let trap_span: |byte_text|::ByteSpan = find_unique_prefixed_line(report_bytes, "trap-presentation: ");
+        let exit_span: |byte_text|::ByteSpan = find_unique_prefixed_line(report_bytes, "process-exit-");
+        let exec_end: u64 = |page_arena|::minimum_u64(exec_span.end, report_bytes.length);
+        let exec_start: u64 = |page_arena|::minimum_u64(exec_span.start, exec_end);
+        let trap_end: u64 = |page_arena|::minimum_u64(trap_span.end, report_bytes.length);
+        let trap_start: u64 = |page_arena|::minimum_u64(trap_span.start, trap_end);
+        let exit_end: u64 = |page_arena|::minimum_u64(exit_span.end, report_bytes.length);
+        let exit_start: u64 = |page_arena|::minimum_u64(exit_span.start, exit_end);
+        let admission: ProcessExitAdmission = parse_admission(@report_bytes[exit_start..exit_end]);
+        let is_valid_admission: bool8 = match admission {
+            ProcessExitAdmission::Invalid -> false,
+            ProcessExitAdmission::Excluded -> true,
+            ProcessExitAdmission::Possible -> true,
+            ProcessExitAdmission::Unknown -> true
+        };
+        transition is_valid_admission && exec_end > exec_start && trap_end > trap_start {
+            false -> NativePublicationOutcome::Invalid,
+            true -> build_line_publication_arenas(admission, @report_bytes[exec_start..exec_end], @report_bytes[trap_start..trap_end], report_bytes)
+        }
+    }
+
+    machine build_line_publication_arenas(
+        admission: ProcessExitAdmission,
+        exec_slice: @[u8],
+        trap_slice: @[u8],
+        record_slice: @[u8]
+    ) -> NativePublicationOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition copy_slice_exact(exec_slice) {
+            |page_arena|::ArenaOpenOutcome::Failed -> NativePublicationOutcome::OutOfMemory,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as exec_arena } ->
+                match copy_slice_exact(trap_slice) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::arena_close(move exec_arena);
+                        NativePublicationOutcome::OutOfMemory
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as trap_arena } ->
+                        match copy_slice_exact(record_slice) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move exec_arena);
+                                |page_arena|::arena_close(move trap_arena);
+                                NativePublicationOutcome::OutOfMemory
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as record_arena } ->
+                                NativePublicationOutcome::Ready {
+                                    publication: NativePublication {
+                                        admission: admission,
+                                        executable: move exec_arena,
+                                        trap_text: move trap_arena,
+                                        records: move record_arena
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine copy_slice_exact(
+        source: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let initial_bytes: u64 = match source.length == 0u64 {
+            true -> 4096u64,
+            false -> source.length
+        };
+        transition |page_arena|::open_arena(initial_bytes) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |page_arena|::arena_push_slice(move arena, source) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+}

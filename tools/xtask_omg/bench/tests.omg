@@ -1,0 +1,809 @@
+use apps.omg;
+use bench.omg;
+use gate.omg;
+use pillars.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+
+// Native + Psi unit tests for `xtask_bench` (`tools/xtask/src/bench_gate.rs` + `bench.rs`):
+// verifies CLI flag parsing (including --out, --runtime-runs, --allow-superlinear),
+// BOM-stripped TSV columns 0/1/5/6/8, candidate non-PASS fail-closed behavior,
+// prefix `--only` filtering + 0-match error, JSON `rss_mib` parsing,
+// `scale_files_{1x,16x}` superlinear detection, host JSON validation, and apps/pillars metadata.
+
+public trait BenchTests {
+    machine run()
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap {
+    transition !condition {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    }
+}
+
+public machine test_bench_args_parser()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> assert_true(false),
+        |page_arena|::TextListOpenOutcome::Ready { list } -> {
+            let step_first: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move list, "suite");
+            let step_second: |page_arena|::TextListOutcome = push_arg(move step_first, "--mode");
+            let step_third: |page_arena|::TextListOutcome = push_arg(move step_second, "build");
+            let step_fourth: |page_arena|::TextListOutcome = push_arg(move step_third, "--runs");
+            let step_fifth: |page_arena|::TextListOutcome = push_arg(move step_fourth, "5");
+            let step_sixth: |page_arena|::TextListOutcome = push_arg(move step_fifth, "--skip-pillars");
+            match step_sixth {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    assert_true(false);
+                },
+                |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
+                    let parsed: |bench|::BenchParseOutcome = |bench|::parse_bench_args(@ready_args);
+                    |page_arena|::text_list_close(move ready_args);
+                    match parsed {
+                        |bench|::BenchParseOutcome::OutOfMemory -> assert_true(false),
+                        |bench|::BenchParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            assert_true(false);
+                        },
+                        |bench|::BenchParseOutcome::Ready { options } -> {
+                            let mode_ok: bool8 = |page_arena|::arena_bytes_equal(@options.mode_text, "build");
+                            let runs_ok: bool8 = options.runs == 5u64 && options.skip_pillars;
+                            |bench|::bench_options_close(move options);
+                            assert_true(mode_ok && runs_ok);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_arg(
+        state: |page_arena|::TextListOutcome,
+        item: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+            |page_arena|::TextListOutcome::Ready { list as accumulated_list } -> |page_arena|::text_list_push(move accumulated_list, item)
+        }
+    }
+}
+
+public machine test_bench_gate_tsv_bom_and_scaling()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let base_tsv: @[u8] = "# omega-bench-results/1\nW\tscale_files_1x\tbuild\t10\t100\tPASS\t100000000\t0\t10485760\nW\tscale_files_16x\tbuild\t160\t1600\tPASS\t200000000\t0\t20971520\n";
+    let candidate_tsv: @[u8] = "\xEF\xBB\xBF# omega-bench-results/1\nW\tscale_files_1x\tbuild\t10\t100\tPASS\t100000000\t0\t10485760\nW\tscale_files_16x\tbuild\t160\t1600\tPASS\t600000000\t0\t20971520\n";
+    let failing_candidate_tsv: @[u8] = "# omega-bench-results/1\nW\tscale_files_1x\tbuild\t10\t100\tPASS\t100000000\t0\t10485760\nW\tscale_files_16x\tbuild\t160\t1600\tFAIL\t200000000\t0\t20971520\n";
+
+    let base_out: |gate|::MetricLoadOutcome = |gate|::parse_tsv_metrics(base_tsv);
+    let candidate_outcome: |gate|::MetricLoadOutcome = |gate|::parse_tsv_metrics(candidate_tsv);
+    match base_out {
+        |gate|::MetricLoadOutcome::OutOfMemory -> {
+            |gate|::metric_load_outcome_close(move candidate_outcome);
+            assert_true(false);
+        },
+        |gate|::MetricLoadOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            |gate|::metric_load_outcome_close(move candidate_outcome);
+            assert_true(false);
+        },
+        |gate|::MetricLoadOutcome::Ready { table as baseline } ->
+            match candidate_outcome {
+                |gate|::MetricLoadOutcome::OutOfMemory -> {
+                    |gate|::metric_table_close(move baseline);
+                    assert_true(false);
+                },
+                |gate|::MetricLoadOutcome::Error { message } -> {
+                    |gate|::metric_table_close(move baseline);
+                    |page_arena|::arena_close(move message);
+                    assert_true(false);
+                },
+                |gate|::MetricLoadOutcome::Ready { table as candidate } ->
+                    match |page_arena|::open_arena(16u64) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |gate|::metric_table_close(move baseline);
+                            |gate|::metric_table_close(move candidate);
+                            assert_true(false);
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as empty_only } -> {
+                            let config_scale: |gate|::GateConfig = |gate|::GateConfig {
+                                max_wall_percent_milli: 15000u64,
+                                max_rss_percent_milli: 20000u64,
+                                min_wall_ns: 5000000u64,
+                                check_scaling: true,
+                                max_scaling_milli: 5000u64,
+                                only_filter: move empty_only
+                            };
+                            let evaluate_scale: |gate|::GateEvalOutcome = |gate|::evaluate_gate(@baseline, @candidate, @config_scale);
+                            let regressed_ok: bool8 = match move evaluate_scale {
+                                |gate|::GateEvalOutcome::OutOfMemory -> false,
+                                |gate|::GateEvalOutcome::Error { message } -> {
+                                    |page_arena|::arena_close(move message);
+                                    false
+                                },
+                                |gate|::GateEvalOutcome::Ready { report } -> {
+                                    let passed_flags: bool8 = report.compared_count == 2u64 && report.failure_count >= 2u64 && contains_bytes_check(
+                                        @report.table_text,
+                                        "rss%"
+                                    ) && contains_bytes_check(@report.table_text, "scale_files 16x/1x");
+                                    |gate|::gate_report_close(move report);
+                                    passed_flags
+                                }
+                            };
+                            |gate|::gate_config_close(move config_scale);
+
+                            let zero_match_ok: bool8 = match |page_arena|::open_arena(32u64) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as unmatched_arena } ->
+                                    match |page_arena|::arena_push_slice(move unmatched_arena, "files_16x") {
+                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                            |page_arena|::arena_close(move kept);
+                                            false
+                                        },
+                                        |page_arena|::ArenaGrowOutcome::Ready { arena as substring_filter } -> {
+                                            let config_prefix: |gate|::GateConfig = |gate|::GateConfig {
+                                                max_wall_percent_milli: 15000u64,
+                                                max_rss_percent_milli: 20000u64,
+                                                min_wall_ns: 5000000u64,
+                                                check_scaling: false,
+                                                max_scaling_milli: 5000u64,
+                                                only_filter: move substring_filter
+                                            };
+                                            let evaluate_prefix: |gate|::GateEvalOutcome = |gate|::evaluate_gate(@baseline, @candidate, @config_prefix);
+                                            let error_caught: bool8 = match move evaluate_prefix {
+                                                |gate|::GateEvalOutcome::OutOfMemory -> false,
+                                                |gate|::GateEvalOutcome::Error { message } -> {
+                                                    |page_arena|::arena_close(move message);
+                                                    true
+                                                },
+                                                |gate|::GateEvalOutcome::Ready { report } -> {
+                                                    |gate|::gate_report_close(move report);
+                                                    false
+                                                }
+                                            };
+                                            |gate|::gate_config_close(move config_prefix);
+                                            error_caught
+                                        }
+                                    }
+                            };
+
+                            let candidate_fail_caught: bool8 = match |gate|::parse_tsv_metrics(failing_candidate_tsv) {
+                                |gate|::MetricLoadOutcome::OutOfMemory -> false,
+                                |gate|::MetricLoadOutcome::Error { message } -> {
+                                    |page_arena|::arena_close(move message);
+                                    false
+                                },
+                                |gate|::MetricLoadOutcome::Ready { table as fail_table } ->
+                                    match |page_arena|::open_arena(16u64) {
+                                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                                            |gate|::metric_table_close(move fail_table);
+                                            false
+                                        },
+                                        |page_arena|::ArenaOpenOutcome::Ready { arena as empty_filter } -> {
+                                            let config_fail: |gate|::GateConfig = |gate|::GateConfig {
+                                                max_wall_percent_milli: 15000u64,
+                                                max_rss_percent_milli: 20000u64,
+                                                min_wall_ns: 5000000u64,
+                                                check_scaling: false,
+                                                max_scaling_milli: 5000u64,
+                                                only_filter: move empty_filter
+                                            };
+                                            let evaluate_fail: |gate|::GateEvalOutcome = |gate|::evaluate_gate(@baseline, @fail_table, @config_fail);
+                                            let failed_caught: bool8 = match move evaluate_fail {
+                                                |gate|::GateEvalOutcome::OutOfMemory -> false,
+                                                |gate|::GateEvalOutcome::Error { message } -> {
+                                                    |page_arena|::arena_close(move message);
+                                                    false
+                                                },
+                                                |gate|::GateEvalOutcome::Ready { report } -> {
+                                                    let caught: bool8 = report.failure_count >= 1u64 && report.compared_count == 1u64;
+                                                    |gate|::gate_report_close(move report);
+                                                    caught
+                                                }
+                                            };
+                                            |gate|::gate_config_close(move config_fail);
+                                            |gate|::metric_table_close(move fail_table);
+                                            failed_caught
+                                        }
+                                    }
+                            };
+
+                            |gate|::metric_table_close(move baseline);
+                            |gate|::metric_table_close(move candidate);
+                            assert_true(regressed_ok && zero_match_ok && candidate_fail_caught);
+                        }
+                    }
+            }
+    }
+}
+
+public machine test_bench_gate_host_json_rss_mib()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let base_json: @[u8] = "{\"profiles\":[{\"id\":\"omega-in-rust\",\"compile\":{\"workloads\":[{\"name\":\"hello\",\"status\":\"PASS\",\"wall_ms\":100.0,\"rss_mib\":10.0}]}}]}";
+    let candidate_json: @[u8] = "{\"profiles\":[{\"id\":\"omega-in-rust\",\"compile\":{\"workloads\":[{\"name\":\"hello\",\"status\":\"PASS\",\"wall_ms\":100.0,\"rss_mib\":15.0}]}}]}";
+    match |gate|::parse_host_json_metrics(base_json, "omega-in-rust") {
+        |gate|::MetricLoadOutcome::OutOfMemory -> assert_true(false),
+        |gate|::MetricLoadOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            assert_true(false);
+        },
+        |gate|::MetricLoadOutcome::Ready { table as baseline } ->
+            match |gate|::parse_host_json_metrics(candidate_json, "omega-in-rust") {
+                |gate|::MetricLoadOutcome::OutOfMemory -> {
+                    |gate|::metric_table_close(move baseline);
+                    assert_true(false);
+                },
+                |gate|::MetricLoadOutcome::Error { message } -> {
+                    |gate|::metric_table_close(move baseline);
+                    |page_arena|::arena_close(move message);
+                    assert_true(false);
+                },
+                |gate|::MetricLoadOutcome::Ready { table as candidate } ->
+                    match |page_arena|::open_arena(16u64) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |gate|::metric_table_close(move baseline);
+                            |gate|::metric_table_close(move candidate);
+                            assert_true(false);
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as empty_filter } -> {
+                            let config_rss: |gate|::GateConfig = |gate|::GateConfig {
+                                max_wall_percent_milli: 15000u64,
+                                max_rss_percent_milli: 20000u64,
+                                min_wall_ns: 5000000u64,
+                                check_scaling: false,
+                                max_scaling_milli: 5000u64,
+                                only_filter: move empty_filter
+                            };
+                            let evaluate_rss: |gate|::GateEvalOutcome = |gate|::evaluate_gate(@baseline, @candidate, @config_rss);
+                            let rss_regressed_ok: bool8 = match move evaluate_rss {
+                                |gate|::GateEvalOutcome::OutOfMemory -> false,
+                                |gate|::GateEvalOutcome::Error { message } -> {
+                                    |page_arena|::arena_close(move message);
+                                    false
+                                },
+                                |gate|::GateEvalOutcome::Ready { report } -> {
+                                    let rss_regression_ok: bool8 = report.compared_count == 1u64 && report.failure_count == 1u64;
+                                    |gate|::gate_report_close(move report);
+                                    rss_regression_ok
+                                }
+                            };
+                            |gate|::gate_config_close(move config_rss);
+                            |gate|::metric_table_close(move baseline);
+                            |gate|::metric_table_close(move candidate);
+                            assert_true(rss_regressed_ok);
+                        }
+                    }
+            }
+    }
+}
+
+public machine test_bench_validate_host_json_rules()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let valid_json: @[u8] = "{\"target\":\"linux_x86_64\",\"machine_id\":\"test\",\"revision\":\"abcdef12345\",\"date\":\"2026-12-08\",\"omega_sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"profiles\":[{\"id\":\"omega-in-rust\",\"compile\":{\"passed\":1,\"total\":1,\"workloads\":[]}}],\"history\":[{\"date\":\"2026-12-08\",\"revision\":\"abcdef12345\",\"profile\":\"omega-in-rust\"}]}";
+    let bad_sha_json: @[u8] = "{\"target\":\"linux_x86_64\",\"machine_id\":\"test\",\"revision\":\"abcdef12345\",\"date\":\"2026-12-08\",\"omega_sha256\":\"not-hex\",\"profiles\":[{\"id\":\"omega-in-rust\"}],\"history\":[]}";
+    let valid_outcome: |bench|::HostValidationOutcome = |bench|::validate_host_json_bytes(valid_json);
+    match move valid_outcome {
+        |bench|::HostValidationOutcome::Valid { validated_count as _unused_count } -> assert_true(true),
+        |bench|::HostValidationOutcome::OutOfMemory -> assert_true(false),
+        |bench|::HostValidationOutcome::Invalid { message } -> {
+            |page_arena|::arena_close(move message);
+            assert_true(false);
+        }
+    };
+    let missing_wall_json: @[u8] = "{\"target\":\"linux_x86_64\",\"machine_id\":\"test\",\"revision\":\"abcdef12345\",\"date\":\"2026-12-08\",\"profiles\":[{\"id\":\"omega-in-rust\",\"compile\":{\"passed\":1,\"total\":1,\"workloads\":[{\"name\":\"hello\",\"status\":\"PASS\"}]}}],\"history\":[]}";
+    let negative_build_wall_json: @[u8] = "{\"target\":\"linux_x86_64\",\"machine_id\":\"test\",\"revision\":\"abcdef12345\",\"date\":\"2026-12-08\",\"profiles\":[{\"id\":\"omega-in-rust\",\"build_wall_s\":-1.0,\"compile\":{\"passed\":0,\"total\":0,\"workloads\":[]}}],\"history\":[]}";
+    let bad_outcome: |bench|::HostValidationOutcome = |bench|::validate_host_json_bytes(bad_sha_json);
+    match move bad_outcome {
+        |bench|::HostValidationOutcome::OutOfMemory -> assert_true(false),
+        |bench|::HostValidationOutcome::Invalid { message } -> {
+            |page_arena|::arena_close(move message);
+            assert_true(true);
+        },
+        |bench|::HostValidationOutcome::Valid { validated_count as _unused_count } -> assert_true(false)
+    };
+    let missing_wall_outcome: |bench|::HostValidationOutcome = |bench|::validate_host_json_bytes(missing_wall_json);
+    match move missing_wall_outcome {
+        |bench|::HostValidationOutcome::OutOfMemory -> assert_true(false),
+        |bench|::HostValidationOutcome::Invalid { message } -> {
+            |page_arena|::arena_close(move message);
+            assert_true(true);
+        },
+        |bench|::HostValidationOutcome::Valid { validated_count as _unused_count } -> assert_true(false)
+    };
+    let negative_build_outcome: |bench|::HostValidationOutcome = |bench|::validate_host_json_bytes(negative_build_wall_json);
+    match move negative_build_outcome {
+        |bench|::HostValidationOutcome::OutOfMemory -> assert_true(false),
+        |bench|::HostValidationOutcome::Invalid { message } -> {
+            |page_arena|::arena_close(move message);
+            assert_true(true);
+        },
+        |bench|::HostValidationOutcome::Valid { validated_count as _unused_count } -> assert_true(false)
+    };
+}
+
+public machine test_bench_apps_and_pillars_helpers()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let manifest_json: @[u8] = "{\"schema\":\"omega-bench-apps/2\",\"apps\":[{\"id\":\"omega_self_host\",\"name\":\"Omega Self-Host\",\"summary\":\"Self host compiler\",\"manifest\":\"source/subsystems/compiler/source-to-psi/build.omg\",\"pillar\":true,\"kind\":\"self_host\",\"private\":false,\"posix_only\":false,\"source\":\"in_tree\",\"comparator\":{\"repo\":\"https://example.invalid/cmp.git\",\"revision\":\"cmp_rev_123\"}},{\"id\":\"squalr\",\"name\":\"Squalr\",\"summary\":\"Memory scanner\",\"manifest\":\"Cargo.toml\",\"pillar\":true,\"kind\":\"runtime\",\"private\":false,\"posix_only\":false,\"source\":\"git\",\"repo\":\"https://example.invalid/squalr.git\",\"revision\":\"0123456789abcdef0123456789abcdef01234567\"}]}";
+    let parsed: |apps|::AppManifestOutcome = |apps|::parse_apps_manifest_bytes(manifest_json);
+    let app_ok: bool8 = match move parsed {
+        |apps|::AppManifestOutcome::ErrorOutOfMemory -> false,
+        |apps|::AppManifestOutcome::ErrorDynamic { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |apps|::AppManifestOutcome::Ready { summary } -> {
+            let valid_count: bool8 = summary.app_count == 2u64;
+            let in_tree_clean: bool8 = list_item_equals(@summary.repo_urls, 0u64, "") && list_item_equals(@summary.revisions, 0u64, "") && list_item_equals(
+                @summary.comparator_repos,
+                0u64,
+                "https://example.invalid/cmp.git"
+            ) && list_item_equals(@summary.comparator_revisions, 0u64, "cmp_rev_123");
+            let git_clean: bool8 = list_item_equals(@summary.repo_urls, 1u64, "https://example.invalid/squalr.git") && list_item_equals(
+                @summary.revisions,
+                1u64,
+                "0123456789abcdef0123456789abcdef01234567"
+            ) && list_item_equals(@summary.comparator_repos, 1u64, "") && list_item_equals(@summary.comparator_revisions, 1u64, "");
+            |apps|::app_manifest_close(move summary);
+            valid_count && in_tree_clean && git_clean
+        }
+    };
+    assert_true(app_ok);
+
+    let incomplete_json: @[u8] = "{\"schema\":\"omega-bench-apps/2\",\"apps\":[{\"id\":\"squalr\",\"name\":\"Squalr\",\"manifest\":\"Cargo.toml\",\"pillar\":true}]}";
+    let incomplete_parsed: |apps|::AppManifestOutcome = |apps|::parse_apps_manifest_bytes(incomplete_json);
+    let incomplete_rejected: bool8 = match move incomplete_parsed {
+        |apps|::AppManifestOutcome::ErrorOutOfMemory -> false,
+        |apps|::AppManifestOutcome::ErrorDynamic { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        },
+        |apps|::AppManifestOutcome::Ready { summary } -> {
+            |apps|::app_manifest_close(move summary);
+            false
+        }
+    };
+    assert_true(incomplete_rejected);
+
+    let old_schema_json: @[u8] = "{\"schema\":\"omega-bench-apps/1\",\"apps\":[]}";
+    let old_schema_parsed: |apps|::AppManifestOutcome = |apps|::parse_apps_manifest_bytes(old_schema_json);
+    let old_schema_rejected: bool8 = match move old_schema_parsed {
+        |apps|::AppManifestOutcome::ErrorOutOfMemory -> false,
+        |apps|::AppManifestOutcome::ErrorDynamic { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        },
+        |apps|::AppManifestOutcome::Ready { summary } -> {
+            |apps|::app_manifest_close(move summary);
+            false
+        }
+    };
+    assert_true(old_schema_rejected);
+
+    let duplicate_tsv: @[u8] = "# omega-bench-results/1\nW\thello\tbuild\t1\t10\tPASS\t10000000\t0\t1048576\nW\thello\tbuild\t1\t10\tPASS\t10000000\t0\t1048576\n";
+    let duplicate_out: |gate|::MetricLoadOutcome = |gate|::parse_tsv_metrics(duplicate_tsv);
+    let duplicate_rejected: bool8 = match move duplicate_out {
+        |gate|::MetricLoadOutcome::OutOfMemory -> false,
+        |gate|::MetricLoadOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        },
+        |gate|::MetricLoadOutcome::Ready { table } -> {
+            |gate|::metric_table_close(move table);
+            false
+        }
+    };
+    assert_true(duplicate_rejected);
+
+    assert_true(|pillars|::is_registered_pillar("omega_self_host"));
+    assert_true(|pillars|::is_registered_pillar("squalr"));
+    assert_true(!|pillars|::is_registered_pillar("unknown_app"));
+
+    machine list_item_equals(
+        list: @|page_arena|::TextList,
+        index: u64,
+        expected: @[u8]
+    ) -> bool8
+        reaches none {
+        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+        let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, index, backing.length);
+        let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+        let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+        |byte_text|::bytes_equal(@backing[item_start..item_end], expected)
+    }
+}
+
+machine contains_bytes_check(
+    arena: @|page_arena|::PageArena,
+    needle: @[u8]
+) -> bool8
+    reaches none {
+    let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, slice.length);
+    |byte_text|::contains_bytes(@slice[0..used], needle)
+}
+
+public machine test_bench_gate_scaling_125x_guard()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let baseline_tsv: @[u8] = "# omega-bench-results/1\nW\tscale_files_1x\tbuild\t10\t100\tPASS\t100000000\t0\t10485760\nW\tscale_files_16x\tbuild\t160\t1600\tPASS\t520000000\t0\t20971520\n";
+    let candidate_pass_tsv: @[u8] = "# omega-bench-results/1\nW\tscale_files_1x\tbuild\t10\t100\tPASS\t100000000\t0\t10485760\nW\tscale_files_16x\tbuild\t160\t1600\tPASS\t600000000\t0\t20971520\n";
+    let candidate_fail_tsv: @[u8] = "# omega-bench-results/1\nW\tscale_files_1x\tbuild\t10\t100\tPASS\t100000000\t0\t10485760\nW\tscale_files_16x\tbuild\t160\t1600\tPASS\t700000000\t0\t20971520\n";
+    match |gate|::parse_tsv_metrics(baseline_tsv) {
+        |gate|::MetricLoadOutcome::OutOfMemory -> assert_true(false),
+        |gate|::MetricLoadOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            assert_true(false);
+        },
+        |gate|::MetricLoadOutcome::Ready { table as baseline } ->
+            match |gate|::parse_tsv_metrics(candidate_pass_tsv) {
+                |gate|::MetricLoadOutcome::OutOfMemory -> {
+                    |gate|::metric_table_close(move baseline);
+                    assert_true(false);
+                },
+                |gate|::MetricLoadOutcome::Error { message } -> {
+                    |gate|::metric_table_close(move baseline);
+                    |page_arena|::arena_close(move message);
+                    assert_true(false);
+                },
+                |gate|::MetricLoadOutcome::Ready { table as candidate_pass } ->
+                    match |gate|::parse_tsv_metrics(candidate_fail_tsv) {
+                        |gate|::MetricLoadOutcome::OutOfMemory -> {
+                            |gate|::metric_table_close(move baseline);
+                            |gate|::metric_table_close(move candidate_pass);
+                            assert_true(false);
+                        },
+                        |gate|::MetricLoadOutcome::Error { message } -> {
+                            |gate|::metric_table_close(move baseline);
+                            |gate|::metric_table_close(move candidate_pass);
+                            |page_arena|::arena_close(move message);
+                            assert_true(false);
+                        },
+                        |gate|::MetricLoadOutcome::Ready { table as candidate_fail } ->
+                            match |page_arena|::open_arena(16u64) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |gate|::metric_table_close(move baseline);
+                                    |gate|::metric_table_close(move candidate_pass);
+                                    |gate|::metric_table_close(move candidate_fail);
+                                    assert_true(false);
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as empty_filter } -> {
+                                    let config: |gate|::GateConfig = |gate|::GateConfig {
+                                        max_wall_percent_milli: 50000u64,
+                                        max_rss_percent_milli: 50000u64,
+                                        min_wall_ns: 5000000u64,
+                                        check_scaling: true,
+                                        max_scaling_milli: 5000u64,
+                                        only_filter: move empty_filter
+                                    };
+                                    let pass_outcome: |gate|::GateEvalOutcome = |gate|::evaluate_gate(@baseline, @candidate_pass, @config);
+                                    let fail_outcome: |gate|::GateEvalOutcome = |gate|::evaluate_gate(@baseline, @candidate_fail, @config);
+                                    |gate|::gate_config_close(move config);
+                                    |gate|::metric_table_close(move baseline);
+                                    |gate|::metric_table_close(move candidate_pass);
+                                    |gate|::metric_table_close(move candidate_fail);
+                                    let within_guard_ok: bool8 = match move pass_outcome {
+                                        |gate|::GateEvalOutcome::OutOfMemory -> false,
+                                        |gate|::GateEvalOutcome::Error { message } -> {
+                                            |page_arena|::arena_close(move message);
+                                            false
+                                        },
+                                        |gate|::GateEvalOutcome::Ready { report } -> {
+                                            let zero_fail: bool8 = report.failure_count == 0u64 && contains_bytes_check(
+                                                @report.table_text,
+                                                "scale_files 16x/1x"
+                                            );
+                                            |gate|::gate_report_close(move report);
+                                            zero_fail
+                                        }
+                                    };
+                                    let beyond_guard_failed: bool8 = match move fail_outcome {
+                                        |gate|::GateEvalOutcome::OutOfMemory -> false,
+                                        |gate|::GateEvalOutcome::Error { message } -> {
+                                            |page_arena|::arena_close(move message);
+                                            false
+                                        },
+                                        |gate|::GateEvalOutcome::Ready { report } -> {
+                                            let caught: bool8 = report.failure_count == 1u64 && contains_bytes_check(@report.table_text, "scale_files 16x/1x");
+                                            |gate|::gate_report_close(move report);
+                                            caught
+                                        }
+                                    };
+                                    assert_true(within_guard_ok && beyond_guard_failed);
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine test_bench_roll_positional_parser()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> assert_true(false),
+        |page_arena|::TextListOpenOutcome::Ready { list } ->
+            match |page_arena|::text_list_push(move list, "roll") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    assert_true(false);
+                },
+                |page_arena|::TextListOutcome::Ready { list as after_roll } ->
+                    match |page_arena|::text_list_push(move after_roll, "squalr") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            assert_true(false);
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
+                            let parsed: |bench|::BenchParseOutcome = |bench|::parse_bench_args(@ready_args);
+                            |page_arena|::text_list_close(move ready_args);
+                            match parsed {
+                                |bench|::BenchParseOutcome::OutOfMemory -> assert_true(false),
+                                |bench|::BenchParseOutcome::Error { message } -> {
+                                    |page_arena|::arena_close(move message);
+                                    assert_true(false);
+                                },
+                                |bench|::BenchParseOutcome::Ready { options } -> {
+                                    let roll_ok: bool8 = options.subcommand_tag == 5u64 && |page_arena|::arena_bytes_equal(@options.only_filter, "squalr");
+                                    |bench|::bench_options_close(move options);
+                                    assert_true(roll_ok);
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine test_bench_cli_flags_and_defaults()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> assert_true(false),
+        |page_arena|::TextListOpenOutcome::Ready { list } -> {
+            let step_one: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move list, "runtime");
+            let step_two: |page_arena|::TextListOutcome = push_flag_item(move step_one, "--runtime-runs");
+            let step_three: |page_arena|::TextListOutcome = push_flag_item(move step_two, "7");
+            let step_four: |page_arena|::TextListOutcome = push_flag_item(move step_three, "--warmup");
+            let step_five: |page_arena|::TextListOutcome = push_flag_item(move step_four, "0");
+            let step_six: |page_arena|::TextListOutcome = push_flag_item(move step_five, "--iters");
+            let step_seven: |page_arena|::TextListOutcome = push_flag_item(move step_six, "2000000000");
+            let step_eight: |page_arena|::TextListOutcome = push_flag_item(move step_seven, "--out");
+            let step_nine: |page_arena|::TextListOutcome = push_flag_item(move step_eight, "custom.tsv");
+            let step_ten: |page_arena|::TextListOutcome = push_flag_item(move step_nine, "--allow-superlinear");
+            match step_ten {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    assert_true(false);
+                },
+                |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
+                    let parsed: |bench|::BenchParseOutcome = |bench|::parse_bench_args(@ready_args);
+                    |page_arena|::text_list_close(move ready_args);
+                    match parsed {
+                        |bench|::BenchParseOutcome::OutOfMemory -> assert_true(false),
+                        |bench|::BenchParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            assert_true(false);
+                        },
+                        |bench|::BenchParseOutcome::Ready { options } -> {
+                            let defaults_ok: bool8 = !options.has_stage_runs && options.stage_runs == 0u64 && options.has_warmup && options.warmup == 0u64;
+                            let runtime_ok: bool8 = options.has_runtime_runs && options.runtime_runs == 7u64 && options.has_iters && options.iters == 2000000000u64;
+                            let output_separator_ok: bool8 = |page_arena|::arena_bytes_equal(@options.output_directory, "") && options.allow_superlinear;
+                            |bench|::bench_options_close(move options);
+                            assert_true(defaults_ok && runtime_ok && output_separator_ok);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_flag_item(
+        state: |page_arena|::TextListOutcome,
+        item: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+            |page_arena|::TextListOutcome::Ready { list as accumulated_list } -> |page_arena|::text_list_push(move accumulated_list, item)
+        }
+    }
+}
+
+public machine test_bench_gate_bom_json_and_scientific_numbers()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let bom_json: @[u8] = "\xEF\xBB\xBF{\"profiles\":[{\"id\":\"omega-in-rust\",\"compile\":{\"workloads\":[{\"name\":\"hello\",\"status\":\"PASS\",\"wall_ms\":100.0,\"rss_mib\":10.0}]}}]}";
+    let bom_rejected: bool8 = match |gate|::parse_host_json_metrics(bom_json, "omega-in-rust") {
+        |gate|::MetricLoadOutcome::OutOfMemory -> false,
+        |gate|::MetricLoadOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        },
+        |gate|::MetricLoadOutcome::Ready { table } -> {
+            |gate|::metric_table_close(move table);
+            false
+        }
+    };
+    assert_true(bom_rejected);
+
+    let scientific_baseline: @[u8] = "{\"profiles\":[{\"id\":\"omega-in-rust\",\"compile\":{\"workloads\":[{\"name\":\"hello\",\"status\":\"PASS\",\"wall_ms\":1.0e2,\"rss_mib\":1.0e1}]}}]}";
+    let scientific_candidate: @[u8] = "{\"profiles\":[{\"id\":\"omega-in-rust\",\"compile\":{\"workloads\":[{\"name\":\"hello\",\"status\":\"PASS\",\"wall_ms\":1.5e2,\"rss_mib\":1.0e1}]}}]}";
+    match |gate|::parse_host_json_metrics(scientific_baseline, "omega-in-rust") {
+        |gate|::MetricLoadOutcome::OutOfMemory -> assert_true(false),
+        |gate|::MetricLoadOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            assert_true(false);
+        },
+        |gate|::MetricLoadOutcome::Ready { table as base_table } ->
+            match |gate|::parse_host_json_metrics(scientific_candidate, "omega-in-rust") {
+                |gate|::MetricLoadOutcome::OutOfMemory -> {
+                    |gate|::metric_table_close(move base_table);
+                    assert_true(false);
+                },
+                |gate|::MetricLoadOutcome::Error { message } -> {
+                    |gate|::metric_table_close(move base_table);
+                    |page_arena|::arena_close(move message);
+                    assert_true(false);
+                },
+                |gate|::MetricLoadOutcome::Ready { table as candidate_table } ->
+                    match |page_arena|::open_arena(16u64) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |gate|::metric_table_close(move base_table);
+                            |gate|::metric_table_close(move candidate_table);
+                            assert_true(false);
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as empty_filter } -> {
+                            let config_scientific: |gate|::GateConfig = |gate|::GateConfig {
+                                max_wall_percent_milli: 15000u64,
+                                max_rss_percent_milli: 20000u64,
+                                min_wall_ns: 5000000u64,
+                                check_scaling: false,
+                                max_scaling_milli: 5000u64,
+                                only_filter: move empty_filter
+                            };
+                            let evaluate_scientific: |gate|::GateEvalOutcome = |gate|::evaluate_gate(@base_table, @candidate_table, @config_scientific);
+                            |gate|::gate_config_close(move config_scientific);
+                            |gate|::metric_table_close(move base_table);
+                            |gate|::metric_table_close(move candidate_table);
+                            let scientific_caught: bool8 = match move evaluate_scientific {
+                                |gate|::GateEvalOutcome::OutOfMemory -> false,
+                                |gate|::GateEvalOutcome::Error { message } -> {
+                                    |page_arena|::arena_close(move message);
+                                    false
+                                },
+                                |gate|::GateEvalOutcome::Ready { report } -> {
+                                    let regressed: bool8 = report.compared_count == 1u64 && report.failure_count == 1u64;
+                                    |gate|::gate_report_close(move report);
+                                    regressed
+                                }
+                            };
+                            assert_true(scientific_caught);
+                        }
+                    }
+            }
+    }
+}
+
+public machine test_bench_apps_sorting_and_pillar_helpers()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let timing_ok: bool8 = match |pillars|::parse_runtime_result_timing("RESULT work_units=42000\nTIMING elapsed_ns=1234567\n") {
+        |pillars|::ResultTimingOutcome::Invalid -> false,
+        |pillars|::ResultTimingOutcome::Ready { work_units, elapsed_ns } -> work_units == 42000u64 && elapsed_ns == 1234567u64
+    };
+    let bad_timing_ok: bool8 = match |pillars|::parse_runtime_result_timing("NOPE 1 2\n") {
+        |pillars|::ResultTimingOutcome::Invalid -> true,
+        |pillars|::ResultTimingOutcome::Ready { work_units as _unused_work_units, elapsed_ns as _unused_elapsed_ns } -> false
+    };
+    let sorted_ok: bool8 = match |page_arena|::open_arena(64u64) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+            let step_one: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_u64_le(move arena, 500u64);
+            let step_two: |page_arena|::ArenaGrowOutcome = push_u64_checked(move step_one, 100u64);
+            let step_three: |page_arena|::ArenaGrowOutcome = push_u64_checked(move step_two, 900u64);
+            let step_four: |page_arena|::ArenaGrowOutcome = push_u64_checked(move step_three, 300u64);
+            let step_five: |page_arena|::ArenaGrowOutcome = push_u64_checked(move step_four, 200u64);
+            match step_five {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as samples_arena } -> {
+                    mutable sortable_samples: |page_arena|::PageArena = move samples_arena;
+                    let stats: |apps|::SampleWallStats = |apps|::sort_u64_arena_and_summarize(@mutable sortable_samples, 5u64);
+                    |page_arena|::arena_close(move sortable_samples);
+                    stats.wall_min == 100u64 && stats.wall_median == 300u64 && stats.wall_max == 900u64
+                }
+            }
+        }
+    };
+    assert_true(timing_ok && bad_timing_ok && sorted_ok);
+
+    machine push_u64_checked(
+        state: |page_arena|::ArenaGrowOutcome,
+        value: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_u64_le(move ready, value)
+        }
+    }
+}
+
+public machine test_bench_replace_app_revision_nested_comparator()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let manifest_source_json: @[u8] = "{\"schema\":\"omega-bench-apps/2\",\"apps\":[{\"id\":\"squalr\",\"comparator\":{\"repo\":\"https://example.invalid/cmp.git\",\"revision\":\"keep_cmp_rev\"},\"revision\":\"old_app_rev\",\"summary\":\"squalr\"},{\"id\":\"other\",\"revision\":\"keep_other_rev\"}]}";
+    let expected_json: @[u8] = "{\"schema\":\"omega-bench-apps/2\",\"apps\":[{\"id\":\"squalr\",\"comparator\":{\"repo\":\"https://example.invalid/cmp.git\",\"revision\":\"keep_cmp_rev\"},\"revision\":\"new_app_rev_40chars_0000000000000000000\",\"summary\":\"squalr\"},{\"id\":\"other\",\"revision\":\"keep_other_rev\"}]}";
+    let matched: bool8 = match |apps|::replace_app_revision_in_json(manifest_source_json, "squalr", "new_app_rev_40chars_0000000000000000000") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+            let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
+            let actual: @[u8] = @full[0..used];
+            let equal: bool8 = |byte_text|::bytes_equal(actual, expected_json);
+            |page_arena|::arena_close(move arena);
+            equal
+        }
+    };
+    assert_true(matched);
+}

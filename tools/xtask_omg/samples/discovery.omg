@@ -1,0 +1,3311 @@
+use foundation/byte_text.omg;
+use foundation/host_io.omg;
+use foundation/json_codec.omg;
+use foundation/page_arena.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Sample project discovery, role inference, comment-stripped `build.omg` inspection,
+// `sample.json` field extraction, `// Expected ...` oracle parsing, and `NestedSchedule`
+// ancestor/descendant overlap checking.
+
+public data SampleInventory [linear] {
+    directories: |page_arena|::TextList;
+    rel_paths: |page_arena|::TextList;
+    roles: |page_arena|::TextList;
+    entries: |page_arena|::TextList;
+    sample_count: u64;
+}
+
+public data SampleDiscoveryOutcome {
+    case Failed;
+    case UnmatchedExact(unmatched_paths: |page_arena|::PageArena);
+    case Ready(inventory: SampleInventory);
+}
+
+data WorkStepOutcome {
+    case Failed;
+    case Continue(queue: |page_arena|::TextList, inventory: SampleInventory);
+}
+
+data ChildCheckOutcome [copy] {
+    case Found;
+    case Missing;
+    case Failed;
+}
+
+data ManifestEntryInfo {
+    case Failed;
+    case Ready(entry: |page_arena|::PageArena, is_staged_workflow: bool8);
+}
+
+public data HeaderOracle [copy] {
+    has_exit: bool8;
+    expected_exit: i32;
+    has_contains: bool8;
+    contains_start: u64;
+    contains_end: u64;
+}
+
+public machine sample_inventory_close(
+    inventory: SampleInventory
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |page_arena|::text_list_close(move inventory.directories);
+    |page_arena|::text_list_close(move inventory.rel_paths);
+    |page_arena|::text_list_close(move inventory.roles);
+    |page_arena|::text_list_close(move inventory.entries);
+}
+
+machine sort_sample_inventory(
+    inventory: SampleInventory
+) -> SampleDiscoveryOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let total: u64 = inventory.sample_count;
+    transition total <= 1u64 {
+        true -> SampleDiscoveryOutcome::Ready { inventory: move inventory },
+        false ->
+            match |page_arena|::open_arena(total) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    sample_inventory_close(move inventory);
+                    SampleDiscoveryOutcome::Failed
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as source_flags } ->
+                    match zero_flags(move source_flags, 0u64, total) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            sample_inventory_close(move inventory);
+                            SampleDiscoveryOutcome::Failed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as used_flags } -> {
+                            let directory_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+                            let relative_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+                            let role_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+                            let entry_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+                            open_destination_lists(
+                                move inventory,
+                                move used_flags,
+                                total,
+                                move directory_list,
+                                move relative_list,
+                                move role_list,
+                                move entry_list
+                            )
+                        }
+                    }
+            }
+    }
+
+    machine zero_flags(
+        arena: |page_arena|::PageArena,
+        position: u64,
+        total: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        requires position <= total
+        terminates by total - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= total {
+            true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+            false ->
+                match |page_arena|::arena_push_byte(move arena, 0u8) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> zero_flags(move next_arena, position + 1u64, total)
+                }
+        }
+    }
+
+    machine close_open_list(
+        outcome: |page_arena|::TextListOpenOutcome
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            |page_arena|::TextListOpenOutcome::Failed -> {},
+            |page_arena|::TextListOpenOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
+        }
+    }
+
+    machine open_destination_lists(
+        inventory: SampleInventory,
+        used_flags: |page_arena|::PageArena,
+        total: u64,
+        directory_list: |page_arena|::TextListOpenOutcome,
+        relative_list: |page_arena|::TextListOpenOutcome,
+        role_list: |page_arena|::TextListOpenOutcome,
+        entry_list: |page_arena|::TextListOpenOutcome
+    ) -> SampleDiscoveryOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition directory_list {
+            |page_arena|::TextListOpenOutcome::Failed -> {
+                close_open_list(move relative_list);
+                close_open_list(move role_list);
+                close_open_list(move entry_list);
+                |page_arena|::arena_close(move used_flags);
+                sample_inventory_close(move inventory);
+                SampleDiscoveryOutcome::Failed
+            },
+            |page_arena|::TextListOpenOutcome::Ready { list as directories_list_value } ->
+                match relative_list {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move directories_list_value);
+                        close_open_list(move role_list);
+                        close_open_list(move entry_list);
+                        |page_arena|::arena_close(move used_flags);
+                        sample_inventory_close(move inventory);
+                        SampleDiscoveryOutcome::Failed
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as relative_paths_value } ->
+                        match role_list {
+                            |page_arena|::TextListOpenOutcome::Failed -> {
+                                |page_arena|::text_list_close(move directories_list_value);
+                                |page_arena|::text_list_close(move relative_paths_value);
+                                close_open_list(move entry_list);
+                                |page_arena|::arena_close(move used_flags);
+                                sample_inventory_close(move inventory);
+                                SampleDiscoveryOutcome::Failed
+                            },
+                            |page_arena|::TextListOpenOutcome::Ready { list as roles } ->
+                                match entry_list {
+                                    |page_arena|::TextListOpenOutcome::Failed -> {
+                                        |page_arena|::text_list_close(move directories_list_value);
+                                        |page_arena|::text_list_close(move relative_paths_value);
+                                        |page_arena|::text_list_close(move roles);
+                                        |page_arena|::arena_close(move used_flags);
+                                        sample_inventory_close(move inventory);
+                                        SampleDiscoveryOutcome::Failed
+                                    },
+                                    |page_arena|::TextListOpenOutcome::Ready { list as entries } -> {
+                                        let destination: SampleInventory = SampleInventory {
+                                            directories: move directories_list_value,
+                                            rel_paths: move relative_paths_value,
+                                            roles: move roles,
+                                            entries: move entries,
+                                            sample_count: 0u64
+                                        };
+                                        select_min_sample(move inventory, move used_flags, 0u64, total, move destination)
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine select_min_sample(
+        source: SampleInventory,
+        used_flags: |page_arena|::PageArena,
+        emitted_count: u64,
+        total: u64,
+        destination: SampleInventory
+    ) -> SampleDiscoveryOutcome
+        requires emitted_count <= total
+        terminates by total - emitted_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition emitted_count >= total {
+            true -> {
+                |page_arena|::arena_close(move used_flags);
+                sample_inventory_close(move source);
+                SampleDiscoveryOutcome::Ready { inventory: move destination }
+            },
+            false -> {
+                let best_slot: u64 = find_smallest_sample(@source.rel_paths, @used_flags, 0u64, total, total);
+                match best_slot >= total {
+                    true -> {
+                        |page_arena|::arena_close(move used_flags);
+                        sample_inventory_close(move source);
+                        sample_inventory_close(move destination);
+                        SampleDiscoveryOutcome::Failed
+                    },
+                    false -> {
+                        mutable next_flags: |page_arena|::PageArena = move used_flags;
+                        mark_sample_flag(@mutable next_flags, best_slot);
+                        match push_sample_at(@source, best_slot, move destination) {
+                            SampleDiscoveryOutcome::Failed -> {
+                                |page_arena|::arena_close(move next_flags);
+                                sample_inventory_close(move source);
+                                SampleDiscoveryOutcome::Failed
+                            },
+                            SampleDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
+                                |page_arena|::arena_close(move unmatched_paths);
+                                |page_arena|::arena_close(move next_flags);
+                                sample_inventory_close(move source);
+                                SampleDiscoveryOutcome::Failed
+                            },
+                            SampleDiscoveryOutcome::Ready { inventory as next_destination } ->
+                                select_min_sample(move source, move next_flags, emitted_count + 1u64, total, move next_destination)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine mark_sample_flag(
+        flags: @mutable |page_arena|::PageArena,
+        slot: u64
+    )
+        reaches none {
+        let mutable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+        transition slot < mutable_slice.length {
+            true -> {
+                mutable_slice[slot] = 1u8;
+            },
+            false -> {}
+        }
+    }
+
+    machine find_smallest_sample(
+        relative_paths: @|page_arena|::TextList,
+        used_flags: @|page_arena|::PageArena,
+        position: u64,
+        total: u64,
+        best_index: u64
+    ) -> u64
+        requires position <= total, best_index <= total
+        terminates by total - position
+        reaches none {
+        transition position >= total {
+            true -> best_index,
+            false -> {
+                let flag_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@used_flags.run);
+                let already_used: bool8 = position < flag_slice.length && flag_slice[position] != 0u8;
+                let next_best: u64 = match already_used {
+                    true -> best_index,
+                    false ->
+                        match best_index >= total {
+                            true -> position,
+                            false -> {
+                                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@relative_paths.payload.run);
+                                let candidate_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(relative_paths, position, backing.length);
+                                let best_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(relative_paths, best_index, backing.length);
+                                let candidate_end: u64 = |page_arena|::minimum_u64(candidate_span.end, backing.length);
+                                let candidate_start: u64 = |page_arena|::minimum_u64(candidate_span.start, candidate_end);
+                                let best_end: u64 = |page_arena|::minimum_u64(best_span.end, backing.length);
+                                let best_start: u64 = |page_arena|::minimum_u64(best_span.start, best_end);
+                                match |byte_text|::compare_lex(@backing[candidate_start..candidate_end], @backing[best_start..best_end]) < 0i32 {
+                                    true -> position,
+                                    false -> best_index
+                                }
+                            }
+                        }
+                };
+                find_smallest_sample(relative_paths, used_flags, position + 1u64, total, next_best)
+            }
+        }
+    }
+
+    machine push_sample_at(
+        source: @SampleInventory,
+        slot: u64,
+        destination: SampleInventory
+    ) -> SampleDiscoveryOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let directory_slice: @[u8] = list_slice_at(@source.directories, slot);
+        let relative_slice: @[u8] = list_slice_at(@source.rel_paths, slot);
+        let role_slice: @[u8] = list_slice_at(@source.roles, slot);
+        let entry_slice: @[u8] = list_slice_at(@source.entries, slot);
+        let directory_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move destination.directories, directory_slice);
+        let relative_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move destination.rel_paths, relative_slice);
+        let role_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move destination.roles, role_slice);
+        let entry_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move destination.entries, entry_slice);
+        combine_destination_lists(move directory_outcome, move relative_outcome, move role_outcome, move entry_outcome, destination.sample_count +! 1u64)
+    }
+
+    machine list_slice_at(
+        list: @|page_arena|::TextList,
+        slot: u64
+    ) -> @[u8]
+        reaches none {
+        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+        let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot, backing.length);
+        let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+        let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+        @backing[item_start..item_end]
+    }
+
+    machine combine_destination_lists(
+        directory_outcome: |page_arena|::TextListOutcome,
+        relative_outcome: |page_arena|::TextListOutcome,
+        role_outcome: |page_arena|::TextListOutcome,
+        entry_outcome: |page_arena|::TextListOutcome,
+        next_count: u64
+    ) -> SampleDiscoveryOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match directory_outcome {
+            |page_arena|::TextListOutcome::Failed { list as kept_directories } -> {
+                |page_arena|::text_list_close(move kept_directories);
+                close_list_outcome(move relative_outcome);
+                close_list_outcome(move role_outcome);
+                close_list_outcome(move entry_outcome);
+                SampleDiscoveryOutcome::Failed
+            },
+            |page_arena|::TextListOutcome::Ready { list as ready_directories } ->
+                match relative_outcome {
+                    |page_arena|::TextListOutcome::Failed { list as kept_relative_paths } -> {
+                        |page_arena|::text_list_close(move ready_directories);
+                        |page_arena|::text_list_close(move kept_relative_paths);
+                        close_list_outcome(move role_outcome);
+                        close_list_outcome(move entry_outcome);
+                        SampleDiscoveryOutcome::Failed
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready_relative_paths } ->
+                        match role_outcome {
+                            |page_arena|::TextListOutcome::Failed { list as kept_roles } -> {
+                                |page_arena|::text_list_close(move ready_directories);
+                                |page_arena|::text_list_close(move ready_relative_paths);
+                                |page_arena|::text_list_close(move kept_roles);
+                                close_list_outcome(move entry_outcome);
+                                SampleDiscoveryOutcome::Failed
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as ready_roles } ->
+                                match entry_outcome {
+                                    |page_arena|::TextListOutcome::Failed { list as kept_entries } -> {
+                                        |page_arena|::text_list_close(move ready_directories);
+                                        |page_arena|::text_list_close(move ready_relative_paths);
+                                        |page_arena|::text_list_close(move ready_roles);
+                                        |page_arena|::text_list_close(move kept_entries);
+                                        SampleDiscoveryOutcome::Failed
+                                    },
+                                    |page_arena|::TextListOutcome::Ready { list as ready_entries } ->
+                                        SampleDiscoveryOutcome::Ready {
+                                            inventory: SampleInventory {
+                                                directories: move ready_directories,
+                                                rel_paths: move ready_relative_paths,
+                                                roles: move ready_roles,
+                                                entries: move ready_entries,
+                                                sample_count: next_count
+                                            }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine close_list_outcome(
+        outcome: |page_arena|::TextListOutcome
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            |page_arena|::TextListOutcome::Failed { list } -> |page_arena|::text_list_close(move list),
+            |page_arena|::TextListOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
+        }
+    }
+}
+
+public machine paths_overlap_ancestor_descendant(
+    first_relative_path: @[u8],
+    second_relative_path: @[u8]
+) -> bool8
+    reaches none {
+    transition |byte_text|::bytes_equal(first_relative_path, second_relative_path) {
+        true -> true,
+        false -> is_path_prefix(first_relative_path, second_relative_path) || is_path_prefix(second_relative_path, first_relative_path)
+    }
+
+    machine is_path_prefix(
+        parent_relative_path: @[u8],
+        child_relative_path: @[u8]
+    ) -> bool8
+        reaches none {
+        transition parent_relative_path.length == 0u64 {
+            true -> true,
+            false ->
+                match child_relative_path.length > parent_relative_path.length && |byte_text|::starts_with(child_relative_path, parent_relative_path) {
+                    true -> child_relative_path[parent_relative_path.length] == 47u8,
+                    false -> false
+                }
+        }
+    }
+}
+
+public machine strip_omega_comments(
+    source_bytes: @[u8],
+    output_arena: |page_arena|::PageArena
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    walk_source(source_bytes, 0u64, move output_arena)
+
+    machine walk_source(
+        bytes: @[u8],
+        position: u64,
+        arena: |page_arena|::PageArena
+    ) -> |page_arena|::ArenaGrowOutcome
+        requires position <= bytes.length
+        terminates by bytes.length - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= bytes.length {
+            true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+            false ->
+                match position + 1u64 < bytes.length && bytes[position] == 47u8 && bytes[position + 1u64] == 47u8 {
+                    true -> {
+                        let line_end: u64 = |byte_text|::find_byte(bytes, 10u8, position + 2u64);
+                        walk_source(bytes, line_end, move arena)
+                    },
+                    false ->
+                        match position + 1u64 < bytes.length && bytes[position] == 47u8 && bytes[position + 1u64] == 42u8 {
+                            true -> {
+                                let after_close: u64 = skip_block_comment(bytes, position + 2u64);
+                                walk_source(bytes, after_close, move arena)
+                            },
+                            false ->
+                                match |page_arena|::arena_push_byte(move arena, bytes[position]) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> walk_source(bytes, position + 1u64, move next_arena)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine skip_block_comment(
+        bytes: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= bytes.length
+        ensures position <= result, result <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        transition bytes.length >= 2u64 && position <= bytes.length - 2u64 {
+            false -> bytes.length,
+            true ->
+                match bytes[position] == 42u8 && bytes[position + 1u64] == 47u8 {
+                    true -> position + 2u64,
+                    false -> skip_block_comment(bytes, position + 1u64)
+                }
+        }
+    }
+}
+
+public machine parse_header_oracle(
+    entry_bytes: @[u8]
+) -> HeaderOracle
+    reaches none {
+    step_line(entry_bytes, 0u64, false, 0i32, false, 0u64, 0u64)
+
+    machine trim_within(
+        bytes: @[u8],
+        start: u64,
+        end: u64
+    ) -> |byte_text|::ByteSpan
+        requires start <= end, end <= bytes.length
+        ensures start <= result.start, result.start <= result.end, result.end <= end
+        reaches none {
+        let span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(@bytes[start..end]);
+        let segment_length: u64 = end - start;
+        let trim_end: u64 = |page_arena|::minimum_u64(span.end, segment_length);
+        let trim_start: u64 = |page_arena|::minimum_u64(span.start, trim_end);
+        |byte_text|::ByteSpan { start: start + trim_start, end: start + trim_end }
+    }
+
+    machine step_line(
+        bytes: @[u8],
+        offset: u64,
+        has_exit: bool8,
+        expected_exit: i32,
+        has_contains: bool8,
+        contains_start: u64,
+        contains_end: u64
+    ) -> HeaderOracle
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        reaches none {
+        transition offset >= bytes.length {
+            true ->
+                HeaderOracle {
+                    has_exit: has_exit,
+                    expected_exit: expected_exit,
+                    has_contains: has_contains,
+                    contains_start: contains_start,
+                    contains_end: contains_end
+                },
+            false -> {
+                let line_end: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                let next_offset: u64 = match line_end < bytes.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                let trimmed_span: |byte_text|::ByteSpan = trim_within(bytes, offset, line_end);
+                let trimmed_length: u64 = trimmed_span.end - trimmed_span.start;
+                let trimmed: @[u8] = @bytes[trimmed_span.start..trimmed_span.end];
+                match trimmed_length >= 2u64 && |byte_text|::starts_with(trimmed, "//") {
+                    false -> step_line(bytes, next_offset, has_exit, expected_exit, has_contains, contains_start, contains_end),
+                    true -> {
+                        let body_span: |byte_text|::ByteSpan = trim_within(bytes, trimmed_span.start + 2u64, trimmed_span.end);
+                        let body_length: u64 = body_span.end - body_span.start;
+                        let comment_body: @[u8] = @bytes[body_span.start..body_span.end];
+                        let exit_prefix: @[u8] = "Expected exit:";
+                        let output_prefix: @[u8] = "Expected output contains:";
+                        match body_length >= exit_prefix.length && |byte_text|::starts_with(comment_body, exit_prefix) {
+                            true -> {
+                                let code_span: |byte_text|::ByteSpan = trim_within(bytes, body_span.start + exit_prefix.length, body_span.end);
+                                let after_prefix: @[u8] = @bytes[code_span.start..code_span.end];
+                                let equals_offset: u64 = |byte_text|::find_subslice(after_prefix, " = ", 0u64);
+                                let untrimmed_number_end: u64 = match equals_offset < after_prefix.length {
+                                    true -> equals_offset,
+                                    false -> after_prefix.length
+                                };
+                                let trimmed_number_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(@after_prefix[0..untrimmed_number_end]);
+                                let trimmed_number_end: u64 = |page_arena|::minimum_u64(trimmed_number_span.end, untrimmed_number_end);
+                                let trimmed_number_start: u64 = |page_arena|::minimum_u64(trimmed_number_span.start, trimmed_number_end);
+                                match trimmed_number_start <= trimmed_number_end && trimmed_number_end <= after_prefix.length {
+                                    false -> step_line(bytes, next_offset, has_exit, expected_exit, has_contains, contains_start, contains_end),
+                                    true -> {
+                                        let annotation: @[u8] = @after_prefix[trimmed_number_start..trimmed_number_end];
+                                        let dot_offset: u64 = |byte_text|::find_byte(annotation, 46u8, 0u64);
+                                        let digits_slice: @[u8] = match dot_offset < annotation.length && dot_offset < 18446744073709551615u64 {
+                                            false -> annotation,
+                                            true -> {
+                                                let after_dot: u64 = dot_offset + 1u64;
+                                                let dot_followed_by_break: bool8 = match after_dot <= annotation.length {
+                                                    false -> false,
+                                                    true -> {
+                                                        let following: @[u8] = @annotation[after_dot..annotation.length];
+                                                        match following.length == 0u64 {
+                                                            true -> true,
+                                                            false -> |byte_text|::is_ascii_whitespace(following[0])
+                                                        }
+                                                    }
+                                                };
+                                                match dot_followed_by_break {
+                                                    true -> {
+                                                        let code_trim: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(@annotation[0..dot_offset]);
+                                                        let code_end: u64 = |page_arena|::minimum_u64(code_trim.end, dot_offset);
+                                                        let code_start: u64 = |page_arena|::minimum_u64(code_trim.start, code_end);
+                                                        match code_start <= code_end && code_end <= annotation.length {
+                                                            true -> @annotation[code_start..code_end],
+                                                            false -> ""
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let stripped_end: u64 = trim_trailing_dots(annotation, annotation.length);
+                                                        @annotation[0..stripped_end]
+                                                    }
+                                                }
+                                            }
+                                        };
+                                        match |byte_text|::parse_i64_decimal(digits_slice) {
+                                            |byte_text|::ParsedI64::Ok { value } ->
+                                                match value >= -2147483648i64 && value <= 2147483647i64 {
+                                                    true -> step_line(bytes, next_offset, true, value as i32, has_contains, contains_start, contains_end),
+                                                    false -> step_line(bytes, next_offset, has_exit, expected_exit, has_contains, contains_start, contains_end)
+                                                },
+                                            |byte_text|::ParsedI64::Invalid ->
+                                                step_line(bytes, next_offset, has_exit, expected_exit, has_contains, contains_start, contains_end)
+                                        }
+                                    }
+                                }
+                            },
+                            false ->
+                                match body_length >= output_prefix.length && |byte_text|::starts_with(comment_body, output_prefix) {
+                                    true -> {
+                                        let needle_span: |byte_text|::ByteSpan = trim_within(bytes, body_span.start + output_prefix.length, body_span.end);
+                                        step_line(bytes, next_offset, has_exit, expected_exit, true, needle_span.start, needle_span.end)
+                                    },
+                                    false -> step_line(bytes, next_offset, has_exit, expected_exit, has_contains, contains_start, contains_end)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine trim_trailing_dots(
+        bytes: @[u8],
+        end_position: u64
+    ) -> u64
+        requires end_position <= bytes.length
+        ensures result <= bytes.length
+        terminates by end_position
+        reaches none {
+        transition end_position == 0u64 {
+            true -> 0u64,
+            false ->
+                match bytes[end_position - 1u64] == 46u8 {
+                    true -> trim_trailing_dots(bytes, end_position - 1u64),
+                    false -> end_position
+                }
+        }
+    }
+}
+
+public machine infer_sample_role(
+    relative_path: @[u8],
+    directory_name: @[u8],
+    has_parent_descriptor: bool8,
+    has_diagnostic_file: bool8,
+    stripped_build: @[u8],
+    explicit_role: @[u8],
+    output_arena: |page_arena|::PageArena
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition explicit_role.length > 0u64 {
+        true ->
+            match |byte_text|::bytes_equal(explicit_role, "invalid-control") {
+                true -> |page_arena|::arena_push_slice(move output_arena, "intended-invalid"),
+                false -> |page_arena|::arena_push_slice(move output_arena, explicit_role)
+            },
+        false -> {
+            let negative_name: bool8 = |byte_text|::bytes_equal(directory_name, "invalid") || |byte_text|::bytes_equal(directory_name, "intended_invalid")
+                || |byte_text|::bytes_equal(directory_name, "out_of_bounds") || |byte_text|::starts_with(directory_name, "invalid_");
+            let has_fail_segment: bool8 = path_has_segment(relative_path, "fail");
+            let has_controls_segment: bool8 = path_has_segment(relative_path, "controls");
+            let is_negative: bool8 = negative_name || (!has_parent_descriptor && has_fail_segment) || (has_diagnostic_file && (has_fail_segment
+                || has_controls_segment));
+            match is_negative {
+                true -> |page_arena|::arena_push_slice(move output_arena, "intended-invalid"),
+                false ->
+                    match |byte_text|::starts_with(relative_path, "source/library") || |byte_text|::contains_bytes(stripped_build, "Build::package") {
+                        true -> |page_arena|::arena_push_slice(move output_arena, "library"),
+                        false ->
+                            match !|byte_text|::contains_bytes(stripped_build, "ProgramEntry") {
+                                true -> |page_arena|::arena_push_slice(move output_arena, "check-only"),
+                                false ->
+                                    match |byte_text|::contains_bytes(stripped_build, "Build::application") {
+                                        true -> |page_arena|::arena_push_slice(move output_arena, "program"),
+                                        false -> |page_arena|::arena_push_slice(move output_arena, "example")
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine path_has_segment(
+        path: @[u8],
+        target_segment: @[u8]
+    ) -> bool8
+        reaches none {
+        check_from(path, target_segment, 0u64)
+
+        machine check_from(
+            path: @[u8],
+            target_segment: @[u8],
+            offset: u64
+        ) -> bool8
+            requires offset <= path.length
+            terminates by path.length - offset
+            reaches none {
+            transition offset >= path.length {
+                true -> false,
+                false -> {
+                    let slash_position: u64 = |byte_text|::find_byte(path, 47u8, offset);
+                    match |byte_text|::bytes_equal(@path[offset..slash_position], target_segment) {
+                        true -> true,
+                        false ->
+                            match slash_position < path.length {
+                                true -> check_from(path, target_segment, slash_position + 1u64),
+                                false -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine format_unmatched_exact_paths(
+    filters: @|page_arena|::TextList,
+    discovered_paths: @|page_arena|::TextList
+) -> |page_arena|::ArenaOpenOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let filter_total: u64 = |page_arena|::text_list_count(filters);
+    let discovered_total: u64 = |page_arena|::text_list_count(discovered_paths);
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+        |page_arena|::TextListOpenOutcome::Ready { list as missing_list } ->
+            collect_unmatched_filters(filters, discovered_paths, 0u64, filter_total, discovered_total, move missing_list)
+    }
+
+    machine path_list_contains(
+        paths: @|page_arena|::TextList,
+        needle: @[u8],
+        position: u64,
+        total: u64
+    ) -> bool8
+        requires position <= total
+        terminates by total - position
+        reaches none {
+        transition position >= total {
+            true -> false,
+            false ->
+                match |page_arena|::text_list_item_equals(paths, position, needle) {
+                    true -> true,
+                    false -> path_list_contains(paths, needle, position + 1u64, total)
+                }
+        }
+    }
+
+    machine collect_unmatched_filters(
+        filters: @|page_arena|::TextList,
+        discovered_paths: @|page_arena|::TextList,
+        position: u64,
+        filter_total: u64,
+        discovered_total: u64,
+        missing_list: |page_arena|::TextList
+    ) -> |page_arena|::ArenaOpenOutcome
+        requires position <= filter_total
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= filter_total {
+            true -> join_sorted_unique(move missing_list),
+            false -> {
+                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@filters.payload.run);
+                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(filters, position, backing.length);
+                let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+                let filter_item: @[u8] = @backing[item_start..item_end];
+                let already_matched: bool8 = path_list_contains(discovered_paths, filter_item, 0u64, discovered_total);
+                let existing_count: u64 = |page_arena|::text_list_count(@missing_list);
+                let already_recorded: bool8 = path_list_contains(@missing_list, filter_item, 0u64, existing_count);
+                match already_matched || already_recorded {
+                    true -> collect_unmatched_filters(filters, discovered_paths, position + 1u64, filter_total, discovered_total, move missing_list),
+                    false ->
+                        match |page_arena|::text_list_push(move missing_list, filter_item) {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                |page_arena|::text_list_close(move kept);
+                                |page_arena|::ArenaOpenOutcome::Failed
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as next_missing } ->
+                                collect_unmatched_filters(filters, discovered_paths, position + 1u64, filter_total, discovered_total, move next_missing)
+                        }
+                }
+            }
+        }
+    }
+
+    machine join_sorted_unique(
+        missing_owned: |page_arena|::TextList
+    ) -> |page_arena|::ArenaOpenOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let count: u64 = |page_arena|::text_list_count(@missing_owned);
+        let flag_bytes: u64 = match count == 0u64 {
+            true -> 64u64,
+            false -> count
+        };
+        transition |page_arena|::open_arena(flag_bytes) {
+            |page_arena|::ArenaOpenOutcome::Failed -> {
+                |page_arena|::text_list_close(move missing_owned);
+                |page_arena|::ArenaOpenOutcome::Failed
+            },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as flag_arena } ->
+                match zero_selection_flags(move flag_arena, 0u64, count) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::text_list_close(move missing_owned);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_flags } ->
+                        match |page_arena|::open_arena(256u64) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move ready_flags);
+                                |page_arena|::text_list_close(move missing_owned);
+                                |page_arena|::ArenaOpenOutcome::Failed
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as joined } -> {
+                                let outcome: |page_arena|::ArenaOpenOutcome = append_sorted_items(@missing_owned, move ready_flags, 0u64, count, move joined);
+                                |page_arena|::text_list_close(move missing_owned);
+                                outcome
+                            }
+                        }
+                }
+        }
+    }
+
+    machine zero_selection_flags(
+        flags: |page_arena|::PageArena,
+        position: u64,
+        total: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        requires position <= total
+        terminates by total - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= total {
+            true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move flags },
+            false ->
+                match |page_arena|::arena_push_byte(move flags, 0u8) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_flags } -> zero_selection_flags(move next_flags, position + 1u64, total)
+                }
+        }
+    }
+
+    machine append_sorted_items(
+        missing_view: @|page_arena|::TextList,
+        used_flags: |page_arena|::PageArena,
+        emitted_count: u64,
+        total: u64,
+        joined: |page_arena|::PageArena
+    ) -> |page_arena|::ArenaOpenOutcome
+        requires emitted_count <= total
+        terminates by total - emitted_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition emitted_count >= total {
+            true -> {
+                |page_arena|::arena_close(move used_flags);
+                |page_arena|::ArenaOpenOutcome::Ready { arena: move joined }
+            },
+            false -> {
+                let next_slot: u64 = find_smallest_unmatched(missing_view, @used_flags, 0u64, total, total);
+                match next_slot >= total {
+                    true -> {
+                        |page_arena|::arena_close(move used_flags);
+                        |page_arena|::arena_close(move joined);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    false -> {
+                        mutable next_flags: |page_arena|::PageArena = move used_flags;
+                        mark_selection_flag(@mutable next_flags, next_slot);
+                        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@missing_view.payload.run);
+                        let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(missing_view, next_slot, backing.length);
+                        let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                        let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+                        let with_item: |page_arena|::ArenaGrowOutcome = match emitted_count > 0u64 {
+                            true -> push_comma_and_slice(move joined, @backing[item_start..item_end]),
+                            false -> |page_arena|::arena_push_slice(move joined, @backing[item_start..item_end])
+                        };
+                        match with_item {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move next_flags);
+                                |page_arena|::arena_close(move kept);
+                                |page_arena|::ArenaOpenOutcome::Failed
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as next_joined } ->
+                                append_sorted_items(missing_view, move next_flags, emitted_count + 1u64, total, move next_joined)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_comma_and_slice(
+        target_arena: |page_arena|::PageArena,
+        item_slice: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::arena_push_slice(move target_arena, ", ") {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as with_comma } -> |page_arena|::arena_push_slice(move with_comma, item_slice)
+        }
+    }
+
+    machine mark_selection_flag(
+        flags: @mutable |page_arena|::PageArena,
+        slot: u64
+    )
+        reaches none {
+        let writable: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+        match slot < writable.length {
+            true -> {
+                writable[slot] = 1u8;
+            },
+            false -> {}
+        };
+    }
+
+    machine find_smallest_unmatched(
+        missing_view: @|page_arena|::TextList,
+        used_flags: @|page_arena|::PageArena,
+        position: u64,
+        total: u64,
+        best_index: u64
+    ) -> u64
+        requires position <= total, best_index <= total
+        terminates by total - position
+        reaches none {
+        transition position >= total {
+            true -> best_index,
+            false -> {
+                let flag_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@used_flags.run);
+                let already_used: bool8 = position < flag_slice.length && flag_slice[position] != 0u8;
+                let next_best: u64 = match already_used {
+                    true -> best_index,
+                    false ->
+                        match best_index >= total {
+                            true -> position,
+                            false -> {
+                                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@missing_view.payload.run);
+                                let candidate_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(missing_view, position, backing.length);
+                                let best_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(missing_view, best_index, backing.length);
+                                let candidate_end: u64 = |page_arena|::minimum_u64(candidate_span.end, backing.length);
+                                let candidate_start: u64 = |page_arena|::minimum_u64(candidate_span.start, candidate_end);
+                                let best_end: u64 = |page_arena|::minimum_u64(best_span.end, backing.length);
+                                let best_start: u64 = |page_arena|::minimum_u64(best_span.start, best_end);
+                                match |byte_text|::compare_lex(@backing[candidate_start..candidate_end], @backing[best_start..best_end]) < 0i8 {
+                                    true -> position,
+                                    false -> best_index
+                                }
+                            }
+                        }
+                };
+                find_smallest_unmatched(missing_view, used_flags, position + 1u64, total, next_best)
+            }
+        }
+    }
+}
+
+public machine discover_sample_inventory(
+    search_root: @[u8],
+    repo_root: @[u8],
+    filters: @|page_arena|::TextList,
+    exact_match: bool8
+) -> SampleDiscoveryOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let directory_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+    let relative_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+    let role_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+    let entry_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+    match exact_match && |page_arena|::text_list_count(filters) == 0u64 {
+        true -> {
+            close_open_outcome(move directory_list);
+            close_open_outcome(move relative_list);
+            close_open_outcome(move role_list);
+            close_open_outcome(move entry_list);
+            SampleDiscoveryOutcome::Failed
+        },
+        false ->
+            match directory_list {
+                |page_arena|::TextListOpenOutcome::Failed -> {
+                    close_open_outcome(move relative_list);
+                    close_open_outcome(move role_list);
+                    close_open_outcome(move entry_list);
+                    SampleDiscoveryOutcome::Failed
+                },
+                |page_arena|::TextListOpenOutcome::Ready { list as directories_list_value } ->
+                    match relative_list {
+                        |page_arena|::TextListOpenOutcome::Failed -> {
+                            |page_arena|::text_list_close(move directories_list_value);
+                            close_open_outcome(move role_list);
+                            close_open_outcome(move entry_list);
+                            SampleDiscoveryOutcome::Failed
+                        },
+                        |page_arena|::TextListOpenOutcome::Ready { list as relative_paths_value } ->
+                            match role_list {
+                                |page_arena|::TextListOpenOutcome::Failed -> {
+                                    |page_arena|::text_list_close(move directories_list_value);
+                                    |page_arena|::text_list_close(move relative_paths_value);
+                                    close_open_outcome(move entry_list);
+                                    SampleDiscoveryOutcome::Failed
+                                },
+                                |page_arena|::TextListOpenOutcome::Ready { list as roles } ->
+                                    match entry_list {
+                                        |page_arena|::TextListOpenOutcome::Failed -> {
+                                            |page_arena|::text_list_close(move directories_list_value);
+                                            |page_arena|::text_list_close(move relative_paths_value);
+                                            |page_arena|::text_list_close(move roles);
+                                            SampleDiscoveryOutcome::Failed
+                                        },
+                                        |page_arena|::TextListOpenOutcome::Ready { list as entries } -> {
+                                            let seeded: SampleInventory = SampleInventory {
+                                                directories: move directories_list_value,
+                                                rel_paths: move relative_paths_value,
+                                                roles: move roles,
+                                                entries: move entries,
+                                                sample_count: 0u64
+                                            };
+                                            match |page_arena|::text_list_open() {
+                                                |page_arena|::TextListOpenOutcome::Failed -> {
+                                                    sample_inventory_close(move seeded);
+                                                    SampleDiscoveryOutcome::Failed
+                                                },
+                                                |page_arena|::TextListOpenOutcome::Ready { list as queue_open } ->
+                                                    match |page_arena|::text_list_push(move queue_open, search_root) {
+                                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                            |page_arena|::text_list_close(move kept);
+                                                            sample_inventory_close(move seeded);
+                                                            SampleDiscoveryOutcome::Failed
+                                                        },
+                                                        |page_arena|::TextListOutcome::Ready { list as queue } ->
+                                                            blocks? process_worklist(0u64, move queue, repo_root, filters, exact_match, move seeded)
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine close_open_outcome(
+        outcome: |page_arena|::TextListOpenOutcome
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            |page_arena|::TextListOpenOutcome::Failed -> {},
+            |page_arena|::TextListOpenOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
+        }
+    }
+
+    machine copy_queue_item(
+        queue: @|page_arena|::TextList,
+        cursor: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@queue.payload.run);
+        let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(queue, cursor, backing.length);
+        let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+        let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+        let slice: @[u8] = @backing[item_start..item_end];
+        let reserve: u64 = match slice.length < 256u64 {
+            true -> 256u64,
+            false -> slice.length
+        };
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |page_arena|::arena_push_slice(move arena, slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine process_worklist(
+        cursor: u64,
+        queue: |page_arena|::TextList,
+        repo_root: @[u8],
+        filters: @|page_arena|::TextList,
+        exact_match: bool8,
+        inventory: SampleInventory
+    ) -> SampleDiscoveryOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total: u64 = |page_arena|::text_list_count(@queue);
+        transition cursor >= total {
+            true -> {
+                |page_arena|::text_list_close(move queue);
+                match exact_match && !all_exact_filters_matched(filters, @inventory.rel_paths) {
+                    true -> {
+                        let unmatched_outcome: |page_arena|::ArenaOpenOutcome = format_unmatched_exact_paths(filters, @inventory.rel_paths);
+                        sample_inventory_close(move inventory);
+                        match unmatched_outcome {
+                            |page_arena|::ArenaOpenOutcome::Failed -> SampleDiscoveryOutcome::Failed,
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as unmatched_paths } ->
+                                SampleDiscoveryOutcome::UnmatchedExact { unmatched_paths: move unmatched_paths }
+                        }
+                    },
+                    false -> sort_sample_inventory(move inventory)
+                }
+            },
+            false ->
+                match copy_queue_item(@queue, cursor) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move queue);
+                        sample_inventory_close(move inventory);
+                        SampleDiscoveryOutcome::Failed
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as directory_arena } -> {
+                        let directory_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@directory_arena.run);
+                        let directory_used: u64 = |page_arena|::minimum_u64(directory_arena.used_bytes, directory_full.length);
+                        let current_directory: @[u8] = @directory_full[0..directory_used];
+                        let subdirectory_git_check: ChildCheckOutcome = match !|byte_text|::bytes_equal(current_directory, repo_root) {
+                            true -> blocks? has_child_entry(current_directory, ".git"),
+                            false -> ChildCheckOutcome::Missing
+                        };
+                        match subdirectory_git_check {
+                            ChildCheckOutcome::Failed -> {
+                                |page_arena|::arena_close(move directory_arena);
+                                |page_arena|::text_list_close(move queue);
+                                sample_inventory_close(move inventory);
+                                SampleDiscoveryOutcome::Failed
+                            },
+                            ChildCheckOutcome::Found -> {
+                                |page_arena|::arena_close(move directory_arena);
+                                blocks? process_worklist(cursor + 1u64, move queue, repo_root, filters, exact_match, move inventory)
+                            },
+                            ChildCheckOutcome::Missing -> {
+                                let step_outcome: WorkStepOutcome = blocks? inspect_and_enqueue(
+                                    current_directory,
+                                    repo_root,
+                                    filters,
+                                    exact_match,
+                                    move queue,
+                                    move inventory
+                                );
+                                |page_arena|::arena_close(move directory_arena);
+                                match step_outcome {
+                                    WorkStepOutcome::Failed -> SampleDiscoveryOutcome::Failed,
+                                    WorkStepOutcome::Continue { queue as next_queue, inventory as next_inventory } ->
+                                        blocks? process_worklist(cursor + 1u64, move next_queue, repo_root, filters, exact_match, move next_inventory)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine has_child_entry(
+        directory_path: @[u8],
+        child_name: @[u8]
+    ) -> ChildCheckOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let reserve: u64 = |page_arena|::checked_add_u64(|page_arena|::checked_add_u64(directory_path.length, 2u64), child_name.length);
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> ChildCheckOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |host_io|::path_join_into(move arena, directory_path, child_name) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        ChildCheckOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> {
+                        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                        let used: u64 = |page_arena|::minimum_u64(joined.used_bytes, full.length);
+                        let exists: bool8 = blocks? |host_io|::path_exists(@full[0..used]);
+                        |page_arena|::arena_close(move joined);
+                        match exists {
+                            true -> ChildCheckOutcome::Found,
+                            false -> ChildCheckOutcome::Missing
+                        }
+                    }
+                }
+        }
+    }
+
+    machine has_child_file(
+        directory_path: @[u8],
+        child_name: @[u8]
+    ) -> ChildCheckOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let reserve: u64 = |page_arena|::checked_add_u64(|page_arena|::checked_add_u64(directory_path.length, 2u64), child_name.length);
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> ChildCheckOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |host_io|::path_join_into(move arena, directory_path, child_name) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        ChildCheckOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> {
+                        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                        let used: u64 = |page_arena|::minimum_u64(joined.used_bytes, full.length);
+                        let is_regular_file: bool8 = blocks? |host_io|::path_is_file(@full[0..used]);
+                        |page_arena|::arena_close(move joined);
+                        match is_regular_file {
+                            true -> ChildCheckOutcome::Found,
+                            false -> ChildCheckOutcome::Missing
+                        }
+                    }
+                }
+        }
+    }
+
+    machine inspect_and_enqueue(
+        current_directory: @[u8],
+        repo_root: @[u8],
+        filters: @|page_arena|::TextList,
+        exact_match: bool8,
+        queue: |page_arena|::TextList,
+        inventory: SampleInventory
+    ) -> WorkStepOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let build_check: ChildCheckOutcome = blocks? has_child_file(current_directory, "build.omg");
+        let manifest_check: ChildCheckOutcome = blocks? has_child_file(current_directory, "sample.json");
+        match build_check {
+            ChildCheckOutcome::Failed -> {
+                |page_arena|::text_list_close(move queue);
+                sample_inventory_close(move inventory);
+                WorkStepOutcome::Failed
+            },
+            ChildCheckOutcome::Found ->
+                match manifest_check {
+                    ChildCheckOutcome::Failed -> {
+                        |page_arena|::text_list_close(move queue);
+                        sample_inventory_close(move inventory);
+                        WorkStepOutcome::Failed
+                    },
+                    ChildCheckOutcome::Found ->
+                        blocks? record_with_descriptor_flags(current_directory, repo_root, filters, exact_match, move queue, move inventory, true, true),
+                    ChildCheckOutcome::Missing ->
+                        blocks? record_with_descriptor_flags(current_directory, repo_root, filters, exact_match, move queue, move inventory, true, false)
+                },
+            ChildCheckOutcome::Missing ->
+                match manifest_check {
+                    ChildCheckOutcome::Failed -> {
+                        |page_arena|::text_list_close(move queue);
+                        sample_inventory_close(move inventory);
+                        WorkStepOutcome::Failed
+                    },
+                    ChildCheckOutcome::Found ->
+                        blocks? record_with_descriptor_flags(current_directory, repo_root, filters, exact_match, move queue, move inventory, false, true),
+                    ChildCheckOutcome::Missing ->
+                        blocks? record_with_descriptor_flags(current_directory, repo_root, filters, exact_match, move queue, move inventory, false, false)
+                }
+        }
+
+        machine record_with_descriptor_flags(
+            current_directory: @[u8],
+            repo_root: @[u8],
+            filters: @|page_arena|::TextList,
+            exact_match: bool8,
+            queue: |page_arena|::TextList,
+            inventory: SampleInventory,
+            has_build: bool8,
+            has_manifest: bool8
+        ) -> WorkStepOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let has_descriptor: bool8 = has_build || has_manifest;
+            transition has_descriptor {
+                false -> blocks? continue_with_ready_inventory(current_directory, false, move queue, move inventory),
+                true ->
+                    match blocks? maybe_record_project(current_directory, repo_root, filters, exact_match, move inventory, has_build, has_manifest) {
+                        SampleDiscoveryOutcome::Failed -> {
+                            |page_arena|::text_list_close(move queue);
+                            WorkStepOutcome::Failed
+                        },
+                        SampleDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
+                            |page_arena|::arena_close(move unmatched_paths);
+                            |page_arena|::text_list_close(move queue);
+                            WorkStepOutcome::Failed
+                        },
+                        SampleDiscoveryOutcome::Ready { inventory as current_inventory } ->
+                            blocks? continue_with_ready_inventory(current_directory, true, move queue, move current_inventory)
+                    }
+            }
+
+            machine continue_with_ready_inventory(
+                current_directory: @[u8],
+                has_descriptor: bool8,
+                queue: |page_arena|::TextList,
+                current_inventory: SampleInventory
+            ) -> WorkStepOutcome
+                blocks?
+                terminates?
+                reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort {
+                transition |page_arena|::text_list_open() {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move queue);
+                        sample_inventory_close(move current_inventory);
+                        WorkStepOutcome::Failed
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as names } ->
+                        match blocks? |host_io|::list_dir_sorted(current_directory, move names) {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                |page_arena|::text_list_close(move kept);
+                                |page_arena|::text_list_close(move queue);
+                                sample_inventory_close(move current_inventory);
+                                WorkStepOutcome::Failed
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as sorted_names } -> {
+                                let pushed_queue: |page_arena|::TextListOutcome = blocks? enqueue_subdirs(
+                                    current_directory,
+                                    has_descriptor,
+                                    @sorted_names,
+                                    0u64,
+                                    |page_arena|::text_list_count(@sorted_names),
+                                    move queue
+                                );
+                                |page_arena|::text_list_close(move sorted_names);
+                                match pushed_queue {
+                                    |page_arena|::TextListOutcome::Failed { list as kept_queue } -> {
+                                        |page_arena|::text_list_close(move kept_queue);
+                                        sample_inventory_close(move current_inventory);
+                                        WorkStepOutcome::Failed
+                                    },
+                                    |page_arena|::TextListOutcome::Ready { list as ready_queue } ->
+                                        WorkStepOutcome::Continue { queue: move ready_queue, inventory: move current_inventory }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine enqueue_subdirs(
+        current_directory: @[u8],
+        has_descriptor: bool8,
+        names: @|page_arena|::TextList,
+        position: u64,
+        total: u64,
+        queue: |page_arena|::TextList
+    ) -> |page_arena|::TextListOutcome
+        requires position <= total
+        blocks?
+        terminates by total - position
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= total {
+            true -> |page_arena|::TextListOutcome::Ready { list: move queue },
+            false -> {
+                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@names.payload.run);
+                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(names, position, backing.length);
+                let name_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                let name_start: u64 = |page_arena|::minimum_u64(span.start, name_end);
+                let entry_name: @[u8] = @backing[name_start..name_end];
+                let skip_directory: bool8 = |byte_text|::bytes_equal(entry_name, ".git") || |byte_text|::bytes_equal(entry_name, "target") || (has_descriptor
+                    && |byte_text|::bytes_equal(entry_name, "build"));
+                match skip_directory {
+                    true -> blocks? enqueue_subdirs(current_directory, has_descriptor, names, position + 1u64, total, move queue),
+                    false -> {
+                        let reserve: u64 = |page_arena|::checked_add_u64(|page_arena|::checked_add_u64(current_directory.length, 2u64), entry_name.length);
+                        match |page_arena|::open_arena(reserve) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Failed { list: move queue },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                                match |host_io|::path_join_into(move arena, current_directory, entry_name) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        |page_arena|::TextListOutcome::Failed { list: move queue }
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as subdirectory_arena } -> {
+                                        let subdirectory_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@subdirectory_arena.run);
+                                        let subdirectory_used: u64 = |page_arena|::minimum_u64(subdirectory_arena.used_bytes, subdirectory_full.length);
+                                        let subdirectory_path: @[u8] = @subdirectory_full[0..subdirectory_used];
+                                        let stat_info: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(subdirectory_path);
+                                        let push_outcome: |page_arena|::TextListOutcome = maybe_push_subdirectory(move queue, subdirectory_path, stat_info);
+                                        |page_arena|::arena_close(move subdirectory_arena);
+                                        match push_outcome {
+                                            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+                                            |page_arena|::TextListOutcome::Ready { list as next_queue } ->
+                                                blocks? enqueue_subdirs(current_directory, has_descriptor, names, position + 1u64, total, move next_queue)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_exact_filters_matched(
+        filters: @|page_arena|::TextList,
+        relative_paths: @|page_arena|::TextList
+    ) -> bool8
+        reaches none {
+        let filter_total: u64 = |page_arena|::text_list_count(filters);
+        let relative_total: u64 = |page_arena|::text_list_count(relative_paths);
+        check_filter_at(filters, relative_paths, 0u64, filter_total, relative_total)
+
+        machine check_filter_at(
+            filters: @|page_arena|::TextList,
+            relative_paths: @|page_arena|::TextList,
+            position: u64,
+            filter_total: u64,
+            relative_total: u64
+        ) -> bool8
+            requires position <= filter_total
+            terminates by filter_total - position
+            reaches none {
+            transition position >= filter_total {
+                true -> true,
+                false -> {
+                    let filter_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@filters.payload.run);
+                    let filter_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(filters, position, filter_backing.length);
+                    let filter_end: u64 = |page_arena|::minimum_u64(filter_span.end, filter_backing.length);
+                    let filter_start: u64 = |page_arena|::minimum_u64(filter_span.start, filter_end);
+                    match relative_paths_contain_exact(relative_paths, @filter_backing[filter_start..filter_end], 0u64, relative_total) {
+                        false -> false,
+                        true -> check_filter_at(filters, relative_paths, position + 1u64, filter_total, relative_total)
+                    }
+                }
+            }
+        }
+
+        machine relative_paths_contain_exact(
+            relative_paths: @|page_arena|::TextList,
+            needle: @[u8],
+            position: u64,
+            relative_total: u64
+        ) -> bool8
+            requires position <= relative_total
+            terminates by relative_total - position
+            reaches none {
+            transition position >= relative_total {
+                true -> false,
+                false ->
+                    match |page_arena|::text_list_item_equals(relative_paths, position, needle) {
+                        true -> true,
+                        false -> relative_paths_contain_exact(relative_paths, needle, position + 1u64, relative_total)
+                    }
+            }
+        }
+    }
+
+    machine maybe_push_subdirectory(
+        queue: |page_arena|::TextList,
+        subdirectory_path: @[u8],
+        stat: |host_io|::FileStatInfo
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition stat {
+            |host_io|::FileStatInfo::Missing -> |page_arena|::TextListOutcome::Ready { list: move queue },
+            |host_io|::FileStatInfo::Error { kind as stat_error } -> {
+                let _unused_stat_error: |filesystem|::ErrorKind = stat_error;
+                |page_arena|::TextListOutcome::Failed { list: move queue }
+            },
+            |host_io|::FileStatInfo::Ok { kind, byte_count as file_byte_count } -> {
+                let _unused_byte_count: u64 = file_byte_count;
+                match kind {
+                    |filesystem|::FileKind::Directory -> |page_arena|::text_list_push(move queue, subdirectory_path),
+                    |filesystem|::FileKind::File -> |page_arena|::TextListOutcome::Ready { list: move queue },
+                    |filesystem|::FileKind::Other -> |page_arena|::TextListOutcome::Ready { list: move queue },
+                    |filesystem|::FileKind::Symlink -> |page_arena|::TextListOutcome::Ready { list: move queue },
+                    |filesystem|::FileKind::CharacterDevice -> |page_arena|::TextListOutcome::Ready { list: move queue },
+                    |filesystem|::FileKind::BlockDevice -> |page_arena|::TextListOutcome::Ready { list: move queue },
+                    |filesystem|::FileKind::Fifo -> |page_arena|::TextListOutcome::Ready { list: move queue },
+                    |filesystem|::FileKind::Socket -> |page_arena|::TextListOutcome::Ready { list: move queue }
+                }
+            }
+        }
+    }
+
+    machine maybe_record_project(
+        current_directory: @[u8],
+        repo_root: @[u8],
+        filters: @|page_arena|::TextList,
+        exact_match: bool8,
+        inventory: SampleInventory,
+        has_build: bool8,
+        has_manifest: bool8
+    ) -> SampleDiscoveryOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition compute_relative_posix_path(current_directory, repo_root) {
+            |page_arena|::ArenaOpenOutcome::Failed -> {
+                sample_inventory_close(move inventory);
+                SampleDiscoveryOutcome::Failed
+            },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as relative_arena } -> {
+                let relative_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@relative_arena.run);
+                let relative_used: u64 = |page_arena|::minimum_u64(relative_arena.used_bytes, relative_full.length);
+                let relative_path: @[u8] = @relative_full[0..relative_used];
+                let filter_count: u64 = |page_arena|::text_list_count(filters);
+                let matched_filter: bool8 = match filter_count == 0u64 {
+                    true -> !exact_match,
+                    false -> matches_any_filter(relative_path, filters, 0u64, filter_count, exact_match)
+                };
+                match matched_filter {
+                    false -> {
+                        |page_arena|::arena_close(move relative_arena);
+                        SampleDiscoveryOutcome::Ready { inventory: move inventory }
+                    },
+                    true -> {
+                        let outcome: SampleDiscoveryOutcome = blocks? append_evaluated_project(
+                            current_directory,
+                            relative_path,
+                            move inventory,
+                            has_build,
+                            has_manifest
+                        );
+                        |page_arena|::arena_close(move relative_arena);
+                        outcome
+                    }
+                }
+            }
+        }
+    }
+
+    machine matches_any_filter(
+        relative_path: @[u8],
+        filters: @|page_arena|::TextList,
+        position: u64,
+        total: u64,
+        exact_match: bool8
+    ) -> bool8
+        requires position <= total
+        terminates by total - position
+        reaches none {
+        transition position >= total {
+            true -> false,
+            false -> {
+                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@filters.payload.run);
+                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(filters, position, backing.length);
+                let filter_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                let filter_start: u64 = |page_arena|::minimum_u64(span.start, filter_end);
+                let needle: @[u8] = @backing[filter_start..filter_end];
+                let filter_matched: bool8 = match exact_match {
+                    true -> |byte_text|::bytes_equal(relative_path, needle),
+                    false -> |byte_text|::contains_bytes(relative_path, needle)
+                };
+                match filter_matched {
+                    true -> true,
+                    false -> matches_any_filter(relative_path, filters, position + 1u64, total, exact_match)
+                }
+            }
+        }
+    }
+
+    machine append_evaluated_project(
+        current_directory: @[u8],
+        relative_path: @[u8],
+        inventory: SampleInventory,
+        has_build: bool8,
+        has_manifest: bool8
+    ) -> SampleDiscoveryOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let diagnostic_check_one: ChildCheckOutcome = blocks? has_child_file(current_directory, "expected_diagnostic.txt");
+        let diagnostic_check_two: ChildCheckOutcome = match diagnostic_check_one {
+            ChildCheckOutcome::Missing -> blocks? has_child_file(current_directory, "expected_error.txt"),
+            ChildCheckOutcome::Found -> ChildCheckOutcome::Found,
+            ChildCheckOutcome::Failed -> ChildCheckOutcome::Failed
+        };
+        let diagnostic_check: ChildCheckOutcome = match diagnostic_check_two {
+            ChildCheckOutcome::Missing -> blocks? has_child_file(current_directory, "expected.txt"),
+            ChildCheckOutcome::Found -> ChildCheckOutcome::Found,
+            ChildCheckOutcome::Failed -> ChildCheckOutcome::Failed
+        };
+        let slash_offset: u64 = rfind_slash(current_directory, current_directory.length);
+        let directory_name: @[u8] = match slash_offset < current_directory.length {
+            true -> @current_directory[slash_offset + 1u64..current_directory.length],
+            false -> current_directory
+        };
+        let parent_check: ChildCheckOutcome = match slash_offset < current_directory.length && slash_offset > 0u64 {
+            true -> blocks? has_child_file(@current_directory[0..slash_offset], "build.omg"),
+            false -> ChildCheckOutcome::Missing
+        };
+        match diagnostic_check {
+            ChildCheckOutcome::Failed -> {
+                sample_inventory_close(move inventory);
+                SampleDiscoveryOutcome::Failed
+            },
+            ChildCheckOutcome::Found ->
+                match parent_check {
+                    ChildCheckOutcome::Failed -> {
+                        sample_inventory_close(move inventory);
+                        SampleDiscoveryOutcome::Failed
+                    },
+                    ChildCheckOutcome::Found ->
+                        blocks? evaluate_checked_project(current_directory, relative_path, directory_name, move inventory, has_build, has_manifest, true, true),
+                    ChildCheckOutcome::Missing ->
+                        blocks? evaluate_checked_project(current_directory, relative_path, directory_name, move inventory, has_build, has_manifest, true, false)
+                },
+            ChildCheckOutcome::Missing ->
+                match parent_check {
+                    ChildCheckOutcome::Failed -> {
+                        sample_inventory_close(move inventory);
+                        SampleDiscoveryOutcome::Failed
+                    },
+                    ChildCheckOutcome::Found ->
+                        blocks? evaluate_checked_project(current_directory, relative_path, directory_name, move inventory, has_build, has_manifest, false, true),
+                    ChildCheckOutcome::Missing ->
+                        blocks? evaluate_checked_project(
+                            current_directory,
+                            relative_path,
+                            directory_name,
+                            move inventory,
+                            has_build,
+                            has_manifest,
+                            false,
+                            false
+                        )
+                }
+        }
+
+        machine evaluate_checked_project(
+            current_directory: @[u8],
+            relative_path: @[u8],
+            directory_name: @[u8],
+            inventory: SampleInventory,
+            has_build: bool8,
+            has_manifest: bool8,
+            has_diagnostic: bool8,
+            has_parent_descriptor: bool8
+        ) -> SampleDiscoveryOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let stripped_outcome: |page_arena|::ArenaOpenOutcome = blocks? load_stripped_build(current_directory, has_build);
+            let role_outcome: |page_arena|::ArenaOpenOutcome = blocks? resolve_role_arena(
+                current_directory,
+                relative_path,
+                directory_name,
+                has_parent_descriptor,
+                has_diagnostic,
+                has_manifest,
+                move stripped_outcome
+            );
+            match role_outcome {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    sample_inventory_close(move inventory);
+                    SampleDiscoveryOutcome::Failed
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as role_arena } -> {
+                    let role_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@role_arena.run);
+                    let role_used: u64 = |page_arena|::minimum_u64(role_arena.used_bytes, role_full.length);
+                    let is_library_sample: bool8 = |byte_text|::bytes_equal(@role_full[0..role_used], "library");
+                    match is_library_sample {
+                        true -> {
+                            |page_arena|::arena_close(move role_arena);
+                            SampleDiscoveryOutcome::Ready { inventory: move inventory }
+                        },
+                        false -> {
+                            let entry_outcome: |page_arena|::ArenaOpenOutcome = blocks? resolve_project_entry_name(
+                                current_directory,
+                                @role_full[0..role_used],
+                                has_build,
+                                has_manifest
+                            );
+                            match entry_outcome {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |page_arena|::arena_close(move role_arena);
+                                    sample_inventory_close(move inventory);
+                                    SampleDiscoveryOutcome::Failed
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as entry_arena } ->
+                                    append_non_library(current_directory, relative_path, move role_arena, move entry_arena, move inventory)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_non_library(
+        current_directory: @[u8],
+        relative_path: @[u8],
+        role_arena: |page_arena|::PageArena,
+        entry_arena: |page_arena|::PageArena,
+        inventory: SampleInventory
+    ) -> SampleDiscoveryOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let directory_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move inventory.directories, current_directory);
+        let relative_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move inventory.rel_paths, relative_path);
+        let role_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@role_arena.run);
+        let role_used: u64 = |page_arena|::minimum_u64(role_arena.used_bytes, role_full.length);
+        let role_push_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move inventory.roles, @role_full[0..role_used]);
+        |page_arena|::arena_close(move role_arena);
+        let entry_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@entry_arena.run);
+        let entry_used: u64 = |page_arena|::minimum_u64(entry_arena.used_bytes, entry_full.length);
+        let entry_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move inventory.entries, @entry_full[0..entry_used]);
+        |page_arena|::arena_close(move entry_arena);
+        match directory_outcome {
+            |page_arena|::TextListOutcome::Failed { list as kept_directories } -> {
+                |page_arena|::text_list_close(move kept_directories);
+                close_text_list_outcome(move relative_outcome);
+                close_text_list_outcome(move role_push_outcome);
+                close_text_list_outcome(move entry_outcome);
+                SampleDiscoveryOutcome::Failed
+            },
+            |page_arena|::TextListOutcome::Ready { list as ready_directories } ->
+                match relative_outcome {
+                    |page_arena|::TextListOutcome::Failed { list as kept_relative_paths } -> {
+                        |page_arena|::text_list_close(move ready_directories);
+                        |page_arena|::text_list_close(move kept_relative_paths);
+                        close_text_list_outcome(move role_push_outcome);
+                        close_text_list_outcome(move entry_outcome);
+                        SampleDiscoveryOutcome::Failed
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready_relative_paths } ->
+                        match role_push_outcome {
+                            |page_arena|::TextListOutcome::Failed { list as kept_roles } -> {
+                                |page_arena|::text_list_close(move ready_directories);
+                                |page_arena|::text_list_close(move ready_relative_paths);
+                                |page_arena|::text_list_close(move kept_roles);
+                                close_text_list_outcome(move entry_outcome);
+                                SampleDiscoveryOutcome::Failed
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as ready_roles } ->
+                                match entry_outcome {
+                                    |page_arena|::TextListOutcome::Failed { list as kept_entries } -> {
+                                        |page_arena|::text_list_close(move ready_directories);
+                                        |page_arena|::text_list_close(move ready_relative_paths);
+                                        |page_arena|::text_list_close(move ready_roles);
+                                        |page_arena|::text_list_close(move kept_entries);
+                                        SampleDiscoveryOutcome::Failed
+                                    },
+                                    |page_arena|::TextListOutcome::Ready { list as ready_entries } ->
+                                        SampleDiscoveryOutcome::Ready {
+                                            inventory: SampleInventory {
+                                                directories: move ready_directories,
+                                                rel_paths: move ready_relative_paths,
+                                                roles: move ready_roles,
+                                                entries: move ready_entries,
+                                                sample_count: inventory.sample_count +! 1u64
+                                            }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine close_text_list_outcome(
+        outcome: |page_arena|::TextListOutcome
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            |page_arena|::TextListOutcome::Failed { list } -> |page_arena|::text_list_close(move list),
+            |page_arena|::TextListOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
+        }
+    }
+
+    machine load_stripped_build(
+        current_directory: @[u8],
+        has_build: bool8
+    ) -> |page_arena|::ArenaOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition !has_build {
+            true -> |page_arena|::open_arena(4096u64),
+            false ->
+                match |page_arena|::open_arena(4096u64) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
+                        match |host_io|::path_join_into(move path_arena, current_directory, "build.omg") {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move kept);
+                                |page_arena|::ArenaOpenOutcome::Failed
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as build_path_arena } -> {
+                                let build_path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@build_path_arena.run);
+                                let build_path_used: u64 = |page_arena|::minimum_u64(build_path_arena.used_bytes, build_path_full.length);
+                                let read_outcomecome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@build_path_full[0..build_path_used]);
+                                |page_arena|::arena_close(move build_path_arena);
+                                match read_outcomecome {
+                                    |host_io|::FileReadOutcome::Failed { kind as read_error } -> {
+                                        let _unused_read_error: |filesystem|::ErrorKind = read_error;
+                                        |page_arena|::ArenaOpenOutcome::Failed
+                                    },
+                                    |host_io|::FileReadOutcome::Ready { arena as file_bytes } -> {
+                                        let build_bytes_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@file_bytes.run);
+                                        let build_bytes_used: u64 = |page_arena|::minimum_u64(file_bytes.used_bytes, build_bytes_full.length);
+                                        let stripped_outcome: |page_arena|::ArenaOpenOutcome = strip_to_open_arena(@build_bytes_full[0..build_bytes_used]);
+                                        |page_arena|::arena_close(move file_bytes);
+                                        stripped_outcome
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine open_explicit_role_outcome(
+        has_manifest: bool8,
+        current_directory: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match has_manifest {
+            false -> |page_arena|::open_arena(4096u64),
+            true -> blocks? load_manifest_role(current_directory)
+        }
+    }
+
+    machine resolve_role_with_stripped(
+        relative_path: @[u8],
+        directory_name: @[u8],
+        has_parent_descriptor: bool8,
+        has_diagnostic: bool8,
+        stripped: |page_arena|::PageArena,
+        explicit_role_outcome: |page_arena|::ArenaOpenOutcome
+    ) -> |page_arena|::ArenaOpenOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match explicit_role_outcome {
+            |page_arena|::ArenaOpenOutcome::Failed -> {
+                |page_arena|::arena_close(move stripped);
+                |page_arena|::ArenaOpenOutcome::Failed
+            },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as explicit_arena } -> {
+                let stripped_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@stripped.run);
+                let stripped_used: u64 = |page_arena|::minimum_u64(stripped.used_bytes, stripped_full.length);
+                let explicit_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@explicit_arena.run);
+                let explicit_used: u64 = |page_arena|::minimum_u64(explicit_arena.used_bytes, explicit_full.length);
+                let inferred_outcome: |page_arena|::ArenaOpenOutcome = infer_role_open(
+                    relative_path,
+                    directory_name,
+                    has_parent_descriptor,
+                    has_diagnostic,
+                    @stripped_full[0..stripped_used],
+                    @explicit_full[0..explicit_used]
+                );
+                |page_arena|::arena_close(move explicit_arena);
+                |page_arena|::arena_close(move stripped);
+                inferred_outcome
+            }
+        }
+    }
+
+    machine resolve_role_arena(
+        current_directory: @[u8],
+        relative_path: @[u8],
+        directory_name: @[u8],
+        has_parent_descriptor: bool8,
+        has_diagnostic: bool8,
+        has_manifest: bool8,
+        stripped_outcome: |page_arena|::ArenaOpenOutcome
+    ) -> |page_arena|::ArenaOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let explicit_role_outcome: |page_arena|::ArenaOpenOutcome = blocks? open_explicit_role_outcome(has_manifest, current_directory);
+        match stripped_outcome {
+            |page_arena|::ArenaOpenOutcome::Failed -> {
+                close_if_open(move explicit_role_outcome);
+                |page_arena|::ArenaOpenOutcome::Failed
+            },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as stripped } ->
+                resolve_role_with_stripped(relative_path, directory_name, has_parent_descriptor, has_diagnostic, move stripped, move explicit_role_outcome)
+        }
+    }
+
+    machine resolve_project_entry_name(
+        sample_directory: @[u8],
+        role_slice: @[u8],
+        has_build: bool8,
+        has_manifest: bool8
+    ) -> |page_arena|::ArenaOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition has_manifest {
+            false -> blocks? resolve_without_manifest(sample_directory, role_slice, has_build, false),
+            true ->
+                match blocks? load_manifest_entry_and_workflow(sample_directory) {
+                    ManifestEntryInfo::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+                    ManifestEntryInfo::Ready { entry as entry_or_empty, is_staged_workflow } ->
+                        match entry_or_empty.used_bytes > 0u64 {
+                            true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move entry_or_empty },
+                            false -> {
+                                |page_arena|::arena_close(move entry_or_empty);
+                                blocks? resolve_without_manifest(sample_directory, role_slice, has_build, is_staged_workflow)
+                            }
+                        }
+                }
+        }
+
+        machine resolve_without_manifest(
+            sample_directory: @[u8],
+            role_slice: @[u8],
+            has_build: bool8,
+            is_staged_workflow: bool8
+        ) -> |page_arena|::ArenaOpenOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let is_negative_or_incomplete: bool8 = |byte_text|::bytes_equal(role_slice, "intended-invalid") || |byte_text|::bytes_equal(
+                role_slice,
+                "expected-incomplete"
+            );
+            transition is_negative_or_incomplete && has_build {
+                true -> copy_literal_to_arena("build.omg"),
+                false ->
+                    match blocks? has_child_file(sample_directory, "main.omg") {
+                        ChildCheckOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+                        ChildCheckOutcome::Found -> copy_literal_to_arena("main.omg"),
+                        ChildCheckOutcome::Missing -> blocks? find_unique_omg_entry(sample_directory, role_slice, has_build, is_staged_workflow)
+                    }
+            }
+        }
+    }
+
+    machine copy_literal_to_arena(
+        text: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let reserve: u64 = match text.length == 0u64 {
+            true -> 64u64,
+            false -> text.length
+        };
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |page_arena|::arena_push_slice(move arena, text) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine load_manifest_entry_and_workflow(
+        sample_directory: @[u8]
+    ) -> ManifestEntryInfo
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let needed: u64 = |page_arena|::checked_add_u64(sample_directory.length, 16u64);
+        match |page_arena|::open_arena(needed) {
+            |page_arena|::ArenaOpenOutcome::Failed -> ManifestEntryInfo::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
+                match |host_io|::path_join_into(move path_arena, sample_directory, "sample.json") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        ManifestEntryInfo::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as manifest_path } -> {
+                        let manifest_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@manifest_path.run);
+                        let manifest_used: u64 = |page_arena|::minimum_u64(manifest_path.used_bytes, manifest_full.length);
+                        let read_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@manifest_full[0..manifest_used]);
+                        |page_arena|::arena_close(move manifest_path);
+                        match read_outcome {
+                            |host_io|::FileReadOutcome::Failed { kind as read_error } -> {
+                                let _unused_read_error: |filesystem|::ErrorKind = read_error;
+                                ManifestEntryInfo::Failed
+                            },
+                            |host_io|::FileReadOutcome::Ready { arena as json_bytes } -> {
+                                let json_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@json_bytes.run);
+                                let json_used: u64 = |page_arena|::minimum_u64(json_bytes.used_bytes, json_full.length);
+                                let parsed: |json_codec|::JsonParseOutcome = |json_codec|::json_parse(@json_full[0..json_used]);
+                                |page_arena|::arena_close(move json_bytes);
+                                match parsed {
+                                    |json_codec|::JsonParseOutcome::Error { offset as parse_error_offset } -> {
+                                        let _unused_offset: u64 = parse_error_offset;
+                                        ManifestEntryInfo::Failed
+                                    },
+                                    |json_codec|::JsonParseOutcome::Ok { document } -> {
+                                        let entry_node: u64 = |json_codec|::json_object_get(@document, document.root_node, "entry");
+                                        let workflow_node: u64 = |json_codec|::json_object_get(@document, document.root_node, "package_workflow");
+                                        let is_staged_workflow: bool8 = |json_codec|::json_node_kind(@document, workflow_node) == |json_codec|::JSON_STRING
+                                            && |json_codec|::json_node_equals(@document, workflow_node, "staged");
+                                        let entry_outcome: |page_arena|::ArenaOpenOutcome = match |json_codec|::json_node_kind(@document, entry_node) == |json_codec|::JSON_STRING {
+                                            true -> push_json_node_open(@document, entry_node),
+                                            false -> |page_arena|::open_arena(64u64)
+                                        };
+                                        |json_codec|::json_document_close(move document);
+                                        match entry_outcome {
+                                            |page_arena|::ArenaOpenOutcome::Failed -> ManifestEntryInfo::Failed,
+                                            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                                                ManifestEntryInfo::Ready { entry: move arena, is_staged_workflow: is_staged_workflow }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine find_unique_omg_entry(
+        sample_directory: @[u8],
+        role_slice: @[u8],
+        has_build: bool8,
+        is_staged_workflow: bool8
+    ) -> |page_arena|::ArenaOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::TextListOpenOutcome::Ready { list as names } ->
+                match blocks? |host_io|::list_dir_sorted(sample_directory, move names) {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as sorted } -> {
+                        let picked_outcome: |page_arena|::ArenaOpenOutcome = pick_single_non_build_omg(@sorted, role_slice, has_build, is_staged_workflow);
+                        |page_arena|::text_list_close(move sorted);
+                        picked_outcome
+                    }
+                }
+        }
+
+        machine pick_single_non_build_omg(
+            names: @|page_arena|::TextList,
+            role_slice: @[u8],
+            has_build: bool8,
+            is_staged_workflow: bool8
+        ) -> |page_arena|::ArenaOpenOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let total: u64 = |page_arena|::text_list_count(names);
+            scan_names(names, 0u64, total, 0u64, 0u64, role_slice, has_build, is_staged_workflow)
+        }
+
+        machine scan_names(
+            names: @|page_arena|::TextList,
+            position: u64,
+            total: u64,
+            hit_count: u64,
+            hit_slot: u64,
+            role_slice: @[u8],
+            has_build: bool8,
+            is_staged_workflow: bool8
+        ) -> |page_arena|::ArenaOpenOutcome
+            requires position <= total, hit_count <= 2u64
+            terminates by total - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition position >= total {
+                true ->
+                    match hit_count == 1u64 {
+                        true -> {
+                            let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@names.payload.run);
+                            let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(names, hit_slot, backing.length);
+                            let end_offset: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                            let start_offset: u64 = |page_arena|::minimum_u64(span.start, end_offset);
+                            copy_literal_to_arena(@backing[start_offset..end_offset])
+                        },
+                        false ->
+                            match |byte_text|::bytes_equal(role_slice, "check-only") && !is_staged_workflow && has_build {
+                                true -> copy_literal_to_arena("build.omg"),
+                                false -> copy_literal_to_arena("")
+                            }
+                    },
+                false -> {
+                    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@names.payload.run);
+                    let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(names, position, backing.length);
+                    let end_offset: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                    let start_offset: u64 = |page_arena|::minimum_u64(span.start, end_offset);
+                    let entry_name: @[u8] = @backing[start_offset..end_offset];
+                    let is_candidate: bool8 = |byte_text|::ends_with(entry_name, ".omg") && !|byte_text|::bytes_equal(entry_name, "build.omg");
+                    match is_candidate {
+                        true -> {
+                            let next_hit_count: u64 = match hit_count < 2u64 {
+                                true -> hit_count + 1u64,
+                                false -> 2u64
+                            };
+                            scan_names(names, position + 1u64, total, next_hit_count, position, role_slice, has_build, is_staged_workflow)
+                        },
+                        false -> scan_names(names, position + 1u64, total, hit_count, hit_slot, role_slice, has_build, is_staged_workflow)
+                    }
+                }
+            }
+        }
+    }
+
+    machine close_if_open(
+        outcome: |page_arena|::ArenaOpenOutcome
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            |page_arena|::ArenaOpenOutcome::Failed -> {},
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> |page_arena|::arena_close(move arena)
+        }
+    }
+
+    machine load_manifest_role(
+        current_directory: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |page_arena|::open_arena(4096u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
+                match |host_io|::path_join_into(move path_arena, current_directory, "sample.json") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as manifest_path } -> {
+                        let manifest_path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@manifest_path.run);
+                        let manifest_path_used: u64 = |page_arena|::minimum_u64(manifest_path.used_bytes, manifest_path_full.length);
+                        let read_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@manifest_path_full[0..manifest_path_used]);
+                        |page_arena|::arena_close(move manifest_path);
+                        match read_outcome {
+                            |host_io|::FileReadOutcome::Failed { kind as read_error } -> {
+                                let _unused_read_error: |filesystem|::ErrorKind = read_error;
+                                |page_arena|::ArenaOpenOutcome::Failed
+                            },
+                            |host_io|::FileReadOutcome::Ready { arena as json_bytes } -> {
+                                let manifest_json_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@json_bytes.run);
+                                let manifest_json_used: u64 = |page_arena|::minimum_u64(json_bytes.used_bytes, manifest_json_full.length);
+                                let parsed: |json_codec|::JsonParseOutcome = |json_codec|::json_parse(@manifest_json_full[0..manifest_json_used]);
+                                |page_arena|::arena_close(move json_bytes);
+                                match parsed {
+                                    |json_codec|::JsonParseOutcome::Error { offset as parse_error_offset } -> {
+                                        let _unused_offset: u64 = parse_error_offset;
+                                        |page_arena|::ArenaOpenOutcome::Failed
+                                    },
+                                    |json_codec|::JsonParseOutcome::Ok { document } -> {
+                                        let role_node: u64 = |json_codec|::json_object_get(@document, document.root_node, "role");
+                                        let role_outcome: |page_arena|::ArenaOpenOutcome = match |json_codec|::json_node_kind(@document, role_node) == |json_codec|::JSON_STRING {
+                                            true -> push_json_node_open(@document, role_node),
+                                            false -> |page_arena|::open_arena(64u64)
+                                        };
+                                        |json_codec|::json_document_close(move document);
+                                        role_outcome
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine strip_to_open_arena(
+        build_bytes: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(4096u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as strip_destination } ->
+                match strip_omega_comments(build_bytes, move strip_destination) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine infer_role_open(
+        relative_path: @[u8],
+        directory_name: @[u8],
+        has_parent_descriptor: bool8,
+        has_diagnostic: bool8,
+        stripped: @[u8],
+        explicit_role: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(64u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as role_outcome } ->
+                match infer_sample_role(relative_path, directory_name, has_parent_descriptor, has_diagnostic, stripped, explicit_role, move role_outcome) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine push_json_node_open(
+        document: @|json_codec|::JsonDocument,
+        node_index: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(4096u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as destination } ->
+                match |json_codec|::json_node_push_text(document, node_index, move destination) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine rfind_slash(
+        bytes: @[u8],
+        limit: u64
+    ) -> u64
+        requires limit <= bytes.length
+        ensures result <= bytes.length
+        terminates by limit
+        reaches none {
+        transition limit == 0u64 {
+            true -> bytes.length,
+            false ->
+                match bytes[limit - 1u64] == 47u8 || bytes[limit - 1u64] == 92u8 {
+                    true -> limit - 1u64,
+                    false -> rfind_slash(bytes, limit - 1u64)
+                }
+        }
+    }
+}
+
+public machine bound_targets_allows(
+    sample_directory: @[u8],
+    target_name: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let needed: u64 = |page_arena|::checked_add_u64(sample_directory.length, 16u64);
+    transition |page_arena|::open_arena(needed) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
+            match |host_io|::path_join_into(move path_arena, sample_directory, "build.omg") {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as build_path } -> {
+                    let build_path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@build_path.run);
+                    let build_path_used: u64 = |page_arena|::minimum_u64(build_path.used_bytes, build_path_full.length);
+                    let has_build: bool8 = blocks? |host_io|::path_is_file(@build_path_full[0..build_path_used]);
+                    match !has_build {
+                        true -> {
+                            |page_arena|::arena_close(move build_path);
+                            true
+                        },
+                        false -> {
+                            let read_outcomecome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@build_path_full[0..build_path_used]);
+                            |page_arena|::arena_close(move build_path);
+                            match read_outcomecome {
+                                |host_io|::FileReadOutcome::Failed { kind as _unused_read_error } -> false,
+                                |host_io|::FileReadOutcome::Ready { arena as source_bytes } -> evaluate_stripped(move source_bytes, target_name)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine evaluate_stripped(
+        source_bytes: |page_arena|::PageArena,
+        target_name: @[u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let source_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source_bytes.run);
+        let source_used: u64 = |page_arena|::minimum_u64(source_bytes.used_bytes, source_full.length);
+        let reserve: u64 = match source_used == 0u64 {
+            true -> 64u64,
+            false -> source_used
+        };
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> {
+                |page_arena|::arena_close(move source_bytes);
+                false
+            },
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match strip_omega_comments(@source_full[0..source_used], move arena) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::arena_close(move source_bytes);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as stripped } -> {
+                        |page_arena|::arena_close(move source_bytes);
+                        let stripped_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@stripped.run);
+                        let stripped_used: u64 = |page_arena|::minimum_u64(stripped.used_bytes, stripped_full.length);
+                        let allowed: bool8 = scan_comma_slots(@stripped_full[0..stripped_used], 0u64, target_name, false, false);
+                        |page_arena|::arena_close(move stripped);
+                        allowed
+                    }
+                }
+        }
+    }
+
+    machine scan_comma_slots(
+        bytes: @[u8],
+        offset: u64,
+        target_name: @[u8],
+        saw_any_target: bool8,
+        matched_target: bool8
+    ) -> bool8
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        reaches none {
+        transition offset >= bytes.length {
+            true -> !saw_any_target || matched_target,
+            false -> {
+                let comma_offset: u64 = |byte_text|::find_byte(bytes, 44u8, offset);
+                let next_offset: u64 = match comma_offset < bytes.length {
+                    true -> comma_offset + 1u64,
+                    false -> comma_offset
+                };
+                let slot: @[u8] = @bytes[offset..comma_offset];
+                let slot_trim: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(slot);
+                let slot_end: u64 = |page_arena|::minimum_u64(slot_trim.end, slot.length);
+                let slot_start: u64 = |page_arena|::minimum_u64(slot_trim.start, slot_end);
+                let trimmed_slot: @[u8] = @slot[slot_start..slot_end];
+                let separator_offset: u64 = |byte_text|::find_subslice(trimmed_slot, "::", 0u64);
+                let is_binding: bool8 = separator_offset < trimmed_slot.length && trimmed_slot.length - separator_offset >= 2u64 && check_target_slot(
+                    trimmed_slot,
+                    separator_offset
+                );
+                let next_saw: bool8 = saw_any_target || is_binding;
+                let next_matched: bool8 = matched_target || (is_binding && matches_bound_target(trimmed_slot, separator_offset, target_name));
+                scan_comma_slots(bytes, next_offset, target_name, next_saw, next_matched)
+            }
+        }
+    }
+
+    machine check_target_slot(
+        slot: @[u8],
+        separator_offset: u64
+    ) -> bool8
+        requires separator_offset <= slot.length, 2u64 <= slot.length - separator_offset
+        reaches none {
+        let left_segment: @[u8] = @slot[0..separator_offset];
+        let right_segment: @[u8] = @slot[separator_offset + 2u64..slot.length];
+        let left_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(left_segment);
+        let left_end: u64 = |page_arena|::minimum_u64(left_span.end, left_segment.length);
+        let left_start: u64 = |page_arena|::minimum_u64(left_span.start, left_end);
+        let target_identifier: @[u8] = @left_segment[left_start..left_end];
+        let right_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(right_segment);
+        let right_end: u64 = |page_arena|::minimum_u64(right_span.end, right_segment.length);
+        let right_start: u64 = |page_arena|::minimum_u64(right_span.start, right_end);
+        let name_identifier: @[u8] = @right_segment[right_start..right_end];
+        |byte_text|::bytes_equal(name_identifier, "ProgramEntry") && target_identifier.length > 0u64 && target_identifier[0] >= 97u8 && target_identifier[0] <= 122u8
+            && is_identifier_tail(target_identifier, 0u64)
+    }
+
+    machine matches_bound_target(
+        slot: @[u8],
+        separator_offset: u64,
+        expected_target: @[u8]
+    ) -> bool8
+        requires separator_offset <= slot.length
+        reaches none {
+        let left_segment: @[u8] = @slot[0..separator_offset];
+        let left_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(left_segment);
+        let left_end: u64 = |page_arena|::minimum_u64(left_span.end, left_segment.length);
+        let left_start: u64 = |page_arena|::minimum_u64(left_span.start, left_end);
+        |byte_text|::bytes_equal(@left_segment[left_start..left_end], expected_target)
+    }
+
+    machine is_identifier_tail(
+        bytes: @[u8],
+        position: u64
+    ) -> bool8
+        requires position <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        transition position >= bytes.length {
+            true -> true,
+            false -> {
+                let current_byte: u8 = bytes[position];
+                let valid_char: bool8 = (current_byte >= 97u8 && current_byte <= 122u8) || (current_byte >= 65u8 && current_byte <= 90u8) || (current_byte >= 48u8
+                    && current_byte <= 57u8) || current_byte == 95u8;
+                match valid_char {
+                    true -> is_identifier_tail(bytes, position + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+data InputWalkOutcome {
+    case Failed;
+    case Continue(queue: |page_arena|::TextList, files: |page_arena|::TextList);
+}
+
+public machine collect_project_source_inputs(
+    sample_directory: @[u8]
+) -> |page_arena|::TextListOpenOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let queue_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+    let files_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+    transition queue_open {
+        |page_arena|::TextListOpenOutcome::Failed -> {
+            close_list_open(move files_open);
+            |page_arena|::TextListOpenOutcome::Failed
+        },
+        |page_arena|::TextListOpenOutcome::Ready { list as queue } ->
+            match files_open {
+                |page_arena|::TextListOpenOutcome::Failed -> {
+                    |page_arena|::text_list_close(move queue);
+                    |page_arena|::TextListOpenOutcome::Failed
+                },
+                |page_arena|::TextListOpenOutcome::Ready { list as files } ->
+                    match |page_arena|::text_list_push(move queue, "") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            |page_arena|::text_list_close(move files);
+                            |page_arena|::TextListOpenOutcome::Failed
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as seeded } -> blocks? walk_input_queue(sample_directory, 0u64, move seeded, move files)
+                    }
+            }
+    }
+
+    machine close_list_open(
+        outcome: |page_arena|::TextListOpenOutcome
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            |page_arena|::TextListOpenOutcome::Failed -> {},
+            |page_arena|::TextListOpenOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
+        }
+    }
+
+    machine walk_input_queue(
+        sample_directory: @[u8],
+        cursor: u64,
+        queue: |page_arena|::TextList,
+        files: |page_arena|::TextList
+    ) -> |page_arena|::TextListOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total: u64 = |page_arena|::text_list_count(@queue);
+        transition cursor >= total {
+            true -> {
+                |page_arena|::text_list_close(move queue);
+                sort_collected_inputs(move files)
+            },
+            false ->
+                match copy_relative_item(@queue, cursor) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move queue);
+                        |page_arena|::text_list_close(move files);
+                        |page_arena|::TextListOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as relative_arena } -> {
+                        let relative_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@relative_arena.run);
+                        let relative_used: u64 = |page_arena|::minimum_u64(relative_arena.used_bytes, relative_full.length);
+                        let result_pair: InputWalkOutcome = blocks? visit_input_directory(
+                            sample_directory,
+                            @relative_full[0..relative_used],
+                            move queue,
+                            move files
+                        );
+                        |page_arena|::arena_close(move relative_arena);
+                        match result_pair {
+                            InputWalkOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
+                            InputWalkOutcome::Continue { queue as next_queue, files as next_files } ->
+                                blocks? walk_input_queue(sample_directory, cursor + 1u64, move next_queue, move next_files)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine copy_relative_item(
+        queue: @|page_arena|::TextList,
+        cursor: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@queue.payload.run);
+        let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(queue, cursor, backing.length);
+        let end_offset: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+        let start_offset: u64 = |page_arena|::minimum_u64(span.start, end_offset);
+        let slice: @[u8] = @backing[start_offset..end_offset];
+        let reserve: u64 = match slice.length == 0u64 {
+            true -> 64u64,
+            false -> slice.length
+        };
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |page_arena|::arena_push_slice(move arena, slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine visit_input_directory(
+        sample_directory: @[u8],
+        relative_subdirectory: @[u8],
+        queue: |page_arena|::TextList,
+        files: |page_arena|::TextList
+    ) -> InputWalkOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let absolute_needed: u64 = |page_arena|::checked_add_u64(sample_directory.length, |page_arena|::checked_add_u64(relative_subdirectory.length, 2u64));
+        match |page_arena|::open_arena(absolute_needed) {
+            |page_arena|::ArenaOpenOutcome::Failed -> {
+                |page_arena|::text_list_close(move queue);
+                |page_arena|::text_list_close(move files);
+                InputWalkOutcome::Failed
+            },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as directory_arena } ->
+                match |host_io|::path_join_into(move directory_arena, sample_directory, relative_subdirectory) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::text_list_close(move queue);
+                        |page_arena|::text_list_close(move files);
+                        InputWalkOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as absolute_directory_arena } -> {
+                        let absolute_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@absolute_directory_arena.run);
+                        let absolute_used: u64 = |page_arena|::minimum_u64(absolute_directory_arena.used_bytes, absolute_full.length);
+                        let walk_outcome: InputWalkOutcome = blocks? read_and_collect_entries(
+                            @absolute_full[0..absolute_used],
+                            relative_subdirectory,
+                            move queue,
+                            move files
+                        );
+                        |page_arena|::arena_close(move absolute_directory_arena);
+                        walk_outcome
+                    }
+                }
+        }
+    }
+
+    machine read_and_collect_entries(
+        absolute_directory: @[u8],
+        relative_subdirectory: @[u8],
+        queue: |page_arena|::TextList,
+        files: |page_arena|::TextList
+    ) -> InputWalkOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> {
+                |page_arena|::text_list_close(move queue);
+                |page_arena|::text_list_close(move files);
+                InputWalkOutcome::Failed
+            },
+            |page_arena|::TextListOpenOutcome::Ready { list as names } ->
+                match blocks? |host_io|::list_dir_sorted(absolute_directory, move names) {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        |page_arena|::text_list_close(move queue);
+                        |page_arena|::text_list_close(move files);
+                        InputWalkOutcome::Failed
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as sorted_names } -> {
+                        let entry_count: u64 = |page_arena|::text_list_count(@sorted_names);
+                        match entry_count == 0u64 && relative_subdirectory.length > 0u64 {
+                            true -> {
+                                |page_arena|::text_list_close(move sorted_names);
+                                match |page_arena|::text_list_push(move files, relative_subdirectory) {
+                                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                        |page_arena|::text_list_close(move kept);
+                                        |page_arena|::text_list_close(move queue);
+                                        InputWalkOutcome::Failed
+                                    },
+                                    |page_arena|::TextListOutcome::Ready { list as next_files } ->
+                                        InputWalkOutcome::Continue { queue: move queue, files: move next_files }
+                                }
+                            },
+                            false -> {
+                                let walk_outcome: InputWalkOutcome = blocks? scan_sorted_inputs(
+                                    absolute_directory,
+                                    relative_subdirectory,
+                                    @sorted_names,
+                                    0u64,
+                                    entry_count,
+                                    move queue,
+                                    move files
+                                );
+                                |page_arena|::text_list_close(move sorted_names);
+                                walk_outcome
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine has_subdirectory_file(
+        parent_directory: @[u8],
+        child_name: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let needed: u64 = |page_arena|::checked_add_u64(parent_directory.length, |page_arena|::checked_add_u64(child_name.length, 2u64));
+        transition |page_arena|::open_arena(needed) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |host_io|::path_join_into(move arena, parent_directory, child_name) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> {
+                        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                        let used: u64 = |page_arena|::minimum_u64(joined.used_bytes, full.length);
+                        let is_file: bool8 = blocks? |host_io|::path_is_file(@full[0..used]);
+                        |page_arena|::arena_close(move joined);
+                        is_file
+                    }
+                }
+        }
+    }
+
+    machine scan_sorted_inputs(
+        absolute_directory: @[u8],
+        relative_subdirectory: @[u8],
+        names: @|page_arena|::TextList,
+        position: u64,
+        total: u64,
+        queue: |page_arena|::TextList,
+        files: |page_arena|::TextList
+    ) -> InputWalkOutcome
+        requires position <= total
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= total {
+            true -> InputWalkOutcome::Continue { queue: move queue, files: move files },
+            false -> {
+                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@names.payload.run);
+                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(names, position, backing.length);
+                let name_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                let name_start: u64 = |page_arena|::minimum_u64(span.start, name_end);
+                let entry_name: @[u8] = @backing[name_start..name_end];
+                let skip_entry: bool8 = |byte_text|::bytes_equal(entry_name, ".git") || (relative_subdirectory.length == 0u64 && (equals_ascii_case_insensitive(
+                    entry_name,
+                    "omega.lock"
+                ) || |byte_text|::bytes_equal(entry_name, "build")));
+                match skip_entry {
+                    true -> blocks? scan_sorted_inputs(absolute_directory, relative_subdirectory, names, position + 1u64, total, move queue, move files),
+                    false -> blocks? inspect_input_entry(absolute_directory, relative_subdirectory, entry_name, names, position, total, move queue, move files)
+                }
+            }
+        }
+    }
+
+    machine inspect_input_entry(
+        absolute_directory: @[u8],
+        relative_subdirectory: @[u8],
+        entry_name: @[u8],
+        names: @|page_arena|::TextList,
+        position: u64,
+        total: u64,
+        queue: |page_arena|::TextList,
+        files: |page_arena|::TextList
+    ) -> InputWalkOutcome
+        requires position < total
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let absolute_needed: u64 = |page_arena|::checked_add_u64(absolute_directory.length, |page_arena|::checked_add_u64(entry_name.length, 2u64));
+        let relative_needed: u64 = |page_arena|::checked_add_u64(relative_subdirectory.length, |page_arena|::checked_add_u64(entry_name.length, 2u64));
+        let absolute_join: |page_arena|::ArenaOpenOutcome = join_with_separator(absolute_directory, entry_name, absolute_needed);
+        let relative_join: |page_arena|::ArenaOpenOutcome = match relative_subdirectory.length == 0u64 {
+            true -> copy_relative_literal(entry_name, relative_needed),
+            false -> join_posix_relative(relative_subdirectory, entry_name, relative_needed)
+        };
+        match absolute_join {
+            |page_arena|::ArenaOpenOutcome::Failed -> {
+                close_relative_open(move relative_join);
+                |page_arena|::text_list_close(move queue);
+                |page_arena|::text_list_close(move files);
+                InputWalkOutcome::Failed
+            },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as absolute_entry } ->
+                match relative_join {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::arena_close(move absolute_entry);
+                        |page_arena|::text_list_close(move queue);
+                        |page_arena|::text_list_close(move files);
+                        InputWalkOutcome::Failed
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as relative_entry } -> {
+                        let absolute_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@absolute_entry.run);
+                        let absolute_used: u64 = |page_arena|::minimum_u64(absolute_entry.used_bytes, absolute_full.length);
+                        let absolute_slice: @[u8] = @absolute_full[0..absolute_used];
+                        let relative_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@relative_entry.run);
+                        let relative_used: u64 = |page_arena|::minimum_u64(relative_entry.used_bytes, relative_full.length);
+                        let relative_slice: @[u8] = @relative_full[0..relative_used];
+                        let step_next: InputWalkOutcome = blocks? step_stat_entry(absolute_slice, relative_slice, move queue, move files);
+                        |page_arena|::arena_close(move absolute_entry);
+                        |page_arena|::arena_close(move relative_entry);
+                        match step_next {
+                            InputWalkOutcome::Failed -> InputWalkOutcome::Failed,
+                            InputWalkOutcome::Continue { queue as next_queue, files as next_files } ->
+                                blocks? scan_sorted_inputs(
+                                    absolute_directory,
+                                    relative_subdirectory,
+                                    names,
+                                    position + 1u64,
+                                    total,
+                                    move next_queue,
+                                    move next_files
+                                )
+                        }
+                    }
+                }
+        }
+
+        machine step_stat_entry(
+            absolute_slice: @[u8],
+            relative_slice: @[u8],
+            queue: |page_arena|::TextList,
+            files: |page_arena|::TextList
+        ) -> InputWalkOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let stat_info: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(absolute_slice);
+            transition stat_info {
+                |host_io|::FileStatInfo::Missing -> InputWalkOutcome::Continue { queue: move queue, files: move files },
+                |host_io|::FileStatInfo::Error { kind as _unused_stat_error } -> {
+                    |page_arena|::text_list_close(move queue);
+                    |page_arena|::text_list_close(move files);
+                    InputWalkOutcome::Failed
+                },
+                |host_io|::FileStatInfo::Ok { kind, byte_count as _byte_count } ->
+                    match kind {
+                        |filesystem|::FileKind::Directory -> {
+                            let is_sub_package: bool8 = match blocks? has_subdirectory_file(absolute_slice, "build.omg") {
+                                true -> true,
+                                false -> blocks? has_subdirectory_file(absolute_slice, "sample.json")
+                            };
+                            match is_sub_package {
+                                true -> InputWalkOutcome::Continue { queue: move queue, files: move files },
+                                false ->
+                                    match |page_arena|::text_list_push(move queue, relative_slice) {
+                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                            |page_arena|::text_list_close(move kept);
+                                            |page_arena|::text_list_close(move files);
+                                            InputWalkOutcome::Failed
+                                        },
+                                        |page_arena|::TextListOutcome::Ready { list as next_queue } ->
+                                            InputWalkOutcome::Continue { queue: move next_queue, files: move files }
+                                    }
+                            }
+                        },
+                        |filesystem|::FileKind::File ->
+                            match |page_arena|::text_list_push(move files, relative_slice) {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    |page_arena|::text_list_close(move queue);
+                                    InputWalkOutcome::Failed
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as next_files } ->
+                                    InputWalkOutcome::Continue { queue: move queue, files: move next_files }
+                            },
+                        |filesystem|::FileKind::Symlink ->
+                            match |page_arena|::text_list_push(move files, relative_slice) {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    |page_arena|::text_list_close(move queue);
+                                    InputWalkOutcome::Failed
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as next_files } ->
+                                    InputWalkOutcome::Continue { queue: move queue, files: move next_files }
+                            },
+                        |filesystem|::FileKind::Other -> InputWalkOutcome::Continue { queue: move queue, files: move files },
+                        |filesystem|::FileKind::CharacterDevice -> InputWalkOutcome::Continue { queue: move queue, files: move files },
+                        |filesystem|::FileKind::BlockDevice -> InputWalkOutcome::Continue { queue: move queue, files: move files },
+                        |filesystem|::FileKind::Fifo -> InputWalkOutcome::Continue { queue: move queue, files: move files },
+                        |filesystem|::FileKind::Socket -> InputWalkOutcome::Continue { queue: move queue, files: move files }
+                    }
+            }
+        }
+    }
+
+    machine close_relative_open(
+        outcome: |page_arena|::ArenaOpenOutcome
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            |page_arena|::ArenaOpenOutcome::Failed -> {},
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> |page_arena|::arena_close(move arena)
+        }
+    }
+
+    machine copy_relative_literal(
+        slice: @[u8],
+        needed: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(needed) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |page_arena|::arena_push_slice(move arena, slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine join_posix_relative(
+        parent_relative_path: @[u8],
+        child_name: @[u8],
+        needed: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(needed) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |page_arena|::arena_push_slice(move arena, parent_relative_path) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_parent } ->
+                        match |page_arena|::arena_push_byte(move with_parent, 47u8) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move kept);
+                                |page_arena|::ArenaOpenOutcome::Failed
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as with_separator } ->
+                                match |page_arena|::arena_push_slice(move with_separator, child_name) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        |page_arena|::ArenaOpenOutcome::Failed
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine join_with_separator(
+        parent_directory: @[u8],
+        child_name: @[u8],
+        needed: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(needed) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |host_io|::path_join_into(move arena, parent_directory, child_name) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine sort_collected_inputs(
+        source: |page_arena|::TextList
+    ) -> |page_arena|::TextListOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total: u64 = |page_arena|::text_list_count(@source);
+        transition total <= 1u64 {
+            true -> |page_arena|::TextListOpenOutcome::Ready { list: move source },
+            false ->
+                match |page_arena|::open_arena(total) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move source);
+                        |page_arena|::TextListOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as source_flags } ->
+                        match zero_input_flags(move source_flags, 0u64, total) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move kept);
+                                |page_arena|::text_list_close(move source);
+                                |page_arena|::TextListOpenOutcome::Failed
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as used_flags } ->
+                                match |page_arena|::text_list_open() {
+                                    |page_arena|::TextListOpenOutcome::Failed -> {
+                                        |page_arena|::arena_close(move used_flags);
+                                        |page_arena|::text_list_close(move source);
+                                        |page_arena|::TextListOpenOutcome::Failed
+                                    },
+                                    |page_arena|::TextListOpenOutcome::Ready { list as destination } ->
+                                        select_min_input(move source, move used_flags, 0u64, total, move destination)
+                                }
+                        }
+                }
+        }
+
+        machine zero_input_flags(
+            arena: |page_arena|::PageArena,
+            position: u64,
+            total: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires position <= total
+            terminates by total - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition position >= total {
+                true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+                false ->
+                    match |page_arena|::arena_push_byte(move arena, 0u8) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> zero_input_flags(move next_arena, position + 1u64, total)
+                    }
+            }
+        }
+
+        machine select_min_input(
+            source: |page_arena|::TextList,
+            used_flags: |page_arena|::PageArena,
+            emitted_count: u64,
+            total: u64,
+            destination: |page_arena|::TextList
+        ) -> |page_arena|::TextListOpenOutcome
+            requires emitted_count <= total
+            terminates by total - emitted_count
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition emitted_count >= total {
+                true -> {
+                    |page_arena|::arena_close(move used_flags);
+                    |page_arena|::text_list_close(move source);
+                    |page_arena|::TextListOpenOutcome::Ready { list: move destination }
+                },
+                false -> {
+                    let best_slot: u64 = find_smallest_input(@source, @used_flags, 0u64, total, total);
+                    match best_slot >= total {
+                        true -> {
+                            |page_arena|::arena_close(move used_flags);
+                            |page_arena|::text_list_close(move source);
+                            |page_arena|::text_list_close(move destination);
+                            |page_arena|::TextListOpenOutcome::Failed
+                        },
+                        false -> {
+                            mutable next_flags: |page_arena|::PageArena = move used_flags;
+                            mark_input_flag(@mutable next_flags, best_slot);
+                            let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source.payload.run);
+                            let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(@source, best_slot, backing.length);
+                            let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                            let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+                            match |page_arena|::text_list_push(move destination, @backing[item_start..item_end]) {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::arena_close(move next_flags);
+                                    |page_arena|::text_list_close(move source);
+                                    |page_arena|::text_list_close(move kept);
+                                    |page_arena|::TextListOpenOutcome::Failed
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as next_destination } ->
+                                    select_min_input(move source, move next_flags, emitted_count + 1u64, total, move next_destination)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine mark_input_flag(
+            flags: @mutable |page_arena|::PageArena,
+            slot: u64
+        )
+            reaches none {
+            let mutable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+            transition slot < mutable_slice.length {
+                true -> {
+                    mutable_slice[slot] = 1u8;
+                },
+                false -> {}
+            }
+        }
+
+        machine find_smallest_input(
+            source: @|page_arena|::TextList,
+            used_flags: @|page_arena|::PageArena,
+            position: u64,
+            total: u64,
+            best_index: u64
+        ) -> u64
+            requires position <= total, best_index <= total
+            terminates by total - position
+            reaches none {
+            transition position >= total {
+                true -> best_index,
+                false -> {
+                    let flag_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@used_flags.run);
+                    let already_used: bool8 = position < flag_slice.length && flag_slice[position] != 0u8;
+                    let next_best: u64 = match already_used {
+                        true -> best_index,
+                        false ->
+                            match best_index >= total {
+                                true -> position,
+                                false -> {
+                                    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source.payload.run);
+                                    let candidate_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, position, backing.length);
+                                    let best_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, best_index, backing.length);
+                                    let candidate_end: u64 = |page_arena|::minimum_u64(candidate_span.end, backing.length);
+                                    let candidate_start: u64 = |page_arena|::minimum_u64(candidate_span.start, candidate_end);
+                                    let best_end: u64 = |page_arena|::minimum_u64(best_span.end, backing.length);
+                                    let best_start: u64 = |page_arena|::minimum_u64(best_span.start, best_end);
+                                    match |byte_text|::compare_lex(@backing[candidate_start..candidate_end], @backing[best_start..best_end]) < 0i32 {
+                                        true -> position,
+                                        false -> best_index
+                                    }
+                                }
+                            }
+                    };
+                    find_smallest_input(source, used_flags, position + 1u64, total, next_best)
+                }
+            }
+        }
+    }
+}
+
+public machine compute_relative_posix_path(
+    directory_path: @[u8],
+    repo_root: @[u8]
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let relative_slice: @[u8] = select_relative_slice(directory_path, repo_root);
+    let reserve: u64 = match relative_slice.length == 0u64 {
+        true -> 64u64,
+        false -> relative_slice.length
+    };
+    transition |page_arena|::open_arena(reserve) {
+        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match push_normalized_posix(move arena, relative_slice, 0u64) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    |page_arena|::ArenaOpenOutcome::Failed
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+            }
+    }
+
+    machine is_separator(
+        byte_value: u8
+    ) -> bool8
+        reaches none {
+        byte_value == 47u8 || byte_value == 92u8
+    }
+
+    machine prefix_matches_path(
+        directory_path: @[u8],
+        repo_root: @[u8],
+        position: u64
+    ) -> bool8
+        requires position <= repo_root.length, repo_root.length <= directory_path.length
+        terminates by repo_root.length - position
+        reaches none {
+        transition position >= repo_root.length {
+            true -> true,
+            false -> {
+                let left_byte: u8 = directory_path[position];
+                let right_byte: u8 = repo_root[position];
+                let same_byte: bool8 = left_byte == right_byte || (is_separator(left_byte) && is_separator(right_byte));
+                match same_byte {
+                    true -> prefix_matches_path(directory_path, repo_root, position + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine select_relative_slice(
+        directory_path: @[u8],
+        repo_root: @[u8]
+    ) -> @[u8]
+        reaches none {
+        transition repo_root.length > 0u64 && directory_path.length >= repo_root.length && prefix_matches_path(directory_path, repo_root, 0u64) {
+            false -> directory_path,
+            true -> {
+                let tail: @[u8] = @directory_path[repo_root.length..directory_path.length];
+                match tail.length == 0u64 {
+                    true -> "",
+                    false -> {
+                        let root_ended_with_separator: bool8 = is_separator(repo_root[repo_root.length - 1u64]);
+                        let tail_starts_with_separator: bool8 = is_separator(tail[0]);
+                        match root_ended_with_separator {
+                            true -> tail,
+                            false ->
+                                match tail_starts_with_separator {
+                                    true -> @tail[1..tail.length],
+                                    false -> directory_path
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_normalized_posix(
+        arena: |page_arena|::PageArena,
+        source: @[u8],
+        position: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        requires position <= source.length
+        terminates by source.length - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= source.length {
+            true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+            false -> {
+                let current_byte: u8 = source[position];
+                let emitted_byte: u8 = match current_byte == 92u8 {
+                    true -> 47u8,
+                    false -> current_byte
+                };
+                match |page_arena|::arena_push_byte(move arena, emitted_byte) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> push_normalized_posix(move next_arena, source, position + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine equals_ascii_case_insensitive(
+    left: @[u8],
+    right: @[u8]
+) -> bool8
+    reaches none {
+    transition left.length == right.length {
+        false -> false,
+        true -> compare_bytes(left, right, 0u64)
+    }
+
+    machine compare_bytes(
+        left: @[u8],
+        right: @[u8],
+        position: u64
+    ) -> bool8
+        requires left.length == right.length, position <= left.length
+        terminates by left.length - position
+        reaches none {
+        transition position >= left.length {
+            true -> true,
+            false -> {
+                let left_lower: u8 = lower_ascii(left[position]);
+                let right_lower: u8 = lower_ascii(right[position]);
+                match left_lower == right_lower {
+                    true -> compare_bytes(left, right, position + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine lower_ascii(
+        byte_value: u8
+    ) -> u8
+        reaches none {
+        transition byte_value >= 65u8 && byte_value <= 90u8 {
+            true -> byte_value + 32u8,
+            false -> byte_value
+        }
+    }
+}

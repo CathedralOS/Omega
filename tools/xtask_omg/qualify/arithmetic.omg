@@ -1,0 +1,1615 @@
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/host_io.omg;
+use {xtask_samples}/foundation/json_codec.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+use {xtask_samples}/foundation/process_runner.omg;
+
+// Deterministic arithmetic bridge qualification generator and verifier.
+// Mirrors `tools/xtask/src/qualification/bridge/arithmetic.rs`:
+// emits 24 64-bit LCG-seeded 8-operator integer fixtures (`build.omg` + `main.omg`),
+// compares optimization-enabled and `--no-opt` `--compare-tests --stats --report-file`,
+// verifies exact `psi_passes`/`native_selected` stats and full comparison roster,
+// and records JSON/report receipts (`arithmetic-request.json`, `<label>-passed.json`).
+
+public const DEFAULT_ARITHMETIC_SEED: u64 = 122515643392257u64;
+public const ARITHMETIC_CASE_COUNT: u64 = 24u64;
+public const ARITHMETIC_STEP_COUNT: u64 = 6u64;
+
+public data LcgState [copy] {
+    seed_word: u64;
+    next_value: u64;
+}
+
+public data SeedParseOutcome [copy] {
+    case Invalid;
+    case Ready(seed_value: u64);
+}
+
+data CaseResults [copy] {
+    next_seed: u64;
+    value_zero: u64;
+    value_one: u64;
+    value_two: u64;
+    value_three: u64;
+}
+
+data ComputeStepOutcome {
+    arena_outcome: |page_arena|::ArenaGrowOutcome;
+    results: CaseResults;
+}
+
+public machine lcg64_step(
+    current_state: u64
+) -> LcgState
+    reaches none {
+    let advanced: u64 = (current_state *% 6364136223846793005u64) +% 1442695040888963407u64;
+    LcgState { seed_word: advanced, next_value: advanced }
+}
+
+public machine parse_seed_decimal(
+    text: @[u8]
+) -> SeedParseOutcome
+    reaches none {
+    transition text.length == 0u64 {
+        true -> SeedParseOutcome::Invalid,
+        false -> parse_decimal_step(text, 0u64, 0u64)
+    }
+
+    machine parse_decimal_step(
+        digits: @[u8],
+        position: u64,
+        accumulated: u64
+    ) -> SeedParseOutcome
+        requires position <= digits.length
+        terminates by digits.length - position
+        reaches none {
+        transition position >= digits.length {
+            true -> SeedParseOutcome::Ready { seed_value: accumulated },
+            false -> {
+                let digit_byte: u8 = digits[position];
+                match digit_byte >= 48u8 && digit_byte <= 57u8 {
+                    false -> SeedParseOutcome::Invalid,
+                    true -> {
+                        let digit: u64 = (digit_byte - 48u8) as u64;
+                        let max_div_ten: u64 = 1844674407370955161u64;
+                        match accumulated > max_div_ten || (accumulated == max_div_ten && digit > 5u64) {
+                            true -> SeedParseOutcome::Invalid,
+                            false -> parse_decimal_step(digits, position + 1u64, (accumulated * 10u64) + digit)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine push_arena_slice_checked(
+    outcome: |page_arena|::ArenaGrowOutcome,
+    slice: @[u8]
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_slice(move ready, slice)
+    }
+}
+
+public machine push_arena_u64_checked(
+    outcome: |page_arena|::ArenaGrowOutcome,
+    number_value: u64
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_u64_decimal(move ready, number_value)
+    }
+}
+
+public machine push_list_step(
+    state: |page_arena|::TextListOutcome,
+    text: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+        |page_arena|::TextListOutcome::Ready { list as ready } -> |page_arena|::text_list_push(move ready, text)
+    }
+}
+
+machine apply_u64_operator(
+    operator_kind: u64,
+    left_value: u64,
+    right_value: u64
+) -> u64
+    requires operator_kind < 8u64
+    reaches none {
+    transition operator_kind {
+        0u64 -> left_value +% right_value,
+        1u64 -> left_value -% right_value,
+        2u64 -> left_value *% right_value,
+        3u64 -> left_value ^ right_value,
+        4u64 -> left_value & right_value,
+        5u64 -> left_value | right_value,
+        6u64 -> left_value <<% right_value,
+        _ -> left_value >>% right_value
+    }
+}
+
+machine operator_symbol(
+    operator_kind: u64
+) -> @[u8]
+    requires operator_kind < 8u64
+    reaches none {
+    transition operator_kind {
+        0u64 -> " +% ",
+        1u64 -> " -% ",
+        2u64 -> " *% ",
+        3u64 -> " ^ ",
+        4u64 -> " & ",
+        5u64 -> " | ",
+        6u64 -> " <<% ",
+        _ -> " >>% "
+    }
+}
+
+public machine emit_arithmetic_build_omg(
+    target_arena: |page_arena|::PageArena,
+    enable_optimizations: bool8
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let header: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
+        move target_arena,
+        "// Test fixture build manifest for differential optimization checks: binds\n// `seeded_arithmetic` across all six hosted targets with seven optimization\n// passes enabled and registers the `Arithmetic::check` test group.\nuse main.omg as app;\n\nmachine build(\n    builder: @mutable BuildPlan\n) {\n    builder.product = BuildProduct::Application { name: \"seeded_arithmetic\" };\n    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);\n"
+    );
+    let after_optimizations: |page_arena|::ArenaGrowOutcome = match enable_optimizations {
+        false -> move header,
+        true ->
+            push_arena_slice_checked(
+                move header,
+                "    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n"
+            )
+    };
+    push_arena_slice_checked(move after_optimizations, "    _ = builder.tests.group::<|app|::Arithmetic::check>();\n}\n")
+}
+
+public machine emit_arithmetic_main_omg(
+    seed: u64,
+    target_arena: |page_arena|::PageArena
+) -> |page_arena|::ArenaGrowOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let header: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
+        move target_arena,
+        "// Test fixture entry and `Arithmetic::check` / `expect` harness for\n// differential optimization verification.\ntrait Arithmetic {\n    machine check()\n        crashes? Trap;\n}\n\nmachine main() {\n}\n\nmachine expect(\n    actual: u64,\n    expected: u64\n)\n    crashes? Trap {\n    transition actual == expected {\n        true -> {},\n        false -> {\n            crash Trap;\n        }\n    }\n}\n"
+    );
+    emit_cases_loop(move header, seed, 0u64)
+
+    machine emit_cases_loop(
+        accumulator: |page_arena|::ArenaGrowOutcome,
+        current_seed: u64,
+        case_index: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        requires case_index <= ARITHMETIC_CASE_COUNT
+        terminates by ARITHMETIC_CASE_COUNT - case_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition case_index >= ARITHMETIC_CASE_COUNT {
+            true -> move accumulator,
+            false -> {
+                let left_a_step: LcgState = lcg64_step(current_seed);
+                let right_a_step: LcgState = lcg64_step(left_a_step.seed_word);
+                let left_b_step: LcgState = lcg64_step(right_a_step.seed_word);
+                let right_b_step: LcgState = lcg64_step(left_b_step.seed_word);
+
+                let right_zero: u64 = 18446744073709551615u64;
+                let right_one: u64 = 1u64;
+                let right_two: u64 = right_a_step.next_value;
+                let right_three: u64 = right_b_step.next_value;
+
+                let compute_header_a: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move accumulator, "machine compute_");
+                let compute_header_b: |page_arena|::ArenaGrowOutcome = push_arena_u64_checked(move compute_header_a, case_index);
+                let compute_header_c: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(
+                    move compute_header_b,
+                    "(left: u64, right: u64) -> u64 {\n    let step0: u64 = left;\n"
+                );
+                let initial_results: CaseResults = CaseResults {
+                    next_seed: right_b_step.seed_word,
+                    value_zero: 0u64,
+                    value_one: 9223372036854775808u64,
+                    value_two: left_a_step.next_value,
+                    value_three: left_b_step.next_value
+                };
+                let steps_outcome: ComputeStepOutcome = emit_compute_steps(
+                    move compute_header_c,
+                    initial_results,
+                    right_zero,
+                    right_one,
+                    right_two,
+                    right_three,
+                    0u64
+                );
+                let after_ret: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move steps_outcome.arena_outcome, "    step6\n}\n");
+
+                let case_head_a: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move after_ret, "machine case_");
+                let case_head_b: |page_arena|::ArenaGrowOutcome = push_arena_u64_checked(move case_head_a, case_index);
+                let case_head_c: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move case_head_b, "() satisfies Arithmetic::check crashes? Trap {\n");
+
+                let pair_zero: |page_arena|::ArenaGrowOutcome = emit_expect_line(
+                    move case_head_c,
+                    case_index,
+                    0u64,
+                    right_zero,
+                    steps_outcome.results.value_zero
+                );
+                let pair_one: |page_arena|::ArenaGrowOutcome = emit_expect_line(
+                    move pair_zero,
+                    case_index,
+                    9223372036854775808u64,
+                    right_one,
+                    steps_outcome.results.value_one
+                );
+                let pair_two: |page_arena|::ArenaGrowOutcome = emit_expect_line(
+                    move pair_one,
+                    case_index,
+                    left_a_step.next_value,
+                    right_two,
+                    steps_outcome.results.value_two
+                );
+                let pair_three: |page_arena|::ArenaGrowOutcome = emit_expect_line(
+                    move pair_two,
+                    case_index,
+                    left_b_step.next_value,
+                    right_three,
+                    steps_outcome.results.value_three
+                );
+                let case_closed: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move pair_three, "}\n");
+                emit_cases_loop(move case_closed, steps_outcome.results.next_seed, case_index + 1u64)
+            }
+        }
+    }
+
+    machine emit_compute_steps(
+        accumulator: |page_arena|::ArenaGrowOutcome,
+        current_results: CaseResults,
+        right_zero: u64,
+        right_one: u64,
+        right_two: u64,
+        right_three: u64,
+        step_index: u64
+    ) -> ComputeStepOutcome
+        requires step_index <= ARITHMETIC_STEP_COUNT
+        terminates by ARITHMETIC_STEP_COUNT - step_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition step_index >= ARITHMETIC_STEP_COUNT {
+            true -> ComputeStepOutcome { arena_outcome: move accumulator, results: current_results },
+            false -> {
+                let operator_step: LcgState = lcg64_step(current_results.next_seed);
+                let immediate_step: LcgState = lcg64_step(operator_step.seed_word);
+                let operator_kind: u64 = (operator_step.next_value >>% 32u64) % 8u64;
+                let immediate_value: u64 = immediate_step.next_value;
+                let variable_step: LcgState = match step_index == 0u64 {
+                    true -> LcgState { seed_word: immediate_step.seed_word, next_value: 0u64 },
+                    false -> lcg64_step(immediate_step.seed_word)
+                };
+                let use_variable: bool8 = step_index == 0u64 || (variable_step.next_value >>% 63u64) == 0u64;
+                let next_step_num: u64 = step_index + 1u64;
+
+                let step_prefix: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move accumulator, "    let step");
+                let step_lhs: |page_arena|::ArenaGrowOutcome = push_arena_u64_checked(move step_prefix, next_step_num);
+                let step_type: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move step_lhs, ": u64 = step");
+                let step_prev: |page_arena|::ArenaGrowOutcome = push_arena_u64_checked(move step_type, step_index);
+                let step_operator: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move step_prev, operator_symbol(operator_kind));
+                let step_rhs: |page_arena|::ArenaGrowOutcome = match use_variable {
+                    true -> push_arena_slice_checked(move step_operator, "right"),
+                    false -> push_arena_slice_checked(push_arena_u64_checked(move step_operator, immediate_value), "u64")
+                };
+                let step_done: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move step_rhs, ";\n");
+
+                let arg_zero: u64 = match use_variable {
+                    true -> right_zero,
+                    false -> immediate_value
+                };
+                let arg_one: u64 = match use_variable {
+                    true -> right_one,
+                    false -> immediate_value
+                };
+                let arg_two: u64 = match use_variable {
+                    true -> right_two,
+                    false -> immediate_value
+                };
+                let arg_three: u64 = match use_variable {
+                    true -> right_three,
+                    false -> immediate_value
+                };
+                let next_results: CaseResults = CaseResults {
+                    next_seed: variable_step.seed_word,
+                    value_zero: apply_u64_operator(operator_kind, current_results.value_zero, arg_zero),
+                    value_one: apply_u64_operator(operator_kind, current_results.value_one, arg_one),
+                    value_two: apply_u64_operator(operator_kind, current_results.value_two, arg_two),
+                    value_three: apply_u64_operator(operator_kind, current_results.value_three, arg_three)
+                };
+                emit_compute_steps(move step_done, next_results, right_zero, right_one, right_two, right_three, next_step_num)
+            }
+        }
+    }
+
+    machine emit_expect_line(
+        accumulator: |page_arena|::ArenaGrowOutcome,
+        case_index: u64,
+        left_input: u64,
+        right_input: u64,
+        expected_value: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let call_head: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move accumulator, "    expect(compute_");
+        let call_name: |page_arena|::ArenaGrowOutcome = push_arena_u64_checked(move call_head, case_index);
+        let call_open: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move call_name, "(");
+        let call_left: |page_arena|::ArenaGrowOutcome = push_arena_u64_checked(move call_open, left_input);
+        let call_mid: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move call_left, "u64, ");
+        let call_right: |page_arena|::ArenaGrowOutcome = push_arena_u64_checked(move call_mid, right_input);
+        let call_sep: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move call_right, "u64), ");
+        let call_expected: |page_arena|::ArenaGrowOutcome = push_arena_u64_checked(move call_sep, expected_value);
+        push_arena_slice_checked(move call_expected, "u64);\n")
+    }
+}
+
+public machine generate_arithmetic_package_sources(
+    seed: u64,
+    build_out: @mutable |page_arena|::PageArena,
+    main_out: @mutable |page_arena|::PageArena
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let build_size: u64 = 4096u64;
+    let main_size: u64 = 32768u64;
+    transition |page_arena|::open_arena(build_size) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as initial_build } ->
+            match emit_arithmetic_build_omg(move initial_build, true) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready_build } ->
+                    match |page_arena|::open_arena(main_size) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::arena_close(move ready_build);
+                            false
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as initial_main } ->
+                            match emit_arithmetic_main_omg(seed, move initial_main) {
+                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                    |page_arena|::arena_close(move ready_build);
+                                    |page_arena|::arena_close(move kept);
+                                    false
+                                },
+                                |page_arena|::ArenaGrowOutcome::Ready { arena as ready_main } -> {
+                                    let build_slice: @[u8] = arena_slice(@ready_build);
+                                    let main_slice: @[u8] = arena_slice(@ready_main);
+                                    let build_copied: bool8 = copy_slice_into_arena_mut(build_out, build_slice);
+                                    let main_copied: bool8 = copy_slice_into_arena_mut(main_out, main_slice);
+                                    |page_arena|::arena_close(move ready_build);
+                                    |page_arena|::arena_close(move ready_main);
+                                    build_copied && main_copied
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine copy_slice_into_arena_mut(
+    destination_arena: @mutable |page_arena|::PageArena,
+    bytes: @[u8]
+) -> bool8
+    reaches none {
+    |page_arena|::arena_clear(destination_arena);
+    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable destination_arena.run);
+    transition bytes.length > slice.length {
+        true -> false,
+        false -> {
+            copy_bytes_loop(slice, bytes, 0u64);
+            |page_arena|::arena_set_used_bytes(destination_arena, bytes.length)
+        }
+    }
+
+    machine copy_bytes_loop(
+        destination: @mutable [u8],
+        bytes: @[u8],
+        position: u64
+    )
+        requires position <= bytes.length, bytes.length <= destination.length
+        terminates by bytes.length - position
+        reaches none {
+        transition position >= bytes.length {
+            true -> {},
+            false -> {
+                destination[position] = bytes[position];
+                copy_bytes_loop(destination, bytes, position + 1u64)
+            }
+        }
+    }
+}
+
+machine arena_slice(
+    arena: @|page_arena|::PageArena
+) -> @[u8]
+    reaches none {
+    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
+    @full[0..used]
+}
+
+public machine ensure_directory_path(
+    dir_path: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let reserve_bytes: u64 = |page_arena|::checked_add_u64(dir_path.length, 16u64);
+    transition |page_arena|::open_arena(reserve_bytes) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |page_arena|::arena_push_slice(move arena, dir_path) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as path_arena } -> {
+                    let directory_ready: bool8 = blocks? step_components(arena_slice(@path_arena), 0u64);
+                    |page_arena|::arena_close(move path_arena);
+                    directory_ready
+                }
+            }
+    }
+
+    machine step_components(
+        path: @[u8],
+        offset: u64
+    ) -> bool8
+        requires offset <= path.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition offset >= path.length {
+            true -> blocks? create_dir_if_valid(path),
+            false -> {
+                let next_slash: u64 = find_separator(path, offset);
+                match next_slash >= path.length {
+                    true -> blocks? create_dir_if_valid(path),
+                    false -> {
+                        let prefix: @[u8] = @path[0..next_slash];
+                        let prefix_ready: bool8 = match prefix.length > 0u64 && !is_drive_prefix(prefix) {
+                            true -> blocks? create_dir_if_valid(prefix),
+                            false -> true
+                        };
+                        match !prefix_ready {
+                            true -> false,
+                            false -> blocks? step_components(path, next_slash + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+
+        machine is_drive_prefix(
+            prefix: @[u8]
+        ) -> bool8
+            reaches none {
+            prefix.length == 2u64 && prefix[1] == 58u8
+        }
+
+        machine find_separator(
+            text: @[u8],
+            position: u64
+        ) -> u64
+            requires position <= text.length
+            terminates by text.length - position
+            reaches none {
+            transition position >= text.length {
+                true -> text.length,
+                false ->
+                    match text[position] == 47u8 || text[position] == 92u8 {
+                        true -> position,
+                        false -> find_separator(text, position + 1u64)
+                    }
+            }
+        }
+
+        machine create_dir_if_valid(
+            directory_path: @[u8]
+        ) -> bool8
+            blocks?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation {
+            transition directory_path.length == 0u64 || !|byte_observation|::no_nul(directory_path) {
+                true -> true,
+                false -> blocks? check_or_create(directory_path)
+            }
+
+            machine check_or_create(
+                valid_dir: @[u8]
+            ) -> bool8
+                requires |byte_observation|::no_nul(valid_dir)
+                blocks?
+                reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation {
+                transition blocks? |filesystem|::Filesystem::metadata_path(valid_dir as + |filesystem_host|::Path) {
+                    |filesystem|::MetadataResult::Ok { meta } ->
+                        match |filesystem|::metadata_is_dir(@meta) {
+                            true -> true,
+                            false -> false
+                        },
+                    |filesystem|::MetadataResult::Error { kind as _unused_kind } ->
+                        match blocks? |filesystem|::Filesystem::create_dir(valid_dir as + |filesystem_host|::Path) {
+                            |filesystem|::UnitResult::Ok -> true,
+                            |filesystem|::UnitResult::Error { kind as _unused_create_kind } ->
+                                match blocks? |filesystem|::Filesystem::metadata_path(valid_dir as + |filesystem_host|::Path) {
+                                    |filesystem|::MetadataResult::Ok { meta as retry_meta } ->
+                                        match |filesystem|::metadata_is_dir(@retry_meta) {
+                                            true -> true,
+                                            false -> false
+                                        },
+                                    |filesystem|::MetadataResult::Error { kind as _unused_retry } -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine write_rel_file(
+    base_dir: @[u8],
+    relative_name: @[u8],
+    contents: @|page_arena|::PageArena
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let reserve_bytes: u64 = |page_arena|::checked_add_u64(base_dir.length, |page_arena|::checked_add_u64(relative_name.length, 16u64));
+    transition |page_arena|::open_arena(reserve_bytes) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |host_io|::path_join_into(move arena, base_dir, relative_name) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as path_arena } -> {
+                    let file_written: bool8 = blocks? |host_io|::write_file_exact(arena_slice(@path_arena), arena_slice(contents));
+                    |page_arena|::arena_close(move path_arena);
+                    file_written
+                }
+            }
+    }
+}
+
+public machine make_lib_env(
+    library_root: @[u8],
+    env_list: |page_arena|::TextList
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Trap
+    crashes? Abort {
+    let base_env: |page_arena|::TextListOutcome = |host_io|::push_standard_inherited_env(move env_list, "OMEGA_LIBRARY_ROOT", "", "");
+    transition base_env {
+        |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+        |page_arena|::TextListOutcome::Ready { list as ready_env } -> append_library_root_env(move ready_env, library_root)
+    }
+}
+
+public machine append_library_root_env(
+    env_list: |page_arena|::TextList,
+    library_root: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition library_root.length == 0u64 {
+        true -> |page_arena|::TextListOutcome::Ready { list: move env_list },
+        false -> {
+            let pair_reserve: u64 = |page_arena|::checked_add_u64(library_root.length, 24u64);
+            match |page_arena|::open_arena(pair_reserve) {
+                |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Failed { list: move env_list },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as pair_arena } ->
+                    match push_arena_slice_checked(|page_arena|::arena_push_slice(move pair_arena, "OMEGA_LIBRARY_ROOT="), library_root) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            |page_arena|::TextListOutcome::Failed { list: move env_list }
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as ready_pair } -> {
+                            let pair_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_pair.run);
+                            let pair_used: u64 = |page_arena|::minimum_u64(ready_pair.used_bytes, pair_full.length);
+                            let pushed_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move env_list, @pair_full[0..pair_used]);
+                            |page_arena|::arena_close(move ready_pair);
+                            pushed_outcome
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine path_exists_any(
+    candidate_path: @[u8]
+) -> bool8
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery {
+    transition |byte_observation|::no_nul(candidate_path) {
+        false -> false,
+        true -> blocks? probe_path(candidate_path)
+    }
+
+    machine probe_path(
+        valid_path: @[u8]
+    ) -> bool8
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery {
+        transition blocks? |filesystem|::Filesystem::metadata_path(valid_path as + |filesystem_host|::Path) {
+            |filesystem|::MetadataResult::Ok { meta as _unused_meta } -> true,
+            |filesystem|::MetadataResult::Error { kind as _unused_error } -> false
+        }
+    }
+}
+
+public machine verify_arithmetic_compare_report(
+    report_bytes: @[u8],
+    host_name: @[u8]
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    // Full comparison roster verifier matching `qualification::bridge::compare_roster`:
+    // requires unique `target: <host_name>`, exact `PLAN` (`bindings: none`) and exact `PASS`
+    // for all 24 `case_0`..`case_23` tests in group `Arithmetic::check`, and rejects any
+    // duplicate, missing, or unexpected entry.
+    transition host_name.length == 0u64 || |byte_text|::bytes_equal(host_name, "unsupported") {
+        true -> false,
+        false ->
+            match |page_arena|::open_arena(ARITHMETIC_CASE_COUNT) {
+                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as initial_planned } -> {
+                    |page_arena|::arena_clear(@mutable initial_planned);
+                    let _zero_planned: bool8 = |page_arena|::arena_set_used_bytes(@mutable initial_planned, ARITHMETIC_CASE_COUNT);
+                    match |page_arena|::open_arena(ARITHMETIC_CASE_COUNT) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::arena_close(move initial_planned);
+                            false
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as initial_passed } -> {
+                            |page_arena|::arena_clear(@mutable initial_passed);
+                            let _zero_passed: bool8 = |page_arena|::arena_set_used_bytes(@mutable initial_passed, ARITHMETIC_CASE_COUNT);
+                            mutable planned_flags: |page_arena|::PageArena = move initial_planned;
+                            mutable passed_flags: |page_arena|::PageArena = move initial_passed;
+                            let lines_ok: bool8 = scan_arithmetic_report_lines(
+                                report_bytes,
+                                host_name,
+                                0u64,
+                                false,
+                                @mutable planned_flags,
+                                @mutable passed_flags
+                            );
+                            let all_planned: bool8 = lines_ok && all_case_flags_set(@planned_flags, 0u64);
+                            let all_passed: bool8 = all_planned && all_case_flags_set(@passed_flags, 0u64);
+                            |page_arena|::arena_close(move planned_flags);
+                            |page_arena|::arena_close(move passed_flags);
+                            all_passed
+                        }
+                    }
+                }
+            }
+    }
+
+    machine all_case_flags_set(
+        flags: @|page_arena|::PageArena,
+        index: u64
+    ) -> bool8
+        requires index <= ARITHMETIC_CASE_COUNT
+        terminates by ARITHMETIC_CASE_COUNT - index
+        reaches none {
+        transition index >= ARITHMETIC_CASE_COUNT {
+            true -> true,
+            false -> {
+                let bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@flags.run);
+                match index < bytes.length && bytes[index] == 1u8 {
+                    true -> all_case_flags_set(flags, index + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine parse_case_number(
+        test_name: @[u8]
+    ) -> u64
+        reaches none {
+        transition !|byte_text|::starts_with(test_name, "case_") || test_name.length <= 5u64 {
+            true -> ARITHMETIC_CASE_COUNT,
+            false -> {
+                let digits: @[u8] = @test_name[5..test_name.length];
+                match parse_seed_decimal(digits) {
+                    SeedParseOutcome::Invalid -> ARITHMETIC_CASE_COUNT,
+                    SeedParseOutcome::Ready { seed_value } ->
+                        match seed_value < ARITHMETIC_CASE_COUNT {
+                            true -> seed_value,
+                            false -> ARITHMETIC_CASE_COUNT
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_arithmetic_report_lines(
+        report: @[u8],
+        host_name: @[u8],
+        offset: u64,
+        saw_target: bool8,
+        planned_flags: @mutable |page_arena|::PageArena,
+        passed_flags: @mutable |page_arena|::PageArena
+    ) -> bool8
+        requires offset <= report.length
+        terminates by report.length - offset
+        reaches none {
+        transition offset >= report.length {
+            true -> saw_target,
+            false -> {
+                let newline_pos: u64 = |byte_text|::find_byte(report, 10u8, offset);
+                let line_end: u64 = match newline_pos > offset && report[newline_pos - 1u64] == 13u8 {
+                    true -> newline_pos - 1u64,
+                    false -> newline_pos
+                };
+                let next_offset: u64 = match newline_pos < report.length {
+                    true -> newline_pos + 1u64,
+                    false -> newline_pos
+                };
+                let line: @[u8] = @report[offset..line_end];
+                match |byte_text|::starts_with(line, "target: ") && line.length >= 8u64 {
+                    true ->
+                        match saw_target || !|byte_text|::bytes_equal(@line[8..line.length], host_name) {
+                            true -> false,
+                            false -> scan_arithmetic_report_lines(report, host_name, next_offset, true, planned_flags, passed_flags)
+                        },
+                    false ->
+                        match |byte_text|::starts_with(line, "test plan for `") && line.length >= 15u64 {
+                            true ->
+                                match record_arithmetic_line(@line[15..line.length], host_name, true, planned_flags) {
+                                    false -> false,
+                                    true -> scan_arithmetic_report_lines(report, host_name, next_offset, saw_target, planned_flags, passed_flags)
+                                },
+                            false ->
+                                match |byte_text|::starts_with(line, "test `") && line.length >= 6u64 {
+                                    true ->
+                                        match record_arithmetic_line(@line[6..line.length], host_name, false, passed_flags) {
+                                            false -> false,
+                                            true -> scan_arithmetic_report_lines(report, host_name, next_offset, saw_target, planned_flags, passed_flags)
+                                        },
+                                    false -> scan_arithmetic_report_lines(report, host_name, next_offset, saw_target, planned_flags, passed_flags)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine record_arithmetic_line(
+        rest: @[u8],
+        host_name: @[u8],
+        is_plan: bool8,
+        flags: @mutable |page_arena|::PageArena
+    ) -> bool8
+        reaches none {
+        let group_sep: u64 = |byte_text|::find_subslice(rest, "` in group `", 0u64);
+        transition group_sep >= rest.length || group_sep == 0u64 || rest.length < 12u64 || group_sep > rest.length - 12u64 {
+            true -> false,
+            false -> {
+                let test_slice: @[u8] = @rest[0..group_sep];
+                let after_sep: u64 = group_sep + 12u64;
+                let rest_group: @[u8] = @rest[after_sep..rest.length];
+                let target_sep: u64 = |byte_text|::find_subslice(rest_group, "` (target `", 0u64);
+                let tail_start: u64 = |page_arena|::checked_add_u64(target_sep, 11u64);
+                match target_sep >= rest_group.length || tail_start > rest_group.length {
+                    true -> false,
+                    false -> {
+                        let group_slice: @[u8] = @rest_group[0..target_sep];
+                        let tail: @[u8] = @rest_group[tail_start..rest_group.length];
+                        let close_pos: u64 = |byte_text|::find_subslice(tail, "`): ", 0u64);
+                        match close_pos >= tail.length || tail.length < 4u64 || close_pos > tail.length - 4u64 {
+                            true -> false,
+                            false -> {
+                                let line_host: @[u8] = @tail[0..close_pos];
+                                let status_slice: @[u8] = @tail[(close_pos + 4u64)..tail.length];
+                                let status_ok: bool8 = match is_plan {
+                                    true ->
+                                        |byte_text|::bytes_equal(
+                                            status_slice,
+                                            "Psi interpreter scheduled (required); native scheduled (required); bindings: none"
+                                        ),
+                                    false -> |byte_text|::bytes_equal(status_slice, "passed on Psi interpreter, native; native/Psi comparison agrees")
+                                };
+                                let case_slot: u64 = parse_case_number(test_slice);
+                                match !status_ok || !|byte_text|::bytes_equal(group_slice, "Arithmetic::check") || !|byte_text|::bytes_equal(
+                                        line_host,
+                                        host_name
+                                    ) || case_slot >= ARITHMETIC_CASE_COUNT {
+                                    true -> false,
+                                    false -> {
+                                        let flag_bytes: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+                                        match case_slot < flag_bytes.length && flag_bytes[case_slot] == 0u8 {
+                                            false -> false,
+                                            true -> {
+                                                flag_bytes[case_slot] = 1u8;
+                                                true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_stats_report(
+    report_bytes: @[u8],
+    expect_optimizations: bool8
+) -> bool8
+    reaches none {
+    // Expect a unique line starting with `optimizer: psi_passes=6 ` containing ` native_selected=1 `
+    // when optimizations are enabled, or `optimizer: psi_passes=0 ` containing ` native_selected=0 `
+    // when `--no-opt` is active.
+    let expected_prefix: @[u8] = match expect_optimizations {
+        true -> "optimizer: psi_passes=6 ",
+        false -> "optimizer: psi_passes=0 "
+    };
+    let expected_native: @[u8] = match expect_optimizations {
+        true -> " native_selected=1 ",
+        false -> " native_selected=0 "
+    };
+    scan_stats_lines(report_bytes, expected_prefix, expected_native, 0u64, false)
+
+    machine scan_stats_lines(
+        report: @[u8],
+        expected_prefix: @[u8],
+        expected_native: @[u8],
+        offset: u64,
+        saw_matching_line: bool8
+    ) -> bool8
+        requires offset <= report.length
+        terminates by report.length - offset
+        reaches none {
+        transition offset >= report.length {
+            true -> saw_matching_line,
+            false -> {
+                let newline_pos: u64 = |byte_text|::find_byte(report, 10u8, offset);
+                let line_end: u64 = match newline_pos > offset && report[newline_pos - 1u64] == 13u8 {
+                    true -> newline_pos - 1u64,
+                    false -> newline_pos
+                };
+                let next_offset: u64 = match newline_pos < report.length {
+                    true -> newline_pos + 1u64,
+                    false -> newline_pos
+                };
+                let line: @[u8] = @report[offset..line_end];
+                match |byte_text|::starts_with(line, "optimizer: psi_passes=") {
+                    false -> scan_stats_lines(report, expected_prefix, expected_native, next_offset, saw_matching_line),
+                    true ->
+                        match saw_matching_line || !|byte_text|::starts_with(line, expected_prefix) || !|byte_text|::contains_bytes(line, expected_native) {
+                            true -> false,
+                            false -> scan_stats_lines(report, expected_prefix, expected_native, next_offset, true)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine run_arithmetic_qualification(
+    omega_executable: @[u8],
+    library_root: @[u8],
+    output_directory: @[u8],
+    seed: u64,
+    target_host: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let invalid_host: bool8 = target_host.length == 0u64 || |byte_text|::bytes_equal(target_host, "unsupported");
+    let empty_output_directory: bool8 = output_directory.length == 0u64;
+    let already_exists: bool8 = match empty_output_directory {
+        true -> false,
+        false -> blocks? path_exists_any(output_directory)
+    };
+    transition invalid_host || empty_output_directory || already_exists {
+        true -> {
+            match invalid_host {
+                true -> |stderr|::ErrorConsole::write_line("arithmetic comparison requires a hosted target"),
+                false ->
+                    match empty_output_directory {
+                        true -> |stderr|::ErrorConsole::write_line("qualify: arithmetic output directory cannot be empty"),
+                        false -> {
+                            |stderr|::ErrorConsole::write("qualify: output directory already exists: ");
+                            |stderr|::ErrorConsole::write_line(output_directory);
+                        }
+                    }
+            };
+            1i32
+        },
+        false -> {
+            let directory_ready: bool8 = blocks? ensure_directory_path(output_directory);
+            match !directory_ready {
+                true -> {
+                    |stderr|::ErrorConsole::write_line("qualify arithmetic: failed creating output directory");
+                    1i32
+                },
+                false -> {
+                    let receipt_ok: bool8 = blocks? write_request_receipt(omega_executable, output_directory, seed, target_host);
+                    match !receipt_ok {
+                        true -> 1i32,
+                        false -> {
+                            let enabled_ok: bool8 = blocks? run_arithmetic_variant(
+                                omega_executable,
+                                library_root,
+                                output_directory,
+                                seed,
+                                target_host,
+                                "arithmetic-enabled",
+                                false
+                            );
+                            match !enabled_ok {
+                                true -> 1i32,
+                                false -> {
+                                    let disabled_ok: bool8 = blocks? run_arithmetic_variant(
+                                        omega_executable,
+                                        library_root,
+                                        output_directory,
+                                        seed,
+                                        target_host,
+                                        "arithmetic-disabled",
+                                        true
+                                    );
+                                    match disabled_ok {
+                                        true -> {
+                                            |console|::Console::write_line("Arithmetic comparisons passed with optimizations enabled and disabled");
+                                            0i32
+                                        },
+                                        false -> 1i32
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_arithmetic_variant(
+        omega_executable: @[u8],
+        library_root: @[u8],
+        output_directory: @[u8],
+        seed: u64,
+        target_host: @[u8],
+        label: @[u8],
+        disable_optimizations: bool8
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let dir_reserve: u64 = |page_arena|::checked_add_u64(output_directory.length, |page_arena|::checked_add_u64(label.length, 32u64));
+        transition |page_arena|::open_arena(dir_reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |host_io|::path_join_into(move arena, output_directory, label) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as variant_dir_arena } -> {
+                        let variant_dir: @[u8] = arena_slice(@variant_dir_arena);
+                        let subdirectory_ready: bool8 = blocks? ensure_directory_path(variant_dir);
+                        let ran_ok: bool8 = match !subdirectory_ready {
+                            true -> false,
+                            false ->
+                                blocks? emit_and_execute_variant(
+                                    omega_executable,
+                                    library_root,
+                                    output_directory,
+                                    variant_dir,
+                                    seed,
+                                    target_host,
+                                    label,
+                                    disable_optimizations
+                                )
+                        };
+                        |page_arena|::arena_close(move variant_dir_arena);
+                        ran_ok
+                    }
+                }
+        }
+    }
+
+    machine emit_and_execute_variant(
+        omega_executable: @[u8],
+        library_root: @[u8],
+        output_directory: @[u8],
+        variant_dir: @[u8],
+        seed: u64,
+        target_host: @[u8],
+        label: @[u8],
+        disable_optimizations: bool8
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(4096u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as empty_build } ->
+                match emit_arithmetic_build_omg(move empty_build, true) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_build } ->
+                        match |page_arena|::open_arena(32768u64) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move ready_build);
+                                false
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as empty_main } ->
+                                match emit_arithmetic_main_omg(seed, move empty_main) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move ready_build);
+                                        |page_arena|::arena_close(move kept);
+                                        false
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_main } -> {
+                                        let wrote_build: bool8 = blocks? write_rel_file(variant_dir, "build.omg", @ready_build);
+                                        let wrote_main: bool8 = match wrote_build {
+                                            true -> blocks? write_rel_file(variant_dir, "main.omg", @ready_main),
+                                            false -> false
+                                        };
+                                        |page_arena|::arena_close(move ready_build);
+                                        |page_arena|::arena_close(move ready_main);
+                                        match !(wrote_build && wrote_main) {
+                                            true -> false,
+                                            false ->
+                                                blocks? invoke_variant_build(
+                                                    omega_executable,
+                                                    library_root,
+                                                    output_directory,
+                                                    variant_dir,
+                                                    seed,
+                                                    target_host,
+                                                    label,
+                                                    disable_optimizations
+                                                )
+                                        }
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine invoke_variant_build(
+        omega_executable: @[u8],
+        library_root: @[u8],
+        output_directory: @[u8],
+        variant_dir: @[u8],
+        seed: u64,
+        target_host: @[u8],
+        label: @[u8],
+        disable_optimizations: bool8
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let report_path_reserve: u64 = |page_arena|::checked_add_u64(output_directory.length, |page_arena|::checked_add_u64(label.length, 32u64));
+        transition |page_arena|::open_arena(report_path_reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match push_arena_slice_checked(|host_io|::path_join_into(move arena, output_directory, label), ".txt") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as report_path_arena } -> {
+                        let variant_passed: bool8 = blocks? spawn_and_check_variant(
+                            omega_executable,
+                            library_root,
+                            output_directory,
+                            variant_dir,
+                            seed,
+                            target_host,
+                            label,
+                            arena_slice(@report_path_arena),
+                            disable_optimizations
+                        );
+                        |page_arena|::arena_close(move report_path_arena);
+                        variant_passed
+                    }
+                }
+        }
+    }
+
+    machine spawn_and_check_variant(
+        omega_executable: @[u8],
+        library_root: @[u8],
+        output_directory: @[u8],
+        variant_dir: @[u8],
+        seed: u64,
+        target_host: @[u8],
+        label: @[u8],
+        report_path: @[u8],
+        disable_optimizations: bool8
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list as args } ->
+                match |page_arena|::text_list_open() {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move args);
+                        false
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as env_list } -> {
+                        let step_command: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move args, "build");
+                        let step_target: |page_arena|::TextListOutcome = push_target_args_if(move step_command, target_host);
+                        let step_compare: |page_arena|::TextListOutcome = push_list_step(move step_target, "--compare-tests");
+                        let step_stats: |page_arena|::TextListOutcome = push_list_step(move step_compare, "--stats");
+                        let step_report: |page_arena|::TextListOutcome = push_list_step(push_list_step(move step_stats, "--report-file"), report_path);
+                        let step_optimization: |page_arena|::TextListOutcome = push_flag_if(move step_report, disable_optimizations, "--no-opt");
+                        let step_entry: |page_arena|::TextListOutcome = push_list_step(move step_optimization, "build.omg");
+                        match step_entry {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                |page_arena|::text_list_close(move kept);
+                                |page_arena|::text_list_close(move env_list);
+                                false
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as ready_args } ->
+                                match make_lib_env(library_root, move env_list) {
+                                    |page_arena|::TextListOutcome::Failed { list as kept_env } -> {
+                                        |page_arena|::text_list_close(move kept_env);
+                                        |page_arena|::text_list_close(move ready_args);
+                                        false
+                                    },
+                                    |page_arena|::TextListOutcome::Ready { list as ready_env } -> {
+                                        let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
+                                            omega_executable,
+                                            @ready_args,
+                                            variant_dir,
+                                            @ready_env,
+                                            "",
+                                            60000u64,
+                                            0u32
+                                        );
+                                        |page_arena|::text_list_close(move ready_args);
+                                        |page_arena|::text_list_close(move ready_env);
+                                        blocks? evaluate_variant_capture(
+                                            move capture,
+                                            output_directory,
+                                            seed,
+                                            target_host,
+                                            label,
+                                            report_path,
+                                            disable_optimizations
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine evaluate_variant_capture(
+        capture: |process_runner|::CommandCapture,
+        output_directory: @[u8],
+        seed: u64,
+        target_host: @[u8],
+        label: @[u8],
+        report_path: @[u8],
+        disable_optimizations: bool8
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition move capture {
+            |process_runner|::CommandCapture::Failed { kind as _unused_spawn } -> {
+                |stderr|::ErrorConsole::write("qualify: failed spawning omega for ");
+                |stderr|::ErrorConsole::write_line(label);
+                false
+            },
+            |process_runner|::CommandCapture::Completed { result } -> {
+                let wrote_logs: bool8 = blocks? write_variant_logs(output_directory, label, @result);
+                let process_succeeded: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32;
+                |process_runner|::completed_capture_close(move result);
+                match !(wrote_logs && process_succeeded) {
+                    true -> {
+                        |stderr|::ErrorConsole::write("qualify: ");
+                        |stderr|::ErrorConsole::write(label);
+                        |stderr|::ErrorConsole::write_line(" failed execution check");
+                        false
+                    },
+                    false ->
+                        match blocks? |host_io|::read_file_exact(report_path) {
+                            |host_io|::FileReadOutcome::Failed { kind as _unused_read } -> false,
+                            |host_io|::FileReadOutcome::Ready { arena as report_arena } -> {
+                                let report_slice: @[u8] = arena_slice(@report_arena);
+                                let stats_ok: bool8 = verify_stats_report(report_slice, !disable_optimizations);
+                                let report_ok: bool8 = stats_ok && verify_arithmetic_compare_report(report_slice, target_host);
+                                |page_arena|::arena_close(move report_arena);
+                                match !report_ok {
+                                    true -> {
+                                        |stderr|::ErrorConsole::write("qualify: ");
+                                        |stderr|::ErrorConsole::write(label);
+                                        |stderr|::ErrorConsole::write_line(" unexpected optimization policy or roster mismatch");
+                                        false
+                                    },
+                                    false -> blocks? write_arithmetic_passed_receipt(output_directory, label, disable_optimizations, target_host, seed)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine write_arithmetic_passed_receipt(
+        output_directory: @[u8],
+        label: @[u8],
+        disabled: bool8,
+        target_host: @[u8],
+        seed: u64
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let filename_reserve: u64 = |page_arena|::checked_add_u64(label.length, 16u64);
+        transition |page_arena|::open_arena(filename_reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as name_arena } ->
+                match push_arena_slice_checked(|page_arena|::arena_push_slice(move name_arena, label), "-passed.json") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_filename } ->
+                        match |page_arena|::open_arena(512u64) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move ready_filename);
+                                false
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as body_arena } -> {
+                                let disabled_literal: @[u8] = match disabled {
+                                    true -> "true",
+                                    false -> "false"
+                                };
+                                let prefix: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(
+                                    |page_arena|::arena_push_slice(move body_arena, "{\"disabled\":"),
+                                    disabled_literal
+                                );
+                                let with_host: |page_arena|::ArenaGrowOutcome = push_json_string_checked(
+                                    push_arena_slice_checked(move prefix, ",\"host\":"),
+                                    target_host
+                                );
+                                let with_seed: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(
+                                    push_arena_u64_checked(push_arena_slice_checked(move with_host, ",\"seed\":"), seed),
+                                    ",\"tests\":["
+                                );
+                                let with_cases: |page_arena|::ArenaGrowOutcome = push_case_names(move with_seed, 0u64);
+                                let completed: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move with_cases, "]}\n");
+                                let wrote: bool8 = match completed {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        false
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_body } -> {
+                                        let write_succeeded: bool8 = blocks? write_rel_file(output_directory, arena_slice(@ready_filename), @ready_body);
+                                        |page_arena|::arena_close(move ready_body);
+                                        write_succeeded
+                                    }
+                                };
+                                |page_arena|::arena_close(move ready_filename);
+                                wrote
+                            }
+                        }
+                }
+        }
+
+        machine push_case_names(
+            outcome: |page_arena|::ArenaGrowOutcome,
+            case_index: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires case_index <= ARITHMETIC_CASE_COUNT
+            terminates by ARITHMETIC_CASE_COUNT - case_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition case_index >= ARITHMETIC_CASE_COUNT {
+                true -> move outcome,
+                false -> {
+                    let with_comma: |page_arena|::ArenaGrowOutcome = match case_index > 0u64 {
+                        true -> push_arena_slice_checked(move outcome, ","),
+                        false -> push_arena_slice_checked(move outcome, "")
+                    };
+                    let with_case: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(
+                        push_arena_u64_checked(push_arena_slice_checked(move with_comma, "\"case_"), case_index),
+                        "\""
+                    );
+                    push_case_names(move with_case, case_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine write_variant_logs(
+    output_directory: @[u8],
+    label: @[u8],
+    result: @|process_runner|::CompletedCapture
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let name_reserve: u64 = |page_arena|::checked_add_u64(label.length, 16u64);
+    let stdout_name_ok: bool8 = blocks? write_labeled_ext(output_directory, label, ".stdout", name_reserve, @result.stdout_arena);
+    let stderr_name_ok: bool8 = match stdout_name_ok {
+        true -> blocks? write_labeled_ext(output_directory, label, ".stderr", name_reserve, @result.stderr_arena),
+        false -> false
+    };
+    let exit_json_ok: bool8 = match stderr_name_ok {
+        true -> blocks? write_variant_json(output_directory, label, result),
+        false -> false
+    };
+    exit_json_ok
+}
+
+public machine write_labeled_ext(
+    output_directory: @[u8],
+    label: @[u8],
+    extension: @[u8],
+    reserve_bytes: u64,
+    contents: @|page_arena|::PageArena
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::open_arena(reserve_bytes) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match push_arena_slice_checked(|page_arena|::arena_push_slice(move arena, label), extension) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as file_name } -> {
+                    let file_written: bool8 = blocks? write_rel_file(output_directory, arena_slice(@file_name), contents);
+                    |page_arena|::arena_close(move file_name);
+                    file_written
+                }
+            }
+    }
+}
+
+machine write_variant_json(
+    output_directory: @[u8],
+    label: @[u8],
+    result: @|process_runner|::CompletedCapture
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::open_arena(256u64) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+            let json_step: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(
+                push_arena_u64_checked(push_arena_slice_checked(|page_arena|::arena_push_slice(move arena, "{\"exit_code\":"), ""), result.exit_code as u64),
+                match result.timed_out {
+                    true -> ",\"timed_out\":true}\n",
+                    false -> ",\"timed_out\":false}\n"
+                }
+            );
+            match json_step {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    false
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as body } -> {
+                    let json_written: bool8 = blocks? write_labeled_ext(
+                        output_directory,
+                        label,
+                        ".json",
+                        |page_arena|::checked_add_u64(label.length, 16u64),
+                        @body
+                    );
+                    |page_arena|::arena_close(move body);
+                    json_written
+                }
+            }
+        }
+    }
+}
+
+machine write_request_receipt(
+    omega_executable: @[u8],
+    output_directory: @[u8],
+    seed: u64,
+    target_host: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |host_io|::canonicalize_exact(omega_executable) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as canonical_cli_arena } -> {
+            let canonical_cli: @[u8] = arena_slice(@canonical_cli_arena);
+            let read_cli: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(canonical_cli);
+            let wrote: bool8 = match read_cli {
+                |host_io|::FileReadOutcome::Failed { kind as _unused_read } -> false,
+                |host_io|::FileReadOutcome::Ready { arena as cli_bytes_arena } ->
+                    match |page_arena|::open_arena(64u64) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::arena_close(move cli_bytes_arena);
+                            false
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as empty_hex } -> {
+                            let hex_outcome: |page_arena|::ArenaGrowOutcome = |host_io|::push_sha256_hex(move empty_hex, arena_slice(@cli_bytes_arena));
+                            |page_arena|::arena_close(move cli_bytes_arena);
+                            match hex_outcome {
+                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                    |page_arena|::arena_close(move kept);
+                                    false
+                                },
+                                |page_arena|::ArenaGrowOutcome::Ready { arena as sha256_arena } -> {
+                                    let reserve_bytes: u64 = |page_arena|::checked_add_u64(
+                                        canonical_cli.length,
+                                        |page_arena|::checked_add_u64(target_host.length, 192u64)
+                                    );
+                                    let json_written: bool8 = match |page_arena|::open_arena(reserve_bytes) {
+                                        |page_arena|::ArenaOpenOutcome::Failed -> false,
+                                        |page_arena|::ArenaOpenOutcome::Ready { arena as json_arena } -> {
+                                            let with_cli: |page_arena|::ArenaGrowOutcome = push_json_string_checked(
+                                                |page_arena|::arena_push_slice(move json_arena, "{\"cli\":"),
+                                                canonical_cli
+                                            );
+                                            let with_host: |page_arena|::ArenaGrowOutcome = push_json_string_checked(
+                                                push_arena_slice_checked(move with_cli, ",\"host\":"),
+                                                target_host
+                                            );
+                                            let with_seed: |page_arena|::ArenaGrowOutcome = push_arena_u64_checked(
+                                                push_arena_slice_checked(move with_host, ",\"seed\":"),
+                                                seed
+                                            );
+                                            let with_sha: |page_arena|::ArenaGrowOutcome = push_json_string_checked(
+                                                push_arena_slice_checked(move with_seed, ",\"sha256\":"),
+                                                arena_slice(@sha256_arena)
+                                            );
+                                            let completed: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move with_sha, "}\n");
+                                            match completed {
+                                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                    |page_arena|::arena_close(move kept);
+                                                    false
+                                                },
+                                                |page_arena|::ArenaGrowOutcome::Ready { arena as ready_doc } -> {
+                                                    let write_succeeded: bool8 = blocks? write_rel_file(output_directory, "arithmetic-request.json", @ready_doc);
+                                                    |page_arena|::arena_close(move ready_doc);
+                                                    write_succeeded
+                                                }
+                                            }
+                                        }
+                                    };
+                                    |page_arena|::arena_close(move sha256_arena);
+                                    json_written
+                                }
+                            }
+                        }
+                    }
+            };
+            |page_arena|::arena_close(move canonical_cli_arena);
+            wrote
+        }
+    }
+}
+
+machine push_json_string_checked(
+    outcome: |page_arena|::ArenaGrowOutcome,
+    bytes: @[u8]
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |json_codec|::json_push_escaped_string(move ready, bytes)
+    }
+}
+
+machine push_target_args_if(
+    outcome: |page_arena|::TextListOutcome,
+    target_host: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition target_host.length > 0u64 {
+        true -> push_list_step(push_list_step(move outcome, "--target"), target_host),
+        false -> move outcome
+    }
+}
+
+machine push_flag_if(
+    outcome: |page_arena|::TextListOutcome,
+    enabled: bool8,
+    flag_text: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition enabled {
+        true -> push_list_step(move outcome, flag_text),
+        false -> move outcome
+    }
+}

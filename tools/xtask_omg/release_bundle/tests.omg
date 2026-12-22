@@ -1,0 +1,1019 @@
+use release_bundle.omg;
+use tree_identity.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/host_io.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+
+public trait ReleaseBundleTests {
+    machine run()
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+public trait HostSuite {
+    machine run()
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap {
+    transition condition {
+        true -> noop(),
+        false -> {
+            crash Trap;
+        }
+    }
+
+    machine noop()
+        reaches none {
+    }
+}
+
+public machine test_version_validation()
+    satisfies ReleaseBundleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    assert_true(|release_bundle|::validate_release_version("0.1.0") && |release_bundle|::validate_release_version("1.2.3-alpha.1") && !|release_bundle|::validate_release_version("")
+        && !|release_bundle|::validate_release_version("v0.1.0") && !|release_bundle|::validate_release_version("0.1_0") && !|release_bundle|::validate_release_version("0.1/0")
+        && !|release_bundle|::validate_release_version("-0.1.0"));
+}
+
+public machine test_verbatim_stripping()
+    satisfies ReleaseBundleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let drive_ok: bool8 = match |release_bundle|::strip_windows_verbatim_arena("\\\\?\\C:\\Omega\\repo") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+            let matched: bool8 = |page_arena|::arena_bytes_equal(@arena, "C:\\Omega\\repo");
+            |page_arena|::arena_close(move arena);
+            matched
+        }
+    };
+    let unc_ok: bool8 = match |release_bundle|::strip_windows_verbatim_arena("\\\\?\\UNC\\server\\share\\Omega") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+            let matched: bool8 = |page_arena|::arena_bytes_equal(@arena, "\\\\server\\share\\Omega");
+            |page_arena|::arena_close(move arena);
+            matched
+        }
+    };
+    let posix_ok: bool8 = match |release_bundle|::strip_windows_verbatim_arena("/tmp/omega/repo") {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+            let matched: bool8 = |page_arena|::arena_bytes_equal(@arena, "/tmp/omega/repo");
+            |page_arena|::arena_close(move arena);
+            matched
+        }
+    };
+    assert_true(drive_ok && unc_ok && posix_ok);
+}
+
+public machine test_cli_parsing()
+    satisfies ReleaseBundleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let missing_version_fails: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_list } ->
+            match |page_arena|::text_list_push(move initial_list, "omega") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as arg_list } -> {
+                    let outcome: |release_bundle|::ReleaseParseOutcome = |release_bundle|::parse_release_args(@arg_list);
+                    let exit_code: u8 = |release_bundle|::preflight_cli_args(@arg_list, 1u64);
+                    |page_arena|::text_list_close(move arg_list);
+                    let parsed_wrong: bool8 = match move outcome {
+                        |release_bundle|::ReleaseParseOutcome::WrongArgCount -> true,
+                        |release_bundle|::ReleaseParseOutcome::OutOfMemory -> false,
+                        |release_bundle|::ReleaseParseOutcome::Ready { version } -> {
+                            |page_arena|::arena_close(move version);
+                            false
+                        }
+                    };
+                    parsed_wrong && exit_code == 2u8
+                }
+            }
+    };
+
+    let extra_arg_fails: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_list } ->
+            match |page_arena|::text_list_push(move initial_list, "omega") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as arg_zero } ->
+                    match |page_arena|::text_list_push(move arg_zero, "0.1.0") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as arg_first } ->
+                            match |page_arena|::text_list_push(move arg_first, "extra") {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    false
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as arg_list } -> {
+                                    let exit_code: u8 = |release_bundle|::preflight_cli_args(@arg_list, 1u64);
+                                    let mismatched_arity_exit: u8 = |release_bundle|::preflight_cli_args(@arg_list, 2u64);
+                                    |page_arena|::text_list_close(move arg_list);
+                                    exit_code == 2u8 && mismatched_arity_exit == 1u8
+                                }
+                            }
+                    }
+            }
+    };
+
+    let invalid_version_exit_one: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_list } ->
+            match |page_arena|::text_list_push(move initial_list, "omega") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as arg_zero } ->
+                    match |page_arena|::text_list_push(move arg_zero, "v0.1.0") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as arg_list } -> {
+                            let exit_code: u8 = |release_bundle|::preflight_cli_args(@arg_list, 1u64);
+                            |page_arena|::text_list_close(move arg_list);
+                            exit_code == 1u8
+                        }
+                    }
+            }
+    };
+
+    let help_flag_exit_one: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_list } ->
+            match |page_arena|::text_list_push(move initial_list, "omega") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as arg_zero } ->
+                    match |page_arena|::text_list_push(move arg_zero, "--help") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as arg_list } -> {
+                            let exit_code: u8 = |release_bundle|::preflight_cli_args(@arg_list, 1u64);
+                            |page_arena|::text_list_close(move arg_list);
+                            exit_code == 1u8
+                        }
+                    }
+            }
+    };
+
+    let positional_parse_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_list } ->
+            match |page_arena|::text_list_push(move initial_list, "omega") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as arg_zero } ->
+                    match |page_arena|::text_list_push(move arg_zero, "0.3.0-rc.1") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as arg_list } -> {
+                            let outcome: |release_bundle|::ReleaseParseOutcome = |release_bundle|::parse_release_args(@arg_list);
+                            let preflight_ok: bool8 = |release_bundle|::preflight_cli_args(@arg_list, 1u64) == 0u8;
+                            |page_arena|::text_list_close(move arg_list);
+                            let parsed_ok: bool8 = match move outcome {
+                                |release_bundle|::ReleaseParseOutcome::WrongArgCount -> false,
+                                |release_bundle|::ReleaseParseOutcome::OutOfMemory -> false,
+                                |release_bundle|::ReleaseParseOutcome::Ready { version } -> {
+                                    let matched: bool8 = |page_arena|::arena_bytes_equal(@version, "0.3.0-rc.1");
+                                    |page_arena|::arena_close(move version);
+                                    matched
+                                }
+                            };
+                            parsed_ok && preflight_ok
+                        }
+                    }
+            }
+    };
+
+    assert_true(missing_version_fails && extra_arg_fails && invalid_version_exit_one && help_flag_exit_one && positional_parse_ok);
+}
+
+machine hash_two_entries(
+    first_path: @[u8],
+    first_kind: u8,
+    first_executable: u8,
+    first_body: @[u8],
+    second_path: @[u8],
+    second_kind: u8,
+    second_executable: u8,
+    second_body: @[u8]
+) -> |tree_identity|::TreeDigestOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> |tree_identity|::TreeDigestOutcome::Failed,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_paths } ->
+            match |page_arena|::text_list_push(move initial_paths, first_path) {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    |tree_identity|::TreeDigestOutcome::Failed
+                },
+                |page_arena|::TextListOutcome::Ready { list as first_paths } ->
+                    match |page_arena|::text_list_push(move first_paths, second_path) {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            |tree_identity|::TreeDigestOutcome::Failed
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as paths } ->
+                            match |page_arena|::text_list_open() {
+                                |page_arena|::TextListOpenOutcome::Failed -> {
+                                    |page_arena|::text_list_close(move paths);
+                                    |tree_identity|::TreeDigestOutcome::Failed
+                                },
+                                |page_arena|::TextListOpenOutcome::Ready { list as initial_contents } ->
+                                    match |page_arena|::text_list_push(move initial_contents, first_body) {
+                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                            |page_arena|::text_list_close(move kept);
+                                            |page_arena|::text_list_close(move paths);
+                                            |tree_identity|::TreeDigestOutcome::Failed
+                                        },
+                                        |page_arena|::TextListOutcome::Ready { list as first_contents } ->
+                                            match |page_arena|::text_list_push(move first_contents, second_body) {
+                                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                    |page_arena|::text_list_close(move kept);
+                                                    |page_arena|::text_list_close(move paths);
+                                                    |tree_identity|::TreeDigestOutcome::Failed
+                                                },
+                                                |page_arena|::TextListOutcome::Ready { list as contents } -> {
+                                                    let kinds: [u8; 2] = [first_kind, second_kind];
+                                                    let executables: [u8; 2] = [first_executable, second_executable];
+                                                    let outcome: |tree_identity|::TreeDigestOutcome = |tree_identity|::compute_tree_identity_memory_typed(
+                                                        @paths,
+                                                        @kinds[..],
+                                                        @executables[..],
+                                                        @contents
+                                                    );
+                                                    |page_arena|::text_list_close(move paths);
+                                                    |page_arena|::text_list_close(move contents);
+                                                    outcome
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine digests_match(
+    left: @|tree_identity|::TreeDigestOutcome,
+    right: @|tree_identity|::TreeDigestOutcome
+) -> bool8
+    reaches none {
+    transition left {
+        |tree_identity|::TreeDigestOutcome::Failed -> false,
+        |tree_identity|::TreeDigestOutcome::Error { message as _left_error } -> false,
+        |tree_identity|::TreeDigestOutcome::Ready { hex_arena as left_hex } ->
+            match right {
+                |tree_identity|::TreeDigestOutcome::Failed -> false,
+                |tree_identity|::TreeDigestOutcome::Error { message as _right_error } -> false,
+                |tree_identity|::TreeDigestOutcome::Ready { hex_arena as right_hex } -> {
+                    let left_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@left_hex.run);
+                    let left_used: u64 = |page_arena|::minimum_u64(left_hex.used_bytes, left_full.length);
+                    let right_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@right_hex.run);
+                    let right_used: u64 = |page_arena|::minimum_u64(right_hex.used_bytes, right_full.length);
+                    |byte_text|::bytes_equal(@left_full[0..left_used], @right_full[0..right_used])
+                }
+            }
+    }
+}
+
+machine close_digest_outcome(
+    outcome: |tree_identity|::TreeDigestOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match move outcome {
+        |tree_identity|::TreeDigestOutcome::Failed -> {},
+        |tree_identity|::TreeDigestOutcome::Error { message } -> |page_arena|::arena_close(move message),
+        |tree_identity|::TreeDigestOutcome::Ready { hex_arena } -> |page_arena|::arena_close(move hex_arena)
+    }
+}
+
+public machine test_tree_identity_empty_and_domain()
+    satisfies ReleaseBundleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable domain_hasher: |blake3|::Hasher = |blake3|::init();
+    let domain_tag: [u8; 21] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        45u8,
+        115u8,
+        111u8,
+        117u8,
+        114u8,
+        99u8,
+        101u8,
+        45u8,
+        116u8,
+        114u8,
+        101u8,
+        101u8,
+        45u8,
+        118u8,
+        52u8,
+        0u8
+    ];
+    |blake3|::update_slice(@mutable domain_hasher, @domain_tag[..]);
+    let zero_count: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    |blake3|::update_slice(@mutable domain_hasher, @zero_count[..]);
+    let expected_digest_bytes: [u8; 32] = |blake3|::finalize(@domain_hasher);
+
+    let empty_digest_matched: bool8 = match |tree_identity|::digest32_to_hex_arena(@expected_digest_bytes) {
+        |page_arena|::ArenaOpenOutcome::Failed -> false,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as expected_hex } ->
+            match |page_arena|::text_list_open() {
+                |page_arena|::TextListOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move expected_hex);
+                    false
+                },
+                |page_arena|::TextListOpenOutcome::Ready { list as paths } ->
+                    match |page_arena|::open_arena(64u64) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::arena_close(move expected_hex);
+                            |page_arena|::text_list_close(move paths);
+                            false
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as kinds } ->
+                            match |page_arena|::open_arena(64u64) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |page_arena|::arena_close(move expected_hex);
+                                    |page_arena|::text_list_close(move paths);
+                                    |page_arena|::arena_close(move kinds);
+                                    false
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as executables } ->
+                                    match |page_arena|::text_list_open() {
+                                        |page_arena|::TextListOpenOutcome::Failed -> {
+                                            |page_arena|::arena_close(move expected_hex);
+                                            |page_arena|::text_list_close(move paths);
+                                            |page_arena|::arena_close(move kinds);
+                                            |page_arena|::arena_close(move executables);
+                                            false
+                                        },
+                                        |page_arena|::TextListOpenOutcome::Ready { list as contents } -> {
+                                            let kind_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@kinds.run);
+                                            let exec_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@executables.run);
+                                            let outcome: |tree_identity|::TreeDigestOutcome = |tree_identity|::compute_tree_identity_memory_typed(
+                                                @paths,
+                                                @kind_bytes[0..0],
+                                                @exec_bytes[0..0],
+                                                @contents
+                                            );
+                                            |page_arena|::text_list_close(move paths);
+                                            |page_arena|::arena_close(move kinds);
+                                            |page_arena|::arena_close(move executables);
+                                            |page_arena|::text_list_close(move contents);
+                                            let matched: bool8 = match outcome {
+                                                |tree_identity|::TreeDigestOutcome::Failed -> false,
+                                                |tree_identity|::TreeDigestOutcome::Error { message } -> {
+                                                    |page_arena|::arena_close(move message);
+                                                    false
+                                                },
+                                                |tree_identity|::TreeDigestOutcome::Ready { hex_arena } -> {
+                                                    let actual_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@hex_arena.run);
+                                                    let actual_used: u64 = |page_arena|::minimum_u64(hex_arena.used_bytes, actual_full.length);
+                                                    let expected_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@expected_hex.run);
+                                                    let expected_used: u64 = |page_arena|::minimum_u64(expected_hex.used_bytes, expected_full.length);
+                                                    let equal: bool8 = actual_used == 64u64 && |byte_text|::bytes_equal(
+                                                        @actual_full[0..actual_used],
+                                                        @expected_full[0..expected_used]
+                                                    ) && |byte_text|::bytes_equal(
+                                                        @actual_full[0..actual_used],
+                                                        "dce6c0545e501f27fc07d1bbd277e9849e23bd7ad928494397f2dfee7530df0e"
+                                                    );
+                                                    |page_arena|::arena_close(move hex_arena);
+                                                    equal
+                                                }
+                                            };
+                                            |page_arena|::arena_close(move expected_hex);
+                                            matched
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    assert_true(empty_digest_matched);
+}
+
+public machine test_windows_comparison_verification()
+    satisfies ReleaseBundleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let valid_report: @[u8] = "test `offset_windows` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\ntest `simd_loop` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\ntest `mutable_window` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\ntest `record_window` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\n";
+    let missing_line: @[u8] = "test `offset_windows` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\ntest `simd_loop` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\ntest `mutable_window` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\n";
+    let duplicate_tamper: @[u8] = "test `offset_windows` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\ntest `simd_loop` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\ntest `mutable_window` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\ntest `offset_windows` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\n";
+    let disagree_line: @[u8] = "test `offset_windows` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\ntest `simd_loop` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\ntest `mutable_window` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison failed\ntest `record_window` in group `Checks::windows`: passed on Psi interpreter, native; native/Psi comparison agrees\n";
+    assert_true(|release_bundle|::verify_windows_comparison_report(valid_report) && !|release_bundle|::verify_windows_comparison_report("") && !|release_bundle|::verify_windows_comparison_report(missing_line)
+        && !|release_bundle|::verify_windows_comparison_report(duplicate_tamper) && !|release_bundle|::verify_windows_comparison_report(disagree_line));
+}
+
+public machine test_tree_identity_golden_v4_vector()
+    satisfies ReleaseBundleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let golden_vector_matched: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_paths } ->
+            match push_text(move initial_paths, "bin/run.sh") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as paths_one } ->
+                    match push_text(move paths_one, "a_dir/z.omg") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as paths_two } ->
+                            match push_text(move paths_two, "a_dir") {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    false
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as paths } ->
+                                    match |page_arena|::text_list_open() {
+                                        |page_arena|::TextListOpenOutcome::Failed -> {
+                                            |page_arena|::text_list_close(move paths);
+                                            false
+                                        },
+                                        |page_arena|::TextListOpenOutcome::Ready { list as initial_contents } ->
+                                            match push_text(move initial_contents, "#!/bin/sh\necho hi\n") {
+                                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                    |page_arena|::text_list_close(move kept);
+                                                    |page_arena|::text_list_close(move paths);
+                                                    false
+                                                },
+                                                |page_arena|::TextListOutcome::Ready { list as contents_one } ->
+                                                    match push_text(move contents_one, "public data Sample {}\n") {
+                                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                            |page_arena|::text_list_close(move kept);
+                                                            |page_arena|::text_list_close(move paths);
+                                                            false
+                                                        },
+                                                        |page_arena|::TextListOutcome::Ready { list as contents_two } ->
+                                                            match push_text(move contents_two, "") {
+                                                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                                    |page_arena|::text_list_close(move kept);
+                                                                    |page_arena|::text_list_close(move paths);
+                                                                    false
+                                                                },
+                                                                |page_arena|::TextListOutcome::Ready { list as contents } -> {
+                                                                    let kinds: [u8; 3] = [
+                                                                        |tree_identity|::TREE_KIND_FILE,
+                                                                        |tree_identity|::TREE_KIND_FILE,
+                                                                        |tree_identity|::TREE_KIND_DIRECTORY
+                                                                    ];
+                                                                    let executables: [u8; 3] = [1u8, 0u8, 0u8];
+                                                                    let digest_outcome: |tree_identity|::TreeDigestOutcome = |tree_identity|::compute_tree_identity_memory_typed(
+                                                                        @paths,
+                                                                        @kinds[..],
+                                                                        @executables[..],
+                                                                        @contents
+                                                                    );
+                                                                    |page_arena|::text_list_close(move paths);
+                                                                    |page_arena|::text_list_close(move contents);
+                                                                    match digest_outcome {
+                                                                        |tree_identity|::TreeDigestOutcome::Failed -> false,
+                                                                        |tree_identity|::TreeDigestOutcome::Error { message } -> {
+                                                                            |page_arena|::arena_close(move message);
+                                                                            false
+                                                                        },
+                                                                        |tree_identity|::TreeDigestOutcome::Ready { hex_arena } -> {
+                                                                            let matched: bool8 = |page_arena|::arena_bytes_equal(
+                                                                                @hex_arena,
+                                                                                "0bc2e7643eccc542702ae78962601933e01f57ef42428a5c418afdbb78f73a66"
+                                                                            );
+                                                                            |page_arena|::arena_close(move hex_arena);
+                                                                            matched
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    assert_true(golden_vector_matched);
+
+    machine push_text(
+        list: |page_arena|::TextList,
+        text: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        |page_arena|::text_list_push(move list, text)
+    }
+}
+
+public machine test_tree_identity_invariants()
+    satisfies ReleaseBundleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let forward: |tree_identity|::TreeDigestOutcome = hash_two_entries(
+        "a_dir",
+        |tree_identity|::TREE_KIND_DIRECTORY,
+        0u8,
+        "",
+        "a_dir/z.omg",
+        |tree_identity|::TREE_KIND_FILE,
+        0u8,
+        "public data Sample {}\n"
+    );
+    let reversed: |tree_identity|::TreeDigestOutcome = hash_two_entries(
+        "a_dir/z.omg",
+        |tree_identity|::TREE_KIND_FILE,
+        0u8,
+        "public data Sample {}\n",
+        "a_dir",
+        |tree_identity|::TREE_KIND_DIRECTORY,
+        0u8,
+        ""
+    );
+    let sort_order_matched: bool8 = digests_match(@forward, @reversed);
+    close_digest_outcome(move forward);
+    close_digest_outcome(move reversed);
+
+    let regular_digest: |tree_identity|::TreeDigestOutcome = hash_two_entries(
+        "a.omg",
+        |tree_identity|::TREE_KIND_FILE,
+        0u8,
+        "hello",
+        "b.omg",
+        |tree_identity|::TREE_KIND_FILE,
+        0u8,
+        "world"
+    );
+    let executable_digest: |tree_identity|::TreeDigestOutcome = hash_two_entries(
+        "a.omg",
+        |tree_identity|::TREE_KIND_FILE,
+        1u8,
+        "hello",
+        "b.omg",
+        |tree_identity|::TREE_KIND_FILE,
+        0u8,
+        "world"
+    );
+    let executable_sensitive: bool8 = !digests_match(@regular_digest, @executable_digest);
+    close_digest_outcome(move regular_digest);
+    close_digest_outcome(move executable_digest);
+
+    let invalid_kind_outcome: |tree_identity|::TreeDigestOutcome = hash_two_entries(
+        "a.omg",
+        |tree_identity|::TREE_KIND_FILE,
+        0u8,
+        "hello",
+        "link.omg",
+        2u8,
+        0u8,
+        ""
+    );
+    let symlink_refused: bool8 = match move invalid_kind_outcome {
+        |tree_identity|::TreeDigestOutcome::Ready { hex_arena } -> {
+            |page_arena|::arena_close(move hex_arena);
+            false
+        },
+        |tree_identity|::TreeDigestOutcome::Failed -> false,
+        |tree_identity|::TreeDigestOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        }
+    };
+    assert_true(sort_order_matched && executable_sensitive && symlink_refused);
+}
+
+public machine test_manifest_sorting()
+    satisfies ReleaseBundleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let manifest_sorted: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_paths } ->
+            match |page_arena|::text_list_push(move initial_paths, "licenses/LICENSE-MIT") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as paths_after_first } ->
+                    match |page_arena|::text_list_push(move paths_after_first, "bin/omega") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as paths_after_second } ->
+                            match |page_arena|::text_list_push(move paths_after_second, "lib/omega/library/packages.tsv") {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    false
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as path_list } ->
+                                    match |tree_identity|::build_sorted_index_arena(@path_list, 3u64) {
+                                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                                            |page_arena|::text_list_close(move path_list);
+                                            false
+                                        },
+                                        |page_arena|::ArenaOpenOutcome::Ready { arena as order_arena } -> {
+                                            let index_order_matched: bool8 = order_arena.used_bytes >= 24u64 && |tree_identity|::read_slot_u64(
+                                                @order_arena,
+                                                0u64
+                                            ) == 1u64 && |tree_identity|::read_slot_u64(@order_arena, 1u64) == 2u64 && |tree_identity|::read_slot_u64(
+                                                @order_arena,
+                                                2u64
+                                            ) == 0u64;
+                                            |page_arena|::text_list_close(move path_list);
+                                            |page_arena|::arena_close(move order_arena);
+                                            index_order_matched
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    assert_true(manifest_sorted);
+}
+
+public machine test_manifest_json_escaping_and_formatting()
+    satisfies ReleaseBundleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let empty_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as empty_paths } ->
+            match |page_arena|::text_list_open() {
+                |page_arena|::TextListOpenOutcome::Failed -> {
+                    |page_arena|::text_list_close(move empty_paths);
+                    false
+                },
+                |page_arena|::TextListOpenOutcome::Ready { list as empty_hashes } -> {
+                    let formatted: |page_arena|::ArenaOpenOutcome = |release_bundle|::format_bundle_manifest_json(
+                        "0.1.0",
+                        "x86_64-unknown-linux-gnu",
+                        "0123456789abcdef0123456789abcdef01234567",
+                        false,
+                        @empty_paths,
+                        @empty_hashes
+                    );
+                    |page_arena|::text_list_close(move empty_paths);
+                    |page_arena|::text_list_close(move empty_hashes);
+                    match move formatted {
+                        |page_arena|::ArenaOpenOutcome::Failed -> false,
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as json_arena } -> {
+                            let expected_empty: @[u8] = "{\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"dirty\": false,\n  \"files\": {},\n  \"schema\": \"omega-release-bundle/1\",\n  \"target\": \"x86_64-unknown-linux-gnu\",\n  \"version\": \"0.1.0\"\n}";
+                            let matched: bool8 = |page_arena|::arena_bytes_equal(@json_arena, expected_empty);
+                            |page_arena|::arena_close(move json_arena);
+                            matched
+                        }
+                    }
+                }
+            }
+    };
+
+    let special_path: [u8; 10] = [97u8, 34u8, 92u8, 8u8, 9u8, 10u8, 12u8, 13u8, 1u8, 122u8];
+    let escaped_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_paths } ->
+            match |page_arena|::text_list_push(move initial_paths, "z/last") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as first_paths } ->
+                    match |page_arena|::text_list_push(move first_paths, @special_path[..]) {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as paths } ->
+                            match |page_arena|::text_list_open() {
+                                |page_arena|::TextListOpenOutcome::Failed -> {
+                                    |page_arena|::text_list_close(move paths);
+                                    false
+                                },
+                                |page_arena|::TextListOpenOutcome::Ready { list as initial_hashes } ->
+                                    match |page_arena|::text_list_push(move initial_hashes, "hash2") {
+                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                            |page_arena|::text_list_close(move kept);
+                                            |page_arena|::text_list_close(move paths);
+                                            false
+                                        },
+                                        |page_arena|::TextListOutcome::Ready { list as first_hashes } ->
+                                            match |page_arena|::text_list_push(move first_hashes, "hash1") {
+                                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                    |page_arena|::text_list_close(move kept);
+                                                    |page_arena|::text_list_close(move paths);
+                                                    false
+                                                },
+                                                |page_arena|::TextListOutcome::Ready { list as hashes } -> {
+                                                    let formatted: |page_arena|::ArenaOpenOutcome = |release_bundle|::format_bundle_manifest_json(
+                                                        "0.2.0",
+                                                        "aarch64-apple-darwin",
+                                                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                                        false,
+                                                        @paths,
+                                                        @hashes
+                                                    );
+                                                    |page_arena|::text_list_close(move paths);
+                                                    |page_arena|::text_list_close(move hashes);
+                                                    match move formatted {
+                                                        |page_arena|::ArenaOpenOutcome::Failed -> false,
+                                                        |page_arena|::ArenaOpenOutcome::Ready { arena as json_arena } -> {
+                                                            let expected_escaped: @[u8] = "{\n  \"commit\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"dirty\": false,\n  \"files\": {\n    \"a\\\"\\\\\\b\\t\\n\\f\\r\\u0001z\": \"hash1\",\n    \"z/last\": \"hash2\"\n  },\n  \"schema\": \"omega-release-bundle/1\",\n  \"target\": \"aarch64-apple-darwin\",\n  \"version\": \"0.2.0\"\n}";
+                                                            let matched: bool8 = |page_arena|::arena_bytes_equal(@json_arena, expected_escaped);
+                                                            |page_arena|::arena_close(move json_arena);
+                                                            matched
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+
+    assert_true(empty_ok && escaped_ok);
+}
+
+public machine test_tree_identity_directory_traversal_and_refusal()
+    satisfies HostSuite::run
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let missing_fails: bool8 = match blocks? |tree_identity|::compute_tree_identity_directory("nonexistent_xtask_release_bundle_dir_999999") {
+        |tree_identity|::TreeDigestOutcome::Failed -> true,
+        |tree_identity|::TreeDigestOutcome::Error { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        },
+        |tree_identity|::TreeDigestOutcome::Ready { hex_arena } -> {
+            |page_arena|::arena_close(move hex_arena);
+            false
+        }
+    };
+
+    let expected_memory: |tree_identity|::TreeDigestOutcome = hash_two_entries(
+        "a_dir",
+        |tree_identity|::TREE_KIND_DIRECTORY,
+        0u8,
+        "",
+        "a_dir/z.omg",
+        |tree_identity|::TREE_KIND_FILE,
+        0u8,
+        "public data Sample {}\n"
+    );
+
+    let temp_ok: bool8 = blocks? verify_temp_directory_tree(@expected_memory);
+    close_digest_outcome(move expected_memory);
+    assert_true(missing_fails && temp_ok);
+
+    machine join_paths(
+        base_path: @[u8],
+        child_path: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total: u64 = |page_arena|::checked_add_u64(base_path.length, |page_arena|::checked_add_u64(child_path.length, 2u64));
+        transition |page_arena|::open_arena(total) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |host_io|::path_join_into(move arena, base_path, child_path) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move joined }
+                }
+        }
+    }
+
+    machine remove_checked_path(
+        path: @[u8],
+        is_directory: bool8
+    )
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation {
+        match |byte_observation|::no_nul(path) {
+            false -> {},
+            true -> {
+                let typed_path: @[u8] in |filesystem_host|::Path = path as + |filesystem_host|::Path;
+                let _removed: |filesystem|::UnitResult = match is_directory {
+                    true -> blocks? |filesystem|::Filesystem::remove_dir(typed_path),
+                    false -> blocks? |filesystem|::Filesystem::remove(typed_path)
+                };
+            }
+        }
+    }
+
+    machine remove_leaf(
+        base_path: @[u8],
+        leaf_path: @[u8],
+        is_directory: bool8
+    )
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match join_paths(base_path, leaf_path) {
+            |page_arena|::ArenaOpenOutcome::Failed -> {},
+            |page_arena|::ArenaOpenOutcome::Ready { arena as joined } -> {
+                let full_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                let used_slice: @[u8] = @full_slice[0..|page_arena|::minimum_u64(joined.used_bytes, full_slice.length)];
+                blocks? remove_checked_path(used_slice, is_directory);
+                |page_arena|::arena_close(move joined);
+            }
+        }
+    }
+
+    machine cleanup_tree_fixture(
+        root_slice: @[u8]
+    )
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        blocks? remove_leaf(root_slice, "bad_link", false);
+        blocks? remove_leaf(root_slice, "a_dir/z.omg", false);
+        blocks? remove_leaf(root_slice, "a_dir", true);
+        blocks? remove_checked_path(root_slice, true);
+    }
+
+    machine verify_temp_directory_tree(
+        expected_memory: @|tree_identity|::TreeDigestOutcome
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let root_slice: @[u8] = "x5_release_bundle_tree_test";
+        let checked: bool8 = blocks? run_dir_checks(root_slice, expected_memory);
+        blocks? cleanup_tree_fixture(root_slice);
+        checked
+    }
+
+    machine run_dir_checks(
+        test_root: @[u8],
+        expected_memory: @|tree_identity|::TreeDigestOutcome
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        blocks? cleanup_tree_fixture(test_root);
+        transition join_paths(test_root, "a_dir") {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as subdirectory_arena } ->
+                match join_paths(test_root, "a_dir/z.omg") {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::arena_close(move subdirectory_arena);
+                        false
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as file_arena } ->
+                        match join_paths(test_root, "bad_link") {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move subdirectory_arena);
+                                |page_arena|::arena_close(move file_arena);
+                                false
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as link_arena } -> {
+                                let sub_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@subdirectory_arena.run);
+                                let subdirectory_slice: @[u8] = @sub_full[0..|page_arena|::minimum_u64(subdirectory_arena.used_bytes, sub_full.length)];
+                                let file_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@file_arena.run);
+                                let file_slice: @[u8] = @file_full[0..|page_arena|::minimum_u64(file_arena.used_bytes, file_full.length)];
+                                let link_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@link_arena.run);
+                                let link_slice: @[u8] = @link_full[0..|page_arena|::minimum_u64(link_arena.used_bytes, link_full.length)];
+                                let directory_checks_passed: bool8 = match blocks? |host_io|::ensure_dir_all(subdirectory_slice) && blocks? |host_io|::write_file_exact(
+                                        file_slice,
+                                        "public data Sample {}\n"
+                                    ) {
+                                    false -> false,
+                                    true -> {
+                                        let dir_digest: |tree_identity|::TreeDigestOutcome = blocks? |tree_identity|::compute_tree_identity_directory(test_root);
+                                        let tree_matched: bool8 = digests_match(@dir_digest, expected_memory);
+                                        close_digest_outcome(move dir_digest);
+                                        let link_refused: bool8 = blocks? check_symlink_refusal(test_root, file_slice, link_slice);
+                                        tree_matched && link_refused
+                                    }
+                                };
+                                |page_arena|::arena_close(move subdirectory_arena);
+                                |page_arena|::arena_close(move file_arena);
+                                |page_arena|::arena_close(move link_arena);
+                                directory_checks_passed
+                            }
+                        }
+                }
+        }
+    }
+
+    machine check_symlink_refusal(
+        test_root: @[u8],
+        target_path: @[u8],
+        link_path: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_observation|::no_nul(target_path) && |byte_observation|::no_nul(link_path) {
+            false -> false,
+            true ->
+                match blocks? |filesystem|::Filesystem::symlink(target_path as + |filesystem_host|::Path, link_path as + |filesystem_host|::Path) {
+                    |filesystem|::UnitResult::Error { kind } ->
+                        match kind {
+                            |filesystem|::ErrorKind::Unsupported -> true,
+                            |filesystem|::ErrorKind::Other -> false,
+                            |filesystem|::ErrorKind::NotFound -> false,
+                            |filesystem|::ErrorKind::PermissionDenied -> false,
+                            |filesystem|::ErrorKind::AlreadyExists -> false,
+                            |filesystem|::ErrorKind::BadDescriptor -> false,
+                            |filesystem|::ErrorKind::IsADirectory -> false,
+                            |filesystem|::ErrorKind::WouldBlock -> false,
+                            |filesystem|::ErrorKind::InvalidInput -> false,
+                            |filesystem|::ErrorKind::WriteZero -> false,
+                            |filesystem|::ErrorKind::BrokenPipe -> false,
+                            |filesystem|::ErrorKind::Interrupted -> false
+                        },
+                    |filesystem|::UnitResult::Ok -> {
+                        let outcome: |tree_identity|::TreeDigestOutcome = blocks? |tree_identity|::compute_tree_identity_directory(test_root);
+                        match move outcome {
+                            |tree_identity|::TreeDigestOutcome::Ready { hex_arena } -> {
+                                |page_arena|::arena_close(move hex_arena);
+                                false
+                            },
+                            |tree_identity|::TreeDigestOutcome::Failed -> true,
+                            |tree_identity|::TreeDigestOutcome::Error { message } -> {
+                                |page_arena|::arena_close(move message);
+                                true
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
