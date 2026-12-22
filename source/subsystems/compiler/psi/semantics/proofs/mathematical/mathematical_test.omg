@@ -16,7 +16,7 @@ use {psi_mathematical_division_and_remainder}/division_and_remainder.omg as div_
 use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as ieee_bit;
 use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as ieee_ord;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core;
-use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as quot_laws;
+use term/quotient_and_levels/quotient_family_laws.omg as quot_laws;
 use remap_memo.omg as rm;
 use term/structural_equality.omg as seq_eq;
 use term_syntax_table.omg as tst;

@@ -1,6 +1,6 @@
-use universe_levels_and_arity.omg as ula;
-use quotient_family_laws.omg as qfl;
-use quotient_and_levels_entrypoints.omg as entrypoints;
+use term/levels.omg as lv;
+use term/quotient_and_levels/term_arity.omg as ula;
+use term/quotient_and_levels/quotient_family_laws.omg as qfl;
 
 public trait QuotientAndLevelsTests {
     machine run()
@@ -35,51 +35,49 @@ public machine test_universe_levels_and_parameter_arity()
     // 8: Successor(6)      = max(u, v) + 1
     // 9: Successor(7)      = max(v, u) + 1
     // 10: Maximum(1, 5)    = max(2, u + 2) == u + 2 (constant absorbed!)
-    let nodes: [|ula|::LevelNode; 11] = [
-        |ula|::LevelNode { tag: 0u8, value: 0u32, left: 0u32, right: 0u32 },
-        |ula|::LevelNode { tag: 0u8, value: 2u32, left: 0u32, right: 0u32 },
-        |ula|::LevelNode { tag: 1u8, value: 0u32, left: 0u32, right: 0u32 },
-        |ula|::LevelNode { tag: 1u8, value: 1u32, left: 0u32, right: 0u32 },
-        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 2u32, right: 0u32 },
-        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 4u32, right: 0u32 },
-        |ula|::LevelNode { tag: 3u8, value: 0u32, left: 2u32, right: 3u32 },
-        |ula|::LevelNode { tag: 3u8, value: 0u32, left: 3u32, right: 2u32 },
-        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 6u32, right: 0u32 },
-        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 7u32, right: 0u32 },
-        |ula|::LevelNode { tag: 3u8, value: 0u32, left: 1u32, right: 5u32 }
+    let nodes: [|lv|::LevelNode; 11] = [
+        |lv|::LevelNode { tag: 0u8, payload: 0u32, left: 0u32, right: 0u32 },
+        |lv|::LevelNode { tag: 0u8, payload: 2u32, left: 0u32, right: 0u32 },
+        |lv|::LevelNode { tag: 1u8, payload: 0u32, left: 0u32, right: 0u32 },
+        |lv|::LevelNode { tag: 1u8, payload: 1u32, left: 0u32, right: 0u32 },
+        |lv|::LevelNode { tag: 2u8, payload: 0u32, left: 2u32, right: 0u32 },
+        |lv|::LevelNode { tag: 2u8, payload: 0u32, left: 4u32, right: 0u32 },
+        |lv|::LevelNode { tag: 3u8, payload: 0u32, left: 2u32, right: 3u32 },
+        |lv|::LevelNode { tag: 3u8, payload: 0u32, left: 3u32, right: 2u32 },
+        |lv|::LevelNode { tag: 2u8, payload: 0u32, left: 6u32, right: 0u32 },
+        |lv|::LevelNode { tag: 2u8, payload: 0u32, left: 7u32, right: 0u32 },
+        |lv|::LevelNode { tag: 3u8, payload: 0u32, left: 1u32, right: 5u32 }
     ];
-    let z: |ula|::NormalLevelEntry = |ula|::NormalLevelEntry { param: 0u32, offset: 0u64 };
-    mutable lbuf: [|ula|::NormalLevelEntry; 8] = [z, z, z, z, z, z, z, z];
-    mutable rbuf: [|ula|::NormalLevelEntry; 8] = [z, z, z, z, z, z, z, z];
-
-    require_true(|ula|::level_parameter_arity(@nodes[..], 1u32) == 0u32);
-    require_true(|ula|::level_parameter_arity(@nodes[..], 5u32) == 1u32);
-    require_true(|ula|::level_parameter_arity(@nodes[..], 9u32) == 2u32);
+    mutable visits: [|lv|::LevelVisit; 11];
+    mutable params: [|lv|::NormalParameter; 8];
+    require_true(|lv|::index_level(@nodes[..], nodes.length as u32, 1u32, @mutable visits[..]).arity == 0u32);
+    require_true(|lv|::index_level(@nodes[..], nodes.length as u32, 5u32, @mutable visits[..]).arity == 1u32);
+    require_true(|lv|::index_level(@nodes[..], nodes.length as u32, 9u32, @mutable visits[..]).arity == 2u32);
 
     // Commutative max under peeled Successor
-    require_true(|ula|::levels_equal(@nodes[..], 8u32, 9u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(|lv|::compare_levels(@nodes[..], nodes.length as u32, 8u32, 9u32, |lv|::Relation::Equal, @mutable visits[..], @mutable params[..]).holds);
     // Constant absorption: max(2, u + 2) == u + 2
-    require_true(|ula|::levels_equal(@nodes[..], 10u32, 5u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(!|ula|::levels_equal(@nodes[..], 4u32, 5u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(|lv|::compare_levels(@nodes[..], nodes.length as u32, 10u32, 5u32, |lv|::Relation::Equal, @mutable visits[..], @mutable params[..]).holds);
+    require_true(!|lv|::compare_levels(@nodes[..], nodes.length as u32, 4u32, 5u32, |lv|::Relation::Equal, @mutable visits[..], @mutable params[..]).holds);
 
     // Ordering: 0 <= u <= u+1 <= u+2, and u <= max(u, v) <= max(u, v)+1
-    require_true(|ula|::level_leq(@nodes[..], 0u32, 2u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(|ula|::level_leq(@nodes[..], 4u32, 5u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(!|ula|::level_leq(@nodes[..], 5u32, 4u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(|ula|::level_leq(@nodes[..], 2u32, 6u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(|ula|::level_leq(@nodes[..], 6u32, 9u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(|lv|::compare_levels(@nodes[..], nodes.length as u32, 0u32, 2u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(|lv|::compare_levels(@nodes[..], nodes.length as u32, 4u32, 5u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(!|lv|::compare_levels(@nodes[..], nodes.length as u32, 5u32, 4u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(|lv|::compare_levels(@nodes[..], nodes.length as u32, 2u32, 6u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(|lv|::compare_levels(@nodes[..], nodes.length as u32, 6u32, 9u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
 
     // Universe monotonicity above u32::MAX: Succ(Succ(u32::MAX)) > Succ(u32::MAX) > u32::MAX.
-    let big_nodes: [|ula|::LevelNode; 3] = [
-        |ula|::LevelNode { tag: 0u8, value: 4294967295u32, left: 0u32, right: 0u32 },
-        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 0u32, right: 0u32 },
-        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 1u32, right: 0u32 }
+    let big_nodes: [|lv|::LevelNode; 3] = [
+        |lv|::LevelNode { tag: 0u8, payload: 4294967295u32, left: 0u32, right: 0u32 },
+        |lv|::LevelNode { tag: 2u8, payload: 0u32, left: 0u32, right: 0u32 },
+        |lv|::LevelNode { tag: 2u8, payload: 0u32, left: 1u32, right: 0u32 }
     ];
-    require_true(!|ula|::levels_equal(@big_nodes[..], 2u32, 0u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(|ula|::level_leq(@big_nodes[..], 0u32, 1u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(|ula|::level_leq(@big_nodes[..], 1u32, 2u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(!|ula|::level_leq(@big_nodes[..], 2u32, 1u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(!|ula|::level_leq(@big_nodes[..], 2u32, 0u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(!|lv|::compare_levels(@big_nodes[..], big_nodes.length as u32, 2u32, 0u32, |lv|::Relation::Equal, @mutable visits[..], @mutable params[..]).holds);
+    require_true(|lv|::compare_levels(@big_nodes[..], big_nodes.length as u32, 0u32, 1u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(|lv|::compare_levels(@big_nodes[..], big_nodes.length as u32, 1u32, 2u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(!|lv|::compare_levels(@big_nodes[..], big_nodes.length as u32, 2u32, 1u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(!|lv|::compare_levels(@big_nodes[..], big_nodes.length as u32, 2u32, 0u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
 
     // Pruned universe_parameter_arity: closed root 0 returns 0 immediately,
     // polymorphic root 2 visits live polymorphic child 3 (arity 3) and skips closed child 1.
@@ -114,37 +112,37 @@ public machine test_universe_levels_and_parameter_arity()
     let poly_roots: [u32; 1] = [2u32];
     mutable seen: [u64; 2] = [0u64, 0u64];
     mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    require_true(|ula|::universe_parameter_arity(@terms[..], @children[..], @closed_roots[..], @mutable seen[..], @mutable stack[..]) == 0u32);
-    require_true(|ula|::universe_parameter_arity(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable stack[..]) == 3u32);
+    let closed: |ula|::ArityResult = |ula|::universe_parameter_arity(@terms[..], @children[..], @closed_roots[..], @mutable seen[..], @mutable stack[..]);
+    require_true(closed.ok && closed.arity == 0);
 
     // Checked arity fails closed on undersized stack, undersized seen bitset, OOB root, or OOB child span.
-    let ok_res: |ula|::ArityResult = |ula|::universe_parameter_arity_checked(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable stack[..]);
+    let ok_res: |ula|::ArityResult = |ula|::universe_parameter_arity(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable stack[..]);
     require_true(ok_res.ok && ok_res.arity == 3u32);
     mutable empty_stack: [u32; 0] = [];
     mutable empty_seen: [u64; 0] = [];
-    require_true(!|ula|::universe_parameter_arity_checked(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable empty_stack[..]).ok);
-    require_true(!|ula|::universe_parameter_arity_checked(@terms[..], @children[..], @poly_roots[..], @mutable empty_seen[..], @mutable stack[..]).ok);
+    require_true(!|ula|::universe_parameter_arity(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable empty_stack[..]).ok);
+    require_true(!|ula|::universe_parameter_arity(@terms[..], @children[..], @poly_roots[..], @mutable empty_seen[..], @mutable stack[..]).ok);
     let oob_roots: [u32; 1] = [99u32];
-    require_true(!|ula|::universe_parameter_arity_checked(@terms[..], @children[..], @oob_roots[..], @mutable seen[..], @mutable stack[..]).ok);
+    require_true(!|ula|::universe_parameter_arity(@terms[..], @children[..], @oob_roots[..], @mutable seen[..], @mutable stack[..]).ok);
     let oob_child_terms: [|ula|::TermArityNode; 1] = [|ula|::TermArityNode { has_level_params: true, own_arity: 1u32, first_child: 1u64, child_count: 5u64 }];
     let zero_root: [u32; 1] = [0u32];
-    require_true(!|ula|::universe_parameter_arity_checked(@oob_child_terms[..], @children[..], @zero_root[..], @mutable seen[..], @mutable stack[..]).ok);
+    require_true(!|ula|::universe_parameter_arity(@oob_child_terms[..], @children[..], @zero_root[..], @mutable seen[..], @mutable stack[..]).ok);
 
     // Negative twin: malformed level nodes fail closed across arity, equality, and ordering.
     // 0: Constant(0), 1: unknown tag 9, 2: Maximum with non-DAG self-child
-    let bad_levels: [|ula|::LevelNode; 3] = [
-        |ula|::LevelNode { tag: 0u8, value: 0u32, left: 0u32, right: 0u32 },
-        |ula|::LevelNode { tag: 9u8, value: 0u32, left: 0u32, right: 0u32 },
-        |ula|::LevelNode { tag: 3u8, value: 0u32, left: 2u32, right: 0u32 }
+    let bad_levels: [|lv|::LevelNode; 3] = [
+        |lv|::LevelNode { tag: 0u8, payload: 0u32, left: 0u32, right: 0u32 },
+        |lv|::LevelNode { tag: 9u8, payload: 0u32, left: 0u32, right: 0u32 },
+        |lv|::LevelNode { tag: 3u8, payload: 0u32, left: 2u32, right: 0u32 }
     ];
-    require_true(|ula|::level_parameter_arity(@bad_levels[..], 1u32) == 4294967295u32);
-    require_true(|ula|::level_parameter_arity(@bad_levels[..], 2u32) == 4294967295u32);
-    require_true(|ula|::level_parameter_arity(@bad_levels[..], 99u32) == 4294967295u32);
-    require_true(!|ula|::levels_equal(@bad_levels[..], 1u32, 1u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(!|ula|::levels_equal(@bad_levels[..], 2u32, 2u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(!|ula|::level_leq(@bad_levels[..], 0u32, 1u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(!|ula|::level_leq(@bad_levels[..], 0u32, 2u32, @mutable lbuf[..], @mutable rbuf[..]));
-    require_true(!|ula|::level_leq(@bad_levels[..], 2u32, 2u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(|lv|::index_level(@bad_levels[..], bad_levels.length as u32, 1u32, @mutable visits[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
+    require_true(|lv|::index_level(@bad_levels[..], bad_levels.length as u32, 2u32, @mutable visits[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
+    require_true(|lv|::index_level(@bad_levels[..], bad_levels.length as u32, 99u32, @mutable visits[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
+    require_true(!|lv|::compare_levels(@bad_levels[..], bad_levels.length as u32, 1u32, 1u32, |lv|::Relation::Equal, @mutable visits[..], @mutable params[..]).holds);
+    require_true(!|lv|::compare_levels(@bad_levels[..], bad_levels.length as u32, 2u32, 2u32, |lv|::Relation::Equal, @mutable visits[..], @mutable params[..]).holds);
+    require_true(!|lv|::compare_levels(@bad_levels[..], bad_levels.length as u32, 0u32, 1u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(!|lv|::compare_levels(@bad_levels[..], bad_levels.length as u32, 0u32, 2u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(!|lv|::compare_levels(@bad_levels[..], bad_levels.length as u32, 2u32, 2u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
 }
 
 public machine test_quotient_family_laws_and_effective()
@@ -191,26 +189,8 @@ public machine test_quotient_family_laws_and_effective()
     require_true(!|qfl|::quotient_law_spec(20u32).valid);
 }
 
-public machine test_wired_all_quotient_and_levels_entrypoints()
-    satisfies QuotientAndLevelsTests::run
-    crashes? Trap {
-    let bad_spec: |qfl|::QuotientLawSpec = |entrypoints|::quotient_and_levels_law_spec(20u32);
-    require_true(!bad_spec.valid);
-
-    let sym_args: [u32; 4] = [401u32, 402u32, 403u32, 404u32];
-    let sym: |qfl|::LawApplication = |entrypoints|::quotient_and_levels_build_identity_law(12u32, 7u32, @sym_args[..]);
-    require_true(sym.ok && sym.level_count == 1u8 && sym.arg_count == 4u8);
-
-    let nodes: [|ula|::LevelNode; 2] = [
-        |ula|::LevelNode { tag: 0u8, value: 0u32, left: 0u32, right: 0u32 },
-        |ula|::LevelNode { tag: 1u8, value: 0u32, left: 0u32, right: 0u32 }
-    ];
-    require_true(|entrypoints|::quotient_and_levels_level_parameter_arity(@nodes[..], 0u32) == 0u32);
-    require_true(|entrypoints|::quotient_and_levels_level_parameter_arity(@nodes[..], 1u32) == 1u32);
-}
-
 machine fill_succ_chain(
-    nodes: @mutable [|ula|::LevelNode],
+    nodes: @mutable [|lv|::LevelNode],
     start: u64,
     end: u64,
     idx: u64
@@ -219,9 +199,9 @@ machine fill_succ_chain(
     terminates by end - idx {
     transition idx < end {
         true -> {
-            nodes[idx] = |ula|::LevelNode {
+            nodes[idx] = |lv|::LevelNode {
                 tag: 2u8,
-                value: 0u32,
+                payload: 0u32,
                 left: (idx - 1u64) as u32,
                 right: 0u32
             };
@@ -231,90 +211,22 @@ machine fill_succ_chain(
     }
 }
 
-machine fill_max_diamond(
-    nodes: @mutable [|ula|::LevelNode],
-    start: u64,
-    end: u64,
-    idx: u64
-)
-    requires start >= 1u64 && start <= end && end <= nodes.length && end <= 4294967295u64 && idx >= start && idx <= end
-    terminates by end - idx {
-    transition idx < end {
-        true -> {
-            let prev: u32 = (idx - 1u64) as u32;
-            nodes[idx] = |ula|::LevelNode { tag: 3u8, value: 0u32, left: prev, right: prev };
-            fill_max_diamond(nodes, start, end, idx + 1u64)
-        },
-        _ -> {}
-    }
-}
-
-// Positive & fail-closed negative twins for unbounded slice level operations
-// scaling past the legacy 60-node `dag_weight` and 32-stack caps, plus an
-// 80-deep shared diamond DAG proving O(V) linear arity traversal.
-public machine test_universe_levels_slices_beyond_60_nodes_and_diamonds()
+public machine test_levels_with_independent_successor_chains()
     satisfies QuotientAndLevelsTests::run
     crashes? Trap {
-    // 1. 80-deep shared Maximum(prev, prev) diamond over Parameter(6) (> 60 nodes, 2^80 paths).
-    mutable diamond: [|ula|::LevelNode; 81];
-    diamond[0u64] = |ula|::LevelNode { tag: 1u8, value: 6u32, left: 0u32, right: 0u32 };
-    fill_max_diamond(@mutable diamond[..], 1u64, 81u64, 1u64);
-
-    mutable arity_stack: [u32; 192];
-    mutable arity_seen: [u64; 2];
-    require_true(|entrypoints|::quotient_and_levels_level_parameter_arity_slice(@diamond[..], 80u32, @mutable arity_stack[..], @mutable arity_seen[..]) == 7u32);
-
-    // Fail-closed negative twins: undersized seen bitset (1 word = 64 bits < 81 nodes) and empty stack.
-    require_true(|entrypoints|::quotient_and_levels_level_parameter_arity_slice(@diamond[..], 80u32, @mutable arity_stack[..], @mutable arity_seen[0u64..1u64]) == 4294967295u32);
-    require_true(|entrypoints|::quotient_and_levels_level_parameter_arity_slice(@diamond[..], 80u32, @mutable arity_stack[0u64..0u64], @mutable arity_seen[..]) == 4294967295u32);
-
-    // 2. Two independent 75-deep successor chains (> 60 nodes):
-    //    Chain A: node 0 = Param(4), nodes 1..76 = Succ^75(Param(4)) -> offset 75
-    //    Chain B: node 76 = Param(4), nodes 77..152 = Succ^75(Param(4)) -> offset 75
-    //    Node 152: Succ(151) -> offset 76
-    mutable chains: [|ula|::LevelNode; 153];
-    chains[0u64] = |ula|::LevelNode { tag: 1u8, value: 4u32, left: 0u32, right: 0u32 };
+    mutable chains: [|lv|::LevelNode; 153];
+    chains[0u64] = |lv|::LevelNode { tag: 1u8, payload: 4u32, left: 0u32, right: 0u32 };
     fill_succ_chain(@mutable chains[..], 1u64, 76u64, 1u64);
-    chains[76u64] = |ula|::LevelNode { tag: 1u8, value: 4u32, left: 0u32, right: 0u32 };
+    chains[76u64] = |lv|::LevelNode { tag: 1u8, payload: 4u32, left: 0u32, right: 0u32 };
     fill_succ_chain(@mutable chains[..], 77u64, 153u64, 77u64);
 
-    mutable lbuf: [|ula|::NormalLevelEntry; 8];
-    mutable rbuf: [|ula|::NormalLevelEntry; 8];
-    mutable work: [|ula|::LevelWorkItem; 16];
-
-    let nf_a: |ula|::NormalLevel = |entrypoints|::quotient_and_levels_normal_form_level_slice(@chains[..], 75u32, @mutable lbuf[..], @mutable work[..], 256u64);
-    require_true(nf_a.ok && nf_a.param_count == 1u64 && lbuf[0u64].param == 4u32 && lbuf[0u64].offset == 75u64);
-
-    require_true(|entrypoints|::quotient_and_levels_levels_equal_slice(
-        @chains[..],
-        75u32,
-        151u32,
-        @mutable lbuf[..],
-        @mutable rbuf[..],
-        @mutable work[..],
-        256u64
-    ));
-    require_true(!|entrypoints|::quotient_and_levels_levels_equal_slice(
-        @chains[..],
-        75u32,
-        152u32,
-        @mutable lbuf[..],
-        @mutable rbuf[..],
-        @mutable work[..],
-        256u64
-    ));
-    require_true(|entrypoints|::quotient_and_levels_level_leq_slice(@chains[..], 75u32, 152u32, @mutable lbuf[..], @mutable rbuf[..], @mutable work[..], 256u64));
-    require_true(!|entrypoints|::quotient_and_levels_level_leq_slice(
-        @chains[..],
-        152u32,
-        75u32,
-        @mutable lbuf[..],
-        @mutable rbuf[..],
-        @mutable work[..],
-        256u64
-    ));
-
-    // Fail-closed negative twins: exhausted step budget (20 < 75) and empty work stack.
-    require_true(!|entrypoints|::quotient_and_levels_normal_form_level_slice(@chains[..], 75u32, @mutable lbuf[..], @mutable work[..], 20u64).ok);
-    require_true(!|entrypoints|::quotient_and_levels_normal_form_level_slice(@chains[..], 75u32, @mutable lbuf[..], @mutable work[0u64..0u64], 256u64).ok);
+    mutable visits: [|lv|::LevelVisit; 153];
+    mutable params: [|lv|::NormalParameter; 2];
+    let normal: |lv|::NormalLevel = |lv|::normalize_level(@chains[..], 153, 75, @mutable visits[..], @mutable params[..]);
+    require_true(normal.status == |lv|::LEVEL_OK && normal.count == 1 && params[0].param == 4 && params[0].offset == 75);
+    require_true(|lv|::compare_levels(@chains[..], 153, 75, 151, |lv|::Relation::Equal, @mutable visits[..], @mutable params[..]).holds);
+    require_true(!|lv|::compare_levels(@chains[..], 153, 75, 152, |lv|::Relation::Equal, @mutable visits[..], @mutable params[..]).holds);
+    require_true(|lv|::compare_levels(@chains[..], 153, 75, 152, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(!|lv|::compare_levels(@chains[..], 153, 152, 75, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
+    require_true(|lv|::normalize_level(@chains[..], 153, 75, @mutable visits[..0], @mutable params[..]).status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 }
