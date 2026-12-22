@@ -255,6 +255,7 @@ public machine test_fold_cset_compare_select_and_dce(
         @mutable bufs.insts[..],
         6u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -305,6 +306,7 @@ public machine test_flag_reuse_through_copy_and_duplicate_compare(
         @mutable bufs.insts[..],
         7,
         |fs|::term_other(true),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -357,6 +359,7 @@ public machine test_fold_boolean_select_to_branch_terminator(
         @mutable bufs.insts[..],
         5u64,
         term,
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -395,6 +398,7 @@ public machine test_elide_duplicate_compare_and_invalidate_on_def(
         @mutable bufs.insts[..],
         5u64,
         |fs|::term_other(true),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -449,6 +453,7 @@ public machine test_flag_reuse_fail_closed_oob_vreg_use_def_and_invalid_cond(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(true),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -473,6 +478,7 @@ public machine test_flag_reuse_fail_closed_oob_vreg_use_def_and_invalid_cond(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -487,6 +493,7 @@ public machine test_flag_reuse_fail_closed_oob_vreg_use_def_and_invalid_cond(
         @mutable bufs.insts[..],
         20u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -526,6 +533,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.insts[..],
         4u64,
         succ_live_term,
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -552,6 +560,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.insts[..],
         4u64,
         term_clobbers_nzcv,
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -573,6 +582,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.insts[..],
         2u64,
         succ_live_term,
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -591,6 +601,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.insts[..],
         2u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -619,6 +630,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -647,7 +659,7 @@ public machine test_flag_reuse_settlement_guard(
     bufs.use_counts[2u64] = 1u64;
     bufs.use_counts[5u64] = 1u64;
 
-    let neg: |fr|::FoldResult = |fr|::fold_block_flag_reuse_guarded(
+    let neg: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(false),
@@ -661,7 +673,7 @@ public machine test_flag_reuse_settlement_guard(
     );
     require_true(!neg.changed && neg.kept_len == 4u64);
 
-    let pos: |fr|::FoldResult = |fr|::fold_block_flag_reuse_guarded(
+    let pos: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(false),
@@ -689,6 +701,7 @@ public machine test_flag_reuse_condition_inverse_and_empty_block(
         @mutable bufs.insts[..],
         0u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],

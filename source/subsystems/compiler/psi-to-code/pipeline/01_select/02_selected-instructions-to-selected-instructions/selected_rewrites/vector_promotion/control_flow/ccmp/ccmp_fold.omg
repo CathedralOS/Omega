@@ -728,7 +728,7 @@ machine seed_chain_or_const(
 machine try_fold_select_at(
     select_idx: u64,
     inst_count: u64,
-    term_reads_nzcv: bool8,
+    exit_reads_nzcv: bool8,
     ft: FlagTrack,
     insts: @mutable [|cm|::InstRec],
     is_multi_def: @[bool8],
@@ -749,7 +749,7 @@ machine try_fold_select_at(
             let ins: |cm|::InstRec = insts[select_idx];
             let sel_ok: bool8 = ins.kind == |cm|::INST_SELECT_I64 && |conditions|::valid(ins.cond) && ins.op_count == 3u8 && ins.op0_access == |cm|::ACCESS_USE
                 && ins.op1_access == |cm|::ACCESS_USE && ins.op2_access == |cm|::ACCESS_DEF && ins.reads_nzcv && !ins.writes_nzcv && ins.simple
-                && !|cm|::nzcv_live_after(insts, inst_count, select_idx, term_reads_nzcv);
+                && !|cm|::nzcv_live_after(insts, inst_count, select_idx, exit_reads_nzcv);
             transition !sel_ok {
                 true -> no_fold,
                 false -> {
@@ -950,7 +950,7 @@ machine invalidate_written_operands(
 machine scan_one_select_loop(
     inst_index: u64,
     inst_count: u64,
-    term_reads_nzcv: bool8,
+    exit_reads_nzcv: bool8,
     ft: FlagTrack,
     insts: @mutable [|cm|::InstRec],
     is_multi_def: @[bool8],
@@ -972,7 +972,7 @@ machine scan_one_select_loop(
             let out: StepOutcome = try_fold_select_at(
                 inst_index,
                 inst_count,
-                term_reads_nzcv,
+                exit_reads_nzcv,
                 ft,
                 insts,
                 is_multi_def,
@@ -992,7 +992,7 @@ machine scan_one_select_loop(
                     scan_one_select_loop(
                         inst_index + 1u64,
                         inst_count,
-                        term_reads_nzcv,
+                        exit_reads_nzcv,
                         ft1,
                         insts,
                         is_multi_def,
@@ -1132,14 +1132,10 @@ machine write_inst_if(
 // skips blocks carrying `boundary_settlements` and preserves NZCV when the
 // terminator reads flags or when a successor reads flags on entry without the
 // terminator overwriting NZCV.
-public machine fold_block_ccmp_chains_with_exit_guards(
+public machine fold_block_ccmp_chains(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
-    term_reads_nzcv: bool8,
-    term_writes_nzcv: bool8,
-    succ_reads_nzcv: bool8,
-    can_transfer_work: bool8,
-    block_has_settlement: bool8,
+    context: |cm|::BlockContext,
     is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
@@ -1147,15 +1143,14 @@ public machine fold_block_ccmp_chains_with_exit_guards(
     metas: @mutable [|cm|::ChainMeta],
     delete_flags: @mutable [bool8]
 ) -> BlockFoldResult {
-    let exit_reads_nzcv: bool8 = term_reads_nzcv || (!term_writes_nzcv && succ_reads_nzcv);
-    transition block_has_settlement || inst_count < 4u64 || inst_count > insts.length || inst_count > delete_flags.length {
+    transition context.has_settlement || inst_count < 4u64 || inst_count > insts.length || inst_count > delete_flags.length {
         true -> BlockFoldResult { changed: false, kept_len: inst_count, fold_count: 0u64 },
         false ->
             fixpoint_loop(
                 insts,
                 inst_count,
-                exit_reads_nzcv,
-                can_transfer_work,
+                |cm|::exit_live(context),
+                context.can_transfer_work,
                 is_multi_def,
                 use_counts,
                 const_01,
@@ -1170,67 +1165,10 @@ public machine fold_block_ccmp_chains_with_exit_guards(
     }
 }
 
-public machine fold_block_ccmp_chains_guarded(
-    insts: @mutable [|cm|::InstRec],
-    inst_count: u64,
-    term_reads_nzcv: bool8,
-    can_transfer_work: bool8,
-    block_has_settlement: bool8,
-    is_multi_def: @[bool8],
-    use_counts: @mutable [u64],
-    const_01: @mutable [u8],
-    bool_chains: @mutable [|cm|::ActiveBoolChain],
-    metas: @mutable [|cm|::ChainMeta],
-    delete_flags: @mutable [bool8]
-) -> BlockFoldResult {
-    fold_block_ccmp_chains_with_exit_guards(
-        insts,
-        inst_count,
-        term_reads_nzcv,
-        false,
-        false,
-        can_transfer_work,
-        block_has_settlement,
-        is_multi_def,
-        use_counts,
-        const_01,
-        bool_chains,
-        metas,
-        delete_flags
-    )
-}
-
-public machine fold_block_ccmp_chains(
-    insts: @mutable [|cm|::InstRec],
-    inst_count: u64,
-    term_reads_nzcv: bool8,
-    can_transfer_work: bool8,
-    is_multi_def: @[bool8],
-    use_counts: @mutable [u64],
-    const_01: @mutable [u8],
-    bool_chains: @mutable [|cm|::ActiveBoolChain],
-    metas: @mutable [|cm|::ChainMeta],
-    delete_flags: @mutable [bool8]
-) -> BlockFoldResult {
-    fold_block_ccmp_chains_guarded(
-        insts,
-        inst_count,
-        term_reads_nzcv,
-        can_transfer_work,
-        false,
-        is_multi_def,
-        use_counts,
-        const_01,
-        bool_chains,
-        metas,
-        delete_flags
-    )
-}
-
 machine fixpoint_loop(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
-    term_reads_nzcv: bool8,
+    exit_reads_nzcv: bool8,
     can_transfer_work: bool8,
     is_multi_def: @[bool8],
     use_counts: @mutable [u64],
@@ -1259,7 +1197,7 @@ machine fixpoint_loop(
             let out: StepOutcome = scan_one_select_loop(
                 0u64,
                 inst_count,
-                term_reads_nzcv,
+                exit_reads_nzcv,
                 ft0,
                 insts,
                 is_multi_def,
@@ -1274,7 +1212,7 @@ machine fixpoint_loop(
                     fixpoint_loop(
                         insts,
                         out.new_inst_count,
-                        term_reads_nzcv,
+                        exit_reads_nzcv,
                         can_transfer_work,
                         is_multi_def,
                         use_counts,
@@ -1348,7 +1286,7 @@ public data CcmpEdgeRegister [copy] {
 //   `Parameter | CaseParameter` as deduplicated definitions).
 // Unknown edge roles fail closed by bumping both uses and defs.
 // Returns `false` (fail-closed) if any referenced virtual register is out of bounds.
-public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
+public machine count_ccmp_vreg_uses_and_multi_def(
     vregs: @[CcmpVregOriginMeta],
     insts: @[|cm|::InstRec],
     inst_count: u64,
@@ -1567,31 +1505,4 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
             }
         }
     }
-}
-
-public machine count_ccmp_vreg_uses_and_multi_def(
-    vregs: @[CcmpVregOriginMeta],
-    insts: @[|cm|::InstRec],
-    inst_count: u64,
-    edge_regs: @[CcmpEdgeRegister],
-    use_counts: @mutable [u64],
-    def_counts: @mutable [u64],
-    block_param_seen: @mutable [bool8],
-    is_multi_def: @mutable [bool8]
-) -> bool8
-    requires inst_count <= insts.length
-    requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length && is_multi_def.length == block_param_seen.length {
-    let no_spills: [u64; 0] = [];
-    count_ccmp_vreg_uses_and_multi_def_with_spills(
-        vregs,
-        insts,
-        inst_count,
-        edge_regs,
-        @no_spills[..],
-        @no_spills[..],
-        use_counts,
-        def_counts,
-        block_param_seen,
-        is_multi_def
-    )
 }
