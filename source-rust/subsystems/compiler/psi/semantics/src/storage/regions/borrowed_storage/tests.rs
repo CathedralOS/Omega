@@ -497,6 +497,50 @@ fn structural_decl(
 }
 
 #[test]
+fn writable_referents_use_the_whole_branch_and_reject_back_edges() {
+    use semantic_vocabulary::{ScalarType, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, ResolvedStructuralPathSegment as Segment, StructuralAccess,
+        StructuralTypeShape,
+    };
+
+    let identity = |value| StructuralTypeId::new(value).unwrap();
+    let array = |element| StructuralTypeShape::FixedArray {
+        element: identity(element),
+        length: ArrayExtent::Literal(1),
+    };
+    let mut declarations: Vec<_> = (1..=1024)
+        .map(|id| structural_decl(id, array(id + 1)))
+        .collect();
+    declarations.push(structural_decl(
+        1025,
+        StructuralTypeShape::Reference {
+            referent: identity(1026),
+            access: StructuralAccess::MutableBorrow,
+        },
+    ));
+    declarations.push(structural_decl(
+        1026,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+    ));
+
+    let paths = carried_exclusive_referents(&declarations, identity(1), StructuralAccess::Owned)
+        .expect("finite path through a deep array chain");
+    let mut expected = vec![Segment::FixedIndex(0); 1024];
+    expected.push(Segment::Referent);
+    assert_eq!(
+        paths.exact.iter().collect::<Vec<_>>(),
+        [expected.as_slice()]
+    );
+    assert!(paths.element_views.is_empty());
+
+    declarations[1025].shape = array(1019);
+    assert!(
+        carried_exclusive_referents(&declarations, identity(1), StructuralAccess::Owned).is_none()
+    );
+}
+
+#[test]
 fn writable_array_elements_are_checked_before_expanding_paths() {
     use semantic_vocabulary::{ScalarApplicationId, ScalarType, StructuralTypeId};
     use terminal_psi::{

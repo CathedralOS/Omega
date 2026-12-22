@@ -241,117 +241,137 @@ pub fn carried_writable_referents_indexed(
         StructuralTypeShape,
     };
 
-    // Root plus 64 descents. A case and its field take at most two
-    // segments per level. Only the occupied prefix belongs to this branch.
-    const LEVELS: usize = 65;
-    struct WritableWalk {
-        active: [Option<semantic_vocabulary::StructuralTypeId>; LEVELS],
-        prefix: [Segment; 2 * LEVELS],
-        found: CarriedWritableReferents,
-        upgrade: bool,
+    let walk = matches!(
+        access,
+        StructuralAccess::Owned | StructuralAccess::MutableBorrow
+    ) || (upgrade && access == StructuralAccess::SharedBorrow);
+    if !walk {
+        return Some(CarriedWritableReferents::default());
     }
 
-    // Even when a view absorbs the paths, an enclosing array needs to
-    // distinguish an empty element from one that requires a literal extent.
-    fn walk(
-        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
-        structural_type: semantic_vocabulary::StructuralTypeId,
-        work: &mut WritableWalk,
-        depth: usize,
-        prefix_len: usize,
-        emit: bool,
-    ) -> Option<bool> {
-        if depth == LEVELS || work.active[..depth].contains(&Some(structural_type)) {
-            return None;
-        }
-        let declaration = types.find(structural_type)?;
-        work.active[depth] = Some(structural_type);
-        match &declaration.shape {
-            StructuralTypeShape::Reference { referent, access } => {
-                let descend = *access == StructuralAccess::MutableBorrow
-                    || (work.upgrade && *access == StructuralAccess::SharedBorrow);
-                if !descend && *access != StructuralAccess::WriteOnlyBorrow {
-                    return Some(false);
-                }
-                work.prefix[prefix_len] = Segment::Referent;
-                if emit {
-                    work.found.exact.push(&work.prefix[..=prefix_len])?;
-                }
-                if descend {
-                    walk(types, *referent, work, depth + 1, prefix_len + 1, emit)?;
-                }
-                return Some(true);
-            }
-            StructuralTypeShape::FixedArray { element, length } => {
-                let length = length.literal().filter(|length| *length <= 4096);
-                let expand = emit && length.is_some_and(|length| length > 0);
-                let first_exact = work.found.exact.len();
-                let first_view = work.found.element_views.len();
-                work.prefix[prefix_len] = Segment::FixedIndex(0);
-                if !walk(types, *element, work, depth + 1, prefix_len + 1, expand)? {
-                    return Some(false);
-                }
-                let length = length?;
-                if expand {
-                    work.found
-                        .exact
-                        .repeat_element(first_exact, prefix_len, length)?;
-                    work.found
-                        .element_views
-                        .repeat_element(first_view, prefix_len, length)?;
-                }
-                return Some(length > 0);
-            }
-            StructuralTypeShape::ElementView {
-                element,
-                access: Some(access),
-            } if work.upgrade || *access == StructuralAccess::MutableBorrow => {
-                // Writes through the view invalidate the backing, including
-                // everything its elements carry. Still reject non-finite elements.
-                walk(types, *element, work, depth + 1, prefix_len, false)?;
-                if emit {
-                    work.found.element_views.push(&work.prefix[..prefix_len])?;
-                }
-                return Some(true);
-            }
-            _ => {}
-        }
-        let mut carries = false;
-        for (case, field) in declaration.shape.fields_with_case() {
-            let StructuralFieldType::Structural(child) = field.field_type else {
-                continue;
-            };
-            if field.relevance.is_erased() {
-                continue;
-            }
-            let mut field_position = prefix_len;
-            if let Some(case) = case {
-                work.prefix[field_position] = Segment::Case(case.id);
-                field_position += 1;
-            }
-            work.prefix[field_position] = Segment::Field(field.id);
-            carries |= walk(types, child, work, depth + 1, field_position + 1, emit)?;
-        }
-        Some(carries)
+    // Only the current branch is active. Siblings may revisit the same type
+    // with a different prefix and must emit distinct paths in declaration order.
+    enum Step<I> {
+        Enter,
+        Fields(I, bool),
+        Referent,
+        Array {
+            length: Option<u64>,
+            first_exact: usize,
+            first_view: usize,
+        },
+        View,
     }
 
-    match access {
-        StructuralAccess::MutableBorrow
-        | StructuralAccess::Owned
-        | StructuralAccess::SharedBorrow
-            if upgrade || access != StructuralAccess::SharedBorrow =>
-        {
-            let mut work = WritableWalk {
-                active: [None; LEVELS],
-                prefix: [Segment::Referent; 2 * LEVELS],
-                found: CarriedWritableReferents::default(),
-                upgrade,
-            };
-            walk(types, structural_type, &mut work, 0, 0, true)?;
-            Some(work.found)
+    let mut found = CarriedWritableReferents::default();
+    let mut active = arena::IdSet::<StructuralTypeId>::new();
+    let mut prefix = Vec::new();
+    let mut stack = vec![(structural_type, 0, true, Step::Enter)];
+    // Whether the just-completed subtree carries a writable path, including
+    // when an enclosing view or array suppressed emission.
+    let mut carries = false;
+    while let Some((id, base, emit, step)) = stack.pop() {
+        prefix.truncate(base);
+        match step {
+            Step::Enter => {
+                if !active.insert(id) {
+                    return None;
+                }
+                carries = false;
+                let declaration = types.find(id)?;
+                match &declaration.shape {
+                    StructuralTypeShape::Reference { referent, access } => {
+                        let descend = *access == StructuralAccess::MutableBorrow
+                            || (upgrade && *access == StructuralAccess::SharedBorrow);
+                        if descend || *access == StructuralAccess::WriteOnlyBorrow {
+                            prefix.push(Segment::Referent);
+                            if emit {
+                                found.exact.push(&prefix)?;
+                            }
+                            if descend {
+                                stack.push((id, base, emit, Step::Referent));
+                                stack.push((*referent, prefix.len(), emit, Step::Enter));
+                                continue;
+                            }
+                            carries = true;
+                        }
+                    }
+                    StructuralTypeShape::FixedArray { element, length } => {
+                        let length = length.literal().filter(|length| *length <= 4096);
+                        let expand = emit && length.is_some_and(|length| length > 0);
+                        let after = Step::Array {
+                            length,
+                            first_exact: found.exact.len(),
+                            first_view: found.element_views.len(),
+                        };
+                        prefix.push(Segment::FixedIndex(0));
+                        stack.push((id, base, emit, after));
+                        stack.push((*element, prefix.len(), expand, Step::Enter));
+                        continue;
+                    }
+                    StructuralTypeShape::ElementView {
+                        element,
+                        access: Some(access),
+                    } if upgrade || *access == StructuralAccess::MutableBorrow => {
+                        stack.push((id, base, emit, Step::View));
+                        stack.push((*element, base, false, Step::Enter));
+                        continue;
+                    }
+                    _ => {
+                        stack.push((
+                            id,
+                            base,
+                            emit,
+                            Step::Fields(declaration.shape.fields_with_case(), false),
+                        ));
+                        continue;
+                    }
+                }
+            }
+            Step::Fields(mut fields, previous) => {
+                carries |= previous;
+                if let Some((case, field, child)) = fields.find_map(|(case, field)| {
+                    let StructuralFieldType::Structural(child) = field.field_type else {
+                        return None;
+                    };
+                    (!field.relevance.is_erased()).then_some((case, field.id, child))
+                }) {
+                    if let Some(case) = case {
+                        prefix.push(Segment::Case(case.id));
+                    }
+                    prefix.push(Segment::Field(field));
+                    stack.push((id, base, emit, Step::Fields(fields, carries)));
+                    stack.push((child, prefix.len(), emit, Step::Enter));
+                    continue;
+                }
+            }
+            Step::Referent => carries = true,
+            Step::Array {
+                length,
+                first_exact,
+                first_view,
+            } => {
+                if carries {
+                    let length = length?;
+                    if emit && length > 0 {
+                        found.exact.repeat_element(first_exact, base, length)?;
+                        found
+                            .element_views
+                            .repeat_element(first_view, base, length)?;
+                    }
+                    carries = length > 0;
+                }
+            }
+            Step::View => {
+                if emit {
+                    found.element_views.push(&prefix)?;
+                }
+                carries = true;
+            }
         }
-        _ => Some(CarriedWritableReferents::default()),
+        active.remove(id);
     }
+    Some(found)
 }
 
 /// The checked formal identifies how the callee can change this region. A
