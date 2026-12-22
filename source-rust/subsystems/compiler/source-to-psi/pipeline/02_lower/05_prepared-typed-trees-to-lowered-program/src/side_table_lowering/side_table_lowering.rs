@@ -6963,9 +6963,8 @@ fn lower_from_side_tables_internal(
         .iter()
         .filter_map(|spec| {
             let source = context.machine_source_for_symbol(spec.policy_member_symbol.raw())?;
-            let specialized = context.machine_plans.iter().find(|plan| {
-                plan.source == source
-                    && plan.state_index == 0
+            let specialized = context.plans_for_source(source).find(|plan| {
+                plan.state_index == 0
                     && plan.synthetic_spec.is_some_and(|idx| {
                         context
                             .synthetic_conformance_specs
@@ -7123,9 +7122,10 @@ fn lower_from_side_tables_internal(
             let Some(source) = context.machine_source_for_symbol(*target_sym) else {
                 continue;
             };
-            let Some(machine_id) = context.machine_plans.iter().find_map(|plan| {
-                (plan.state_index == 0 && plan.source == source).then_some(plan.machine_id)
-            }) else {
+            let Some(machine_id) = context
+                .plans_for_source(source)
+                .find_map(|plan| (plan.state_index == 0).then_some(plan.machine_id))
+            else {
                 continue;
             };
             for method in &sel.methods {

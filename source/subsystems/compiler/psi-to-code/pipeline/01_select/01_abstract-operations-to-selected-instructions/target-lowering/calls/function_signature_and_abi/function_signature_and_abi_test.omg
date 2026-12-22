@@ -994,8 +994,24 @@ public machine test_unsupported_scalar_boundary_calls(
         |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
         |signature_preparation|::BUILTIN_CORE_RESIDENT
     ));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT
+    ));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_CORE_EACH
+    ));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_ALPHA_CONSOLE_WRITE_BYTE
+    ));
 
     // Negative twins: disallowed builtins and invalid tags fail closed.
+    require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_ALPHA_CONSOLE_READ_BYTE
+    ));
     require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(
         |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
         |signature_preparation|::BUILTIN_CLAIM_COMPLETION_ONLY

@@ -10,6 +10,10 @@ public const EXECUTION_KIND_EXTERNAL: u64 = 3u64;
 public const EXECUTION_KIND_OWNED_ACTIVATION: u64 = 4u64;
 public const EXECUTION_KIND_ACCESS_VIEW: u64 = 13u64;
 public const EXECUTION_KIND_CORE_RESIDENT: u64 = 14u64;
+public const EXECUTION_KIND_CORE_RESIDENT_PINNED_FIELD_MUT: u64 = 15u64;
+public const EXECUTION_KIND_CORE_EACH: u64 = 16u64;
+public const EXECUTION_KIND_ALPHA_CONSOLE_READ_BYTE: u64 = 17u64;
+public const EXECUTION_KIND_ALPHA_CONSOLE_WRITE_BYTE: u64 = 18u64;
 
 // Composition modes matching `CompositionMode` in `realized_supply.rs`.
 public const COMPOSITION_MODE_FUSED: u64 = 1u64;
@@ -917,10 +921,31 @@ public machine classify_missing_supply_diagnostic(
     }
 }
 
+// Returns true iff `execution_kind` names an active `CheckedBoundaryExecution` variant.
+// Unknown or retired tags fail closed.
+public machine is_valid_execution_kind(
+    execution_kind: u64
+) -> bool8 {
+    match execution_kind {
+        1u64 -> true,
+        2u64 -> true,
+        3u64 -> true,
+        4u64 -> true,
+        13u64 -> true,
+        14u64 -> true,
+        15u64 -> true,
+        16u64 -> true,
+        17u64 -> true,
+        18u64 -> true,
+        _ -> false
+    }
+}
+
 // Mirrors the runtime-handled boundary admission check in `assess_target_supply_with_analyses`
-// (`plan_realization.rs`): access-view boundaries, owned activation / run-storage operations,
-// static interrupts, access-lifecycle operations with a matching plan, and hosted program
-// launchers do not require ordinary provider leaves.
+// (`plan_realization.rs`): access-view boundaries, owned activation, core resident / pinned
+// field / core each / alpha console builtins, static interrupts, access-lifecycle operations
+// with a matching plan, and hosted program launchers do not require ordinary provider leaves.
+// Unknown or retired execution kinds fail closed.
 public machine is_runtime_handled_boundary_execution(
     execution_kind: u64,
     is_access_view_boundary: bool8,
@@ -928,9 +953,27 @@ public machine is_runtime_handled_boundary_execution(
     has_access_lifecycle_plan: bool8,
     is_hosted_program_launcher: bool8
 ) -> bool8 {
-    let is_core_or_activation: bool8 = execution_kind == EXECUTION_KIND_OWNED_ACTIVATION || execution_kind == EXECUTION_KIND_CORE_RESIDENT;
-    let is_access_lifecycle_kind: bool8 = execution_kind == EXECUTION_KIND_ACCESS_VIEW;
-    is_access_view_boundary || is_core_or_activation || is_static_interrupt || (is_access_lifecycle_kind && has_access_lifecycle_plan) || is_hosted_program_launcher
+    match is_valid_execution_kind(execution_kind) {
+        false -> false,
+        true -> {
+            let is_builtin_runtime_kind: bool8 = match execution_kind {
+                4u64 -> true,
+                14u64 -> true,
+                15u64 -> true,
+                16u64 -> true,
+                17u64 -> true,
+                18u64 -> true,
+                1u64 -> false,
+                2u64 -> false,
+                3u64 -> false,
+                13u64 -> false,
+                _ -> false
+            };
+            let is_access_lifecycle_kind: bool8 = execution_kind == EXECUTION_KIND_ACCESS_VIEW;
+            is_access_view_boundary || is_builtin_runtime_kind || is_static_interrupt || (is_access_lifecycle_kind && has_access_lifecycle_plan)
+                || is_hosted_program_launcher
+        }
+    }
 }
 
 // Rejects two distinct selected providers that share an inherited receiver application

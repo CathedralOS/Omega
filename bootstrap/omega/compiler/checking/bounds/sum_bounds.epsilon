@@ -357,7 +357,7 @@ machine OmegaScalarCompiler::check_record_domains(@mutable self, source: @[u8]) 
         transition (owner >= 0) && (self.declaration_unit(OmegaDeclarationKind::Data, owner) == unit) &&
             ((row.is_public == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1)) &&
             (self.parser.data_items[owner].static_parameter_count == 0) &&
-            (self.parser.data_items[owner].field_count > 0) &&
+            ((self.parser.data_items[owner].field_count > 0) || (self.parser.data_items[owner].is_erased == 1)) &&
             (self.demand.types[owner] == 1) {
             true -> carrier_layout(index, end, owner, row)
             _ -> unsupported(row.keyword_start)
@@ -377,6 +377,9 @@ machine OmegaScalarCompiler::check_record_domains(@mutable self, source: @[u8]) 
     }
     machine tag_domain_status(index: i32, end: i32, row: OmegaDomainSyntax, status: OmegaDataLayoutStatus) {
         transition status {
+            // Declaration demand already checked the empty marker. Its tag
+            // grants no storage, construction right or predicate evidence.
+            OmegaDataLayoutStatus::Erased -> scan(index + 1, end)
             OmegaDataLayoutStatus::Oversized -> scan(index + 1, end)
             _ -> unsupported(row.keyword_start)
         }

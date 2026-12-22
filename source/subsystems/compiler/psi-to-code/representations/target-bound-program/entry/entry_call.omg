@@ -8,16 +8,36 @@ public data SelectedProgramEntryCall [copy] {
     provider_plan_digest: u64;
 }
 
-public machine settled_entry_call(
-    boundary_id: u32,
-    source_signature_digest: u64,
-    callee_machine_id: u32,
-    provider_plan_digest: u64
+public machine empty_selected_entry_call(
 ) -> SelectedProgramEntryCall {
     SelectedProgramEntryCall {
-        boundary_id: boundary_id,
-        source_signature_digest: source_signature_digest,
-        callee_machine_id: callee_machine_id,
-        provider_plan_digest: provider_plan_digest
+        boundary_id: 0u32,
+        source_signature_digest: 0u64,
+        callee_machine_id: 0u32,
+        provider_plan_digest: 0u64
     }
+}
+
+public machine entry_call_boundary(
+    call: SelectedProgramEntryCall
+) -> u32 {
+    call.boundary_id
+}
+
+public machine entry_call_entry(
+    call: SelectedProgramEntryCall
+) -> u32 {
+    call.callee_machine_id
+}
+
+public machine entry_call_source_signature(
+    call: SelectedProgramEntryCall
+) -> u64 {
+    call.source_signature_digest
+}
+
+public machine entry_call_provider_plan(
+    call: SelectedProgramEntryCall
+) -> u64 {
+    call.provider_plan_digest
 }

@@ -88,6 +88,28 @@ public machine test_stream_pages_require_the_installed_path_and_body()
     }
 }
 
+public machine test_only_authenticated_byte_headers_supply_intrinsics()
+    satisfies FoundationImportTests::run
+    crashes? Trap {
+    let body: @[u8] = "// Compiler primitives for reading raw bytes and scalar values from slices.\n// Recognized by their exact path in this core module; returned values copy\n// the observed bytes and grant no ownership of the source slice.\npublic machine valid_utf8<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine no_nul<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine ascii_only<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine non_empty<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\n// Checked unaligned little-endian 32-bit and 64-bit word loads and stores over\n// byte slices. Lowered to single native word memory instructions (`ldr`/`str`\n// on AArch64, `mov` on x86-64) with identical little-endian Psi semantics.\npublic machine load_u32_le<'input>(\n    bytes: @'input [u8],\n    offset: u64\n) -> u32\n    requires embed(offset) + 4 <= embed(bytes.length)\n    reaches none;\n\npublic machine load_u64_le<'input>(\n    bytes: @'input [u8],\n    offset: u64\n) -> u64\n    requires embed(offset) + 8 <= embed(bytes.length)\n    reaches none;\n\npublic machine store_u32_le<'input>(\n    bytes: @'input mutable [u8],\n    offset: u64,\n    value: u32\n)\n    requires embed(offset) + 4 <= embed(bytes.length)\n    reaches none;\n\npublic machine store_u64_le<'input>(\n    bytes: @'input mutable [u8],\n    offset: u64,\n    value: u64\n)\n    requires embed(offset) + 8 <= embed(bytes.length)\n    reaches none;\n";
+    mutable pool: [u8; 2048];
+    let end: u64 = |src|::append_bytes(@mutable pool[..], 0, "language/core/collections/byte_observation.omg");
+    let limit: u64 = |src|::append_bytes(@mutable pool[..], end, body);
+    check(end < limit && limit - end == body.length);
+    mutable row: |custody|::SourceFile = file(1, end, body.length);
+    row.path = |custody|::TextSpan { start: 0, len: end };
+    row.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    check(|foundation|::intrinsic_file(@pool[..], row) == |core_files|::BF_CORE_BYTE_OBSERVATION);
+    row.origin = |custody|::SOURCE_ORIGIN_USER;
+    check(|foundation|::intrinsic_file(@pool[..], row) == 0);
+    row.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    row.has_package_identity = true;
+    check(|foundation|::intrinsic_file(@pool[..], row) == 0);
+    row.has_package_identity = false;
+    pool[end] = 0;
+    check(|foundation|::intrinsic_file(@pool[..], row) == 0);
+}
+
 public machine test_only_the_installed_foundation_supplies_kernel_names()
     satisfies FoundationImportTests::run
     crashes? Trap {

@@ -14,7 +14,7 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use language_core::{DataSupplyMode, Multiplicity};
 use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
-use syntax_trees::item::{DataDefinition, DataMember, Item};
+use syntax_trees::item::{DataMember, Item};
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
@@ -22,13 +22,18 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableOpaqueRepresentationSelection {
     pub opaque_symbol: SymbolId, // Stage 02 symbol of the `BoundaryOpaque` data declaration.
-    pub carrier_symbol: SymbolId, // Stage 02 symbol of the inert underlying carrier data type.
-    pub conformance_symbol: Option<SymbolId>, // Named `OpaqueRepresentation` conformance witness, if used.
-    pub trait_symbol: Option<SymbolId>, // Bundled `OpaqueRepresentation` trait symbol when a witness was used.
-    pub opaque_type_reference: Option<TypeReferenceHandle>, // Witness's first trait argument, if present.
-    pub carrier_type_reference: Option<TypeReferenceHandle>, // Witness's second trait argument, if present.
+    pub witness: RepresentationWitness,
     pub copy: OpaqueRepresentationCopyDisposition, // Whether the opaque value permits semantic copy.
     pub source_span: source_text::SourceSpan,      // Build selection call span.
+}
+
+/// An exact named conformance and its checked carrier argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepresentationWitness {
+    pub conformance_symbol: SymbolId,
+    pub trait_symbol: SymbolId,
+    pub carrier_symbol: SymbolId,
+    pub carrier_type_reference: TypeReferenceHandle,
 }
 
 pub(crate) fn is_representation_trait(
@@ -83,87 +88,131 @@ impl<'syntax> CarrierGraph<'syntax> {
             .flatten()
     }
 
-    // Each argument refers to the enclosing application. Popping its frame
-    // distinguishes e.g. Box<Box<Word>> from a recursive storage cycle.
-    fn inert(
+    // A declaration contributes its own storage and the parameters actually
+    // stored by its fields. Finish that shape before following arguments in
+    // the caller. Layer<Layer<Word>> uses a finished shape twice, whereas a
+    // field of type Layer<T> in Layer<T> re-enters an unfinished shape.
+    fn storage(
         &self,
         reference: TypeReferenceHandle,
-        bindings: &[(SymbolId, TypeReferenceHandle, usize)],
-        depth: usize,
-    ) -> Option<()> {
-        let remaining = depth.checked_sub(1)?;
-        let types = &self.syntax.type_references;
-        let arguments = match types.type_reference(reference) {
-            TypeReferenceNode::FixedArray { element_type, .. } => {
-                return self.inert(*element_type, bindings, remaining);
-            }
-            TypeReferenceNode::Constrained { base_type, .. } => {
-                return self.inert(*base_type, bindings, remaining);
-            }
-            TypeReferenceNode::Named(name)
-                if symbols::BuiltinTypeAtom::is_builtin_type_spelling(name.as_str(self.syntax)) =>
-            {
-                return Some(());
-            }
-            TypeReferenceNode::Named(_) => &[][..],
-            TypeReferenceNode::Generic {
-                arguments,
-                lifetime_arguments,
-                ..
-            } if lifetime_arguments.is_empty() => types.type_reference_handles(*arguments),
-            _ => return None,
-        };
-        let symbol = self.resolved.type_symbol(self.dense, reference)?;
-        if let Some(&(_, argument, parent)) =
-            bindings.iter().rev().find(|binding| binding.0 == symbol)
-        {
-            return self.inert(argument, &bindings[..parent], remaining);
+    ) -> Option<OpaqueRepresentationCopyDisposition> {
+        struct Shape {
+            parameters: Vec<(SymbolId, bool)>,
+            complete: bool,
         }
-        let Item::Data(data) = self.item(symbol)? else {
-            return None;
-        };
-        self.inert_data(data, arguments, bindings, remaining)
-    }
 
-    fn inert_data(
-        &self,
-        data: &DataDefinition,
-        arguments: &[TypeReferenceHandle],
-        bindings: &[(SymbolId, TypeReferenceHandle, usize)],
-        remaining: usize,
-    ) -> Option<()> {
-        if data.supply_mode != DataSupplyMode::CheckedShape
-            || data.access_policy.is_some()
-            || data.properties.multiplicity == Multiplicity::Linear
-        {
-            return None;
+        enum Work<'a> {
+            Reference(Option<SymbolId>, TypeReferenceHandle),
+            Apply(Option<SymbolId>, SymbolId, &'a [TypeReferenceHandle]),
+            Finish(SymbolId),
         }
+
+        let mut shapes = std::collections::BTreeMap::<usize, Shape>::new();
+        let types = &self.syntax.type_references;
         let items = &self.syntax.items;
-        let parameters = items.type_parameters(data.type_parameters);
-        if parameters.len() != arguments.len() {
-            return None;
-        }
-        let mut frame = std::borrow::Cow::Borrowed(bindings);
-        for (parameter, &argument) in parameters.iter().zip(arguments) {
-            frame.to_mut().push((
-                self.resolved
-                    .parameter_symbol(parameter.name.source_span())?,
-                argument,
-                bindings.len(),
-            ));
-        }
-        for member in items.data_members(data.members) {
-            match member {
-                DataMember::Field(field) => self.inert(field.type_reference, &frame, remaining)?,
-                DataMember::Variant(variant) => {
-                    for field in items.data_payload_fields(variant.payload) {
-                        self.inert(field.type_reference, &frame, remaining)?;
+        let mut disposition = OpaqueRepresentationCopyDisposition::CheckedSemanticCopy;
+        let mut pending = vec![Work::Reference(None, reference)];
+        while let Some(task) = pending.pop() {
+            match task {
+                Work::Reference(owner, handle) => {
+                    let arguments = match types.type_reference(handle) {
+                        TypeReferenceNode::FixedArray { element_type, .. } => {
+                            pending.push(Work::Reference(owner, *element_type));
+                            continue;
+                        }
+                        TypeReferenceNode::Constrained { base_type, .. } => {
+                            pending.push(Work::Reference(owner, *base_type));
+                            continue;
+                        }
+                        TypeReferenceNode::Named(name)
+                            if symbols::BuiltinTypeAtom::is_builtin_type_spelling(
+                                name.as_str(self.syntax),
+                            ) =>
+                        {
+                            continue;
+                        }
+                        TypeReferenceNode::Named(_) => &[][..],
+                        TypeReferenceNode::Generic {
+                            arguments,
+                            lifetime_arguments,
+                            ..
+                        } if lifetime_arguments.is_empty() => {
+                            types.type_reference_handles(*arguments)
+                        }
+                        _ => return None,
+                    };
+                    let symbol = self.resolved.type_symbol(self.dense, handle)?;
+                    if let Some(scope) = owner
+                        && let Some((_, used)) = shapes
+                            .get_mut(&scope.zero_based_index())?
+                            .parameters
+                            .iter_mut()
+                            .find(|(parameter, _)| *parameter == symbol)
+                    {
+                        *used = true;
+                        continue;
+                    }
+                    pending.push(Work::Apply(owner, symbol, arguments));
+                }
+                Work::Apply(owner, symbol, arguments) => {
+                    let slot = symbol.zero_based_index();
+                    if let Some(shape) = shapes.get(&slot) {
+                        if !shape.complete || arguments.len() != shape.parameters.len() {
+                            return None;
+                        }
+                        for ((_, used), &argument) in shape.parameters.iter().zip(arguments) {
+                            if *used {
+                                pending.push(Work::Reference(owner, argument));
+                            }
+                        }
+                        continue;
+                    }
+                    let Item::Data(data) = self.item(symbol)? else {
+                        return None;
+                    };
+                    let parameters = items.type_parameters(data.type_parameters);
+                    if data.supply_mode != DataSupplyMode::CheckedShape
+                        || data.access_policy.is_some()
+                        || data.properties.multiplicity == Multiplicity::Linear
+                        || parameters.len() != arguments.len()
+                    {
+                        return None;
+                    }
+                    if data.properties.multiplicity != Multiplicity::Unrestricted {
+                        disposition = OpaqueRepresentationCopyDisposition::PlacementOnly;
+                    }
+                    let mut shape = Shape {
+                        parameters: Vec::with_capacity(parameters.len()),
+                        complete: false,
+                    };
+                    for parameter in parameters {
+                        let formal = self
+                            .resolved
+                            .parameter_symbol(parameter.name.source_span())?;
+                        shape.parameters.push((formal, false));
+                    }
+                    shapes.insert(slot, shape);
+                    pending.push(Work::Apply(owner, symbol, arguments));
+                    pending.push(Work::Finish(symbol));
+                    for member in items.data_members(data.members) {
+                        match member {
+                            DataMember::Field(field) => {
+                                pending.push(Work::Reference(Some(symbol), field.type_reference))
+                            }
+                            DataMember::Variant(variant) => {
+                                for field in items.data_payload_fields(variant.payload) {
+                                    pending
+                                        .push(Work::Reference(Some(symbol), field.type_reference));
+                                }
+                            }
+                            DataMember::Retired(_) => {}
+                        }
                     }
                 }
-                DataMember::Retired(_) => {}
+                Work::Finish(symbol) => shapes.get_mut(&symbol.zero_based_index())?.complete = true,
             }
         }
-        Some(())
+        Some(disposition)
     }
 
     fn witness(
@@ -171,14 +220,7 @@ impl<'syntax> CarrierGraph<'syntax> {
         sources: &crate::source_inputs::SourceMap,
         operand: &crate::declaration_selection::ProductDeclarationOperand,
         opaque: SymbolId,
-    ) -> Option<(
-        SymbolId,
-        SymbolId,
-        SymbolId,
-        &'syntax DataDefinition,
-        TypeReferenceHandle,
-        TypeReferenceHandle,
-    )> {
+    ) -> Option<RepresentationWitness> {
         let scope = super::SideTableProductScope::new(
             sources,
             self.resolved,
@@ -207,13 +249,15 @@ impl<'syntax> CarrierGraph<'syntax> {
             return None;
         };
         let conformance_symbol = self.resolved.item_symbol(self.dense, conformance_handle)?;
-        let (_, schema_symbol) = self
+        let (resolved_witness, schema_symbol) = self
             .resolved
             .static_conformance_argument(witness.trait_name.source_span())?;
         let Item::Trait(schema) = self.item(schema_symbol)? else {
             return None;
         };
-        if !is_representation_trait(syntax, sources, schema)
+        if resolved_witness != conformance_symbol
+            || !is_representation_trait(syntax, sources, schema)
+            || !witness.trait_lifetime_arguments.is_empty()
             || !witness.members.is_empty()
             || !witness.type_parameters.is_empty()
             || !witness.lifetime_parameters.is_empty()
@@ -230,17 +274,12 @@ impl<'syntax> CarrierGraph<'syntax> {
             return None;
         }
         let symbol = self.resolved.type_symbol(self.dense, *carrier)?;
-        let Item::Data(data) = self.item(symbol)? else {
-            return None;
-        };
-        Some((
+        Some(RepresentationWitness {
             conformance_symbol,
-            schema_symbol,
-            symbol,
-            data,
-            *subject,
-            *carrier,
-        ))
+            trait_symbol: schema_symbol,
+            carrier_symbol: symbol,
+            carrier_type_reference: *carrier,
+        })
     }
 }
 
@@ -311,11 +350,11 @@ pub fn collect_opaque_representations_from_side_tables(
                 reason,
             )
         })?;
-        let [opaque_operand, carrier_operand] = request.operands.as_ref() else {
+        let [opaque_operand, witness_operand] = request.operands.as_ref() else {
             return Err(refusal(
                 request,
                 DriverRefusalKind::BuildRequestOperandInvalid,
-                "opaque representation selection needs opaque and carrier operands",
+                "opaque representation selection needs opaque and conformance operands",
             ));
         };
         let Some((opaque_symbol, opaque_data)) = find_unique_product_data_in_syntax(
@@ -345,44 +384,25 @@ pub fn collect_opaque_representations_from_side_tables(
                 ),
             ));
         }
-        let witness = graph.witness(sources, carrier_operand, opaque_symbol);
-        let Some((carrier_symbol, carrier_data)) = witness
-            .map(|(_, _, symbol, data, _, _)| (symbol, data))
-            .or_else(|| {
-                find_unique_product_data_in_syntax(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    sources,
-                    carrier_operand.source_span,
-                    &carrier_operand.path,
-                )
-            })
-        else {
+        let Some(witness) = graph.witness(sources, witness_operand, opaque_symbol) else {
             return Err(refusal(
                 request,
                 DriverRefusalKind::BuildRequestOperandInvalid,
                 format!(
-                    "opaque representation carrier `{}` does not resolve to one visible Product data type",
-                    carrier_operand.path
+                    "opaque representation `{}` must name one visible OpaqueRepresentation conformance for the selected opaque type",
+                    witness_operand.path
                 ),
             ));
         };
-        // Cap carrier inertness recursion at 128 levels so cyclic data graphs
-        // fail closed instead of overflowing the stack.
-        let inert = match witness {
-            Some((_, _, _, _, _, reference)) => graph.inert(reference, &[], 128),
-            None => graph.inert_data(carrier_data, &[], &[], 128),
-        };
-        if inert.is_none() {
+        let Some(storage) = graph.storage(witness.carrier_type_reference) else {
             return Err(refusal(
                 request,
                 DriverRefusalKind::BuildRequestOperandInvalid,
                 "opaque type cannot contain fields with independent ownership or cleanup",
             ));
-        }
+        };
         let copy = if opaque_data.properties.multiplicity == Multiplicity::Unrestricted {
-            if carrier_data.properties.multiplicity != Multiplicity::Unrestricted {
+            if storage != OpaqueRepresentationCopyDisposition::CheckedSemanticCopy {
                 return Err(refusal(
                     request,
                     DriverRefusalKind::BuildRequestOperandInvalid,
@@ -395,19 +415,16 @@ pub fn collect_opaque_representations_from_side_tables(
         };
         Ok(SideTableOpaqueRepresentationSelection {
             opaque_symbol,
-            carrier_symbol,
-            conformance_symbol: witness.map(|(conformance_symbol, ..)| conformance_symbol),
-            trait_symbol: witness.map(|(_, trait_symbol, ..)| trait_symbol),
-            opaque_type_reference: witness
-                .map(|(_, _, _, _, opaque_reference, _)| opaque_reference),
-            carrier_type_reference: witness
-                .map(|(_, _, _, _, _, carrier_reference)| carrier_reference),
+            witness,
             copy,
             source_span: request.source_span,
         })
     };
+    // Validate even unexecuted declarations. An executed occurrence moves
+    // the checked selection once, in execution order.
+    let mut checked = Vec::with_capacity(authored.rows().len());
     for row in authored.rows() {
-        validate_request(row.request)?;
+        checked.push(Some(validate_request(row.request)?));
     }
     let mut selections = Vec::new();
     for event in executed
@@ -421,9 +438,8 @@ pub fn collect_opaque_representations_from_side_tables(
                 "opaque representation selection has no authoritative Build activation",
             ));
         }
-        let row = authored.lookup_executed(event)?;
-        let selection = validate_request(row.request)?;
-        if !selections.contains(&selection) {
+        let index = authored.executed_index(event)?;
+        if let Some(selection) = checked[index].take() {
             selections.push(selection);
         }
     }
@@ -439,8 +455,7 @@ mod side_table_opaque_representation_tests {
     use std::path::Path;
 
     #[test]
-    fn collect_opaque_representations_from_side_tables_validates_and_refuses_private_cross_package()
-    {
+    fn bare_carriers_are_not_representation_witnesses() {
         let mut files = crate::source_inputs::SourceMap::default();
         let pkg_a = PackageKeyIdentity::from_digest([0x81; 32]).unwrap();
         let pkg_b = PackageKeyIdentity::from_digest([0x82; 32]).unwrap();
@@ -513,50 +528,30 @@ public data LocalCarrier { bits: u64 }",
             })
         };
 
-        // Positive: opaque + visible local carrier succeeds.
-        let valid_req = make_req("Token", "LocalCarrier");
-        let selected = collect_opaque_representations_from_side_tables(
-            &resolved.ast,
-            &resolved.dense_index,
-            &resolved.side_table,
-            &files,
-            Some(activation),
-            std::slice::from_ref(&valid_req),
-            &[ExecutedProductSelection {
-                request: Arc::clone(&valid_req),
-                test_group: None,
-                static_environment: None,
-                target: None,
-                selecting_machine: None,
-                composition: None,
-            }],
-        )
-        .expect("valid opaque representation succeeds");
-        assert_eq!(selected.len(), 1);
-
-        // Negative twin: private cross-package carrier refused fail-closed.
-        let hidden_req = make_req("Token", "HiddenCarrier");
-        let err = collect_opaque_representations_from_side_tables(
-            &resolved.ast,
-            &resolved.dense_index,
-            &resolved.side_table,
-            &files,
-            Some(activation),
-            std::slice::from_ref(&hidden_req),
-            &[ExecutedProductSelection {
-                request: Arc::clone(&hidden_req),
-                test_group: None,
-                static_environment: None,
-                target: None,
-                selecting_machine: None,
-                composition: None,
-            }],
-        )
-        .expect_err("private cross-package carrier must be refused");
-        assert!(
-            err[0]
-                .message
-                .contains("does not resolve to one visible Product data type")
-        );
+        for path in ["LocalCarrier", "HiddenCarrier"] {
+            let request = make_req("Token", path);
+            let err = collect_opaque_representations_from_side_tables(
+                &resolved.ast,
+                &resolved.dense_index,
+                &resolved.side_table,
+                &files,
+                Some(activation),
+                std::slice::from_ref(&request),
+                &[ExecutedProductSelection {
+                    request: Arc::clone(&request),
+                    test_group: None,
+                    static_environment: None,
+                    target: None,
+                    selecting_machine: None,
+                    composition: None,
+                }],
+            )
+            .expect_err("a data declaration cannot stand in for a named conformance");
+            assert!(
+                err[0]
+                    .message
+                    .contains("must name one visible OpaqueRepresentation conformance")
+            );
+        }
     }
 }

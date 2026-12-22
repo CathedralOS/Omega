@@ -2,6 +2,11 @@
 const CAPACITY: u64 = 204800;
 const BYTE_CAPACITY: u64 = 4194304;
 const BUCKETS: u64 = 65536;
+// `CAPACITY < 2^18`, so each bucket packs `(epoch << 18) | (slot + 1)` with
+// 14-bit epochs (`1..=16383`), making `clear` O(1) between wraparounds.
+const BUCKET_SLOT_MASK: u32 = 262143u32;
+const BUCKET_EPOCH_SHIFT: u32 = 18u32;
+public const MAX_BUCKET_EPOCH: u32 = 16383u32;
 
 public data Occurrence [copy] {
     start: u32;
@@ -14,9 +19,18 @@ public data StringPool {
     length: u64;
     used: u64;
     count: u64;
+    epoch: u32;
     bytes: [u8; BYTE_CAPACITY];
     entries: [Occurrence; CAPACITY];
     buckets: [u32; BUCKETS];
+}
+
+// Stage the full 256 KiB zero value in a cold helper so `clear` keeps a small
+// stack frame and avoids probing 256 KiB on the O(1) epoch fast path.
+machine clear_all_buckets(
+    pool: @mutable StringPool
+) {
+    pool.buckets = zero_value::<[u32; BUCKETS]>();
 }
 
 public machine clear(
@@ -25,7 +39,19 @@ public machine clear(
     pool.length = 0;
     pool.used = 0;
     pool.count = 0;
-    pool.buckets = zero_value::<[u32; BUCKETS]>();
+    transition {
+        pool.epoch == 0u32 -> {
+            // Fresh zero-initialized buckets hold epoch 0, so epoch 1 sees an empty table.
+            pool.epoch = 1u32;
+        },
+        pool.epoch < MAX_BUCKET_EPOCH -> {
+            pool.epoch = pool.epoch + 1u32;
+        },
+        _ -> {
+            pool.epoch = 1u32;
+            clear_all_buckets(pool);
+        }
+    }
 }
 
 machine hash(
@@ -104,10 +130,20 @@ public machine intern(
     let bucket: u64 = hash(text, 0, 14695981039346656037u64) % BUCKETS;
     let base: u64 = pool.used;
     transition {
+        pool.epoch > MAX_BUCKET_EPOCH -> false,
         slot >= CAPACITY || bucket >= BUCKETS || text.length == 0 || text.length > BYTE_CAPACITY -> false,
         slot > 0 && pool.entries[slot - 1].start >= start -> false,
         _ -> {
-            let head: u32 = pool.buckets[bucket];
+            let epoch: u32 = match pool.epoch == 0u32 {
+                true -> 1u32,
+                false -> pool.epoch
+            };
+            pool.epoch = epoch;
+            let word: u32 = pool.buckets[bucket];
+            let head: u32 = match (word >> BUCKET_EPOCH_SHIFT) == epoch {
+                true -> word & BUCKET_SLOT_MASK,
+                false -> 0u32
+            };
             let known: u64 = lookup(pool, text, head as u64, slot);
             transition {
                 known < BYTE_CAPACITY -> {
@@ -129,7 +165,7 @@ public machine intern(
                         length: text.length as u32,
                         previous: head
                     };
-                    pool.buckets[bucket] = (slot + 1) as u32;
+                    pool.buckets[bucket] = (epoch << BUCKET_EPOCH_SHIFT) | ((slot + 1) as u32);
                     pool.used = base + text.length;
                     pool.count = slot + 1;
                     true

@@ -1002,3 +1002,23 @@ public machine rv_select_trailing_zeros_into(
     let c11: u64 = push_selected(out, c10, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, done, 0u8, 0u8));
     push_selected(out, c11, make_selected(|bnd|::OP_ADD_IMM, dest, second, zero, 0i64, 0u64, 0u8, 0u8))
 }
+
+// Non-integer lowered operations explicitly excluded in `selection/integer.rs:289-349`.
+public const RV_INT_OP_CORE_RESIDENT_STORE: u8 = 0u8;
+public const RV_INT_OP_CORE_RESIDENT_LOAD: u8 = 1u8;
+public const RV_INT_OP_CORE_RESIDENT_PROJECT: u8 = 2u8;
+public const RV_INT_OP_ALPHA_CONSOLE_READ_BYTE: u8 = 3u8;
+public const RV_INT_OP_ALPHA_CONSOLE_WRITE_BYTE: u8 = 4u8;
+
+public machine rv_integer_select_handles_op(
+    op_kind: u8
+) -> bool8 {
+    transition {
+        op_kind == RV_INT_OP_CORE_RESIDENT_STORE -> false,
+        op_kind == RV_INT_OP_CORE_RESIDENT_LOAD -> false,
+        op_kind == RV_INT_OP_CORE_RESIDENT_PROJECT -> false,
+        op_kind == RV_INT_OP_ALPHA_CONSOLE_READ_BYTE -> false,
+        op_kind == RV_INT_OP_ALPHA_CONSOLE_WRITE_BYTE -> false,
+        _ -> false
+    }
+}

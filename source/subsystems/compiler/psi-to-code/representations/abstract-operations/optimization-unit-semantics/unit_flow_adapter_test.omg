@@ -1572,6 +1572,197 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
     // Negative twin: unpreserved BoundaryCall sets may_escape == true!
     require_true(test_buffers.outputs[0].flow_steps[2].may_escape);
 
+    // CoreResident / CoreEach boundary call rules (BorrowRef, BorrowSlice, BorrowPinnedMut).
+    mutable view_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(2u64, 2u32);
+    view_type.is_view_descriptor = true;
+    view_type.view_slot_count = 1u64;
+    let res_types: [|flow_ops|::StructuralTypeMetadataRow; 2] = [ref_type, view_type];
+    let res_boundaries: [|flow_ops|::BoundaryDeclarationRow; 3] = [
+        |flow_ops|::BoundaryDeclarationRow {
+            boundary_id: 30u64,
+            execution_kind: |flow_ops|::BOUNDARY_EXECUTION_CORE_RESIDENT_BORROW_REF,
+            access_view_slot_path_hash: 0u64,
+            completion_preserves_descriptor_storage: false,
+            has_reference_outputs: true
+        },
+        |flow_ops|::BoundaryDeclarationRow {
+            boundary_id: 31u64,
+            execution_kind: |flow_ops|::BOUNDARY_EXECUTION_CORE_RESIDENT_BORROW_SLICE,
+            access_view_slot_path_hash: 0u64,
+            completion_preserves_descriptor_storage: false,
+            has_reference_outputs: true
+        },
+        |flow_ops|::BoundaryDeclarationRow {
+            boundary_id: 32u64,
+            execution_kind: |flow_ops|::BOUNDARY_EXECUTION_CORE_RESIDENT_BORROW_PINNED_MUT,
+            access_view_slot_path_hash: 0u64,
+            completion_preserves_descriptor_storage: false,
+            has_reference_outputs: true
+        }
+    ];
+    let res_decls: [|flow_ops|::StructuralPlaceDeclarationRow; 3] = [
+        |flow_ops|::StructuralPlaceDeclarationRow {
+            place_id: 1u64,
+            kind: |flow_ops|::PLACE_KIND_OPERATION_RESULT,
+            block_id: 1u64,
+            position: 0u32,
+            producer_operation_id: 30u64,
+            structural_type_id: 1u64
+        },
+        |flow_ops|::StructuralPlaceDeclarationRow {
+            place_id: 2u64,
+            kind: |flow_ops|::PLACE_KIND_OPERATION_RESULT,
+            block_id: 1u64,
+            position: 0u32,
+            producer_operation_id: 31u64,
+            structural_type_id: 2u64
+        },
+        |flow_ops|::StructuralPlaceDeclarationRow {
+            place_id: 3u64,
+            kind: |flow_ops|::PLACE_KIND_OPERATION_RESULT,
+            block_id: 1u64,
+            position: 0u32,
+            producer_operation_id: 32u64,
+            structural_type_id: 1u64
+        }
+    ];
+    mutable borrow_ref_node: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_BOUNDARY_CALL);
+    borrow_ref_node.psi_operation_id = 30u64;
+    borrow_ref_node.boundary_id = 30u64;
+    borrow_ref_node.has_structural_result = true;
+    borrow_ref_node.result_place_id = 1u64;
+    borrow_ref_node.result_type_id = 1u64;
+    mutable borrow_pinned_node: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 1u32, |flow_ops|::OPERATION_BOUNDARY_CALL);
+    borrow_pinned_node.psi_operation_id = 32u64;
+    borrow_pinned_node.boundary_id = 32u64;
+    borrow_pinned_node.has_structural_result = true;
+    borrow_pinned_node.result_place_id = 3u64;
+    borrow_pinned_node.result_type_id = 1u64;
+    let ref_nodes: [|flow_ops|::UnitNodeInputRow; 2] = [borrow_ref_node, borrow_pinned_node];
+    let ref_blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 2u64 }];
+    let ref_status: u8 = |adapter|::adapt_function_unit(
+        @mutable test_buffers.outputs[0],
+        @mutable test_buffers.scratch,
+        res_types[0..2],
+        empty_zeroed[0..0],
+        empty_sum_slots[0..0],
+        res_boundaries[0..3],
+        cohort_fns[0..1],
+        formal_scalars[0..2],
+        matching_actuals[0..2],
+        current_fn,
+        |flow_ops|::SLOT_KIND_REFERENCES,
+        false,
+        res_decls[0..3],
+        empty_params[0..0],
+        ref_blocks[0..1],
+        empty_params[0..0],
+        ref_nodes[0..2],
+        closed_args[0..1],
+        empty_successors[0..0],
+        empty_bindings[0..0],
+        empty_indices[0..0],
+        empty_cases[0..0],
+        empty_cleanups[0..0]
+    );
+    require_true(ref_status == |flow_ops|::ADAPT_STATUS_OK);
+    // BorrowRef originates CALL_ORIGIN_NATIVE_ADDRESS, preserves storage, and suppresses provider invocation; BorrowPinnedMut preserves and keeps provider invocation.
+    require_true(!test_buffers.outputs[0].flow_steps[0].may_escape && !test_buffers.outputs[0].flow_steps[1].may_escape);
+    require_true(test_buffers.outputs[0].origination_count == 1u64);
+    require_true(test_buffers.outputs[0].originations[0].origin_kind == |flow_ops|::CALL_ORIGIN_NATIVE_ADDRESS);
+    require_true(test_buffers.outputs[0].call_count == 2u64 && !test_buffers.outputs[0].calls[0].represented && test_buffers.outputs[0].calls[1].represented
+        && test_buffers.outputs[0].calls[1].owner_id == 32u64);
+
+    // BorrowSlice under SLOT_KIND_VIEWS derives from its registered argument place and suppresses provider invocation.
+    let slice_params: [|flow_ops|::StructuralParameterRow; 1] = [|flow_ops|::StructuralParameterRow { place_id: 1u64, structural_type_id: 1u64, position: 0u32, access: |storage_access|::ACCESS_MUTABLE_BORROW, multiplicity: 0u8 }];
+    let slice_decls: [|flow_ops|::StructuralPlaceDeclarationRow; 2] = [
+        |flow_ops|::StructuralPlaceDeclarationRow {
+            place_id: 1u64,
+            kind: |flow_ops|::PLACE_KIND_PARAMETER,
+            block_id: 0u64,
+            position: 0u32,
+            producer_operation_id: 0u64,
+            structural_type_id: 1u64
+        },
+        |flow_ops|::StructuralPlaceDeclarationRow {
+            place_id: 2u64,
+            kind: |flow_ops|::PLACE_KIND_OPERATION_RESULT,
+            block_id: 1u64,
+            position: 0u32,
+            producer_operation_id: 31u64,
+            structural_type_id: 2u64
+        }
+    ];
+    mutable borrow_slice_node: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_BOUNDARY_CALL);
+    borrow_slice_node.psi_operation_id = 31u64;
+    borrow_slice_node.boundary_id = 31u64;
+    borrow_slice_node.has_structural_result = true;
+    borrow_slice_node.result_place_id = 2u64;
+    borrow_slice_node.result_type_id = 2u64;
+    borrow_slice_node.call_argument_offset = 0u64;
+    borrow_slice_node.call_argument_count = 1u64;
+    borrow_slice_node.source_exact_location = true;
+    let slice_nodes_ok: [|flow_ops|::UnitNodeInputRow; 1] = [borrow_slice_node];
+    let slice_blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 1u64 }];
+    let slice_ok_status: u8 = |adapter|::adapt_function_unit(
+        @mutable test_buffers.outputs[0],
+        @mutable test_buffers.scratch,
+        res_types[0..2],
+        empty_zeroed[0..0],
+        empty_sum_slots[0..0],
+        res_boundaries[0..3],
+        cohort_fns[0..1],
+        formal_scalars[0..2],
+        matching_actuals[0..2],
+        current_fn,
+        |flow_ops|::SLOT_KIND_VIEWS,
+        false,
+        slice_decls[0..2],
+        slice_params[0..1],
+        slice_blocks[0..1],
+        empty_params[0..0],
+        slice_nodes_ok[0..1],
+        closed_args[0..1],
+        empty_successors[0..0],
+        empty_bindings[0..0],
+        empty_indices[0..0],
+        empty_cases[0..0],
+        empty_cleanups[0..0]
+    );
+    require_true(slice_ok_status == |flow_ops|::ADAPT_STATUS_OK);
+    require_true(test_buffers.outputs[0].flow_steps[0].derivation_count == 1u64 && !test_buffers.outputs[0].flow_steps[0].may_escape);
+    require_true(test_buffers.outputs[0].call_count == 1u64 && !test_buffers.outputs[0].calls[0].represented);
+
+    // Negative twin: BorrowSlice with neither exact location, runtime-index prefix, nor fixed alternatives fails closed.
+    borrow_slice_node.source_exact_location = false;
+    let slice_nodes_bad: [|flow_ops|::UnitNodeInputRow; 1] = [borrow_slice_node];
+    let slice_bad_status: u8 = |adapter|::adapt_function_unit(
+        @mutable test_buffers.outputs[0],
+        @mutable test_buffers.scratch,
+        res_types[0..2],
+        empty_zeroed[0..0],
+        empty_sum_slots[0..0],
+        res_boundaries[0..3],
+        cohort_fns[0..1],
+        formal_scalars[0..2],
+        matching_actuals[0..2],
+        current_fn,
+        |flow_ops|::SLOT_KIND_VIEWS,
+        false,
+        slice_decls[0..2],
+        slice_params[0..1],
+        slice_blocks[0..1],
+        empty_params[0..0],
+        slice_nodes_bad[0..1],
+        closed_args[0..1],
+        empty_successors[0..0],
+        empty_bindings[0..0],
+        empty_indices[0..0],
+        empty_cases[0..0],
+        empty_cleanups[0..0]
+    );
+    require_true(slice_bad_status == |flow_ops|::ADAPT_STATUS_INVALID_OPERATION_CONTRACT);
+
     // Negative twin: duplicate callee in cohort refuses on adapt_module_call_flow.
     let dup_callee_cohort: [|flow_ops|::FunctionSummaryInputRow; 2] = [
         make_basic_function(2u64, 1u64),

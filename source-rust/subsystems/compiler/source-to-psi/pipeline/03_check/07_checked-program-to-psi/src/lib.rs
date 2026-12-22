@@ -12,9 +12,8 @@
 //   requests, queries, filesystem calls), publishes lowered declaration
 //   operands, checks the host `BuildPlan` receiver, and recovers owned value
 //   shapes for native locators.
-// - `provider_supply`: walks the call graph to resolve reachable boundary
-//   requirements under `Build > NativeBinding > TargetDefault` precedence and
-//   seals target provider demand to the published artifact.
+// - `provider_supply`: classifies primitive and accessor boundaries and seals
+//   closed provider demand to the published artifact.
 // - `source`: attaches authenticated `TerminalSourceSelections` and issues
 //   per-declaration entry and calling-policy custody metadata.
 
@@ -113,11 +112,7 @@ pub use production::custody::{
     ProducedTerminalProgram, Section6InterfaceBundle,
     emit_section6_interface_bundle_from_checked_program,
 };
-pub use provider_supply::{
-    PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SourceProviderDemand,
-    SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest, UnchosenSupply,
-    choose_supply,
-};
+pub use provider_supply::{PublishedTargetProviders, SourceProviderDemand};
 
 #[cfg(test)]
 pub(crate) fn empty_test_machine(

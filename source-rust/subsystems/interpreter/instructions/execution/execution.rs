@@ -255,7 +255,6 @@ impl<'artifact> TerminalExecution<'artifact> {
                 });
                 let direct_charge = compiled.is_some()
                     && !self.retired_storage_dirty
-                    && self.account.is_none()
                     && self.awaiting_effect.is_none()
                     && self.owned_step.is_none()
                     && self.call_observations.is_none()
@@ -265,7 +264,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                         return meter_status(error);
                     }
                 } else {
-                    if self.retired_storage_dirty || self.account.is_some() {
+                    if self.retired_storage_dirty {
                         self.collect_retired_descriptor_storage(None);
                     }
                     let pending_component = matches!(
@@ -318,7 +317,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     continue;
                 }
                 // A directly charged operation can still decline the compiled path.
-                if direct_charge && (self.retired_storage_dirty || self.account.is_some()) {
+                if direct_charge && self.retired_storage_dirty {
                     self.collect_retired_descriptor_storage(None);
                 }
                 let selected = self.select_operation_projections(operation)?;
@@ -637,6 +636,17 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     FloatResultPolicy => flow execute_float_result_policy
                                     }
                                 );
+                if matches!(
+                    operation.kind,
+                    OperationKind::MoveStructuralField { .. }
+                        | OperationKind::MoveStructuralValue { .. }
+                        | OperationKind::TransformContent { .. }
+                        | OperationKind::DecomposeStructuralValue { .. }
+                        | OperationKind::StoreStructuralField { .. }
+                        | OperationKind::BoundaryCall { .. }
+                ) {
+                    self.mark_retired_storage_dirty_if_needed();
+                }
                 match flow {
                     OperationFlow::Advance => {
                         if self.entry_results.is_some()
@@ -658,7 +668,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 }
                 self.next_operation += 1;
             }
-            if self.retired_storage_dirty || self.account.is_some() {
+            if self.retired_storage_dirty {
                 self.collect_retired_descriptor_storage(None);
             }
             let (terminator, compiled) = block.terminator();
@@ -687,18 +697,37 @@ impl<'artifact> TerminalExecution<'artifact> {
                     crate::instructions::vm::CompiledTerminator::FastReturnScalar {
                         value_slot,
                         expected_type,
-                        has_structural_locals,
+                        has_primitive_locals,
+                        cleanup_actions,
                     } => self.try_execute_fast_return(
                         Some((*value_slot, *expected_type)),
-                        *has_structural_locals,
+                        *has_primitive_locals,
+                        cleanup_actions,
                         terminator,
                         meter,
                     )?,
                     crate::instructions::vm::CompiledTerminator::FastReturnUnit {
-                        has_structural_locals,
+                        has_primitive_locals,
+                        cleanup_actions,
                     } => self.try_execute_fast_return(
                         None,
-                        *has_structural_locals,
+                        *has_primitive_locals,
+                        cleanup_actions,
+                        terminator,
+                        meter,
+                    )?,
+                    crate::instructions::vm::CompiledTerminator::FastReturnStructural {
+                        source,
+                        expected_type,
+                        multiplicity,
+                        has_primitive_locals,
+                        cleanup_actions,
+                    } => self.try_execute_fast_return_structural(
+                        *source,
+                        *expected_type,
+                        *multiplicity,
+                        *has_primitive_locals,
+                        cleanup_actions,
                         terminator,
                         meter,
                     )?,

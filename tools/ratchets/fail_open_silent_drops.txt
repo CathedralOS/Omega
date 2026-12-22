@@ -154,8 +154,6 @@
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/examination.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/witnesses.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs
-3 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/provider_supply.rs
-1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/validation.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_inputs/case_membership.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_inputs/contents.rs
@@ -394,7 +392,7 @@
 7 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/results_and_case_conditions.omg
 6 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/storage_and_access.omg
 15 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/unit_flow_adapter.omg
-50 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/unit_flow_operations_and_calls.omg
+48 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/unit_flow_operations_and_calls.omg
 58 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/graph/dominance.omg
 6 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/graph/proof_and_graph.omg
 1 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/identity/operation_and_unit_identity.omg
@@ -767,7 +765,6 @@
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/machines.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/place_uses.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg
-2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source/publication_package_review/package_review.omg
 3 source/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.omg
 6 source/subsystems/compiler/source-to-psi/representations/lowered-program/proofs/propositions.omg
 2 source/subsystems/compiler/source-to-psi/representations/lowered-program/proofs/propositions_arena.omg

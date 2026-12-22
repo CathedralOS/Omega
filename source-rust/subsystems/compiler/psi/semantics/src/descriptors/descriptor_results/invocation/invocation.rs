@@ -347,20 +347,12 @@ impl DescriptorMachine {
         tracks_native_addresses: bool,
     ) -> Option<()> {
         let needs_native_addresses = tracks_native_addresses
-            || result.is_some_and(|result| {
-                terminal_psi::structural_type_contains_reference_by(
-                    |id| types.find(id),
-                    result.structural_type,
-                )
-            })
+            || result.is_some_and(|result| types.contains_reference(result.structural_type))
             || structural_parameters.iter().any(|formal| {
                 matches!(
                     formal.access,
                     StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
-                ) && terminal_psi::structural_type_contains_reference_by(
-                    |id| types.find(id),
-                    formal.structural_type,
-                )
+                ) && types.contains_reference(formal.structural_type)
             });
         if needs_native_addresses {
             for (formal, actual) in scalar_bindings {

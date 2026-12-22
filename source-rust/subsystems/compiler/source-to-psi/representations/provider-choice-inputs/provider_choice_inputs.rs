@@ -7,7 +7,7 @@
 // this crate so stages before native planning can validate requirements and
 // carry authored provenance without retaining `TypedTrees`.
 //
-// `ProviderSelection` and `TargetProviderDefaults` capture what Build chose
+// `ProviderSelection` captures what Build chose
 // for a boundary trait, requirement, or operator family. `NativeBindingSelection`
 // and `NativeBuildSupply` capture a concrete native binding produced by Build
 // along with its evaluation receipt. Because callers may need to validate
@@ -280,12 +280,7 @@ pub struct ProviderSelection {
     pub composition_mode: CompositionMode,
     pub origin: source_declarations::declaration_selection::BuildSelectionOrigin,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TargetProviderDefaults {
-    pub target: Option<String>,
-    pub machines: Vec<symbols::SymbolHandle>,
-    pub selections: Vec<ProviderSelection>,
-}
+
 impl ProviderOperatorFamilySelection {
     pub fn new(
         package: Option<semantic_vocabulary::PackageKeyIdentity>,

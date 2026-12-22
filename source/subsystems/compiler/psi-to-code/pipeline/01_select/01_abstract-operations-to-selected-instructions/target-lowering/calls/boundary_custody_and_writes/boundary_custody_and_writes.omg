@@ -16,6 +16,7 @@ public const MAX_QUALIFICATIONS: u64 = 16u64;
 public const ARCH_X86_64: u8 = 0u8;
 public const ARCH_AARCH64: u8 = 1u8;
 public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_ALPHA: u8 = 3u8;
 
 public const OBJ_ELF: u8 = 0u8;
 public const OBJ_MACHO: u8 = 1u8;
@@ -43,6 +44,8 @@ public const REAL_LINUX_WRITE_LINE: u8 = 1u8;
 public const REAL_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
 public const REAL_DIRECT_PORT_READ_U8: u8 = 4u8;
 public const REAL_UNSUPPORTED: u8 = 5u8;
+public const REAL_ALPHA_CONSOLE_READ_BYTE: u8 = 6u8;
+public const REAL_ALPHA_CONSOLE_WRITE_BYTE: u8 = 7u8;
 
 // TerminalAccessorKind tags
 public const ACC_READ: u8 = 0u8;
@@ -94,14 +97,16 @@ public data BuiltinBoundaryCallSpec [copy] {
     linux_literal_matches: bool8;
     i32_arg_and_shape_valid: bool8;
     direct_port_rax_1byte: bool8;
+    alpha_console_scalar_valid: bool8;
 }
 
 public machine validate_builtin_boundary_call(
     spec: @BuiltinBoundaryCallSpec
 ) -> u8 {
-    // Result-kind envelope check: DirectPortReadU8 must return Scalar;
-    // all other supported realizations must return Unit.
-    let envelope_ok: bool8 = match spec.realization == REAL_DIRECT_PORT_READ_U8 {
+    // Result-kind envelope check: DirectPortReadU8 and AlphaConsoleReadByte
+    // must return Scalar; all other supported realizations must return Unit.
+    let expects_scalar_result: bool8 = spec.realization == REAL_DIRECT_PORT_READ_U8 || spec.realization == REAL_ALPHA_CONSOLE_READ_BYTE;
+    let envelope_ok: bool8 = match expects_scalar_result {
         true -> spec.result_kind == RES_SCALAR,
         false -> spec.result_kind == RES_UNIT
     };
@@ -130,6 +135,18 @@ public machine validate_builtin_boundary_call(
                 4u8 ->
                     match (spec.arch == ARCH_X86_64 && spec.scalar_arg_count == 0u64 && spec.decl_scalar_param_count == 0u64 && spec.claim_source_count == 0u64
                             && spec.receipt_count == 0u64 && spec.all_struct_paths_empty && spec.all_struct_args_known && spec.direct_port_rax_1byte) {
+                        true -> ERR_OK,
+                        _ -> ERR_REALIZATION_MISMATCH
+                    },
+                6u8 ->
+                    match (spec.arch == ARCH_ALPHA && spec.scalar_arg_count == 0u64 && spec.decl_scalar_param_count == 0u64 && spec.decl_struct_param_count == 0u64
+                            && spec.struct_arg_count == 0u64 && spec.claim_source_count == 0u64 && spec.receipt_count == 0u64 && spec.alpha_console_scalar_valid) {
+                        true -> ERR_OK,
+                        _ -> ERR_REALIZATION_MISMATCH
+                    },
+                7u8 ->
+                    match (spec.arch == ARCH_ALPHA && spec.scalar_arg_count == 1u64 && spec.decl_scalar_param_count == 1u64 && spec.decl_struct_param_count == 0u64
+                            && spec.struct_arg_count == 0u64 && spec.alpha_console_scalar_valid) {
                         true -> ERR_OK,
                         _ -> ERR_REALIZATION_MISMATCH
                     },

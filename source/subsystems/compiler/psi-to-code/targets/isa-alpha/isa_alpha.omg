@@ -124,6 +124,28 @@ public machine alpha_emit_atomic_fence(
     |ops|::emit_atomic_fence(has_result)
 }
 
+public machine alpha_emit_console_read_byte(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8
+) -> bool8 {
+    |ops|::emit_alpha_console_read_byte(t, out, dst_reg)
+}
+
+public machine alpha_emit_console_write_byte(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    src_reg: u8
+) -> bool8 {
+    |ops|::emit_alpha_console_write_byte(t, out, src_reg)
+}
+
+public machine alpha_select_core_resident_operation(
+    op_kind: u8
+) -> bool8 {
+    |ops|::select_alpha_core_resident_operation(op_kind)
+}
+
 // 6. tape.omg
 public machine alpha_tape_byte(
     t: @mutable |tape|::Tape,

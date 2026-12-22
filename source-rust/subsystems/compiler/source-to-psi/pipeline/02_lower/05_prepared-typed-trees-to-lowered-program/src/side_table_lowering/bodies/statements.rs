@@ -11,15 +11,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         is_tail: bool,
         out: &mut Vec<Statement>,
     ) -> Checked<()> {
-        let node = self
-            .context
-            .syntax
-            .statements
-            .statement(statement_handle)
-            .clone();
+        let syntax = self.context.syntax;
+        let node = syntax.statements.statement(statement_handle);
         if let Some((pat_expr, _)) = self.active_pattern_case {
             let keeps_pattern_case = matches!(
-                &node,
+                node,
                 StatementNode::LocalData(local)
                     if local.role == language_core::LocalBindingRole::Value
                         && local.initial_value.is_valid()
@@ -1067,7 +1063,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 });
                 Ok(())
             }
-            StatementNode::Expression(expr_handle) => {
+            &StatementNode::Expression(expr_handle) => {
                 if self.collection_store(expr_handle, out)? {
                     return Ok(());
                 }
@@ -1146,7 +1142,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 });
                 Ok(())
             }
-            StatementNode::Dispatch(dispatch_handle) => {
+            &StatementNode::Dispatch(dispatch_handle) => {
                 let dispatch = self
                     .context
                     .syntax
@@ -2021,7 +2017,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     out,
                 )
             }
-            StatementNode::Assembly(assembly_handle) => {
+            &StatementNode::Assembly(assembly_handle) => {
                 let graph = self
                     .context
                     .syntax
@@ -2108,7 +2104,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 });
                 Ok(())
             }
-            StatementNode::AuthoredAssembly(authored_handle) => {
+            &StatementNode::AuthoredAssembly(authored_handle) => {
                 super::super::authored_assembly::lower_authored_assembly(
                     self,
                     authored_handle,

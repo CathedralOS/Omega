@@ -1,0 +1,4 @@
+data Counter { count: AtomicU64; }
+machine set(counter: @mutable Counter) { counter.count = 9u64; }
+
+machine main() -> u8 { 42 }

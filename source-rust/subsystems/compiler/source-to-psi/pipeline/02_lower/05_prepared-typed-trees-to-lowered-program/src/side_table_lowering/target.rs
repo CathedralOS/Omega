@@ -11,8 +11,7 @@ use semantic_vocabulary::IntegerType;
 #[derive(Debug, Clone)]
 pub struct SideTableOpaqueRepresentationInput {
     pub opaque_symbol_id: u32,
-    pub carrier_symbol_id: u32,
-    pub carrier_type_reference: Option<syntax_trees::types::TypeReferenceHandle>,
+    pub carrier_type_reference: syntax_trees::types::TypeReferenceHandle,
     pub application: application_identity::opaque_representations::SelectedOpaqueApplication,
 }
 

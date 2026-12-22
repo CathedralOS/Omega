@@ -85,3 +85,27 @@ public machine boundary_custody_lower_packed_simd_operation_into(
 ) -> u8 {
     |odl|::lower_packed_simd_operation_into(counts, homes, ops, spec)
 }
+
+public machine boundary_custody_execution_admits_moved_references(
+    execution_kind: u8
+) -> bool8 {
+    |odl|::boundary_execution_admits_moved_references(execution_kind)
+}
+
+public machine boundary_custody_validate_core_resident_lowering(
+    spec: @|odl|::CoreResidentLoweringSpec
+) -> |odl|::CoreResidentLoweringOutcome {
+    |odl|::validate_and_classify_core_resident_lowering(spec)
+}
+
+public machine boundary_custody_validate_core_resident_pinned_field_mut(
+    spec: @|odl|::CoreResidentPinnedFieldMutSpec
+) -> |odl|::CoreResidentLoweringOutcome {
+    |odl|::validate_and_classify_core_resident_pinned_field_mut(spec)
+}
+
+public machine boundary_custody_validate_core_each_lowering(
+    spec: @|odl|::CoreEachLoweringSpec
+) -> |odl|::CoreResidentLoweringOutcome {
+    |odl|::validate_and_classify_core_each_lowering(spec)
+}

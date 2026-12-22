@@ -444,10 +444,41 @@ public machine test_runtime_boundaries_shared_receivers_and_folded_entry()
     assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, true, false, false, false));
     assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_OWNED_ACTIVATION, false, false, false, false));
     assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_CORE_RESIDENT, false, false, false, false));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(
+        |target_supply_rules|::EXECUTION_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
+        false,
+        false,
+        false,
+        false
+    ));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_CORE_EACH, false, false, false, false));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(
+        |target_supply_rules|::EXECUTION_KIND_ALPHA_CONSOLE_READ_BYTE,
+        false,
+        false,
+        false,
+        false
+    ));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(
+        |target_supply_rules|::EXECUTION_KIND_ALPHA_CONSOLE_WRITE_BYTE,
+        false,
+        false,
+        false,
+        false
+    ));
     assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, false, true, false, false));
     assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_ACCESS_VIEW, false, false, true, false));
     assert_true(!|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_ACCESS_VIEW, false, false, false, false));
     assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, false, false, false, true));
+
+    // Negative twins: retired/unknown execution kinds fail closed even with auxiliary flags set.
+    assert_true(!|target_supply_rules|::is_valid_execution_kind(0u64));
+    assert_true(!|target_supply_rules|::is_valid_execution_kind(5u64));
+    assert_true(!|target_supply_rules|::is_valid_execution_kind(12u64));
+    assert_true(!|target_supply_rules|::is_valid_execution_kind(19u64));
+    assert_true(!|target_supply_rules|::is_runtime_handled_boundary_execution(0u64, true, true, true, true));
+    assert_true(!|target_supply_rules|::is_runtime_handled_boundary_execution(5u64, false, false, false, false));
+    assert_true(!|target_supply_rules|::is_runtime_handled_boundary_execution(19u64, true, false, false, false));
 
     // Shared inherited receiver conflict detection (mirrors Rust `shared_inherited_receiver_compares_calling_promises`).
     let left: |target_supply_rules|::ProviderReceiverRow = |target_supply_rules|::ProviderReceiverRow {

@@ -240,6 +240,9 @@ public data StructuralOpKind [copy] {
     case DecomposeStructuralValue;
     case EstablishTrivialAffineLocal;
     case BoundarySettlement;
+    case CoreResidentStore;
+    case CoreResidentLoad;
+    case CoreResidentProject;
     case Call;
     case Other;
 }
@@ -279,6 +282,7 @@ public data StructuralDispatchTarget [copy] {
     case NormalizedForeign;
     case NoOpStructural;
     case BoundarySettlementRecorded;
+    case CoreResident;
     case UnitCall;
 }
 
@@ -2372,6 +2376,22 @@ public machine dispatch_structural_operation(
         StructuralOpKind::DecomposeStructuralValue -> dispatch_noop_structural(row.has_result),
         StructuralOpKind::EstablishTrivialAffineLocal -> dispatch_noop_structural(row.has_result),
         StructuralOpKind::BoundarySettlement -> dispatch_boundary_settlement(st, settlements, row),
+        StructuralOpKind::CoreResidentStore -> StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::CoreResident
+            },
+        StructuralOpKind::CoreResidentLoad -> StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::CoreResident
+            },
+        StructuralOpKind::CoreResidentProject ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::CoreResident
+            },
         StructuralOpKind::Call ->
             match row.has_result {
                 true -> StructuralDispatchResult {

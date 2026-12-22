@@ -183,7 +183,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn lower_call_expression(
         &mut self,
         handle: ExpressionHandle,
-        call: Box<syntax_trees::expression::TableCallExpression>,
+        call: &syntax_trees::expression::TableCallExpression,
         result_type: Option<ValueType>,
         expected: Option<ValueType>,
         suspension_position: bool,
@@ -191,7 +191,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     ) -> Checked<Expression> {
         self.lower_call_row(
             handle,
-            (&call, None),
+            (call, None),
             result_type,
             expected,
             suspension_position,

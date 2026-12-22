@@ -1,0 +1,986 @@
+// 1:1 port of instruction-selection/selection/structural/storage/core_resident.rs.
+// Lowers `CoreResidentStore`, `CoreResidentLoad`, and `CoreResidentProject`
+// into direct memory loads/stores, bulk zero/copy ops, byte copies, and
+// reference/handle descriptors (`core/memory/resident.omg`).
+
+use activation/activation_and_local_storage_lowering.omg as als;
+
+public data CoreResidentInstKind [copy] {
+    case FrameAddressLocal;
+    case Load64;
+    case StoreScalar;
+    case StoreWide;
+    case ByteCopy;
+    case ZeroBytes;
+    case CopyBytes;
+    case AddressOffset;
+    case MaterializeI64;
+    case WriteDescriptor;
+}
+
+public data CoreResidentOpKind [copy] {
+    case Store;
+    case Load;
+    case Project;
+}
+
+public data CoreResidentValueSourceKind [copy] {
+    case Scalar;
+    case Structural;
+    case ZeroBytes;
+    case CopyBytes;
+}
+
+public data CoreResidentAddressSourceKind [copy] {
+    case ScalarAddress;
+    case Slice;
+    case PinnedField;
+    case PlaceAddress;
+}
+
+public data CoreResidentLoweringKeys [copy] {
+    frame_address: u32;
+    load64: u32;
+    store_scalar: u32;
+    store_wide: u32;
+    byte_copy: u32;
+    zero_bytes: u32;
+    copy_bytes: u32;
+    address_offset: u32;
+    materialize_i64: u32;
+    write_descriptor: u32;
+}
+
+public data CoreResidentInst [copy] {
+    kind: CoreResidentInstKind;
+    constraint_key: u32;
+    place: u64;
+    byte_offset: u32;
+    byte_width: u32;
+    imm_u64: u64;
+    operand0: u32;
+    operand1: u32;
+    operand2: u32;
+    operand3: u32;
+    operand4: u32;
+    has_second_word: bool8;
+}
+
+public data CoreResidentLoweringState [copy] {
+    keys: CoreResidentLoweringKeys;
+    next_vreg: u32;
+    slot_len: u64;
+    inst_len: u64;
+    footprint_len: u64;
+    pointer_len: u64;
+}
+
+public data CoreResidentEmitSpec [copy] {
+    op_kind: CoreResidentOpKind;
+    operation: u64;
+    row_has_result: bool8;
+    result_place: u64;
+    result_byte_size: u32;
+    result_alignment: u32;
+    // Address / scalar operands
+    address_resolved: bool8;
+    address_vreg: u32;
+    // Store value source
+    value_source_kind: CoreResidentValueSourceKind;
+    scalar_is_wide: bool8;
+    scalar_resolved: bool8;
+    scalar_type_matches: bool8;
+    scalar_vreg_or_slot: u32;
+    source_place: u64;
+    value_byte_offset: u32;
+    value_byte_size: u32;
+    source_address_resolved: bool8;
+    source_address_vreg: u32;
+    byte_length_resolved: bool8;
+    byte_length_vreg: u32;
+    // Project address source & second word
+    address_source_kind: CoreResidentAddressSourceKind;
+    slice_count_resolved: bool8;
+    slice_count_vreg: u32;
+    pinned_addr_offset: u32;
+    field_byte_offset: u32;
+    has_scalar_codec: bool8;
+    scalar_codec_bits: u64;
+}
+
+data CorePtrLookup [copy] {
+    found: bool8;
+    vreg: u32;
+}
+
+data CoreProjectAddrResult [copy] {
+    status: u8;
+    address_vreg: u32;
+    has_slice_count: bool8;
+    slice_count_vreg: u32;
+}
+
+machine zero_slot_id(
+) -> |als|::SelectedLocalSlotId {
+    |als|::SelectedLocalSlotId {
+        kind: |als|::LocalSlotKind::StructuralLocal,
+        site_id: 0u64,
+        place_or_arg: 0u64
+    }
+}
+
+machine alloc_vreg(
+    state: @mutable CoreResidentLoweringState
+) -> u32 {
+    let allocated: u32 = state.next_vreg;
+    transition allocated < 4294967295u32 {
+        true -> {
+            state.next_vreg = allocated + 1u32;
+            allocated
+        },
+        false -> allocated
+    }
+}
+
+machine push_slot(
+    state: @mutable CoreResidentLoweringState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    slot_id: |als|::SelectedLocalSlotId,
+    byte_size: u32,
+    alignment: u16
+) -> u8 {
+    let slot_index: u64 = state.slot_len;
+    transition slot_index >= slots.length {
+        true -> |als|::ST_ERR_CAPACITY,
+        false -> {
+            slots[slot_index] = |als|::SelectedLocalSlot { id: slot_id, byte_size: byte_size, alignment: alignment };
+            state.slot_len = slot_index + 1u64;
+            |als|::ST_OK
+        }
+    }
+}
+
+machine push_inst(
+    state: @mutable CoreResidentLoweringState,
+    instructions: @mutable [CoreResidentInst],
+    instruction: CoreResidentInst
+) -> u8 {
+    let inst_index: u64 = state.inst_len;
+    transition inst_index >= instructions.length {
+        true -> |als|::ST_ERR_CAPACITY,
+        false -> {
+            instructions[inst_index] = instruction;
+            state.inst_len = inst_index + 1u64;
+            |als|::ST_OK
+        }
+    }
+}
+
+machine push_footprint(
+    state: @mutable CoreResidentLoweringState,
+    footprints: @mutable [|als|::StorageFootprint],
+    role: |als|::StorageFootprintRole,
+    place: u64,
+    slot_id: |als|::SelectedLocalSlotId,
+    byte_offset: u32,
+    byte_count: u32
+) -> u8 {
+    let fp_index: u64 = state.footprint_len;
+    transition fp_index >= footprints.length {
+        true -> |als|::ST_ERR_CAPACITY,
+        false -> {
+            footprints[fp_index] = |als|::StorageFootprint {
+                role: role,
+                place: place,
+                slot: slot_id,
+                byte_offset: byte_offset,
+                byte_count: byte_count,
+                has_runtime_indices: false
+            };
+            state.footprint_len = fp_index + 1u64;
+            |als|::ST_OK
+        }
+    }
+}
+
+machine push_pointer(
+    state: @mutable CoreResidentLoweringState,
+    pointers: @mutable [|als|::StoragePointerEntry],
+    place: u64,
+    vreg: u32
+) -> u8 {
+    let ptr_index: u64 = state.pointer_len;
+    transition ptr_index >= pointers.length {
+        true -> |als|::ST_ERR_CAPACITY,
+        false -> {
+            pointers[ptr_index] = |als|::StoragePointerEntry { place: place, vreg: vreg };
+            state.pointer_len = ptr_index + 1u64;
+            |als|::ST_OK
+        }
+    }
+}
+
+machine find_pointer_loop(
+    pointers: @[|als|::StoragePointerEntry],
+    count: u64,
+    place: u64,
+    cursor: u64
+) -> CorePtrLookup
+    requires count <= pointers.length && cursor <= count
+    terminates by count - cursor {
+    transition cursor < count {
+        false -> CorePtrLookup { found: false, vreg: 0u32 },
+        true ->
+            match pointers[cursor].place == place {
+                true -> CorePtrLookup { found: true, vreg: pointers[cursor].vreg },
+                false -> find_pointer_loop(pointers, count, place, cursor + 1u64)
+            }
+    }
+}
+
+machine emit_load_u64(
+    state: @mutable CoreResidentLoweringState,
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    place: u64,
+    base_ptr: u32,
+    byte_offset: u32
+) -> |als|::VregEmitResult {
+    transition state.keys.load64 == 0u32 {
+        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+        false -> {
+            let loaded_vreg: u32 = alloc_vreg(state);
+            let fp_status: u8 = push_footprint(state, footprints, |als|::StorageFootprintRole::ReadPlace, place, zero_slot_id(), byte_offset, 8u32);
+            transition fp_status != |als|::ST_OK {
+                true -> |als|::VregEmitResult { status: fp_status, vreg: 0u32 },
+                false -> {
+                    let inst_status: u8 = push_inst(
+                        state,
+                        instructions,
+                        CoreResidentInst {
+                            kind: CoreResidentInstKind::Load64,
+                            constraint_key: state.keys.load64,
+                            place: place,
+                            byte_offset: byte_offset,
+                            byte_width: 8u32,
+                            imm_u64: 0u64,
+                            operand0: base_ptr,
+                            operand1: loaded_vreg,
+                            operand2: 0u32,
+                            operand3: 0u32,
+                            operand4: 0u32,
+                            has_second_word: false
+                        }
+                    );
+                    |als|::VregEmitResult { status: inst_status, vreg: loaded_vreg }
+                }
+            }
+        }
+    }
+}
+
+machine follow_pointer_offsets_loop(
+    state: @mutable CoreResidentLoweringState,
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    place: u64,
+    pointer_offsets: @[u32],
+    cursor: u64,
+    current_ptr: u32
+) -> |als|::VregEmitResult
+    requires cursor <= pointer_offsets.length
+    terminates by pointer_offsets.length - cursor {
+    transition cursor < pointer_offsets.length {
+        false -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: current_ptr },
+        true -> {
+            let next_ptr: |als|::VregEmitResult = emit_load_u64(state, instructions, footprints, place, current_ptr, pointer_offsets[cursor]);
+            transition next_ptr.status != |als|::ST_OK {
+                true -> next_ptr,
+                false -> follow_pointer_offsets_loop(state, instructions, footprints, place, pointer_offsets, cursor + 1u64, next_ptr.vreg)
+            }
+        }
+    }
+}
+
+machine resolve_and_follow_pointer_offsets(
+    state: @mutable CoreResidentLoweringState,
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    pointers: @[|als|::StoragePointerEntry],
+    place: u64,
+    pointer_offsets: @[u32]
+) -> |als|::VregEmitResult {
+    transition state.pointer_len <= pointers.length {
+        false -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+        true -> {
+            let found_base: CorePtrLookup = find_pointer_loop(pointers, state.pointer_len, place, 0u64);
+            match found_base.found {
+                false -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                true -> follow_pointer_offsets_loop(state, instructions, footprints, place, pointer_offsets, 0u64, found_base.vreg)
+            }
+        }
+    }
+}
+
+machine allocate_local_result_home(
+    state: @mutable CoreResidentLoweringState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    operation: u64,
+    result_place: u64,
+    result_byte_size: u32,
+    result_alignment: u32
+) -> |als|::VregEmitResult {
+    let slot_size: u32 = match result_byte_size >= 1u32 {
+        true -> result_byte_size,
+        false -> 1u32
+    };
+    let clamped_alignment: u32 = match result_alignment >= 1u32 {
+        true -> result_alignment,
+        false -> 1u32
+    };
+    transition clamped_alignment > 65535u32 || state.keys.frame_address == 0u32 {
+        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+        false -> {
+            let slot_id: |als|::SelectedLocalSlotId = |als|::SelectedLocalSlotId {
+                kind: |als|::LocalSlotKind::StructuralLocal,
+                site_id: operation,
+                place_or_arg: result_place
+            };
+            let slot_status: u8 = push_slot(state, slots, slot_id, slot_size, clamped_alignment as u16);
+            transition slot_status != |als|::ST_OK {
+                true -> |als|::VregEmitResult { status: slot_status, vreg: 0u32 },
+                false -> {
+                    let home_vreg: u32 = alloc_vreg(state);
+                    let fp_status: u8 = push_footprint(state, footprints, |als|::StorageFootprintRole::AddressLocal, result_place, slot_id, 0u32, slot_size);
+                    transition fp_status != |als|::ST_OK {
+                        true -> |als|::VregEmitResult { status: fp_status, vreg: 0u32 },
+                        false -> {
+                            let inst_status: u8 = push_inst(
+                                state,
+                                instructions,
+                                CoreResidentInst {
+                                    kind: CoreResidentInstKind::FrameAddressLocal,
+                                    constraint_key: state.keys.frame_address,
+                                    place: result_place,
+                                    byte_offset: 0u32,
+                                    byte_width: slot_size,
+                                    imm_u64: operation,
+                                    operand0: home_vreg,
+                                    operand1: 0u32,
+                                    operand2: 0u32,
+                                    operand3: 0u32,
+                                    operand4: 0u32,
+                                    has_second_word: false
+                                }
+                            );
+                            |als|::VregEmitResult { status: inst_status, vreg: home_vreg }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_store_scalar_payload(
+    state: @mutable CoreResidentLoweringState,
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    spec: @CoreResidentEmitSpec
+) -> u8 {
+    match !spec.scalar_resolved || !spec.scalar_type_matches {
+        true -> |als|::ST_ERR_INVALID,
+        false ->
+            match spec.scalar_is_wide {
+                true ->
+                    match state.keys.store_wide == 0u32 {
+                        true -> |als|::ST_ERR_INVALID,
+                        false ->
+                            push_inst(
+                                state,
+                                instructions,
+                                CoreResidentInst {
+                                    kind: CoreResidentInstKind::StoreWide,
+                                    constraint_key: state.keys.store_wide,
+                                    place: spec.result_place,
+                                    byte_offset: 0u32,
+                                    byte_width: spec.value_byte_size,
+                                    imm_u64: 0u64,
+                                    operand0: spec.address_vreg,
+                                    operand1: spec.scalar_vreg_or_slot,
+                                    operand2: 0u32,
+                                    operand3: 0u32,
+                                    operand4: 0u32,
+                                    has_second_word: false
+                                }
+                            )
+                    },
+                false ->
+                    match spec.value_byte_size > 255u32 || state.keys.store_scalar == 0u32 {
+                        true -> |als|::ST_ERR_INVALID,
+                        false -> {
+                            let fp_status: u8 = push_footprint(
+                                state,
+                                footprints,
+                                |als|::StorageFootprintRole::WriteLocal,
+                                spec.result_place,
+                                zero_slot_id(),
+                                0u32,
+                                spec.value_byte_size
+                            );
+                            transition fp_status != |als|::ST_OK {
+                                true -> fp_status,
+                                false ->
+                                    push_inst(
+                                        state,
+                                        instructions,
+                                        CoreResidentInst {
+                                            kind: CoreResidentInstKind::StoreScalar,
+                                            constraint_key: state.keys.store_scalar,
+                                            place: spec.result_place,
+                                            byte_offset: 0u32,
+                                            byte_width: spec.value_byte_size,
+                                            imm_u64: 0u64,
+                                            operand0: spec.address_vreg,
+                                            operand1: spec.scalar_vreg_or_slot,
+                                            operand2: 0u32,
+                                            operand3: 0u32,
+                                            operand4: 0u32,
+                                            has_second_word: false
+                                        }
+                                    )
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine emit_store_structural_payload(
+    state: @mutable CoreResidentLoweringState,
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    pointers: @[|als|::StoragePointerEntry],
+    pointer_offsets: @[u32],
+    spec: @CoreResidentEmitSpec
+) -> u8 {
+    match spec.value_byte_size == 0u32 {
+        true -> |als|::ST_OK,
+        false ->
+            match state.keys.byte_copy == 0u32 {
+                true -> |als|::ST_ERR_INVALID,
+                false -> {
+                    let src_ptr: |als|::VregEmitResult = resolve_and_follow_pointer_offsets(
+                        state,
+                        instructions,
+                        footprints,
+                        pointers,
+                        spec.source_place,
+                        pointer_offsets
+                    );
+                    transition src_ptr.status != |als|::ST_OK {
+                        true -> src_ptr.status,
+                        false ->
+                            push_inst(
+                                state,
+                                instructions,
+                                CoreResidentInst {
+                                    kind: CoreResidentInstKind::ByteCopy,
+                                    constraint_key: state.keys.byte_copy,
+                                    place: spec.result_place,
+                                    byte_offset: spec.value_byte_offset,
+                                    byte_width: spec.value_byte_size,
+                                    imm_u64: spec.source_place,
+                                    operand0: src_ptr.vreg,
+                                    operand1: spec.address_vreg,
+                                    operand2: 0u32,
+                                    operand3: 0u32,
+                                    operand4: 0u32,
+                                    has_second_word: false
+                                }
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine emit_store_payload(
+    state: @mutable CoreResidentLoweringState,
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    pointers: @[|als|::StoragePointerEntry],
+    pointer_offsets: @[u32],
+    spec: @CoreResidentEmitSpec
+) -> u8 {
+    match spec.value_source_kind {
+        CoreResidentValueSourceKind::Scalar -> emit_store_scalar_payload(state, instructions, footprints, spec),
+        CoreResidentValueSourceKind::Structural -> emit_store_structural_payload(state, instructions, footprints, pointers, pointer_offsets, spec),
+        CoreResidentValueSourceKind::ZeroBytes ->
+            match !spec.byte_length_resolved || state.keys.zero_bytes == 0u32 {
+                true -> |als|::ST_ERR_INVALID,
+                false -> {
+                    let cursor_vreg: u32 = alloc_vreg(state);
+                    push_inst(
+                        state,
+                        instructions,
+                        CoreResidentInst {
+                            kind: CoreResidentInstKind::ZeroBytes,
+                            constraint_key: state.keys.zero_bytes,
+                            place: spec.result_place,
+                            byte_offset: 0u32,
+                            byte_width: 0u32,
+                            imm_u64: 0u64,
+                            operand0: spec.address_vreg,
+                            operand1: spec.byte_length_vreg,
+                            operand2: cursor_vreg,
+                            operand3: 0u32,
+                            operand4: 0u32,
+                            has_second_word: false
+                        }
+                    )
+                }
+            },
+        CoreResidentValueSourceKind::CopyBytes ->
+            match !spec.source_address_resolved || !spec.byte_length_resolved || state.keys.copy_bytes == 0u32 {
+                true -> |als|::ST_ERR_INVALID,
+                false -> {
+                    let cursor_vreg: u32 = alloc_vreg(state);
+                    let byte_vreg: u32 = alloc_vreg(state);
+                    push_inst(
+                        state,
+                        instructions,
+                        CoreResidentInst {
+                            kind: CoreResidentInstKind::CopyBytes,
+                            constraint_key: state.keys.copy_bytes,
+                            place: spec.result_place,
+                            byte_offset: 0u32,
+                            byte_width: 0u32,
+                            imm_u64: 0u64,
+                            operand0: spec.source_address_vreg,
+                            operand1: spec.address_vreg,
+                            operand2: spec.byte_length_vreg,
+                            operand3: cursor_vreg,
+                            operand4: byte_vreg,
+                            has_second_word: false
+                        }
+                    )
+                }
+            }
+    }
+}
+
+machine emit_optional_address_offset(
+    state: @mutable CoreResidentLoweringState,
+    instructions: @mutable [CoreResidentInst],
+    result_place: u64,
+    base_vreg: u32,
+    byte_offset: u32
+) -> |als|::VregEmitResult {
+    match byte_offset == 0u32 {
+        true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: base_vreg },
+        false ->
+            match state.keys.address_offset == 0u32 {
+                true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                false -> {
+                    let out_vreg: u32 = alloc_vreg(state);
+                    let inst_status: u8 = push_inst(
+                        state,
+                        instructions,
+                        CoreResidentInst {
+                            kind: CoreResidentInstKind::AddressOffset,
+                            constraint_key: state.keys.address_offset,
+                            place: result_place,
+                            byte_offset: byte_offset,
+                            byte_width: 8u32,
+                            imm_u64: 0u64,
+                            operand0: base_vreg,
+                            operand1: out_vreg,
+                            operand2: 0u32,
+                            operand3: 0u32,
+                            operand4: 0u32,
+                            has_second_word: false
+                        }
+                    );
+                    |als|::VregEmitResult { status: inst_status, vreg: out_vreg }
+                }
+            }
+    }
+}
+
+machine compute_project_address(
+    state: @mutable CoreResidentLoweringState,
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    pointers: @[|als|::StoragePointerEntry],
+    pointer_offsets: @[u32],
+    spec: @CoreResidentEmitSpec
+) -> CoreProjectAddrResult {
+    match spec.address_source_kind {
+        CoreResidentAddressSourceKind::ScalarAddress ->
+            match spec.address_resolved {
+                false -> CoreProjectAddrResult {
+                        status: |als|::ST_ERR_INVALID,
+                        address_vreg: 0u32,
+                        has_slice_count: false,
+                        slice_count_vreg: 0u32
+                    },
+                true -> CoreProjectAddrResult {
+                        status: |als|::ST_OK,
+                        address_vreg: spec.address_vreg,
+                        has_slice_count: false,
+                        slice_count_vreg: 0u32
+                    }
+            },
+        CoreResidentAddressSourceKind::Slice ->
+            match spec.address_resolved && spec.slice_count_resolved {
+                false -> CoreProjectAddrResult {
+                        status: |als|::ST_ERR_INVALID,
+                        address_vreg: 0u32,
+                        has_slice_count: false,
+                        slice_count_vreg: 0u32
+                    },
+                true ->
+                    CoreProjectAddrResult {
+                        status: |als|::ST_OK,
+                        address_vreg: spec.address_vreg,
+                        has_slice_count: true,
+                        slice_count_vreg: spec.slice_count_vreg
+                    }
+            },
+        CoreResidentAddressSourceKind::PinnedField -> {
+            let pinned_ptr: |als|::VregEmitResult = resolve_and_follow_pointer_offsets(
+                state,
+                instructions,
+                footprints,
+                pointers,
+                spec.source_place,
+                pointer_offsets
+            );
+            transition pinned_ptr.status != |als|::ST_OK {
+                true -> CoreProjectAddrResult {
+                        status: pinned_ptr.status,
+                        address_vreg: 0u32,
+                        has_slice_count: false,
+                        slice_count_vreg: 0u32
+                    },
+                false -> {
+                    let base_addr: |als|::VregEmitResult = emit_load_u64(
+                        state,
+                        instructions,
+                        footprints,
+                        spec.source_place,
+                        pinned_ptr.vreg,
+                        spec.pinned_addr_offset
+                    );
+                    transition base_addr.status != |als|::ST_OK {
+                        true -> CoreProjectAddrResult {
+                                status: base_addr.status,
+                                address_vreg: 0u32,
+                                has_slice_count: false,
+                                slice_count_vreg: 0u32
+                            },
+                        false -> {
+                            let projected: |als|::VregEmitResult = emit_optional_address_offset(
+                                state,
+                                instructions,
+                                spec.result_place,
+                                base_addr.vreg,
+                                spec.field_byte_offset
+                            );
+                            CoreProjectAddrResult {
+                                status: projected.status,
+                                address_vreg: projected.vreg,
+                                has_slice_count: false,
+                                slice_count_vreg: 0u32
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        CoreResidentAddressSourceKind::PlaceAddress -> {
+            let base_ptr: |als|::VregEmitResult = resolve_and_follow_pointer_offsets(
+                state,
+                instructions,
+                footprints,
+                pointers,
+                spec.source_place,
+                pointer_offsets
+            );
+            transition base_ptr.status != |als|::ST_OK {
+                true -> CoreProjectAddrResult {
+                        status: base_ptr.status,
+                        address_vreg: 0u32,
+                        has_slice_count: false,
+                        slice_count_vreg: 0u32
+                    },
+                false -> {
+                    let projected: |als|::VregEmitResult = emit_optional_address_offset(
+                        state,
+                        instructions,
+                        spec.result_place,
+                        base_ptr.vreg,
+                        spec.value_byte_offset
+                    );
+                    CoreProjectAddrResult {
+                        status: projected.status,
+                        address_vreg: projected.vreg,
+                        has_slice_count: false,
+                        slice_count_vreg: 0u32
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_core_resident_store(
+    state: @mutable CoreResidentLoweringState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    pointers: @mutable [|als|::StoragePointerEntry],
+    pointer_offsets: @[u32],
+    spec: @CoreResidentEmitSpec
+) -> u8 {
+    match !spec.address_resolved {
+        true -> |als|::ST_ERR_INVALID,
+        false -> {
+            let payload_status: u8 = emit_store_payload(state, instructions, footprints, @pointers[..], pointer_offsets, spec);
+            transition payload_status != |als|::ST_OK {
+                true -> payload_status,
+                false -> {
+                    let home: |als|::VregEmitResult = allocate_local_result_home(
+                        state,
+                        slots,
+                        instructions,
+                        footprints,
+                        spec.operation,
+                        spec.result_place,
+                        spec.result_byte_size,
+                        spec.result_alignment
+                    );
+                    transition home.status != |als|::ST_OK {
+                        true -> home.status,
+                        false -> push_pointer(state, pointers, spec.result_place, home.vreg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_core_resident_load(
+    state: @mutable CoreResidentLoweringState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    pointers: @mutable [|als|::StoragePointerEntry],
+    spec: @CoreResidentEmitSpec
+) -> u8 {
+    match !spec.address_resolved {
+        true -> |als|::ST_ERR_INVALID,
+        false -> {
+            let home: |als|::VregEmitResult = allocate_local_result_home(
+                state,
+                slots,
+                instructions,
+                footprints,
+                spec.operation,
+                spec.result_place,
+                spec.result_byte_size,
+                spec.result_alignment
+            );
+            transition home.status != |als|::ST_OK {
+                true -> home.status,
+                false -> {
+                    let copy_status: u8 = match spec.value_byte_size == 0u32 {
+                        true -> |als|::ST_OK,
+                        false ->
+                            match state.keys.byte_copy == 0u32 {
+                                true -> |als|::ST_ERR_INVALID,
+                                false ->
+                                    push_inst(
+                                        state,
+                                        instructions,
+                                        CoreResidentInst {
+                                            kind: CoreResidentInstKind::ByteCopy,
+                                            constraint_key: state.keys.byte_copy,
+                                            place: spec.result_place,
+                                            byte_offset: spec.value_byte_offset,
+                                            byte_width: spec.value_byte_size,
+                                            imm_u64: spec.result_place,
+                                            operand0: spec.address_vreg,
+                                            operand1: home.vreg,
+                                            operand2: 0u32,
+                                            operand3: 0u32,
+                                            operand4: 0u32,
+                                            has_second_word: false
+                                        }
+                                    )
+                            }
+                    };
+                    transition copy_status != |als|::ST_OK {
+                        true -> copy_status,
+                        false -> push_pointer(state, pointers, spec.result_place, home.vreg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_project_second_word(
+    state: @mutable CoreResidentLoweringState,
+    instructions: @mutable [CoreResidentInst],
+    proj_addr: CoreProjectAddrResult,
+    spec: @CoreResidentEmitSpec
+) -> |als|::VregEmitResult {
+    match {
+        proj_addr.has_slice_count && spec.has_scalar_codec -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+        proj_addr.has_slice_count -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: proj_addr.slice_count_vreg },
+        spec.has_scalar_codec ->
+            match state.keys.materialize_i64 == 0u32 {
+                true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                false -> {
+                    let codec_vreg: u32 = alloc_vreg(state);
+                    let mat_status: u8 = push_inst(
+                        state,
+                        instructions,
+                        CoreResidentInst {
+                            kind: CoreResidentInstKind::MaterializeI64,
+                            constraint_key: state.keys.materialize_i64,
+                            place: spec.result_place,
+                            byte_offset: 8u32,
+                            byte_width: 8u32,
+                            imm_u64: spec.scalar_codec_bits,
+                            operand0: codec_vreg,
+                            operand1: 0u32,
+                            operand2: 0u32,
+                            operand3: 0u32,
+                            operand4: 0u32,
+                            has_second_word: false
+                        }
+                    );
+                    |als|::VregEmitResult { status: mat_status, vreg: codec_vreg }
+                }
+            },
+        _ -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: 0u32 }
+    }
+}
+
+machine emit_project_descriptor_home(
+    state: @mutable CoreResidentLoweringState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    pointers: @mutable [|als|::StoragePointerEntry],
+    spec: @CoreResidentEmitSpec,
+    address_vreg: u32,
+    second_word_vreg: u32,
+    has_second_word: bool8
+) -> u8 {
+    match state.keys.write_descriptor == 0u32 {
+        true -> |als|::ST_ERR_INVALID,
+        false -> {
+            let descriptor_bytes: u32 = match has_second_word {
+                true -> 16u32,
+                false -> 8u32
+            };
+            let desc_home: |als|::VregEmitResult = allocate_local_result_home(
+                state,
+                slots,
+                instructions,
+                footprints,
+                spec.operation,
+                spec.result_place,
+                descriptor_bytes,
+                8u32
+            );
+            transition desc_home.status != |als|::ST_OK {
+                true -> desc_home.status,
+                false -> {
+                    let write_status: u8 = push_inst(
+                        state,
+                        instructions,
+                        CoreResidentInst {
+                            kind: CoreResidentInstKind::WriteDescriptor,
+                            constraint_key: state.keys.write_descriptor,
+                            place: spec.result_place,
+                            byte_offset: 0u32,
+                            byte_width: descriptor_bytes,
+                            imm_u64: 0u64,
+                            operand0: desc_home.vreg,
+                            operand1: address_vreg,
+                            operand2: second_word_vreg,
+                            operand3: 0u32,
+                            operand4: 0u32,
+                            has_second_word: has_second_word
+                        }
+                    );
+                    transition write_status != |als|::ST_OK {
+                        true -> write_status,
+                        false -> push_pointer(state, pointers, spec.result_place, desc_home.vreg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_core_resident_project(
+    state: @mutable CoreResidentLoweringState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    pointers: @mutable [|als|::StoragePointerEntry],
+    pointer_offsets: @[u32],
+    spec: @CoreResidentEmitSpec
+) -> u8 {
+    let proj_addr: CoreProjectAddrResult = compute_project_address(state, instructions, footprints, @pointers[..], pointer_offsets, spec);
+    transition proj_addr.status != |als|::ST_OK {
+        true -> proj_addr.status,
+        false -> {
+            let second_word_res: |als|::VregEmitResult = emit_project_second_word(state, instructions, proj_addr, spec);
+            transition second_word_res.status != |als|::ST_OK {
+                true -> second_word_res.status,
+                false ->
+                    emit_project_descriptor_home(
+                        state,
+                        slots,
+                        instructions,
+                        footprints,
+                        pointers,
+                        spec,
+                        proj_addr.address_vreg,
+                        second_word_res.vreg,
+                        proj_addr.has_slice_count || spec.has_scalar_codec
+                    )
+            }
+        }
+    }
+}
+
+// 1:1 port of instruction-selection `storage/core_resident.rs::emit`.
+public machine emit_core_resident(
+    state: @mutable CoreResidentLoweringState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    instructions: @mutable [CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    pointers: @mutable [|als|::StoragePointerEntry],
+    pointer_offsets: @[u32],
+    spec: @CoreResidentEmitSpec
+) -> u8 {
+    match spec.row_has_result {
+        true -> |als|::ST_ERR_INVALID,
+        false ->
+            match spec.op_kind {
+                CoreResidentOpKind::Store -> emit_core_resident_store(state, slots, instructions, footprints, pointers, pointer_offsets, spec),
+                CoreResidentOpKind::Load -> emit_core_resident_load(state, slots, instructions, footprints, pointers, spec),
+                CoreResidentOpKind::Project -> emit_core_resident_project(state, slots, instructions, footprints, pointers, pointer_offsets, spec)
+            }
+    }
+}

@@ -1462,7 +1462,7 @@ machine resolve_exact(
                             },
                             false -> {}
                         };
-                        resolved.module_isa_file[(owner - 1) as u64] = |foundation|::isa_file(bytes, |packed|::source_file(pages, index));
+                        resolved.module_intrinsic_file[(owner - 1) as u64] = |foundation|::intrinsic_file(bytes, |packed|::source_file(pages, index));
                     },
                     false -> {}
                 };

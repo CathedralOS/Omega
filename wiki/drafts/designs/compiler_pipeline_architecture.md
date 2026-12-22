@@ -10,13 +10,15 @@ backport measured improvements from `source/` into `source-rust/` when they pay
 back during active maintenance (with large Rust-side structural rewrites gated
 by explicit owner approval).
 
-Separating the frontend into three cloned AST crates (`syntax-trees`,
+Historically, separating the frontend into three cloned AST crates (`syntax-trees`,
 `symbol-resolved-trees`, and `typed-trees`, totaling ~133k lines of Rust)
-duplicates node enums, copy-walkers, and cross-tree ID maps, while a greenfield
+duplicated node enums, copy-walkers, and cross-tree ID maps, while a greenfield
 monolith rewrite loses 1:1 differential verification against `source-rust/`.
-Additive zero-copy side-tables inside strict `NN_x-to-y` / `NN_x-to-x` stages
-solve both problems at once: they keep narrow, auditable stage contracts for
-humans and coding agents while eliminating redundant tree allocations and
+Both `source-rust/` (whose `symbol-resolved-trees`, `typed-trees`, and
+`prepared-source` crates now hold additive side-tables keyed by dense `u32`
+syntax handles) and `source/` use additive zero-copy side-tables inside strict
+`NN_x-to-y` / `NN_x-to-x` stages: they keep narrow, auditable stage contracts
+for humans and coding agents while eliminating redundant tree allocations and
 inter-stage marshalling overhead.
 
 > [!IMPORTANT]
@@ -358,10 +360,10 @@ architecture rather than evolving as separate designs:
    while `source-rust/` is the active host compiler and differential oracle —
    including soundness/bug fixes, `X -> X` optimization passes, targeted
    arena/allocation cleanups (`Box`/`Rc`/`BTreeMap`/`Vec` churn), and
-   localized backend simplifications. Large Rust-side structural rewrites (such
-   as replacing all ~133k lines of `source-rust/`'s cloned AST crates with
-   additive side-tables) require explicit owner approval rather than running
-   automatically.
+   localized backend simplifications. Large Rust-side structural rewrites
+   require explicit owner approval rather than running automatically (the
+   frontend side-table migration off cloned ASTs is already complete in
+   `source-rust/`).
 
 ---
 

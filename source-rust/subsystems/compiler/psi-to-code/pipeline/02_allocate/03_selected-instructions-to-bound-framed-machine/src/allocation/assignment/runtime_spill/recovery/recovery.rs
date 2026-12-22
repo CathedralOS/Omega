@@ -142,22 +142,25 @@ fn seal_recovery_facts(
     anchor_legality: Option<&ValidatedAllocationLegality>,
     unsealed: UnsealedRecoveryFacts,
     selected: &impl ValidatedSelectedAnalysis,
+    retain_liveness: bool,
 ) -> Result<RuntimeSpillFacts, RuntimeSpillAllocationError> {
     let (liveness, ranges, legality) = match anchor_legality {
-        Some(anchor_legality) => unsealed.seal(
+        Some(anchor_legality) => unsealed.seal_with_liveness(
             anchor_selected,
             anchor_ranges,
             anchor_legality,
             selected,
             availability,
             environment.identity(),
+            retain_liveness,
         ),
-        None => unsealed.seal_from_live_ranges(
+        None => unsealed.seal_from_live_ranges_with_liveness(
             anchor_selected,
             anchor_ranges,
             selected,
             availability,
             environment.identity(),
+            retain_liveness,
         ),
     }
     .map_err(RuntimeSpillAllocationError::Legality)?;
@@ -189,27 +192,37 @@ pub(crate) fn recover_with_reuse(
     source: StagedOptimizedAllocationLegality,
     home_reuse: FunctionHomeReuse,
     search: selected_instruction_analyses::RecoverySearch,
+    retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
-    recover_over(RuntimeSpillSource::Legality(source), home_reuse, search)
+    recover_over(
+        RuntimeSpillSource::Legality(source),
+        home_reuse,
+        search,
+        retain_liveness,
+    )
 }
 
 pub(crate) fn recover_after_fixed_view_copies(
     reanalysis: StagedOptimizedSelectedReanalysis,
+    retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     recover_over(
         RuntimeSpillSource::FixedViewCopies(reanalysis),
         FunctionHomeReuse::default(),
         Default::default(),
+        retain_liveness,
     )
 }
 
 pub(crate) fn recover_after_declined_fixed_view_probe(
     legality: StagedOptimizedAllocationLegality,
+    retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     recover_over(
         RuntimeSpillSource::DeclinedFixedView(legality),
         FunctionHomeReuse::default(),
         Default::default(),
+        retain_liveness,
     )
 }
 
@@ -217,11 +230,13 @@ pub(crate) fn recover_after_active_resident_rematerialization(
     pressure: crate::allocation::StagedOptimizedActiveResidentRematerializationPressure,
     reuse: FunctionHomeReuse,
     search: selected_instruction_analyses::RecoverySearch,
+    retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     recover_over(
         RuntimeSpillSource::ActiveResidentRematerialization(pressure),
         reuse,
         search,
+        retain_liveness,
     )
 }
 
@@ -230,8 +245,15 @@ pub(crate) fn recover_before_legality(
     availability: ValidatedAllocatorAvailability,
     cached_legality: Vec<Option<std::sync::Arc<register_homes::FunctionAllocationLegality>>>,
     search: selected_instruction_analyses::RecoverySearch,
+    retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
-    recover_before_legality_loop(ranges, availability, cached_legality, search)
+    recover_before_legality_loop(
+        ranges,
+        availability,
+        cached_legality,
+        search,
+        retain_liveness,
+    )
 }
 
 fn project_recovery_manifest(
@@ -261,6 +283,7 @@ fn publish_recovery(
     facts: UnsealedRecoveryFacts,
     home_reuse: &mut FunctionHomeReuse,
     recorded: &[PostAllocationSelectedTransformation],
+    retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let resolved = source.resolve();
     let environment = resolved.environment;
@@ -273,6 +296,7 @@ fn publish_recovery(
         resolved.legality,
         facts,
         &rewrite.selected(),
+        retain_liveness,
     )?;
     let homes = assign_reusing(
         environment,

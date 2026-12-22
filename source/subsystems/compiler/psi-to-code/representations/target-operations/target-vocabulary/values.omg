@@ -382,3 +382,64 @@ public machine is_leaf_integer(
 ) -> bool8 {
     tag <= INT_STRUCTURAL_FIELD
 }
+
+// CoreResidentValueSource tags (operations/values.rs:653-672).
+public const CORE_RESIDENT_VALUE_SCALAR: u8 = 0u8;
+public const CORE_RESIDENT_VALUE_STRUCTURAL: u8 = 1u8;
+public const CORE_RESIDENT_VALUE_ZERO_BYTES: u8 = 2u8;
+public const CORE_RESIDENT_VALUE_COPY_BYTES: u8 = 3u8;
+
+// CoreResidentAddressSource tags (operations/values.rs:675-692).
+public const CORE_RESIDENT_ADDR_SCALAR: u8 = 0u8;
+public const CORE_RESIDENT_ADDR_SLICE: u8 = 1u8;
+public const CORE_RESIDENT_ADDR_PINNED_FIELD: u8 = 2u8;
+public const CORE_RESIDENT_ADDR_PLACE_ADDRESS: u8 = 3u8;
+
+// Mirrors `CoreResidentValueSource` from `operations/values.rs`.
+public data CoreResidentValueSource [copy] {
+    kind: u8;
+    primary_value_id: u64;
+    secondary_value_id: u64;
+    scalar_tag: u8;
+    source_place_id: u64;
+    pointer_offsets_start: u32;
+    pointer_offsets_len: u32;
+    byte_offset: u32;
+    byte_size: u32;
+}
+
+// Mirrors `CoreResidentAddressSource` from `operations/values.rs`.
+public data CoreResidentAddressSource [copy] {
+    kind: u8;
+    primary_value_id: u64;
+    secondary_value_id: u64;
+    source_place_id: u64;
+    pointer_offsets_start: u32;
+    pointer_offsets_len: u32;
+    addr_offset: u32;
+    field_byte_offset: u32;
+}
+
+public machine is_valid_core_resident_value_source(
+    source: CoreResidentValueSource
+) -> bool8 {
+    transition {
+        source.kind == CORE_RESIDENT_VALUE_SCALAR -> source.primary_value_id != 0u64 && source.byte_size > 0u32,
+        source.kind == CORE_RESIDENT_VALUE_STRUCTURAL -> source.source_place_id != 0u64,
+        source.kind == CORE_RESIDENT_VALUE_ZERO_BYTES -> source.primary_value_id != 0u64,
+        source.kind == CORE_RESIDENT_VALUE_COPY_BYTES -> source.primary_value_id != 0u64 && source.secondary_value_id != 0u64,
+        _ -> false
+    }
+}
+
+public machine is_valid_core_resident_address_source(
+    source: CoreResidentAddressSource
+) -> bool8 {
+    transition {
+        source.kind == CORE_RESIDENT_ADDR_SCALAR -> source.primary_value_id != 0u64,
+        source.kind == CORE_RESIDENT_ADDR_SLICE -> source.primary_value_id != 0u64 && source.secondary_value_id != 0u64,
+        source.kind == CORE_RESIDENT_ADDR_PINNED_FIELD -> source.source_place_id != 0u64,
+        source.kind == CORE_RESIDENT_ADDR_PLACE_ADDRESS -> source.source_place_id != 0u64,
+        _ -> false
+    }
+}

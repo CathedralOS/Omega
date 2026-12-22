@@ -595,8 +595,18 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     require_true(plan_result.status == |prov|::WRAPPER_PLAN_OK && plan_result.extent_carrier_type_id == 4u32 && plan_result.granted_domain_id == 12u32);
     require_true(|prov|::validate_wrapper_lifecycle_plans(true, true, @plans[..]).status == |prov|::WRAPPER_PLAN_NOT_ACCESS_VIEW_OR_LOCAL);
 
-    let good_params: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: true, has_admitted_extent_domain: true }];
+    let good_params: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: true, is_backed_range_carrier: false, has_projected_region_granted_domain: false, has_admitted_extent_domain: true }];
     require_true(|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @good_params[..]));
+
+    // Positive + negative twins for BackedRange wrapper issuer parameters (commit aeb5fc202f).
+    let backed_range_ok: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: false, is_backed_range_carrier: true, has_projected_region_granted_domain: true, has_admitted_extent_domain: true }];
+    require_true(|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @backed_range_ok[..]));
+    // Negative A: BackedRange missing projected Region::Backed grant rejects even if root has_granted_domain is true.
+    let backed_range_missing_region: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: true, is_backed_range_carrier: true, has_projected_region_granted_domain: false, has_admitted_extent_domain: true }];
+    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @backed_range_missing_region[..]));
+    // Negative B: BackedRange with projected Region::Backed but unsealed BackedRange domain rejects.
+    let backed_range_unsealed: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: false, is_backed_range_carrier: true, has_projected_region_granted_domain: true, has_admitted_extent_domain: false }];
+    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @backed_range_unsealed[..]));
 
     // Anti-laundering: parameter type 0 contains schema type 1 and carrier type 3 -> rejected!
     let launder_params: [|prov|::WrapperIssuerParameter; 2] = [
@@ -605,6 +615,8 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             structural_type_id: 0u32,
             access_kind: |prov|::ACCESS_READING_BORROW,
             has_granted_domain: false,
+            is_backed_range_carrier: false,
+            has_projected_region_granted_domain: false,
             has_admitted_extent_domain: false
         }
     ];
@@ -620,9 +632,26 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         storage_carrier_type_id: 4u32,
         first_param_access_kind: |prov|::ACCESS_READING_BORROW,
         has_granted_domain: true,
+        is_backed_range_carrier: false,
+        has_projected_region_granted_domain: false,
         has_admitted_extent_domain: true
     };
     require_true(|prov|::admits_view_extent_plan(view_plan));
+    // Positive + negative twins for BackedRange view_backing plan.
+    mutable backed_view_plan: |prov|::ViewExtentPlanCheck = view_plan;
+    backed_view_plan.has_granted_domain = false;
+    backed_view_plan.is_backed_range_carrier = true;
+    backed_view_plan.has_projected_region_granted_domain = true;
+    require_true(|prov|::admits_view_extent_plan(backed_view_plan));
+    backed_view_plan.has_projected_region_granted_domain = false;
+    backed_view_plan.has_granted_domain = true;
+    require_true(!|prov|::admits_view_extent_plan(backed_view_plan));
+    // Direct carrier rejects projected-only grant without root grant.
+    mutable direct_missing_root: |prov|::ViewExtentPlanCheck = view_plan;
+    direct_missing_root.has_granted_domain = false;
+    direct_missing_root.has_projected_region_granted_domain = true;
+    require_true(!|prov|::admits_view_extent_plan(direct_missing_root));
+
     require_true(|prov|::boundary_returns_or_qualifies_domain(|prov|::BoundaryDomainQualification {
         result_has_domain: false,
         result_projected_has_domain: false,
@@ -671,6 +700,8 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             structural_type_id: 99u32,
             access_kind: |prov|::ACCESS_READING_BORROW,
             has_granted_domain: false,
+            is_backed_range_carrier: false,
+            has_projected_region_granted_domain: false,
             has_admitted_extent_domain: false
         }
     ];
@@ -940,33 +971,75 @@ public machine test_access_view_field_dense_set_and_domain_supply()
     require_true(!|ffp|::dense_machine_set_contains(@words[..], @overflow[..], ov_len, 250u64));
     require_true(overflow[0u64] == 200u64 && overflow[1u64] == 300u64);
 
-    // 3. Qualification and domain-supply helpers.
-    let quals: [|ffp|::ParamQualRow; 2] = [
+    // 3. Qualification, backing-grant, and domain-supply helpers.
+    let quals: [|ffp|::ParamQualRow; 4] = [
         |ffp|::ParamQualRow {
             domain_id: 77u64,
             is_root_empty_steps: true,
-            is_projected: false
+            is_projected: false,
+            projected_path_len: 0u64,
+            projected_field_identity: 0u64
         },
         |ffp|::ParamQualRow {
             domain_id: 88u64,
             is_root_empty_steps: false,
-            is_projected: true
+            is_projected: true,
+            projected_path_len: 1u64,
+            projected_field_identity: 501u64
+        },
+        |ffp|::ParamQualRow {
+            domain_id: 88u64,
+            is_root_empty_steps: false,
+            is_projected: true,
+            projected_path_len: 2u64,
+            projected_field_identity: 502u64
+        },
+        |ffp|::ParamQualRow {
+            domain_id: 99u64,
+            is_root_empty_steps: false,
+            is_projected: true,
+            projected_path_len: 1u64,
+            projected_field_identity: 503u64
         }
     ];
     let p_read: |ffp|::ParamSupplyRow = |ffp|::ParamSupplyRow {
         access: |ffp|::ACCESS_SHARED_BORROW,
         quals_start: 0u64,
-        quals_len: 2u64
+        quals_len: 4u64
     };
     let p_write: |ffp|::ParamSupplyRow = |ffp|::ParamSupplyRow {
         access: |ffp|::ACCESS_WRITE_ONLY_BORROW,
         quals_start: 0u64,
-        quals_len: 2u64
+        quals_len: 4u64
+    };
+    let p_oob: |ffp|::ParamSupplyRow = |ffp|::ParamSupplyRow {
+        access: |ffp|::ACCESS_SHARED_BORROW,
+        quals_start: 3u64,
+        quals_len: 4u64
     };
     require_true(|ffp|::parameter_has_root_qualification(p_read, @quals[..], 77u64));
     require_true(!|ffp|::parameter_has_root_qualification(p_read, @quals[..], 88u64));
     require_true(|ffp|::parameter_supplies_domain(p_read, @quals[..], 88u64));
     require_true(!|ffp|::parameter_supplies_domain(p_write, @quals[..], 77u64));
+
+    // Positive + negative twins for `parameter_has_backing_grant` (commit aeb5fc202f):
+    // Direct non-BackedRange carrier requires root `Granted` domain (77); projected-only (88) or zero fails closed.
+    require_true(|ffp|::parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 77u64));
+    require_true(|nbe|::nb_parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 77u64));
+    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 88u64));
+    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 0u64));
+
+    // BackedRange carrier requires projected `[Field(region)]` `Region::Backed` grant (field 501, domain 88).
+    require_true(|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 88u64));
+    require_true(|nbe|::nb_parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 88u64));
+    // Negative twins: root-only grant (77), wrong region field (503), nested depth-2 path (502), zero region/domain, and OOB slice all fail closed.
+    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 77u64));
+    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 503u64, 88u64));
+    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 502u64, 88u64));
+    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 0u64, 88u64));
+    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 0u64));
+    require_true(!|ffp|::parameter_has_backing_grant(p_oob, @quals[..], true, 501u64, 88u64));
+
     let params_read: [|ffp|::ParamSupplyRow; 1] = [p_read];
     require_true(|ffp|::machine_supplies_domain(true, @params_read[..], @quals[..], 77u64));
     require_true(!|ffp|::machine_supplies_domain(false, @params_read[..], @quals[..], 77u64));

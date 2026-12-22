@@ -3380,22 +3380,7 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
     ];
     mutable place_event_offsets: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable place_event_indices: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable alias_edge_offsets: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable alias_edge_targets: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -4146,4 +4131,212 @@ public machine test_wired_all_preparation_entrypoints(
     let a_bad: |source_publication|::AlignResult = |pep|::prep_checked_align_up_u32(13u32, 0u32);
     require_true(a_ok.ok && a_ok.aligned_offset == 16u32);
     require_true(!a_bad.ok);
+}
+
+public machine test_core_resident_core_each_and_alpha_console_preparation(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap {
+    let empty_facts: [|proof|::AcceptedObligationFactRecord; 0] = [];
+    let empty_indices: [|geometry_bindings|::RuntimeIndexRow; 0] = [];
+
+    // 1. project_retained_instruction: AlphaConsoleReadByte (0 args) & AlphaConsoleWriteByte (1 arg)
+    mutable alpha_read_row: |legalization_projection|::TargetOperationRow;
+    alpha_read_row.operation_kind = |legalization_projection|::OPERATION_KIND_BOUNDARY_SETTLEMENT;
+    alpha_read_row.has_source_metadata = true;
+    alpha_read_row.settlement_kind = |legalization_projection|::SETTLEMENT_ALPHA_CONSOLE_READ_BYTE;
+    alpha_read_row.settlement_scalar_argument_count = 0u32;
+    require_true(|legalization_projection|::project_retained_instruction(
+        alpha_read_row,
+        1u64,
+        @empty_facts[..],
+        0u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+    // Negative twin: AlphaConsoleReadByte with 1 scalar arg fails closed
+    alpha_read_row.settlement_scalar_argument_count = 1u32;
+    require_true(!|legalization_projection|::project_retained_instruction(
+        alpha_read_row,
+        1u64,
+        @empty_facts[..],
+        0u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+
+    mutable alpha_write_row: |legalization_projection|::TargetOperationRow;
+    alpha_write_row.operation_kind = |legalization_projection|::OPERATION_KIND_BOUNDARY_SETTLEMENT;
+    alpha_write_row.has_source_metadata = true;
+    alpha_write_row.settlement_kind = |legalization_projection|::SETTLEMENT_ALPHA_CONSOLE_WRITE_BYTE;
+    alpha_write_row.settlement_scalar_argument_count = 1u32;
+    require_true(|legalization_projection|::project_retained_instruction(
+        alpha_write_row,
+        1u64,
+        @empty_facts[..],
+        0u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+    alpha_write_row.settlement_scalar_argument_count = 0u32;
+    require_true(!|legalization_projection|::project_retained_instruction(
+        alpha_write_row,
+        1u64,
+        @empty_facts[..],
+        0u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+
+    // 2. project_retained_instruction & project_core_resident_operation for CoreResidentStore/Load/Project and CoreEach
+    mutable core_row: |legalization_projection|::TargetOperationRow;
+    core_row.operation_kind = |legalization_projection|::OPERATION_KIND_CORE_RESIDENT_STORE;
+    core_row.psi_operation = 42u64;
+    core_row.has_source_metadata = true;
+    core_row.source_has_result = false;
+    core_row.home_defining_operation = 42u64;
+    core_row.home_place = 7u32;
+    core_row.result_place = 7u32;
+    core_row.home_type = 99u32;
+    core_row.result_type = 99u32;
+    require_true(|legalization_projection|::project_retained_instruction(
+        core_row,
+        1u64,
+        @empty_facts[..],
+        0u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+    core_row.operation_kind = |legalization_projection|::OPERATION_KIND_CORE_RESIDENT_LOAD;
+    require_true(|legalization_projection|::project_retained_instruction(
+        core_row,
+        1u64,
+        @empty_facts[..],
+        0u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+    core_row.operation_kind = |legalization_projection|::OPERATION_KIND_CORE_RESIDENT_PROJECT;
+    require_true(|legalization_projection|::project_retained_instruction(
+        core_row,
+        1u64,
+        @empty_facts[..],
+        0u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+    core_row.operation_kind = |legalization_projection|::OPERATION_KIND_ESTABLISH_RECORD;
+    require_true(|legalization_projection|::project_retained_instruction(
+        core_row,
+        1u64,
+        @empty_facts[..],
+        0u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+    // Negative twin: unexpected scalar result fails closed
+    core_row.source_has_result = true;
+    require_true(!|legalization_projection|::project_retained_instruction(
+        core_row,
+        1u64,
+        @empty_facts[..],
+        0u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+
+    // CoreResidentProjectionSpec positive + negative twins (all value/address variants + CoreEach 0-byte enforcement)
+    mutable core_spec: |legalization_projection|::CoreResidentProjectionSpec;
+    core_spec.operation_kind = |legalization_projection|::OPERATION_KIND_CORE_RESIDENT_STORE;
+    core_spec.has_source_metadata = true;
+    core_spec.source_has_result = false;
+    core_spec.home_defining_operation = 50u64;
+    core_spec.psi_operation = 50u64;
+    core_spec.home_place = 10u32;
+    core_spec.result_place = 10u32;
+    core_spec.home_type = 200u32;
+    core_spec.result_type = 200u32;
+    core_spec.source_variant = |legalization_projection|::CORE_RESIDENT_VALUE_COPY_BYTES;
+    require_true(|pep|::prep_project_core_resident_operation(@core_spec).ok);
+    // Negative twin: unknown CoreResidentValueSource variant fails closed
+    core_spec.source_variant = 4u8;
+    require_true(!|pep|::prep_project_core_resident_operation(@core_spec).ok);
+
+    core_spec.operation_kind = |legalization_projection|::OPERATION_KIND_CORE_RESIDENT_PROJECT;
+    core_spec.source_variant = |legalization_projection|::CORE_RESIDENT_ADDR_SLICE;
+    require_true(|pep|::prep_project_core_resident_operation(@core_spec).ok);
+    core_spec.source_variant = 4u8;
+    require_true(!|pep|::prep_project_core_resident_operation(@core_spec).ok);
+
+    core_spec.operation_kind = |legalization_projection|::OPERATION_KIND_ESTABLISH_RECORD;
+    core_spec.is_core_each_noop = true;
+    core_spec.result_byte_size = 0u32;
+    require_true(|pep|::prep_project_core_resident_operation(@core_spec).ok);
+    core_spec.result_byte_size = 8u32;
+    require_true(!|pep|::prep_project_core_resident_operation(@core_spec).ok);
+
+    // 3. Invariant block-parameter audit & scalar operand remapping for CoreResident, CoreEach, and AlphaConsole
+    let store_copy_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |pep|::prep_audit_core_op_invariant_block_params(
+        |invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_STORE,
+        |invariant_parameters|::INVARIANT_VALUE_COPY_BYTES
+    );
+    require_true(store_copy_audit.valid && !store_copy_audit.rejects_source_path && store_copy_audit.remapped_scalar_count == 3u8);
+    let store_struct_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |pep|::prep_audit_core_op_invariant_block_params(
+        |invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_STORE,
+        |invariant_parameters|::INVARIANT_VALUE_STRUCTURAL
+    );
+    require_true(store_struct_audit.valid && store_struct_audit.rejects_source_path && store_struct_audit.remapped_scalar_count == 1u8);
+    let project_pinned_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |pep|::prep_audit_core_op_invariant_block_params(
+        |invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_PROJECT,
+        |invariant_parameters|::INVARIANT_ADDR_PINNED_FIELD
+    );
+    require_true(project_pinned_audit.valid && project_pinned_audit.rejects_source_path && project_pinned_audit.remapped_scalar_count == 0u8);
+    let each_noop_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |pep|::prep_audit_core_op_invariant_block_params(
+        |invariant_parameters|::INVARIANT_OP_CORE_EACH_ESTABLISH_RECORD,
+        0u8
+    );
+    require_true(each_noop_audit.valid && !each_noop_audit.rejects_source_path && each_noop_audit.remapped_scalar_count == 0u8);
+    // Negative twins: unknown operation kind or source variant fails closed
+    require_true(!|pep|::prep_audit_core_op_invariant_block_params(99u8, 0u8).valid);
+    require_true(!|pep|::prep_audit_core_op_invariant_block_params(|invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_PROJECT, 9u8).valid);
+
+    let replacements: [|invariant_parameters|::ScalarReplacementPair; 3] = [
+        |invariant_parameters|::ScalarReplacementPair { old_value: 10u32, new_value: 100u32 },
+        |invariant_parameters|::ScalarReplacementPair { old_value: 20u32, new_value: 200u32 },
+        |invariant_parameters|::ScalarReplacementPair { old_value: 30u32, new_value: 300u32 }
+    ];
+    mutable copy_operands: |invariant_parameters|::CoreOpScalarOperands = |invariant_parameters|::CoreOpScalarOperands {
+        operation_kind: |invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_STORE,
+        source_variant: |invariant_parameters|::INVARIANT_VALUE_COPY_BYTES,
+        primary_scalar: 10u32,
+        secondary_scalar: 20u32,
+        tertiary_scalar: 30u32
+    };
+    require_true(|pep|::prep_remap_core_op_scalar_operands(@mutable copy_operands, @replacements[..], 3u64));
+    require_true(copy_operands.primary_scalar == 100u32 && copy_operands.secondary_scalar == 200u32 && copy_operands.tertiary_scalar == 300u32);
+
+    // Slice projection remaps base & count (2 scalars), leaving tertiary untouched
+    mutable slice_operands: |invariant_parameters|::CoreOpScalarOperands = |invariant_parameters|::CoreOpScalarOperands {
+        operation_kind: |invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_PROJECT,
+        source_variant: |invariant_parameters|::INVARIANT_ADDR_SLICE,
+        primary_scalar: 10u32,
+        secondary_scalar: 20u32,
+        tertiary_scalar: 30u32
+    };
+    require_true(|pep|::prep_remap_core_op_scalar_operands(@mutable slice_operands, @replacements[..], 3u64));
+    require_true(slice_operands.primary_scalar == 100u32 && slice_operands.secondary_scalar == 200u32 && slice_operands.tertiary_scalar == 30u32);
+
+    // Negative twin: invalid variant fails closed in remap
+    slice_operands.source_variant = 99u8;
+    require_true(!|pep|::prep_remap_core_op_scalar_operands(@mutable slice_operands, @replacements[..], 3u64));
 }

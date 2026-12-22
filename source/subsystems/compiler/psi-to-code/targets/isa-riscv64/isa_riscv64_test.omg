@@ -1691,4 +1691,26 @@ public machine test_rv64_structural_params_calls_returns_and_syscalls()
 
     let sys_exit: u64 = |entry|::riscv64_select_syscall_into(@mutable out[..], 0u64, 94i64, 1u64, 0u8, 0i64, 0i64, 0u64, false, 0u64, 0u8, false, 91u64);
     require_true(sys_exit == 4u64 && out[1u64].imm == 94i64 && out[2u64].op == |csel|::OP_ECALL && out[3u64].op == |csel|::OP_TRAP);
+
+    // 7. CoreResident and AlphaConsole operations fail closed in integer, structural, and vector selection.
+    require_true(!|entry|::riscv64_integer_select_handles_op(|isel|::RV_INT_OP_CORE_RESIDENT_STORE));
+    require_true(!|entry|::riscv64_integer_select_handles_op(|isel|::RV_INT_OP_CORE_RESIDENT_LOAD));
+    require_true(!|entry|::riscv64_integer_select_handles_op(|isel|::RV_INT_OP_CORE_RESIDENT_PROJECT));
+    require_true(!|entry|::riscv64_integer_select_handles_op(|isel|::RV_INT_OP_ALPHA_CONSOLE_READ_BYTE));
+    require_true(!|entry|::riscv64_integer_select_handles_op(|isel|::RV_INT_OP_ALPHA_CONSOLE_WRITE_BYTE));
+    require_true(!|entry|::riscv64_integer_select_handles_op(99u8));
+
+    require_true(!|entry|::riscv64_structural_select_handles_op(|ssel|::RV_STRUCT_OP_CORE_RESIDENT_STORE));
+    require_true(!|entry|::riscv64_structural_select_handles_op(|ssel|::RV_STRUCT_OP_CORE_RESIDENT_LOAD));
+    require_true(!|entry|::riscv64_structural_select_handles_op(|ssel|::RV_STRUCT_OP_CORE_RESIDENT_PROJECT));
+    require_true(!|entry|::riscv64_structural_select_handles_op(|ssel|::RV_STRUCT_OP_ALPHA_CONSOLE_READ_BYTE));
+    require_true(!|entry|::riscv64_structural_select_handles_op(|ssel|::RV_STRUCT_OP_ALPHA_CONSOLE_WRITE_BYTE));
+    require_true(!|entry|::riscv64_structural_select_handles_op(99u8));
+
+    require_true(!|entry|::riscv64_vector_allows_loop_op(|vsel|::RV_VEC_OP_CORE_RESIDENT_STORE));
+    require_true(!|entry|::riscv64_vector_allows_loop_op(|vsel|::RV_VEC_OP_CORE_RESIDENT_LOAD));
+    require_true(!|entry|::riscv64_vector_allows_loop_op(|vsel|::RV_VEC_OP_CORE_RESIDENT_PROJECT));
+    require_true(!|entry|::riscv64_vector_allows_loop_op(|vsel|::RV_VEC_OP_ALPHA_CONSOLE_READ_BYTE));
+    require_true(!|entry|::riscv64_vector_allows_loop_op(|vsel|::RV_VEC_OP_ALPHA_CONSOLE_WRITE_BYTE));
+    require_true(!|entry|::riscv64_vector_allows_loop_op(99u8));
 }

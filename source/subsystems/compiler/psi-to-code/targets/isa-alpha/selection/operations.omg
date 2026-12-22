@@ -8329,3 +8329,54 @@ public machine emit_accessor_structural_access(
         }
     }
 }
+
+public const ALPHA_CORE_RESIDENT_STORE: u8 = 0u8;
+public const ALPHA_CORE_RESIDENT_LOAD: u8 = 1u8;
+public const ALPHA_CORE_RESIDENT_PROJECT: u8 = 2u8;
+
+// Mirrors `isa-alpha/selection/operations.rs` (`AlphaConsoleReadByte`):
+// emits Alpha VM `READ <dst_reg>` (`0x11`), rejecting out-of-range registers.
+public machine emit_alpha_console_read_byte(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8
+) -> bool8 {
+    transition dst_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::byte(t, out, |tape|::READ);
+            |tape|::byte(t, out, dst_reg);
+            true
+        }
+    }
+}
+
+// Mirrors `isa-alpha/selection/operations.rs` (`AlphaConsoleWriteByte`):
+// emits Alpha VM `WRITE <src_reg>` (`0x12`), rejecting out-of-range registers.
+public machine emit_alpha_console_write_byte(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    src_reg: u8
+) -> bool8 {
+    transition src_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::byte(t, out, |tape|::WRITE);
+            |tape|::byte(t, out, src_reg);
+            true
+        }
+    }
+}
+
+// Mirrors `isa-alpha/selection/operations.rs:716-718`: Alpha bootstrap ISA does
+// not yet select `core::memory::resident` operations (fails closed).
+public machine select_alpha_core_resident_operation(
+    op_kind: u8
+) -> bool8 {
+    transition {
+        op_kind == ALPHA_CORE_RESIDENT_STORE -> false,
+        op_kind == ALPHA_CORE_RESIDENT_LOAD -> false,
+        op_kind == ALPHA_CORE_RESIDENT_PROJECT -> false,
+        _ -> false
+    }
+}

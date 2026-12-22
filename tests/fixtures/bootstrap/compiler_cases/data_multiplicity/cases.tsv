@@ -47,3 +47,12 @@ linear-proof-construct	refuse	2
 linear-proof-write	refuse	2
 linear-proof-array	refuse	2
 linear-proof-copy	refuse	2
+erased-tag	exit	42
+erased-tag-predicate	refuse	2
+erased-tag-creation	refuse	2
+atomic-slot	exit	42
+atomic-resident	exit	42
+atomic-invalid	refuse	2
+atomic-copy	refuse	2
+atomic-read	refuse	2
+atomic-store	refuse	2

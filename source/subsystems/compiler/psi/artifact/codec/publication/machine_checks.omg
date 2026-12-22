@@ -257,6 +257,7 @@ machine find_boundary_by_id(
     ensures result <= input.boundary_machine_count
     terminates by input.boundary_machine_count - idx {
     transition {
+        idx == 0u64 && target > 0u64 && target <= input.boundary_machine_count && input.boundary_machines[target -1u64].id == target -> target -1u64,
         idx == input.boundary_machine_count -> input.boundary_machine_count,
         target != 0u64 && input.boundary_machines[idx].id == target -> idx,
         _ -> find_boundary_by_id(input, target, idx + 1u64)

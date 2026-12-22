@@ -76,6 +76,7 @@ pub(super) fn recover_before_legality(
     availability: ValidatedAllocatorAvailability,
     cached_legality: Vec<Option<std::sync::Arc<register_homes::FunctionAllocationLegality>>>,
     search: selected_instruction_analyses::RecoverySearch,
+    retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let source = RuntimeSpillSource::PreLegalityLiveRanges {
         ranges,
@@ -124,6 +125,7 @@ pub(super) fn recover_before_legality(
             FunctionHomeReuse::with_options(search.ipra, search.post_coloring_coalescing),
             recorded,
             search,
+            retain_liveness,
         );
     }
     let environment = source.register_environment();
@@ -146,7 +148,12 @@ pub(super) fn recover_before_legality(
     };
     let recovered_sites: Vec<_> = if worker_budget::current_workers() > 1 && sites.len() >= 2 {
         use worker_budget::prelude::*;
-        sites.par_iter().copied().map(recover_site).collect()
+        sites
+            .par_iter()
+            .with_max_len(1)
+            .copied()
+            .map(recover_site)
+            .collect()
     } else {
         sites.iter().copied().map(recover_site).collect()
     };
@@ -184,6 +191,7 @@ pub(super) fn recover_before_legality(
         FunctionHomeReuse::with_options(search.ipra, search.post_coloring_coalescing),
         recorded,
         search,
+        retain_liveness,
     )
 }
 
@@ -191,6 +199,7 @@ pub(super) fn recover_over(
     source: RuntimeSpillSource,
     home_reuse: FunctionHomeReuse,
     search: selected_instruction_analyses::RecoverySearch,
+    retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let (rewrite, initial_facts, recorded, fixed_changed) = {
         let resolved = source.resolve();
@@ -231,7 +240,15 @@ pub(super) fn recover_over(
     if fixed_changed {
         home_reuse.clear_all();
     }
-    recover_over_unsealed(source, rewrite, initial_facts, home_reuse, recorded, search)
+    recover_over_unsealed(
+        source,
+        rewrite,
+        initial_facts,
+        home_reuse,
+        recorded,
+        search,
+        retain_liveness,
+    )
 }
 
 fn recover_over_unsealed(
@@ -241,6 +258,7 @@ fn recover_over_unsealed(
     mut home_reuse: FunctionHomeReuse,
     mut recorded: Vec<PostAllocationSelectedTransformation>,
     search: selected_instruction_analyses::RecoverySearch,
+    retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let (environment, availability, budget) = {
         let resolved = source.resolve();
@@ -425,7 +443,14 @@ fn recover_over_unsealed(
             checked?;
         }
         if failing.is_empty() {
-            return publish_recovery(source, rewrite, initial_facts, &mut home_reuse, &recorded);
+            return publish_recovery(
+                source,
+                rewrite,
+                initial_facts,
+                &mut home_reuse,
+                &recorded,
+                retain_liveness,
+            );
         }
         let base_selected = rewrite.selected();
         let base_plan = base_selected.selected_plan();
@@ -577,6 +602,7 @@ fn recover_over_unsealed(
             merged_facts,
             &mut home_reuse,
             &recorded,
+            retain_liveness,
         );
     }
     let initial_failure = match home_reuse.probe_all(
@@ -588,7 +614,14 @@ fn recover_over_unsealed(
         None,
     ) {
         Ok(()) => {
-            return publish_recovery(source, rewrite, initial_facts, &mut home_reuse, &recorded);
+            return publish_recovery(
+                source,
+                rewrite,
+                initial_facts,
+                &mut home_reuse,
+                &recorded,
+                retain_liveness,
+            );
         }
         Err(error) if error.admits_runtime_recovery() => error,
         Err(error) => return Err(RuntimeSpillAllocationError::Homes(error)),
@@ -784,6 +817,7 @@ fn recover_over_unsealed(
                                 unsealed,
                                 &mut home_reuse,
                                 &recorded,
+                                retain_liveness,
                             );
                         }
                         Err(error) if error.admits_runtime_recovery() => {
@@ -908,6 +942,7 @@ fn recover_over_unsealed(
                                             probe,
                                             &mut home_reuse,
                                             &recorded,
+                                            retain_liveness,
                                         );
                                     }
                                     Err(error) if error.admits_runtime_recovery() => {
@@ -1000,7 +1035,14 @@ fn recover_over_unsealed(
         recorded.push(rewrite.transformation());
         match probe_result {
             Ok(()) => {
-                return publish_recovery(source, rewrite, unsealed, &mut home_reuse, &recorded);
+                return publish_recovery(
+                    source,
+                    rewrite,
+                    unsealed,
+                    &mut home_reuse,
+                    &recorded,
+                    retain_liveness,
+                );
             }
             Err(error) if error.admits_runtime_recovery() => {
                 failure = error;

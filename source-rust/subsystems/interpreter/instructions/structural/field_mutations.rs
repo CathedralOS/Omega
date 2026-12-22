@@ -1266,6 +1266,7 @@ impl TerminalExecution<'_> {
                 .replacement_writes(self, value, destination, &window.path)
                 .map_err(|error| failure("scalar storage preparation", error))?
         };
+        let mut direct_whole_transfer: Option<TerminalStructuralValue> = None;
         if let Some(writes) = writes {
             writes.commit(self)?;
         } else if storage_view {
@@ -1276,6 +1277,66 @@ impl TerminalExecution<'_> {
             {
                 return Err(malformed());
             }
+        } else if path.is_empty()
+            && field.is_none()
+            && !copies_storage
+            && value.path.is_empty()
+            && value.place != destination
+            && let ConstructorValue::Access(source_value) = &child
+            && source_value.path.is_empty()
+            && hole.path.is_empty()
+            && memberships.len() == 1
+            && memberships[0].0 == self.call_stack.current()
+            && memberships[0].1 == destination
+            && !self.may_have_descriptor_cells()
+            && self.original_storage_roots.is_empty()
+            && self.structural_primitive_entry_places.is_empty()
+            && self.borrowed_entry_storage.is_empty()
+            && self.provider_storage.descriptors.is_empty()
+            && self.structural_host_atoms.is_empty()
+            && self.package_owner_storage.is_empty()
+            && self.component_byte_arrays.is_empty()
+            && self.component_lent_host_atoms.is_empty()
+            && self.access_view_occurrences.is_empty()
+            && self.aggregate_argument_backings.is_empty()
+            && self.structural_byte_descriptors.is_empty()
+            && !self.scalar_array_values.contains_key(&destination)
+            && !self.scalar_array_values.contains_key(&value.place)
+            && !self.byte_sequence_values.contains_key(&destination)
+            && !self.byte_sequence_values.contains_key(&value.place)
+            && !self.element_view_values.contains_key(&destination)
+            && !self.element_view_values.contains_key(&value.place)
+            && self
+                .structural_values
+                .iter()
+                .all(|(&other_place, other_value)| {
+                    other_place == value.place
+                        || other_value.opaque_identity != source_value.opaque_identity
+                })
+            && self.linear_homes.iter().all(|(&other_place, other_value)| {
+                other_place == value.place
+                    || other_value.opaque_identity != source_value.opaque_identity
+            })
+            && self.call_stack.values().all(|frame| {
+                frame
+                    .structural_values
+                    .values()
+                    .chain(frame.linear_homes.values())
+                    .all(|other| other.opaque_identity != source_value.opaque_identity)
+            })
+        {
+            // Whole-value owned move into a uniquely-owned local home: retire
+            // the replaced home's storage (if non-vacant) and transfer the
+            // source's identity directly without deep-copying its fields.
+            if !initializes_home && reserved.is_none() {
+                let hole_retirement = self.prepare_subtree_retirement(&hole)?;
+                self.prune_subtree(hole_retirement)?;
+            }
+            let mut transferred = source_value.clone();
+            transferred.qualifications = memberships[0].2.qualifications.clone();
+            transferred.projected_qualifications =
+                memberships[0].2.projected_qualifications.clone();
+            direct_whole_transfer = Some(transferred);
         } else {
             let mut storage = ConstructorStorage::new(self.account.as_ref());
             storage.stage(self, value, &child, &hole, !copies_storage)?;
@@ -1304,19 +1365,27 @@ impl TerminalExecution<'_> {
                 self.element_view_values.remove(&destination);
             }
         }
-        for (frame_index, place, repaired) in memberships {
-            if frame_index == self.call_stack.current() {
-                if place == destination && reserved.is_some() && !publishes_value {
-                    self.linear_homes.insert(place, repaired)?;
-                } else {
-                    self.structural_values.insert(place, repaired)?;
-                }
+        if let Some(transferred) = direct_whole_transfer {
+            if reserved.is_some() && !publishes_value {
+                self.linear_homes.insert(destination, transferred)?;
             } else {
-                self.call_stack
-                    .get_mut(frame_index)
-                    .ok_or(malformed())?
-                    .structural_values
-                    .insert(place, repaired)?;
+                self.structural_values.insert(destination, transferred)?;
+            }
+        } else {
+            for (frame_index, place, repaired) in memberships {
+                if frame_index == self.call_stack.current() {
+                    if place == destination && reserved.is_some() && !publishes_value {
+                        self.linear_homes.insert(place, repaired)?;
+                    } else {
+                        self.structural_values.insert(place, repaired)?;
+                    }
+                } else {
+                    self.call_stack
+                        .get_mut(frame_index)
+                        .ok_or(malformed())?
+                        .structural_values
+                        .insert(place, repaired)?;
+                }
             }
         }
         if reserved.is_some() && publishes_value {
@@ -1331,6 +1400,7 @@ impl TerminalExecution<'_> {
                 self.record_retired_structural_home(value.place, retired, origin);
             }
             self.scalar_array_values.remove(&value.place);
+            self.mark_retired_storage_dirty_if_needed();
             self.element_view_values.remove(&value.place);
             self.byte_sequence_values.remove(&value.place);
         }

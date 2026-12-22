@@ -26,7 +26,7 @@ pub(crate) use retained::{
 use diagnostics::{Diagnostic, DriverRefusalKind};
 pub use provider_choice_inputs::{
     ProviderApplicationId, ProviderOperatorFamilyCoordinate, ProviderOperatorFamilySelection,
-    ProviderSelection, ProviderSelectionIdentity, ProviderSelectionSubject, TargetProviderDefaults,
+    ProviderSelection, ProviderSelectionIdentity, ProviderSelectionSubject,
 };
 pub use requests::collect_product_provider_selections_from_side_tables;
 pub use semantic_vocabulary::source_selections::CompositionMode;

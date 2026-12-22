@@ -1,0 +1,21 @@
+public data WorkerSlot {
+    completed: AtomicU64;
+    state: AtomicU64;
+    accumulator: AtomicU64;
+    task_result: AtomicU64;
+    arg0: AtomicU64;
+    arg1: AtomicU64;
+    arg2: AtomicU64;
+    arg3: AtomicU64;
+    pad5: u64;
+    pad6: u64;
+    pad7: u64;
+    pad8: u64;
+    pad9: u64;
+    pad10: u64;
+    pad11: u64;
+    pad12: u64;
+}
+public data Pool { slots: [WorkerSlot; 64]; }
+
+machine main() -> u8 { 42 }

@@ -3303,6 +3303,13 @@ impl<'a> SideTableContext<'a> {
                 }
             }
             TypeKind::GenericInstance => {
+                if spec_type_args.is_empty()
+                    && self.active_const_overrides.is_empty()
+                    && self.active_some_witnesses.is_empty()
+                    && let Some(existing_id) = self.record_for_type(type_id)
+                {
+                    return Ok(Some(ValueType::record(existing_id)));
+                }
                 let owner_symbol = row.data_first;
                 let raw_instance_args: Vec<u32> = self
                     .typed

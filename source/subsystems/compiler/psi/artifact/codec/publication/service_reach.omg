@@ -20,6 +20,7 @@ machine find_service_by_id(
     ensures result <= input.service_count
     terminates by input.service_count - idx {
     transition {
+        idx == 0u64 && target > 0u64 && target <= input.service_count && input.services[target -1u64].id == target -> target -1u64,
         idx == input.service_count -> input.service_count,
         target != 0u64 && input.services[idx].id == target -> idx,
         _ -> find_service_by_id(input, target, idx + 1u64)
@@ -255,6 +256,7 @@ machine find_domain_by_id(
     ensures result <= input.structural_domain_count
     terminates by input.structural_domain_count - idx {
     transition {
+        idx == 0u64 && target > 0u64 && target <= input.structural_domain_count && input.structural_domains[target -1u64].id == target -> target -1u64,
         idx == input.structural_domain_count -> input.structural_domain_count,
         target != 0u64 && input.structural_domains[idx].id == target -> idx,
         _ -> find_domain_by_id(input, target, idx + 1u64)

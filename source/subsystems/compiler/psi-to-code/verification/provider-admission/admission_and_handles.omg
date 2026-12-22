@@ -572,6 +572,8 @@ public const BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC: u8 = 17u8;
 public const BUILTIN_ALPHA_CONSOLE_READ_BYTE: u8 = 18u8;
 public const BUILTIN_ALPHA_CONSOLE_WRITE_BYTE: u8 = 19u8;
 public const BUILTIN_CORE_RESIDENT: u8 = 20u8;
+public const BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 21u8;
+public const BUILTIN_CORE_EACH: u8 = 22u8;
 
 public const REALIZATION_OPAQUE_FOREIGN: u8 = 0u8;
 public const REALIZATION_CHECKED_COMPONENT: u8 = 1u8;
@@ -674,8 +676,10 @@ public machine is_serial_compiler_builtin(
     builtin_kind: u8
 ) -> bool8
     reaches none {
-    (builtin_kind >= BUILTIN_ACCESS_LIFECYCLE && builtin_kind <= BUILTIN_PROGRAM_IMAGE_RETAINED_SUFFIX_START) || (builtin_kind >= BUILTIN_HOSTED_WRITE_BYTE_I32
-        && builtin_kind <= BUILTIN_CORE_RESIDENT)
+    builtin_kind == BUILTIN_ACCESS_LIFECYCLE || builtin_kind == BUILTIN_ACCESSOR_SCALAR_ACCESS || builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32
+        || builtin_kind == BUILTIN_PROGRAM_IMAGE_RETAINED_SUFFIX_START || builtin_kind == BUILTIN_HOSTED_WRITE_BYTE_I32 || builtin_kind == BUILTIN_WASM_MEMORY_GROW
+        || builtin_kind == BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC || builtin_kind == BUILTIN_ALPHA_CONSOLE_READ_BYTE || builtin_kind == BUILTIN_ALPHA_CONSOLE_WRITE_BYTE
+        || builtin_kind == BUILTIN_CORE_RESIDENT || builtin_kind == BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT || builtin_kind == BUILTIN_CORE_EACH
 }
 
 // Mirrors `admit_providers.rs` synchronization admission check for compiler

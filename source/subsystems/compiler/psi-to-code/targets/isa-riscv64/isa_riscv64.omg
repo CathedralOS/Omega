@@ -1060,3 +1060,21 @@ public machine riscv64_select_syscall_into(
         bounds_label_id
     )
 }
+
+public machine riscv64_integer_select_handles_op(
+    op_kind: u8
+) -> bool8 {
+    |isel|::rv_integer_select_handles_op(op_kind)
+}
+
+public machine riscv64_structural_select_handles_op(
+    op_kind: u8
+) -> bool8 {
+    |ssel|::rv_structural_select_handles_op(op_kind)
+}
+
+public machine riscv64_vector_allows_loop_op(
+    op_kind: u8
+) -> bool8 {
+    |vsel|::rv_vector_allows_loop_op(op_kind)
+}

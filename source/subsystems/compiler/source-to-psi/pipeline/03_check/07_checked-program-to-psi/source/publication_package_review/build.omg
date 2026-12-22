@@ -1,8 +1,0 @@
-use package_review_test.omg;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "stage07_publication_package_review" };
-    _ = builder.tests.group::<|package_review_test|::Stage07PublicationPackageReviewTests::run>();
-}

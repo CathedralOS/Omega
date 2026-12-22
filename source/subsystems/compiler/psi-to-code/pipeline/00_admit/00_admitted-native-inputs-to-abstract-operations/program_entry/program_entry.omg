@@ -6,6 +6,7 @@
 // sorted tables instead of BTreeSet), calling-policy instance and signature
 // uniqueness, and authenticated entry-schema custody.
 
+public const SCHEMA_HOSTED_PROGRAM_ENTRY: u32 = 0u32;
 public const SCHEMA_HOSTED_UNIT: u32 = 0u32;
 public const SCHEMA_LINUX_CLI: u32 = 1u32;
 public const SCHEMA_UEFI_PHYSICAL: u32 = 2u32;
@@ -19,6 +20,8 @@ public const ROLE_PROCESS_ARGUMENTS: u32 = 1u32;
 public const ROLE_EFI_BOOT_SESSION: u32 = 2u32;
 public const ROLE_EFI_SYSTEM_TABLE: u32 = 3u32;
 public const ROLE_STORAGE_EXTENT: u32 = 4u32;
+public const ROLE_IMAGE: u32 = 5u32;
+public const ROLE_INITIAL_STORAGE: u32 = 6u32;
 
 public const CUSTODY_PACKAGE: u32 = 0u32;
 public const CUSTODY_TOOLCHAIN: u32 = 1u32;
@@ -61,6 +64,10 @@ public const VERDICT_ADAPTER_NON_UNIQUE_REALIZATION: u32 = 30u32;
 public const VERDICT_ADAPTER_LOST_DECLARATION: u32 = 31u32;
 public const VERDICT_ADAPTER_COMPETING: u32 = 32u32;
 public const VERDICT_PUBLISHED_IDENTITY_MISSING: u32 = 33u32;
+public const VERDICT_STORAGE_NON_LINEAR_CARRIER: u32 = 34u32;
+public const VERDICT_ACQUIRED_REGION_FIELD_LAYOUT: u32 = 35u32;
+public const VERDICT_ACQUIRED_REGION_NONZERO_REGION: u32 = 36u32;
+public const VERDICT_ACQUIRED_REGION_NONZERO_TICKET: u32 = 37u32;
 
 public data EntrySlotArg [copy] {
     role: u32;
@@ -69,7 +76,10 @@ public data EntrySlotArg [copy] {
 
 public data EntryStructuralParam [copy] {
     place_id: u32;
+    position: u32;
     access: u32;
+    param_is_linear: bool8;
+    carrier_is_linear: bool8;
     declared_type_id: u32;
     carrier_identity: u32;
     byte_size: u64;
@@ -79,12 +89,26 @@ public data EntryStructuralParam [copy] {
     base_size: u64;
     length_offset: u64;
     length_size: u64;
+    // AcquiredRegion record checks (`visible_parameters.rs::acquired_region_layout`)
+    is_acquired_region_record: bool8;
+    has_base_address_field: bool8;
+    has_length_u64_field: bool8;
+    has_erased_region_field: bool8;
+    region_field_is_structural: bool8;
+    region_owns_linear_claim: bool8;
+    region_is_linear: bool8;
+    region_byte_size: u64;
+    has_ticket_field: bool8;
+    ticket_field_is_structural: bool8;
+    ticket_byte_size: u64;
+    has_unexpected_runtime_field: bool8;
 }
 
 public data MachineEntryClaim [copy] {
     input_place: u32;
     claim_id: u32;
     path_len: u32;
+    is_region_field: bool8;
 }
 
 public data MethodEntryClaim [copy] {
@@ -347,20 +371,21 @@ machine collect_storage_claims_loop(
     claims: @[MachineEntryClaim],
     places: @mutable [u32],
     claim_ids: @mutable [u32],
-    idx: u64
+    claim_index: u64
 ) -> bool8
-    requires claims.length <= places.length && claims.length <= claim_ids.length && idx <= claims.length
-    terminates by claims.length - idx {
-    match idx < claims.length {
+    requires claims.length <= places.length && claims.length <= claim_ids.length && claim_index <= claims.length
+    terminates by claims.length - claim_index {
+    match claim_index < claims.length {
         false -> true,
         true -> {
-            let c: MachineEntryClaim = claims[idx];
-            match c.path_len != 0u32 {
+            let claim_entry: MachineEntryClaim = claims[claim_index];
+            let is_region_claim: bool8 = claim_entry.path_len == 1u32 && claim_entry.is_region_field;
+            match !is_region_claim {
                 true -> false,
                 false -> {
-                    places[idx] = c.input_place;
-                    claim_ids[idx] = c.claim_id;
-                    collect_storage_claims_loop(claims, places, claim_ids, idx + 1u64)
+                    places[claim_index] = claim_entry.input_place;
+                    claim_ids[claim_index] = claim_entry.claim_id;
+                    collect_storage_claims_loop(claims, places, claim_ids, claim_index + 1u64)
                 }
             }
         }
@@ -368,138 +393,110 @@ machine collect_storage_claims_loop(
 }
 
 machine clear_matched_loop(
-    buf: @mutable [bool8],
-    len: u64,
-    idx: u64
+    matched_buffer: @mutable [bool8],
+    count: u64,
+    slot_index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires count <= matched_buffer.length && slot_index <= count
+    terminates by count - slot_index {
+    transition slot_index < count {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_matched_loop(buf, len, idx + 1u64)
+            matched_buffer[slot_index] = false;
+            clear_matched_loop(matched_buffer, count, slot_index + 1u64)
         }
     }
 }
 
-machine find_method_claim_loop(
-    method_claims: @[MethodEntryClaim],
-    req_param: u32,
-    idx: u64
-) -> u64
-    requires idx <= method_claims.length
-    ensures result <= method_claims.length
-    terminates by method_claims.length - idx {
-    match idx < method_claims.length {
-        false -> method_claims.length,
-        true -> {
-            match method_claims[idx].parameter_index == req_param {
-                true -> idx,
-                false -> find_method_claim_loop(method_claims, req_param, idx + 1u64)
-            }
-        }
+// Mirrors `visible_parameters.rs::acquired_region_layout`:
+// verifies `AcquiredRegion` is a record with address `base`, u64 `length`,
+// a required zero-byte linear structural `region` field owning a linear claim,
+// an optional zero-byte structural `ticket` field, and no unexpected runtime fields.
+public machine validate_acquired_region_layout(
+    param: EntryStructuralParam
+) -> u32 {
+    transition {
+        !param.is_acquired_region_record -> VERDICT_ACQUIRED_REGION_FIELD_LAYOUT,
+        param.has_unexpected_runtime_field -> VERDICT_ACQUIRED_REGION_FIELD_LAYOUT,
+        !param.has_base_address_field || !param.has_length_u64_field -> VERDICT_ACQUIRED_REGION_FIELD_LAYOUT,
+        !param.has_erased_region_field -> VERDICT_ACQUIRED_REGION_FIELD_LAYOUT,
+        !param.region_field_is_structural || !param.region_owns_linear_claim || !param.region_is_linear -> VERDICT_ACQUIRED_REGION_FIELD_LAYOUT,
+        param.region_byte_size != 0u64 -> VERDICT_ACQUIRED_REGION_NONZERO_REGION,
+        param.has_ticket_field && !param.ticket_field_is_structural -> VERDICT_ACQUIRED_REGION_FIELD_LAYOUT,
+        param.has_ticket_field && param.ticket_byte_size != 0u64 -> VERDICT_ACQUIRED_REGION_NONZERO_TICKET,
+        // ProgramEntryExtentValueLayout is exactly two aligned 64-bit words.
+        param.byte_size == 16 && param.alignment == 8 && param.base_offset == 0 && param.base_size == 8 && param.length_offset == 8 && param.length_size == 8 ->
+            VERDICT_OK,
+        _ -> VERDICT_ACQUIRED_REGION_FIELD_LAYOUT
     }
+}
+
+machine is_storage_slot_role(
+    role: u32
+) -> bool8 {
+    role == ROLE_STORAGE_EXTENT || role == ROLE_IMAGE || role == ROLE_INITIAL_STORAGE
 }
 
 machine validate_storage_params_loop(
-    header: EntryMachineHeader,
     slot_args: @[EntrySlotArg],
     params: @[EntryStructuralParam],
-    method_claims: @[MethodEntryClaim],
     sorted_places: @[u32],
     places_len: u64,
     matched_places: @mutable [bool8],
-    idx: u64,
+    param_index: u64,
     acc_bytes: u64
 ) -> VisibleParameterSummary
-    requires slot_args.length == params.length && places_len <= sorted_places.length && places_len <= matched_places.length && idx <= slot_args.length
-    terminates by slot_args.length - idx {
-    match idx < slot_args.length {
+    requires slot_args.length == params.length && places_len <= sorted_places.length && places_len <= matched_places.length && param_index <= slot_args.length
+    terminates by slot_args.length - param_index {
+    match param_index < slot_args.length {
         false -> VisibleParameterSummary {
                 verdict: VERDICT_OK,
                 accepted_count: slot_args.length,
                 total_extent_bytes: acc_bytes
             },
         true -> {
-            let arg: EntrySlotArg = slot_args[idx];
-            let param: EntryStructuralParam = params[idx];
-            match arg.role != ROLE_STORAGE_EXTENT {
-                true -> VisibleParameterSummary {
+            let slot_arg: EntrySlotArg = slot_args[param_index];
+            let param: EntryStructuralParam = params[param_index];
+            let place_pos: u64 = lookup_u32_index(sorted_places, places_len, param.place_id);
+            let place_available: bool8 = match place_pos < places_len {
+                true -> !matched_places[place_pos],
+                false -> false
+            };
+            let carrier_linear_ok: bool8 = (param.position as u64) == param_index && param.access == ACCESS_OWNED && param.param_is_linear && param.carrier_is_linear;
+            let region_verdict: u32 = validate_acquired_region_layout(param);
+            transition {
+                !is_storage_slot_role(slot_arg.role) ->
+                    VisibleParameterSummary {
                         verdict: VERDICT_STORAGE_SHAPE,
-                        accepted_count: idx,
+                        accepted_count: param_index,
                         total_extent_bytes: acc_bytes
                     },
-                false -> {
-                    let pos: u64 = lookup_u32_index(sorted_places, places_len, param.place_id);
-                    match pos < places_len {
-                        false -> VisibleParameterSummary {
-                                verdict: VERDICT_STORAGE_PARAM_MISSING_CLAIM,
-                                accepted_count: idx,
-                                total_extent_bytes: acc_bytes
-                            },
-                        true -> {
-                            match matched_places[pos] {
-                                true ->
-                                    VisibleParameterSummary {
-                                        verdict: VERDICT_STORAGE_PARAM_MISSING_CLAIM,
-                                        accepted_count: idx,
-                                        total_extent_bytes: acc_bytes
-                                    },
-                                false -> {
-                                    matched_places[pos] = true;
-                                    let mc_pos: u64 = find_method_claim_loop(method_claims, arg.requirement_parameter, 0u64);
-                                    match mc_pos < method_claims.length {
-                                        false ->
-                                            VisibleParameterSummary {
-                                                verdict: VERDICT_STORAGE_METHOD_CLAIM,
-                                                accepted_count: idx,
-                                                total_extent_bytes: acc_bytes
-                                            },
-                                        true -> {
-                                            let mc: MethodEntryClaim = method_claims[mc_pos];
-                                            let grant_ok: bool8 = param.access == ACCESS_OWNED && param.declared_type_id == header.granted_declared_type
-                                                && param.carrier_identity == mc.carrier_identity && mc.domain == DOMAIN_SURFACE_GRANT && mc.authority_flow == FLOW_ACCEPTS;
-                                            match grant_ok {
-                                                false ->
-                                                    VisibleParameterSummary {
-                                                        verdict: VERDICT_STORAGE_GRANT_MISMATCH,
-                                                        accepted_count: idx,
-                                                        total_extent_bytes: acc_bytes
-                                                    },
-                                                true -> {
-                                                    let layout_ok: bool8 = param.base_size > 0u64 && param.length_size > 0u64 && param.base_offset <= 1048576u64
-                                                        && param.base_size <= 1048576u64 && param.length_offset >= param.base_offset + param.base_size
-                                                        && param.length_offset <= 1048576u64 && param.length_size <= 1048576u64 && param.byte_size >= param.length_offset + param.length_size
-                                                        && param.byte_size <= 1048576u64 && acc_bytes <= 1000000000u64;
-                                                    match layout_ok {
-                                                        false ->
-                                                            VisibleParameterSummary {
-                                                                verdict: VERDICT_EXTENT_LAYOUT_OVERFLOW,
-                                                                accepted_count: idx,
-                                                                total_extent_bytes: acc_bytes
-                                                            },
-                                                        true ->
-                                                            validate_storage_params_loop(
-                                                                header,
-                                                                slot_args,
-                                                                params,
-                                                                method_claims,
-                                                                sorted_places,
-                                                                places_len,
-                                                                matched_places,
-                                                                idx + 1u64,
-                                                                acc_bytes + param.byte_size
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                !place_available ->
+                    VisibleParameterSummary {
+                        verdict: VERDICT_STORAGE_PARAM_MISSING_CLAIM,
+                        accepted_count: param_index,
+                        total_extent_bytes: acc_bytes
+                    },
+                !carrier_linear_ok ->
+                    VisibleParameterSummary {
+                        verdict: VERDICT_STORAGE_NON_LINEAR_CARRIER,
+                        accepted_count: param_index,
+                        total_extent_bytes: acc_bytes
+                    },
+                region_verdict != VERDICT_OK -> VisibleParameterSummary {
+                        verdict: region_verdict,
+                        accepted_count: param_index,
+                        total_extent_bytes: acc_bytes
+                    },
+                param.byte_size > 18446744073709551615u64 - acc_bytes ->
+                    VisibleParameterSummary {
+                        verdict: VERDICT_EXTENT_LAYOUT_OVERFLOW,
+                        accepted_count: param_index,
+                        total_extent_bytes: acc_bytes
+                    },
+                _ -> {
+                    matched_places[place_pos] = true;
+                    validate_storage_params_loop(slot_args, params, sorted_places, places_len, matched_places, param_index + 1u64, acc_bytes + param.byte_size)
                 }
             }
         }
@@ -531,7 +528,7 @@ public machine validate_visible_parameters(
                 total_extent_bytes: 0u64
             },
         slot_args.length == 0u64 ->
-            match params.length == 0u64 && header.checked_param_count == 0u64 {
+            match params.length == 0u64 && header.checked_param_count == 0u64 && machine_claims.length == 0u64 && method_claims.length == 0u64 {
                 true -> VisibleParameterSummary {
                         verdict: VERDICT_OK,
                         accepted_count: 0u64,
@@ -543,24 +540,25 @@ public machine validate_visible_parameters(
                         total_extent_bytes: 0u64
                     }
             },
-        header.schema == SCHEMA_HOSTED_UNIT -> VisibleParameterSummary {
+        header.schema == SCHEMA_HOSTED_PROGRAM_ENTRY ->
+            VisibleParameterSummary {
                 verdict: VERDICT_HOSTED_ARGS_REJECTED,
                 accepted_count: 0u64,
                 total_extent_bytes: 0u64
             },
         header.schema == SCHEMA_LINUX_CLI -> {
-            let ok: bool8 = slot_args.length == 1u64 && params.length == 1u64 && header.all_params_structural && header.checked_param_count == 1u64
+            let cli_shape_ok: bool8 = slot_args.length == 1u64 && params.length == 1u64 && header.all_params_structural && header.checked_param_count == 1u64
                 && !header.method_has_result && method_claims.length == 0u64 && machine_claims.length == 0u64;
-            match ok {
+            match cli_shape_ok {
                 false -> VisibleParameterSummary {
                         verdict: VERDICT_LINUX_CLI_SHAPE,
                         accepted_count: 0u64,
                         total_extent_bytes: 0u64
                     },
                 true -> {
-                    let s0: EntrySlotArg = slot_args[0u64];
-                    let p0: EntryStructuralParam = params[0u64];
-                    match s0.role == ROLE_PROCESS_ARGUMENTS && p0.access == ACCESS_SHARED_BORROW && p0.is_shared_byte_slice_of_slices {
+                    let first_slot: EntrySlotArg = slot_args[0u64];
+                    let first_param: EntryStructuralParam = params[0u64];
+                    match first_slot.role == ROLE_PROCESS_ARGUMENTS && first_param.access == ACCESS_SHARED_BORROW && first_param.is_shared_byte_slice_of_slices {
                         true -> VisibleParameterSummary {
                                 verdict: VERDICT_OK,
                                 accepted_count: 1u64,
@@ -576,9 +574,9 @@ public machine validate_visible_parameters(
             }
         },
         header.schema == SCHEMA_UEFI_PHYSICAL -> {
-            let shape_ok: bool8 = params.length == slot_args.length && header.all_params_structural && header.checked_param_count == slot_args.length
+            let uefi_shape_ok: bool8 = params.length == slot_args.length && header.all_params_structural && header.checked_param_count == slot_args.length
                 && header.method_has_result && method_claims.length == 0u64;
-            match shape_ok {
+            match uefi_shape_ok {
                 false -> VisibleParameterSummary {
                         verdict: VERDICT_UEFI_SHAPE,
                         accepted_count: 0u64,
@@ -592,9 +590,9 @@ public machine validate_visible_parameters(
                                 total_extent_bytes: 0u64
                             },
                         true -> {
-                            let c0: MachineEntryClaim = machine_claims[0u64];
-                            let p0: EntryStructuralParam = params[0u64];
-                            match c0.path_len == 0u32 && c0.input_place == p0.place_id {
+                            let session_claim: MachineEntryClaim = machine_claims[0u64];
+                            let session_param: EntryStructuralParam = params[0u64];
+                            match session_claim.path_len == 0u32 && session_claim.input_place == session_param.place_id {
                                 false -> VisibleParameterSummary {
                                         verdict: VERDICT_UEFI_CLAIM,
                                         accepted_count: 0u64,
@@ -622,8 +620,11 @@ public machine validate_visible_parameters(
             }
         },
         _ -> {
+            // Remaining storage-entry slots (`uefi_x86_64::ProgramEntry`) require owned linear
+            // `AcquiredRegion` carriers with distinct `region`-field claims and empty `method_claims`
+            // (legacy `ProgramStorageGrant` method claims are retired).
             let storage_shape_ok: bool8 = params.length == slot_args.length && header.all_params_structural && header.checked_param_count == slot_args.length
-                && !header.method_has_result && machine_claims.length == slot_args.length && method_claims.length == header.method_param_count;
+                && !header.method_has_result && machine_claims.length == slot_args.length && method_claims.length == 0u64;
             match storage_shape_ok {
                 false -> VisibleParameterSummary {
                         verdict: VERDICT_STORAGE_SHAPE,
@@ -631,20 +632,20 @@ public machine validate_visible_parameters(
                         total_extent_bytes: 0u64
                     },
                 true -> {
-                    let all_whole: bool8 = collect_storage_claims_loop(machine_claims, scratch_places, scratch_claim_ids, 0u64);
-                    match all_whole {
+                    let all_region_claims: bool8 = collect_storage_claims_loop(machine_claims, scratch_places, scratch_claim_ids, 0u64);
+                    match all_region_claims {
                         false -> VisibleParameterSummary {
                                 verdict: VERDICT_STORAGE_CLAIM_DUPLICATE_OR_PARTIAL,
                                 accepted_count: 0u64,
                                 total_extent_bytes: 0u64
                             },
                         true -> {
-                            let n: u64 = machine_claims.length;
-                            sort_u32_heapsort(scratch_places, n);
-                            sort_u32_heapsort(scratch_claim_ids, n);
-                            let dup_place: bool8 = has_adjacent_duplicate_u32(scratch_places, n, 0u64);
-                            let dup_claim: bool8 = has_adjacent_duplicate_u32(scratch_claim_ids, n, 0u64);
-                            match dup_place || dup_claim {
+                            let claim_count: u64 = machine_claims.length;
+                            sort_u32_heapsort(scratch_places, claim_count);
+                            sort_u32_heapsort(scratch_claim_ids, claim_count);
+                            let duplicate_place: bool8 = has_adjacent_duplicate_u32(scratch_places, claim_count, 0u64);
+                            let duplicate_claim: bool8 = has_adjacent_duplicate_u32(scratch_claim_ids, claim_count, 0u64);
+                            match duplicate_place || duplicate_claim {
                                 true ->
                                     VisibleParameterSummary {
                                         verdict: VERDICT_STORAGE_CLAIM_DUPLICATE_OR_PARTIAL,
@@ -652,8 +653,8 @@ public machine validate_visible_parameters(
                                         total_extent_bytes: 0u64
                                     },
                                 false -> {
-                                    clear_matched_loop(scratch_matched, n, 0u64);
-                                    validate_storage_params_loop(header, slot_args, params, method_claims, scratch_places, n, scratch_matched, 0u64, 0u64)
+                                    clear_matched_loop(scratch_matched, claim_count, 0u64);
+                                    validate_storage_params_loop(slot_args, params, scratch_places, claim_count, scratch_matched, 0u64, 0u64)
                                 }
                             }
                         }

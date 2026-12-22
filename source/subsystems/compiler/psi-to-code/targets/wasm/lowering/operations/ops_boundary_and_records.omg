@@ -423,3 +423,49 @@ public machine emit_resolve_slice_ptr_len(
         }
     }
 }
+
+// Boundary builtin classification mirroring `targets/wasm/src/lower/ops_ext.rs:175-209`.
+public const WASM_BOUNDARY_BUILTIN_MEMORY_GROW: u8 = 0u8;
+public const WASM_BOUNDARY_BUILTIN_ATOMIC_WAIT32: u8 = 1u8;
+public const WASM_BOUNDARY_BUILTIN_ATOMIC_WAIT64: u8 = 2u8;
+public const WASM_BOUNDARY_BUILTIN_ATOMIC_NOTIFY: u8 = 3u8;
+public const WASM_BOUNDARY_BUILTIN_NEAREST_IEEE_FLOAT: u8 = 4u8;
+public const WASM_BOUNDARY_BUILTIN_FIXED_ACTIVATION: u8 = 5u8;
+public const WASM_BOUNDARY_BUILTIN_CORE_RESIDENT: u8 = 6u8;
+public const WASM_BOUNDARY_BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 7u8;
+public const WASM_BOUNDARY_BUILTIN_CORE_EACH: u8 = 8u8;
+public const WASM_BOUNDARY_BUILTIN_ALPHA_CONSOLE_READ_BYTE: u8 = 9u8;
+public const WASM_BOUNDARY_BUILTIN_ALPHA_CONSOLE_WRITE_BYTE: u8 = 10u8;
+
+public const WASM_BUILTIN_LOWER_OK: u8 = 0u8;
+public const WASM_BUILTIN_ERR_UNSUPPORTED_CORE_RESIDENT: u8 = 1u8;
+public const WASM_BUILTIN_ERR_UNSUPPORTED_CORE_EACH: u8 = 2u8;
+public const WASM_BUILTIN_ERR_UNSUPPORTED_BUILTIN: u8 = 3u8;
+
+/// Classifies whether a `CompilerBuiltinExecution` is lowerable on Wasm or must
+/// fail closed. Mirrors `ops_ext.rs:175-209` 1:1 (both `CoreResident*` and
+/// `CoreEach` are explicitly rejected on Wasm, as are `AlphaConsole*` and
+/// unregistered `FixedActivation`).
+public machine classify_wasm_boundary_builtin(
+    builtin_kind: u8,
+    has_fixed_activation: bool8
+) -> u8 {
+    transition {
+        builtin_kind == WASM_BOUNDARY_BUILTIN_MEMORY_GROW -> WASM_BUILTIN_LOWER_OK,
+        builtin_kind == WASM_BOUNDARY_BUILTIN_ATOMIC_WAIT32 -> WASM_BUILTIN_LOWER_OK,
+        builtin_kind == WASM_BOUNDARY_BUILTIN_ATOMIC_WAIT64 -> WASM_BUILTIN_LOWER_OK,
+        builtin_kind == WASM_BOUNDARY_BUILTIN_ATOMIC_NOTIFY -> WASM_BUILTIN_LOWER_OK,
+        builtin_kind == WASM_BOUNDARY_BUILTIN_NEAREST_IEEE_FLOAT -> WASM_BUILTIN_LOWER_OK,
+        builtin_kind == WASM_BOUNDARY_BUILTIN_FIXED_ACTIVATION ->
+            match has_fixed_activation {
+                true -> WASM_BUILTIN_LOWER_OK,
+                false -> WASM_BUILTIN_ERR_UNSUPPORTED_BUILTIN
+            },
+        builtin_kind == WASM_BOUNDARY_BUILTIN_CORE_RESIDENT || builtin_kind == WASM_BOUNDARY_BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT ->
+            WASM_BUILTIN_ERR_UNSUPPORTED_CORE_RESIDENT,
+        builtin_kind == WASM_BOUNDARY_BUILTIN_CORE_EACH -> WASM_BUILTIN_ERR_UNSUPPORTED_CORE_EACH,
+        builtin_kind == WASM_BOUNDARY_BUILTIN_ALPHA_CONSOLE_READ_BYTE || builtin_kind == WASM_BOUNDARY_BUILTIN_ALPHA_CONSOLE_WRITE_BYTE ->
+            WASM_BUILTIN_ERR_UNSUPPORTED_BUILTIN,
+        _ -> WASM_BUILTIN_ERR_UNSUPPORTED_BUILTIN
+    }
+}

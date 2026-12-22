@@ -20,6 +20,7 @@ pub(crate) fn recover_without_candidate_views(
     availability: ValidatedAllocatorAvailability,
     cached_legality: Vec<Option<std::sync::Arc<register_homes::FunctionAllocationLegality>>>,
     search: selected_instruction_analyses::RecoverySearch,
+    retain_liveness: bool,
 ) -> Result<StagedAllocation, RegisterAllocationError> {
     Ok(StagedAllocation::RuntimeSpill(
         crate::allocation::assignment::runtime_spill::recover_before_legality(
@@ -27,6 +28,7 @@ pub(crate) fn recover_without_candidate_views(
             availability,
             cached_legality,
             search,
+            retain_liveness,
         )
         .map_err(RegisterAllocationError::RuntimeSpill)?,
     ))
@@ -37,6 +39,7 @@ pub(crate) fn recover_without_candidate_views(
 pub(crate) fn assign_with_runtime_recovery(
     legality: StagedOptimizedAllocationLegality,
     search: selected_instruction_analyses::RecoverySearch,
+    retain_liveness: bool,
 ) -> Result<StagedAllocation, RegisterAllocationError> {
     let mut home_reuse =
         crate::allocation::assignment::home_assignment::compute::FunctionHomeReuse::with_options(
@@ -55,7 +58,10 @@ pub(crate) fn assign_with_runtime_recovery(
         )),
         Err(error) if error.admits_runtime_recovery() => Ok(StagedAllocation::RuntimeSpill(
             crate::allocation::assignment::runtime_spill::recover_with_reuse(
-                legality, home_reuse, search,
+                legality,
+                home_reuse,
+                search,
+                retain_liveness,
             )
             .map_err(RegisterAllocationError::RuntimeSpill)?,
         )),
@@ -82,6 +88,7 @@ fn fixed_view_reanalysis(
 pub(crate) fn fixed_view_allocation(
     legality: StagedOptimizedAllocationLegality,
     policy: FixedViewCopyPolicy,
+    retain_liveness: bool,
 ) -> Result<StagedAllocation, RegisterAllocationError> {
     // Probe segment capacity before committing to shared-entry fixed-view copies;
     // when the probe declines on capacity, hand directly to runtime spill recovery.
@@ -95,6 +102,7 @@ pub(crate) fn fixed_view_allocation(
             return Ok(StagedAllocation::RuntimeSpill(
                 crate::allocation::assignment::runtime_spill::recover_after_declined_fixed_view_probe(
                     legality,
+                    retain_liveness,
                 )
                 .map_err(RegisterAllocationError::RuntimeSpill)?,
             ));
@@ -112,8 +120,11 @@ pub(crate) fn fixed_view_allocation(
             .map_err(RegisterAllocationError::FixedViewHomes)?,
         )),
         Err(error) if error.admits_runtime_recovery() => Ok(StagedAllocation::RuntimeSpill(
-            crate::allocation::assignment::runtime_spill::recover_after_fixed_view_copies(reanalysis)
-                .map_err(RegisterAllocationError::RuntimeSpill)?,
+            crate::allocation::assignment::runtime_spill::recover_after_fixed_view_copies(
+                reanalysis,
+                retain_liveness,
+            )
+            .map_err(RegisterAllocationError::RuntimeSpill)?,
         )),
         Err(error) => Err(RegisterAllocationError::FixedViewHomes(
             crate::allocation::OptimizedPostCopyRegisterHomeCustodyError::Assignment(error),
@@ -131,6 +142,7 @@ pub(crate) fn pressure_rematerialization_allocation(
     choice: SpillChoicePolicy,
     classification: RecoveryClassificationPolicy,
     rematerialization: PressureRematerializationPolicy,
+    retain_liveness: bool,
 ) -> Result<StagedAllocation, RegisterAllocationError> {
     let budget = legality.budget_per_pass();
     let pressure = stage_optimized_active_resident_rematerialization_pressure(
@@ -154,13 +166,19 @@ pub(crate) fn pressure_rematerialization_allocation(
                 .map_err(RegisterAllocationError::Legality)?
             {
                 selected_instruction_analyses::PreparedAllocationLegality::Ready(legality) => {
-                    assign_with_runtime_recovery(legality, search)
+                    assign_with_runtime_recovery(legality, search, retain_liveness)
                 }
                 selected_instruction_analyses::PreparedAllocationLegality::NoCandidateViews {
                     ranges,
                     availability,
                     cached_legality,
-                } => recover_without_candidate_views(ranges, availability, cached_legality, search),
+                } => recover_without_candidate_views(
+                    ranges,
+                    availability,
+                    cached_legality,
+                    search,
+                    retain_liveness,
+                ),
             };
         }
     };
@@ -181,7 +199,10 @@ pub(crate) fn pressure_rematerialization_allocation(
         )),
         Err(error) if error.admits_runtime_recovery() => Ok(StagedAllocation::RuntimeSpill(
             crate::allocation::assignment::runtime_spill::recover_after_active_resident_rematerialization(
-                pressure, reuse, search,
+                pressure,
+                reuse,
+                search,
+                retain_liveness,
             )
             .map_err(RegisterAllocationError::RuntimeSpill)?,
         )),

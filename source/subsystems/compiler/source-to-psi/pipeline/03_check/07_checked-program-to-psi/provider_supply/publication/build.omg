@@ -1,8 +1,0 @@
-use provider_supply_test.omg;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "stage07_publication_provider_supply" };
-    _ = builder.tests.group::<|provider_supply_test|::Stage07PublicationProviderSupplyTests::run>();
-}

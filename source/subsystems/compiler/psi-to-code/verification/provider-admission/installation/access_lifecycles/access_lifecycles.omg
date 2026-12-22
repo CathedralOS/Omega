@@ -7,17 +7,16 @@ Covers:
   plan filtering, guarded stable sort, last-write-wins boundary compaction,
   per-plan image-contract verification, per-site profile binding, policy
   classification, and builtin catalog settlement)
-- `require_image_contract` and `require_runtime_value` (View delegation,
-  Record schema and Initialize image-field coverage, cyclic inline storage
-  rejection, DAG verified-type reuse, erased and zero-sized structural field
-  rejection, non-zero FixedArray element traversal)
+- `require_image_contract` (View-only delegation to `view_content_valid`,
+  failing closed on retired Initialize/Retire and unknown operations)
 - `selected_profile_call`, `resolve_unchanged_consumed_storage`,
   `resolve_unchanged_profile_producer`, and `bind_profile` (exact selected
   provider call matching, MoveStructuralValue staging trace-back,
   EstablishStructuralLocal + vacant whole-value StoreStructuralField trace-back,
   and unchanged extent provenance verification)
 - `settle_empty_releases` (sorted unique reached BoundaryCall dispatch across
-  CoreResident custody builtins)
+  all 16 CoreResident, CoreResidentPinnedFieldMut, all 25 CoreEach, and
+  AlphaConsoleReadByte/WriteByte builtins)
 - `is_generated_accessor_boundary` and `settle_native_accessors` (pre-filtered
   unsettled generated accessor boundary lookup, Take/Swap stable-observation
   requirement, container completeness, backing origins, policy, and catalog)
@@ -42,10 +41,8 @@ const MAX_DFS_STEPS: u64 = 320;
 public const LIFECYCLE_EXECUTION_PROVIDER: u64 = 0;
 public const LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE: u64 = 1;
 
-// Lifecycle operation kinds.
+// Lifecycle operation kinds (View-only; Initialize/MoveOut/Relocate retired).
 public const LIFECYCLE_OPERATION_VIEW: u64 = 1;
-public const LIFECYCLE_OPERATION_INITIALIZE: u64 = 2;
-public const LIFECYCLE_OPERATION_RETIRE: u64 = 3;
 
 // Structural type shape kinds.
 public const SHAPE_SCALAR: u64 = 0;
@@ -67,10 +64,54 @@ public const INVOCATION_SITE_EXTERNAL_COMPLETION: u64 = 2;
 
 // Checked boundary execution kinds for `settle_empty_releases`.
 public const CHECKED_EXECUTION_OTHER: u64 = 0;
-public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE: u64 = 9;
-public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE_MUT: u64 = 10;
-public const CHECKED_EXECUTION_CORE_RESIDENT_ADOPT_ZEROED: u64 = 11;
-public const CHECKED_EXECUTION_CORE_RESIDENT_RETIRE_PLAIN: u64 = 12;
+// 16 CoreResident operations (matching CoreResidentOperation order 0..=15).
+public const CHECKED_EXECUTION_CORE_RESIDENT_INITIALIZE: u64 = 1;
+public const CHECKED_EXECUTION_CORE_RESIDENT_INITIALIZE_PINNED: u64 = 2;
+public const CHECKED_EXECUTION_CORE_RESIDENT_MOVE_OUT: u64 = 3;
+public const CHECKED_EXECUTION_CORE_RESIDENT_DESTROY_TAKE: u64 = 4;
+public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SHARED: u64 = 5;
+public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_MUT: u64 = 6;
+public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_PINNED_MUT: u64 = 7;
+public const CHECKED_EXECUTION_CORE_RESIDENT_PINNED_AS_REF: u64 = 8;
+public const CHECKED_EXECUTION_CORE_RESIDENT_STACK_BACKING_OPEN: u64 = 9;
+public const CHECKED_EXECUTION_CORE_RESIDENT_STACK_BACKING_CLOSE: u64 = 10;
+public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE: u64 = 11;
+public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE_MUT: u64 = 12;
+public const CHECKED_EXECUTION_CORE_RESIDENT_ADOPT_ZEROED: u64 = 13;
+public const CHECKED_EXECUTION_CORE_RESIDENT_ZERO_INITIALIZE: u64 = 14;
+public const CHECKED_EXECUTION_CORE_RESIDENT_RETIRE_PLAIN: u64 = 15;
+public const CHECKED_EXECUTION_CORE_RESIDENT_RELOCATE: u64 = 16;
+// CoreResident pinned-field mutable projection.
+public const CHECKED_EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT: u64 = 17;
+// 25 CoreEach operations (matching CoreEachOperation::ALL order 0..=24).
+public const CHECKED_EXECUTION_CORE_EACH_EMPTY_QUANTITY: u64 = 18;
+public const CHECKED_EXECUTION_CORE_EACH_RETIRE_EMPTY_QUANTITY: u64 = 19;
+public const CHECKED_EXECUTION_CORE_EACH_FROM_ONE_QUANTITY: u64 = 20;
+public const CHECKED_EXECUTION_CORE_EACH_INTO_ONE_QUANTITY: u64 = 21;
+public const CHECKED_EXECUTION_CORE_EACH_SPLIT_QUANTITY: u64 = 22;
+public const CHECKED_EXECUTION_CORE_EACH_MERGE_QUANTITY: u64 = 23;
+public const CHECKED_EXECUTION_CORE_EACH_EMPTY: u64 = 24;
+public const CHECKED_EXECUTION_CORE_EACH_RETIRE_EMPTY: u64 = 25;
+public const CHECKED_EXECUTION_CORE_EACH_FROM_ONE: u64 = 26;
+public const CHECKED_EXECUTION_CORE_EACH_INTO_ONE: u64 = 27;
+public const CHECKED_EXECUTION_CORE_EACH_SPLIT: u64 = 28;
+public const CHECKED_EXECUTION_CORE_EACH_MERGE: u64 = 29;
+public const CHECKED_EXECUTION_CORE_EACH_SHIFT_LEFT: u64 = 30;
+public const CHECKED_EXECUTION_CORE_EACH_SHIFT_RIGHT: u64 = 31;
+public const CHECKED_EXECUTION_CORE_EACH_BORROW_ONE: u64 = 32;
+public const CHECKED_EXECUTION_CORE_EACH_BORROW_ONE_MUT: u64 = 33;
+public const CHECKED_EXECUTION_CORE_EACH_SPARSE_EMPTY: u64 = 34;
+public const CHECKED_EXECUTION_CORE_EACH_SPARSE_RETIRE_EMPTY: u64 = 35;
+public const CHECKED_EXECUTION_CORE_EACH_SPARSE_FROM_ONE: u64 = 36;
+public const CHECKED_EXECUTION_CORE_EACH_SPARSE_FROM_RANGE: u64 = 37;
+public const CHECKED_EXECUTION_CORE_EACH_SPARSE_INTO_RANGE: u64 = 38;
+public const CHECKED_EXECUTION_CORE_EACH_SPARSE_MERGE: u64 = 39;
+public const CHECKED_EXECUTION_CORE_EACH_SPARSE_SPLIT_ONE: u64 = 40;
+public const CHECKED_EXECUTION_CORE_EACH_SPARSE_BORROW_ONE: u64 = 41;
+public const CHECKED_EXECUTION_CORE_EACH_SPARSE_BORROW_ONE_MUT: u64 = 42;
+// Alpha bootstrap console primitives.
+public const CHECKED_EXECUTION_ALPHA_CONSOLE_READ_BYTE: u64 = 43;
+public const CHECKED_EXECUTION_ALPHA_CONSOLE_WRITE_BYTE: u64 = 44;
 
 // Terminal accessor kinds for `settle_native_accessors`.
 public const ACCESSOR_KIND_READ: u64 = 1;
@@ -969,89 +1010,19 @@ public machine require_image_contract(
     plan: @AccessLifecyclePlanRow
 ) -> RuntimeValueCheckResult
     requires schema_count <= MAX_SCHEMAS && schema_count <= schemas.length {
-    match plan.operation_kind < LIFECYCLE_OPERATION_VIEW || plan.operation_kind > LIFECYCLE_OPERATION_RETIRE {
+    match plan.operation_kind != LIFECYCLE_OPERATION_VIEW {
         true -> RuntimeValueCheckResult {
                 status: STATUS_ERR_CONTRACT_REFUSED,
                 verified_mask: 0,
                 visited_nodes: 0
             },
-        _ ->
-            match plan.operation_kind == LIFECYCLE_OPERATION_VIEW {
-                true ->
-                    match plan.view_content_valid {
-                        true -> RuntimeValueCheckResult { status: STATUS_OK, verified_mask: 0, visited_nodes: 0 },
-                        _ -> RuntimeValueCheckResult {
-                                status: STATUS_ERR_VIEW_CONTENT_INVALID,
-                                verified_mask: 0,
-                                visited_nodes: 0
-                            }
-                    },
-                _ ->
-                    match schemas_have_duplicate_id_loop(schemas, schema_count, 0) {
-                        true -> RuntimeValueCheckResult {
-                                status: STATUS_ERR_CONTRACT_REFUSED,
-                                verified_mask: 0,
-                                visited_nodes: 0
-                            },
-                        _ -> {
-                            let schema_index: u64 = find_schema_index_loop(schemas, schema_count, plan.schema_type_id, 0);
-                            match schema_index >= schema_count || schema_index >= schemas.length {
-                                true -> RuntimeValueCheckResult {
-                                        status: STATUS_ERR_SCHEMA_ABSENT,
-                                        verified_mask: 0,
-                                        visited_nodes: 0
-                                    },
-                                _ -> {
-                                    let schema: StructuralSchemaRow = schemas[schema_index];
-                                    match schema.shape_kind == SHAPE_RECORD {
-                                        false -> RuntimeValueCheckResult {
-                                                status: STATUS_ERR_NOT_RECORD_IMAGE,
-                                                verified_mask: 0,
-                                                visited_nodes: 0
-                                            },
-                                        true ->
-                                            match schema.field_count <= MAX_FIELDS && plan.image_field_count <= MAX_IMAGE_FIELDS {
-                                                false -> RuntimeValueCheckResult {
-                                                        status: STATUS_ERR_IMAGE_FIELD_ABSENT,
-                                                        verified_mask: 0,
-                                                        visited_nodes: 0
-                                                    },
-                                                true -> {
-                                                    let image_fields_ok: bool8 = match plan.operation_kind == LIFECYCLE_OPERATION_INITIALIZE {
-                                                        true ->
-                                                            check_image_fields_loop(
-                                                                @schema.fields[..],
-                                                                schema.field_count,
-                                                                @plan.image_fields[..],
-                                                                plan.image_field_count,
-                                                                0
-                                                            ),
-                                                        _ -> true
-                                                    };
-                                                    match image_fields_ok {
-                                                        false ->
-                                                            RuntimeValueCheckResult {
-                                                                status: STATUS_ERR_IMAGE_FIELD_ABSENT,
-                                                                verified_mask: 0,
-                                                                visited_nodes: 0
-                                                            },
-                                                        true -> {
-                                                            mutable stack: [DfsFrame; 16];
-                                                            stack[0] = DfsFrame {
-                                                                schema_index: schema_index,
-                                                                phase: schema_initial_phase(schema.shape_kind),
-                                                                field_cursor: 0
-                                                            };
-                                                            let root_bit: u64 = 1 << schema_index;
-                                                            runtime_value_dfs_loop(schemas, schema_count, @mutable stack[..], 1, root_bit, 0, 1, MAX_DFS_STEPS)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
+        false ->
+            match plan.view_content_valid {
+                true -> RuntimeValueCheckResult { status: STATUS_OK, verified_mask: 0, visited_nodes: 0 },
+                false -> RuntimeValueCheckResult {
+                        status: STATUS_ERR_VIEW_CONTENT_INVALID,
+                        verified_mask: 0,
+                        visited_nodes: 0
                     }
             }
     }
@@ -1562,13 +1533,10 @@ machine bind_profile_operands_loop(
                 _ -> {
                     let storage_arg: StructuralArgumentRow = input.arguments[operand.storage_argument_index];
                     let profile_arg: StructuralArgumentRow = input.arguments[operand.profile_argument_index];
-                    let expected_storage_access: u64 = match input.plan.operation_kind == LIFECYCLE_OPERATION_VIEW {
-                        true ->
-                            match input.plan.boundary_first_param_access == ACCESS_SHARED_BORROW || input.plan.boundary_first_param_access == ACCESS_READING_BORROW {
-                                true -> input.plan.boundary_first_param_access,
-                                _ -> 0
-                            },
-                        _ -> ACCESS_OWNED
+                    let expected_storage_access: u64 = match input.plan.operation_kind == LIFECYCLE_OPERATION_VIEW && (input.plan.boundary_first_param_access == ACCESS_SHARED_BORROW
+                            || input.plan.boundary_first_param_access == ACCESS_READING_BORROW) {
+                        true -> input.plan.boundary_first_param_access,
+                        false -> 0
                     };
                     match expected_storage_access == 0 {
                         true -> STATUS_ERR_STORAGE_LOAN_MISSING,
@@ -1683,7 +1651,7 @@ public machine bind_profile(
     requires input.installed_call_count <= MAX_INSTALLED_CALLS
     requires input.local_step_count <= MAX_TRACE_STEPS
     requires input.move_step_count <= MAX_TRACE_STEPS {
-    match input.plan.operation_kind < LIFECYCLE_OPERATION_VIEW || input.plan.operation_kind > LIFECYCLE_OPERATION_RETIRE {
+    match input.plan.operation_kind != LIFECYCLE_OPERATION_VIEW {
         true -> STATUS_ERR_CONTRACT_REFUSED,
         _ ->
             match input.plan.execution_kind != LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE || input.plan.profile_type_id == 0 {
@@ -2090,10 +2058,53 @@ machine find_empty_release_boundary_loop(
     }
 }
 
-machine is_core_resident_custody_execution(
+public machine is_core_resident_execution(
     execution_kind: u64
 ) -> bool8 {
-    execution_kind >= CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE && execution_kind <= CHECKED_EXECUTION_CORE_RESIDENT_RETIRE_PLAIN
+    execution_kind >= CHECKED_EXECUTION_CORE_RESIDENT_INITIALIZE && execution_kind <= CHECKED_EXECUTION_CORE_RESIDENT_RELOCATE
+}
+
+public machine is_core_each_execution(
+    execution_kind: u64
+) -> bool8 {
+    execution_kind >= CHECKED_EXECUTION_CORE_EACH_EMPTY_QUANTITY && execution_kind <= CHECKED_EXECUTION_CORE_EACH_SPARSE_BORROW_ONE_MUT
+}
+
+public machine is_alpha_console_execution(
+    execution_kind: u64
+) -> bool8 {
+    execution_kind == CHECKED_EXECUTION_ALPHA_CONSOLE_READ_BYTE || execution_kind == CHECKED_EXECUTION_ALPHA_CONSOLE_WRITE_BYTE
+}
+
+public machine is_settled_core_or_alpha_execution(
+    execution_kind: u64
+) -> bool8 {
+    is_core_resident_execution(execution_kind) || execution_kind == CHECKED_EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT || is_core_each_execution(execution_kind)
+        || is_alpha_console_execution(execution_kind)
+}
+
+// Mirrors `access_lifecycles.rs::settle_empty_releases` target + signature
+// checks for `AlphaConsoleReadByte` (`() -> i32`) and `AlphaConsoleWriteByte` (`(u8) -> Unit`).
+public machine admit_alpha_console_contract(
+    execution_kind: u64,
+    is_alpha_bootstrap_target: bool8,
+    scalar_param_count: u64,
+    first_scalar_bits: u64,
+    first_scalar_signed: bool8,
+    structural_param_count: u64,
+    result_is_unit: bool8,
+    result_is_scalar: bool8,
+    result_bits: u64,
+    result_signed: bool8
+) -> bool8 {
+    transition {
+        !is_alpha_bootstrap_target || structural_param_count != 0u64 -> false,
+        execution_kind == CHECKED_EXECUTION_ALPHA_CONSOLE_READ_BYTE ->
+            scalar_param_count == 0u64 && result_is_scalar && !result_is_unit && result_bits == 32u64 && result_signed,
+        execution_kind == CHECKED_EXECUTION_ALPHA_CONSOLE_WRITE_BYTE ->
+            scalar_param_count == 1u64 && first_scalar_bits == 8u64 && !first_scalar_signed && result_is_unit && !result_is_scalar,
+        _ -> false
+    }
 }
 
 machine settle_empty_releases_loop(
@@ -2122,7 +2133,7 @@ machine settle_empty_releases_loop(
                     match row.execution_kind == CHECKED_EXECUTION_OTHER {
                         true -> settle_empty_releases_loop(unique_reached, unique_count, boundaries, boundary_count, reached_index + 1, result),
                         _ ->
-                            match !is_core_resident_custody_execution(row.execution_kind) || !row.contract_ok {
+                            match !is_settled_core_or_alpha_execution(row.execution_kind) || !row.contract_ok {
                                 true -> {
                                     result.status = STATUS_ERR_CONTRACT_REFUSED;
                                     result.error_boundary_id = boundary_id;
@@ -3496,63 +3507,13 @@ machine al_require_image_contract_unbounded(
     dfs_stack: @mutable [AlDfsFrame]
 ) -> u64
     requires schema_idx_n <= schema_idx.length && schemas.length <= schema_flags.length {
-    transition plan.operation_kind == LIFECYCLE_OPERATION_VIEW {
-        true ->
+    transition plan.operation_kind != LIFECYCLE_OPERATION_VIEW {
+        true -> STATUS_ERR_CONTRACT_REFUSED,
+        false ->
             match plan.view_content_valid {
                 true -> STATUS_OK,
-                _ -> STATUS_ERR_VIEW_CONTENT_INVALID
-            },
-        _ -> {
-            let s_row: u64 = al_lookup_schema_row(schemas, schemas_direct, schema_idx, schema_idx_n, plan.schema_type_id);
-            match s_row >= schemas.length {
-                true -> STATUS_ERR_SCHEMA_ABSENT,
-                _ -> {
-                    let schema: StructuralSchemaRow = schemas[s_row];
-                    match schema.shape_kind != SHAPE_RECORD {
-                        true -> STATUS_ERR_NOT_RECORD_IMAGE,
-                        _ ->
-                            match plan.image_field_count <= MAX_IMAGE_FIELDS && schema.field_count <= MAX_FIELDS {
-                                false -> STATUS_ERR_IMAGE_FIELD_ABSENT,
-                                true ->
-                                    match plan.operation_kind == LIFECYCLE_OPERATION_INITIALIZE && !al_all_image_fields_present(
-                                            @plan.image_fields[..],
-                                            0,
-                                            plan.image_field_count,
-                                            @schema.fields[..],
-                                            schema.field_count
-                                        ) {
-                                        true -> STATUS_ERR_IMAGE_FIELD_ABSENT,
-                                        _ ->
-                                            match schema_flags[s_row] == 2u8 {
-                                                true -> STATUS_OK,
-                                                _ ->
-                                                    match dfs_stack.length == 0 {
-                                                        true -> STATUS_ERR_CAPACITY,
-                                                        _ -> {
-                                                            dfs_stack[0] = AlDfsFrame { schema_row: s_row, phase: 0, field_idx: 0 };
-                                                            let budget: u64 = match schemas.length < 1000000 {
-                                                                true -> (schemas.length + 1) * 32,
-                                                                _ -> 32000000
-                                                            };
-                                                            al_runtime_value_dfs(
-                                                                schemas,
-                                                                schemas_direct,
-                                                                schema_idx,
-                                                                schema_idx_n,
-                                                                schema_flags,
-                                                                dfs_stack,
-                                                                1,
-                                                                budget
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-                }
+                false -> STATUS_ERR_VIEW_CONTENT_INVALID
             }
-        }
     }
 }
 
@@ -3975,10 +3936,10 @@ machine al_settle_empty_releases_loop(
                 },
                 _ -> {
                     let row: EmptyReleaseBoundaryRow = boundaries[b_row];
-                    match !is_core_resident_custody_execution(row.execution_kind) {
+                    match row.execution_kind == CHECKED_EXECUTION_OTHER {
                         true -> al_settle_empty_releases_loop(unique_reached, i + 1, unique_n, boundaries, b_direct, b_idx, b_idx_n, out_settlements, summary),
                         _ ->
-                            match !row.contract_ok {
+                            match !is_settled_core_or_alpha_execution(row.execution_kind) || !row.contract_ok {
                                 true -> {
                                     summary.status = STATUS_ERR_CONTRACT_REFUSED;
                                     summary.error_boundary_id = bid;

@@ -64,13 +64,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         suspension_position: bool,
     ) -> Checked<Expression> {
         let source = self.origin_for_expression(handle);
-        let node = self.context.syntax.expressions.expression(handle).clone();
-        let result_type = if (matches!(&node, ExpressionNode::RequirementBinding(_))
-            || matches!(&node,ExpressionNode::Name{members,application} if members.len()>=2 || application.as_ref().is_some_and(|arguments|arguments.member.is_valid())))
+        let syntax = self.context.syntax;
+        let node = syntax.expressions.expression(handle);
+        let result_type = if (matches!(node, ExpressionNode::RequirementBinding(_))
+            || matches!(node,ExpressionNode::Name{members,application} if members.len()>=2 || application.as_ref().is_some_and(|arguments|arguments.member.is_valid())))
             && expected.is_some_and(|ty|matches!(ty,ValueType::Scalar(ScalarType::Callable(_),_)) || matches!(ty,ValueType::Record(record,..) if self.context.finite_contracts.iter().any(|(known,_)|*known==record)))
         {
             expected
-        } else if let ExpressionNode::StructLiteral(literal) = &node
+        } else if let ExpressionNode::StructLiteral(literal) = node
             && let Some(ValueType::Record(record_id, ..)) = expected
             && self
                 .context
@@ -131,7 +132,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ));
             }
             expected
-        } else if matches!(&node, ExpressionNode::Member(member) if self.package_receiver(member.receiver))
+        } else if matches!(node, ExpressionNode::Member(member) if self.package_receiver(member.receiver))
         {
             // The stored schema owns the binder. Only the receiver can open it.
             None
@@ -171,7 +172,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             self.skip_top_level_const_fold = false;
         }
         if !suppress_const_fold
-            && self.is_required_stage_05_const_site(handle, &node)
+            && self.is_required_stage_05_const_site(handle, node)
             && let Some(const_value) = self
                 .context
                 .effective_expression_const(self.active_spec, handle)
@@ -180,7 +181,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(folded);
         }
         match node {
-            ExpressionNode::Boolean(value) => Ok(Expression {
+            &ExpressionNode::Boolean(value) => Ok(Expression {
                 call_context: None,
                 kind: ExpressionKind::Boolean(value),
                 result: Some(result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Boolean))),
@@ -199,7 +200,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 if literal.landing().is_none()
                     && let Some(ValueType::Scalar(ScalarType::IeeeFloat(format), _)) = target_type
-                    && let Some(ieee) = float_value_from_integer_literal(&literal, format)
+                    && let Some(ieee) = float_value_from_integer_literal(literal, format)
                 {
                     return Ok(Expression {
                         call_context: None,
@@ -248,7 +249,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 };
                 let literal_kind = if let Some(integer_value) =
-                    integer_value_from_literal(&literal, effective_type)
+                    integer_value_from_literal(literal, effective_type)
                 {
                     ExpressionKind::Integer(integer_value)
                 } else if let Some(big) = literal.value_bignum()
@@ -332,7 +333,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 })
             }
-            ExpressionNode::UndeterminedNaN(float_format) => {
+            &ExpressionNode::UndeterminedNaN(float_format) => {
                 let (format, ieee) = match float_format {
                     numeric_literals::FloatFormat::F32 => (
                         IeeeFloatFormat::Binary32,
@@ -394,7 +395,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 })
             }
-            ExpressionNode::ZeroValue(type_ref) => {
+            &ExpressionNode::ZeroValue(type_ref) => {
                 let effective_result = match result_type {
                     Some(ty) => Some(ty),
                     None => {
@@ -433,7 +434,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 })
             }
-            ExpressionNode::ArrayLiteral(elements_span) => {
+            &ExpressionNode::ArrayLiteral(elements_span) => {
                 let element_handles: Vec<ExpressionHandle> = self
                     .context
                     .syntax
@@ -664,12 +665,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )
                 }),
             ExpressionNode::Match(match_expr) => {
-                self.lower_match_expression(handle, match_expr, result_type, source)
+                self.lower_match_expression(handle, *match_expr, result_type, source)
             }
             ExpressionNode::Name {
                 members,
                 application,
             } => {
+                let members = *members;
                 if let Some(binding) = &self.self_substitution
                     && let [name] = self
                         .context
@@ -942,14 +944,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     let mut fields = Vec::with_capacity(rows.len());
                     for (index, (value, contract)) in rows.clone().into_iter().enumerate() {
-                        let mut targets=self.context.machine_plans.iter().filter_map(|plan|{
-                            if plan.source!=selected || plan.state_index!=0{return None}
-                            let [raw]=self.context.prepared.specialization_type_args(plan.spec_id?) else{return None};
-                            let argument=prepared_source::side_table::decode_spec_const_value(*raw)?;
-                            matches!(self.context.prepared.const_value(argument),Some(PreparedConstValue::Uint(actual)) if actual==value).then_some(plan.machine_id)
-                        });
-                        let Some(target) = targets.next().filter(|_| targets.next().is_none())
-                        else {
+                        let target = {
+                            let mut targets = self.context.plans_for_source(selected).filter_map(|plan| {
+                                if plan.state_index != 0 {
+                                    return None;
+                                }
+                                let [raw] = self.context.prepared.specialization_type_args(plan.spec_id?) else {
+                                    return None;
+                                };
+                                let argument = prepared_source::side_table::decode_spec_const_value(*raw)?;
+                                matches!(self.context.prepared.const_value(argument), Some(PreparedConstValue::Uint(actual)) if actual == value)
+                                    .then_some(plan.machine_id)
+                            });
+                            targets.next().filter(|_| targets.next().is_none())
+                        };
+                        let Some(target) = target else {
                             return Err(refuse(
                                 self.machine_id,
                                 Construct::Machine,
@@ -1870,7 +1879,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .context
                             .type_reference_has_constrained_descendant(destination));
                 let value =
-                    self.lower_cast_expression(handle, cast, result_type, expected, source)?;
+                    self.lower_cast_expression(handle, *cast, result_type, expected, source)?;
                 if restricted_view {
                     self.check_recast_domain(&value)?;
                 }
@@ -2401,7 +2410,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     });
                 }
                 if let Some(folded_query) =
-                    self.try_fold_integer_query_member(&member, result_type, source)?
+                    self.try_fold_integer_query_member(member, result_type, source)?
                 {
                     return Ok(folded_query);
                 }

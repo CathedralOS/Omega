@@ -412,13 +412,14 @@ fn allocate(
         ) => search,
         None | Some(AllocationRecoveryRule::FixedViewCopies(_)) => Default::default(),
     };
+    let retain_liveness = body.retains_stage_inputs();
     let staged = match prepared {
         PreparedAllocationLegality::Ready(legality) => match rule {
             None | Some(AllocationRecoveryRule::RuntimeSearch(_)) => {
-                assign_with_runtime_recovery(legality, search)?
+                assign_with_runtime_recovery(legality, search, retain_liveness)?
             }
             Some(AllocationRecoveryRule::FixedViewCopies(policy)) => {
-                fixed_view_allocation(legality, policy)?
+                fixed_view_allocation(legality, policy, retain_liveness)?
             }
             Some(AllocationRecoveryRule::PressureRematerialization {
                 search,
@@ -431,13 +432,20 @@ fn allocate(
                 choice,
                 classification,
                 rematerialization,
+                retain_liveness,
             )?,
         },
         PreparedAllocationLegality::NoCandidateViews {
             ranges,
             availability,
             cached_legality,
-        } => recover_without_candidate_views(ranges, availability, cached_legality, search)?,
+        } => recover_without_candidate_views(
+            ranges,
+            availability,
+            cached_legality,
+            search,
+            retain_liveness,
+        )?,
     };
     let retained = RetainedAllocation::admit(staged, phase.selections().as_slice().into(), body)
         .map_err(RegisterAllocationError::Admission)?;

@@ -337,74 +337,94 @@ fn canonical_opaque_type_identity(
     program: &TypedSyntaxProgram,
     files: &SourceMap,
     reference: syntax_trees::types::TypeReferenceHandle,
-    depth: usize,
 ) -> Result<String, String> {
-    // Cap carrier recursion so cyclic or pathological nested generic/array
-    // references fail closed instead of blowing the stack.
-    if depth > 64 {
-        return Err("opaque carrier type exceeds maximum nesting depth".into());
+    use syntax_trees::types::TypeReferenceHandle;
+    enum Part {
+        Type(TypeReferenceHandle),
+        Finish(u32),
+        Text(&'static str),
+        Length(String),
     }
     let syntax = &program.ast;
-    match syntax.type_references.type_reference(reference) {
-        TypeReferenceNode::Named(name) => {
-            if let Some(symbol) = program
-                .resolved
-                .type_symbol(&program.dense_index, reference)
-                && let Some(syntax_trees::item::Item::Data(data)) =
-                    find_root_item_by_symbol(program, symbol)
-            {
-                return opaque_declaration_identity(
-                    files,
-                    data.name.source_span(),
-                    data.name.as_str(syntax),
-                );
+    let types = &syntax.type_references;
+    let mut active = std::collections::BTreeSet::new();
+    let mut result = String::new();
+    let mut pending = vec![Part::Type(reference)];
+    while let Some(part) = pending.pop() {
+        let reference = match part {
+            Part::Finish(index) => {
+                active.remove(&index);
+                continue;
             }
-            Ok(name.as_str(syntax).to_owned())
-        }
-        TypeReferenceNode::Generic {
-            base_name,
-            arguments,
-            ..
-        } => {
-            let base = if let Some(symbol) = program
-                .resolved
-                .type_symbol(&program.dense_index, reference)
-                && let Some(syntax_trees::item::Item::Data(data)) =
-                    find_root_item_by_symbol(program, symbol)
-            {
-                opaque_declaration_identity(
-                    files,
-                    data.name.source_span(),
-                    data.name.as_str(syntax),
-                )?
-            } else {
-                base_name.as_str(syntax).to_owned()
-            };
-            let args = syntax
-                .type_references
-                .type_reference_handles(*arguments)
-                .iter()
-                .map(|&arg| canonical_opaque_type_identity(program, files, arg, depth + 1))
-                .collect::<Result<Vec<_>, _>>()?;
-            if args.is_empty() {
-                Ok(base)
-            } else {
-                Ok(format!("{base}<{}>", args.join(", ")))
+            Part::Text(text) => {
+                result.push_str(text);
+                continue;
             }
+            Part::Length(length) => {
+                result.push_str("; ");
+                result.push_str(&length);
+                result.push(']');
+                continue;
+            }
+            Part::Type(reference) => reference,
+        };
+        let index = program
+            .dense_index
+            .type_reference_slot(reference)
+            .ok_or("opaque carrier lost its type reference")?;
+        if !active.insert(index) {
+            return Err("cyclic opaque carrier type reference".into());
         }
-        TypeReferenceNode::FixedArray {
-            element_type,
-            length,
-        } => Ok(format!(
-            "[{}; {}]",
-            canonical_opaque_type_identity(program, files, *element_type, depth + 1)?,
-            length.display_name(syntax)
-        )),
-        TypeReferenceNode::Constrained { base_type, .. } => {
-            canonical_opaque_type_identity(program, files, *base_type, depth + 1)
+        pending.push(Part::Finish(index));
+        let node = types.type_reference(reference);
+        match node {
+            TypeReferenceNode::Named(name)
+            | TypeReferenceNode::Generic {
+                base_name: name, ..
+            } => {
+                if let Some(symbol) = program
+                    .resolved
+                    .type_symbol(&program.dense_index, reference)
+                    && let Some(syntax_trees::item::Item::Data(data)) =
+                        find_root_item_by_symbol(program, symbol)
+                {
+                    result.push_str(&opaque_declaration_identity(
+                        files,
+                        data.name.source_span(),
+                        data.name.as_str(syntax),
+                    )?);
+                } else {
+                    result.push_str(name.as_str(syntax));
+                }
+                if let TypeReferenceNode::Generic { arguments, .. } = node {
+                    let arguments = types.type_reference_handles(*arguments);
+                    if !arguments.is_empty() {
+                        result.push('<');
+                        pending.push(Part::Text(">"));
+                        for (i, &arg) in arguments.iter().enumerate().rev() {
+                            pending.push(Part::Type(arg));
+                            if i != 0 {
+                                pending.push(Part::Text(", "));
+                            }
+                        }
+                    }
+                }
+            }
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length,
+            } => {
+                result.push('[');
+                pending.push(Part::Length(length.display_name(syntax)));
+                pending.push(Part::Type(*element_type));
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                pending.push(Part::Type(*base_type))
+            }
+            _ => return Err("opaque carrier has an unsupported type reference form".into()),
         }
-        _ => Err("opaque carrier has an unsupported type reference form".into()),
     }
+    Ok(result)
 }
 
 pub(crate) fn opaque_representation_application(
@@ -431,58 +451,30 @@ pub(crate) fn opaque_representation_application(
         opaque_data.name.source_span(),
         opaque_data.name.as_str(syntax),
     )?;
-    let carrier_identity = match selection.carrier_type_reference {
-        Some(carrier_reference) => {
-            canonical_opaque_type_identity(program, files, carrier_reference, 0)?
-        }
-        None => {
-            let Some(syntax_trees::item::Item::Data(carrier_data)) =
-                find_root_item_by_symbol(program, selection.carrier_symbol)
-            else {
-                return Err(
-                    "selected opaque representation lost its carrier data declaration".into(),
-                );
-            };
-            opaque_declaration_identity(
-                files,
-                carrier_data.name.source_span(),
-                carrier_data.name.as_str(syntax),
-            )?
-        }
+    let witness = selection.witness;
+    let carrier_identity =
+        canonical_opaque_type_identity(program, files, witness.carrier_type_reference)?;
+    let Some(syntax_trees::item::Item::Conformance(conformance)) =
+        find_root_item_by_symbol(program, witness.conformance_symbol)
+    else {
+        return Err("selected opaque representation lost its conformance declaration".into());
     };
-    let (conformance_identity, trait_identity) =
-        match (selection.conformance_symbol, selection.trait_symbol) {
-            (Some(conformance_symbol), Some(trait_symbol)) => {
-                let Some(syntax_trees::item::Item::Conformance(conformance)) =
-                    find_root_item_by_symbol(program, conformance_symbol)
-                else {
-                    return Err(
-                        "selected opaque representation lost its conformance declaration".into(),
-                    );
-                };
-                let alias = conformance
-                    .alias
-                    .as_ref()
-                    .ok_or("selected opaque representation conformance lost its alias")?;
-                let conformance_id =
-                    opaque_declaration_identity(files, alias.source_span(), alias.as_str(syntax))?;
-                let Some(syntax_trees::item::Item::Trait(trait_def)) =
-                    find_root_item_by_symbol(program, trait_symbol)
-                else {
-                    return Err("selected opaque representation lost its trait declaration".into());
-                };
-                let trait_id = opaque_declaration_identity(
-                    files,
-                    trait_def.name.source_span(),
-                    trait_def.name.as_str(syntax),
-                )?;
-                (conformance_id, trait_id)
-            }
-            _ => (
-                format!("{opaque_identity}::{carrier_identity}"),
-                "toolchain::OpaqueRepresentation".to_owned(),
-            ),
-        };
+    let alias = conformance
+        .alias
+        .as_ref()
+        .ok_or("selected opaque representation conformance lost its alias")?;
+    let conformance_identity =
+        opaque_declaration_identity(files, alias.source_span(), alias.as_str(syntax))?;
+    let Some(syntax_trees::item::Item::Trait(trait_def)) =
+        find_root_item_by_symbol(program, witness.trait_symbol)
+    else {
+        return Err("selected opaque representation lost its trait declaration".into());
+    };
+    let trait_identity = opaque_declaration_identity(
+        files,
+        trait_def.name.source_span(),
+        trait_def.name.as_str(syntax),
+    )?;
     let trait_arguments = [opaque_identity.clone(), carrier_identity.clone()];
     let description = ConformanceIdentityDescription {
         declaration: &conformance_identity,

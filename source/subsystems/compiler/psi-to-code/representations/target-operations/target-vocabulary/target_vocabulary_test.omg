@@ -1696,10 +1696,10 @@ public machine test_calling_plan_and_boundary_identity_codecs()
     };
     let empty_bytes: [u8; 0] = [];
     |de|::dde_init(@mutable enc1, @dom[..]);
-    |cfi|::encode_boundary_execution_identity(@mutable enc1, bexec_a, @empty_bytes[..]);
+    require_true(|cfi|::try_encode_boundary_execution_identity(@mutable enc1, bexec_a, @empty_bytes[..]));
     let db1: [u8; 32] = |de|::dde_finish(@enc1);
     |de|::dde_init(@mutable enc2, @dom[..]);
-    |cfi|::encode_boundary_execution_identity(@mutable enc2, bexec_b, @empty_bytes[..]);
+    require_true(|cfi|::try_encode_boundary_execution_identity(@mutable enc2, bexec_b, @empty_bytes[..]));
     require_true(!digests_equal(db1, |de|::dde_finish(@enc2)));
 
     // Accessor scalar demand: scalar vs structural (0xff tag) must differ.
@@ -1753,6 +1753,7 @@ public machine test_calling_plan_and_boundary_identity_codecs()
     let real_a: |cfi|::WireBoundaryRealization = |cfi|::WireBoundaryRealization {
         kind: |cfi|::BREAL_ACCESSOR_SCALAR,
         boundary_or_element_id: 0u64,
+        field_id: 0u64,
         sub_op: 0u8,
         float_format: 0u8,
         port_effect_op: 0u64,
@@ -1765,6 +1766,7 @@ public machine test_calling_plan_and_boundary_identity_codecs()
     let real_b: |cfi|::WireBoundaryRealization = |cfi|::WireBoundaryRealization {
         kind: |cfi|::BREAL_ACCESSOR_SCALAR,
         boundary_or_element_id: 0u64,
+        field_id: 0u64,
         sub_op: 0u8,
         float_format: 0u8,
         port_effect_op: 0u64,
@@ -1775,11 +1777,93 @@ public machine test_calling_plan_and_boundary_identity_codecs()
         accessor_demand: dem_struct
     };
     |de|::dde_init(@mutable enc1, @dom[..]);
-    |cfi|::encode_boundary_builtin_realization(@mutable enc1, real_a);
+    require_true(|cfi|::try_encode_boundary_builtin_realization(@mutable enc1, real_a));
     let dr1: [u8; 32] = |de|::dde_finish(@enc1);
     |de|::dde_init(@mutable enc2, @dom[..]);
-    |cfi|::encode_boundary_builtin_realization(@mutable enc2, real_b);
+    require_true(|cfi|::try_encode_boundary_builtin_realization(@mutable enc2, real_b));
     require_true(!digests_equal(dr1, |de|::dde_finish(@enc2)));
+
+    // Verify exact Rust wire tags for Wasm, AlphaConsole, CoreResident, CoreResidentPinnedFieldMut, and CoreEach.
+    require_true(|cfi|::BEXEC_WASM_MEMORY_GROW == 13u8 && |cfi|::BEXEC_WASM_ATOMIC_NOTIFY == 16u8);
+    require_true(|cfi|::BEXEC_ALPHA_CONSOLE_READ_BYTE == 17u8 && |cfi|::BEXEC_ALPHA_CONSOLE_WRITE_BYTE == 18u8);
+    require_true(|cfi|::BEXEC_CORE_RESIDENT == 19u8 && |cfi|::BEXEC_CORE_RESIDENT_PINNED_FIELD_MUT == 20u8 && |cfi|::BEXEC_CORE_EACH == 21u8);
+    require_true(|cfi|::BREAL_WASM_INTRINSIC == 17u8 && |cfi|::BREAL_ALPHA_CONSOLE_READ_BYTE == 18u8 && |cfi|::BREAL_ALPHA_CONSOLE_WRITE_BYTE == 19u8);
+    require_true(|cfi|::BREAL_CORE_RESIDENT == 20u8 && |cfi|::BREAL_CORE_RESIDENT_PINNED_FIELD_MUT == 21u8 && |cfi|::BREAL_CORE_EACH == 22u8);
+
+    // Positive/negative twin validation for BEXEC_* and BREAL_* encoders.
+    let empty_fa: [u8; 0] = [];
+    let exec_pinned: |cfi|::WireBoundaryExec = |cfi|::WireBoundaryExec { kind: |cfi|::BEXEC_CORE_RESIDENT_PINNED_FIELD_MUT, .. };
+    let exec_each_ok: |cfi|::WireBoundaryExec = |cfi|::WireBoundaryExec { kind: |cfi|::BEXEC_CORE_EACH, sub_op: 24u8, .. };
+    let exec_each_bad: |cfi|::WireBoundaryExec = |cfi|::WireBoundaryExec { kind: |cfi|::BEXEC_CORE_EACH, sub_op: 25u8, .. };
+    let exec_res_bad: |cfi|::WireBoundaryExec = |cfi|::WireBoundaryExec { kind: |cfi|::BEXEC_CORE_RESIDENT, sub_op: 16u8, .. };
+    let exec_unknown: |cfi|::WireBoundaryExec = |cfi|::WireBoundaryExec { kind: 22u8, .. };
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    require_true(|cfi|::try_encode_boundary_execution_identity(@mutable enc1, exec_pinned, @empty_fa[..]));
+    let exec_pinned_digest: [u8; 32] = |de|::dde_finish(@enc1);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    require_true(|cfi|::try_encode_boundary_execution_identity(@mutable enc2, exec_each_ok, @empty_fa[..]));
+    require_true(!digests_equal(exec_pinned_digest, |de|::dde_finish(@enc2)));
+    require_true(!|cfi|::try_encode_boundary_execution_identity(@mutable enc2, exec_each_bad, @empty_fa[..]));
+    require_true(!|cfi|::try_encode_boundary_execution_identity(@mutable enc2, exec_res_bad, @empty_fa[..]));
+    require_true(!|cfi|::try_encode_boundary_execution_identity(@mutable enc2, exec_unknown, @empty_fa[..]));
+
+    // CoreResidentPinnedFieldMut realization encodes both owner (boundary_or_element_id) and field_id.
+    let real_pinned_a: |cfi|::WireBoundaryRealization = |cfi|::WireBoundaryRealization {
+        kind: |cfi|::BREAL_CORE_RESIDENT_PINNED_FIELD_MUT,
+        boundary_or_element_id: 10u64,
+        field_id: 20u64,
+        ..
+    };
+    let real_pinned_b: |cfi|::WireBoundaryRealization = |cfi|::WireBoundaryRealization {
+        kind: |cfi|::BREAL_CORE_RESIDENT_PINNED_FIELD_MUT,
+        boundary_or_element_id: 10u64,
+        field_id: 21u64,
+        ..
+    };
+    let real_each_bad: |cfi|::WireBoundaryRealization = |cfi|::WireBoundaryRealization { kind: |cfi|::BREAL_CORE_EACH, sub_op: 25u8, .. };
+    let real_unknown: |cfi|::WireBoundaryRealization = |cfi|::WireBoundaryRealization { kind: 23u8, .. };
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    require_true(|cfi|::try_encode_boundary_builtin_realization(@mutable enc1, real_pinned_a));
+    let rp_digest_a: [u8; 32] = |de|::dde_finish(@enc1);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    require_true(|cfi|::try_encode_boundary_builtin_realization(@mutable enc2, real_pinned_b));
+    require_true(!digests_equal(rp_digest_a, |de|::dde_finish(@enc2)));
+    require_true(!|cfi|::try_encode_boundary_builtin_realization(@mutable enc2, real_each_bad));
+    require_true(!|cfi|::try_encode_boundary_builtin_realization(@mutable enc2, real_unknown));
+
+    // CoreResidentValueSource and CoreResidentAddressSource validators (positive + negative twins).
+    let val_scalar: |vals|::CoreResidentValueSource = |vals|::CoreResidentValueSource {
+        kind: |vals|::CORE_RESIDENT_VALUE_SCALAR,
+        primary_value_id: 7u64,
+        byte_size: 8u32,
+        ..
+    };
+    let val_copy: |vals|::CoreResidentValueSource = |vals|::CoreResidentValueSource {
+        kind: |vals|::CORE_RESIDENT_VALUE_COPY_BYTES,
+        primary_value_id: 7u64,
+        secondary_value_id: 8u64,
+        ..
+    };
+    let val_bad_kind: |vals|::CoreResidentValueSource = |vals|::CoreResidentValueSource { kind: 4u8, primary_value_id: 7u64, byte_size: 8u32, .. };
+    require_true(|vals|::is_valid_core_resident_value_source(val_scalar));
+    require_true(|vals|::is_valid_core_resident_value_source(val_copy));
+    require_true(!|vals|::is_valid_core_resident_value_source(val_bad_kind));
+
+    let addr_slice: |vals|::CoreResidentAddressSource = |vals|::CoreResidentAddressSource {
+        kind: |vals|::CORE_RESIDENT_ADDR_SLICE,
+        primary_value_id: 3u64,
+        secondary_value_id: 4u64,
+        ..
+    };
+    let addr_place: |vals|::CoreResidentAddressSource = |vals|::CoreResidentAddressSource {
+        kind: |vals|::CORE_RESIDENT_ADDR_PLACE_ADDRESS,
+        source_place_id: 9u64,
+        ..
+    };
+    let addr_bad_kind: |vals|::CoreResidentAddressSource = |vals|::CoreResidentAddressSource { kind: 4u8, primary_value_id: 3u64, .. };
+    require_true(|vals|::is_valid_core_resident_address_source(addr_slice));
+    require_true(|vals|::is_valid_core_resident_address_source(addr_place));
+    require_true(!|vals|::is_valid_core_resident_address_source(addr_bad_kind));
 }
 
 public machine test_normalized_foreign_identity_codecs()

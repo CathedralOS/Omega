@@ -100,27 +100,85 @@ fn operation(
                     _ => false,
                 }
         }
-        F::FastBorrowedUnitCall {
+        F::FastBorrowedCall {
             callee_idx,
             scalar_args,
             structural_args,
+            dst,
         } => {
-            let K::CallUnit {
+            let (callee, ids, structural_arguments, crash_continuations, claim_transfers): (
+                &MachineId,
+                &[ValueId],
+                &[terminal_psi::StructuralArgument],
+                &[terminal_psi::CrashRouteBucket],
+                &[terminal_psi::ClaimTransfer],
+            ) = if let K::CallUnit {
                 callee,
-                arguments: ids,
+                arguments,
+                structural_arguments,
+                crash_continuations,
+                claim_transfers,
+                ..
+            }
+            | K::CallStructuralScalar {
+                callee,
+                arguments,
+                structural_arguments,
+                crash_continuations,
+                claim_transfers,
+                ..
+            }
+            | K::CallStructuralWithScalarArguments {
+                callee,
+                arguments,
                 structural_arguments,
                 crash_continuations,
                 claim_transfers,
                 ..
             } = &op.kind
-            else {
+            {
+                (
+                    callee,
+                    arguments.as_slice(),
+                    structural_arguments.as_slice(),
+                    crash_continuations.as_slice(),
+                    claim_transfers.as_slice(),
+                )
+            } else if let K::CallStructural {
+                callee,
+                structural_arguments,
+                crash_continuations,
+                claim_transfers,
+                ..
+            } = &op.kind
+            {
+                (
+                    callee,
+                    &[],
+                    structural_arguments.as_slice(),
+                    crash_continuations.as_slice(),
+                    claim_transfers.as_slice(),
+                )
+            } else {
                 return false;
             };
             if !simple_call(*callee_idx, *callee) {
                 return false;
             }
             let params = &module.machines[*callee_idx].structural_parameters;
-            matches!(op.result, OperationResult::Unit)
+            let result_ok = match (&op.result, dst) {
+                (OperationResult::Unit, FastCallDestination::Unit) => true,
+                (OperationResult::Scalar(res), FastCallDestination::Scalar { slot, id }) => {
+                    res.id == *id && ScalarSlots::dense_index(*id) == Some(*slot)
+                }
+                (OperationResult::Structural(res), FastCallDestination::Structural(expected)) => {
+                    res.place == expected.place
+                        && res.structural_type == expected.structural_type
+                        && res.multiplicity == expected.multiplicity
+                }
+                _ => false,
+            };
+            result_ok
                 && crash_continuations.is_empty()
                 && claim_transfers.is_empty()
                 && arguments(ids, scalar_args)
@@ -130,12 +188,120 @@ fn operation(
                     .iter()
                     .zip(params)
                     .zip(structural_args.iter())
-                    .all(|((arg, p), pair)| {
+                    .all(|((arg, p), &(arg_place, param_type, _))| {
                         arg.path.is_empty()
                             && arg.access == p.access
-                            && (arg.place, p.structural_type) == *pair
+                            && arg.place == arg_place
+                            && p.structural_type == param_type
                     })
         }
+        F::FastEstablishScalarRecord {
+            place,
+            structural_type,
+            ..
+        } => {
+            matches!(op.kind, K::EstablishRecord { .. })
+                && matches!(
+                    &op.result,
+                    OperationResult::Structural(res)
+                        if res.place == *place && res.structural_type == *structural_type
+                )
+        }
+        F::FastSharedDescriptorCopy {
+            source,
+            field,
+            result_place,
+            result_type,
+            ..
+        } => {
+            let path_ok = match (&op.kind, field) {
+                (K::StructuralLeafCopy { source: src, path }, None) => {
+                    src == source && path.is_empty()
+                }
+                (K::StructuralLeafCopy { source: src, path }, Some(field_id)) => {
+                    src == source
+                        && path.as_slice()
+                            == [terminal_psi::StructuralPathSegment::Field(*field_id)]
+                }
+                _ => false,
+            };
+            path_ok
+                && matches!(
+                    &op.result,
+                    OperationResult::Structural(res)
+                        if res.place == *result_place && res.structural_type == *result_type
+                )
+        }
+        F::FastCopyScalarRecord {
+            source,
+            parent_field,
+            result_place,
+            result_type,
+            ..
+        } => {
+            let path_ok = match (&op.kind, parent_field) {
+                (K::StructuralLeafCopy { source: src, path }, None) => {
+                    src == source && path.is_empty()
+                }
+                (K::StructuralLeafCopy { source: src, path }, Some(field_id)) => {
+                    src == source
+                        && path.as_slice()
+                            == [terminal_psi::StructuralPathSegment::Field(*field_id)]
+                }
+                _ => false,
+            };
+            path_ok
+                && matches!(
+                    &op.result,
+                    OperationResult::Structural(res)
+                        if res.place == *result_place && res.structural_type == *result_type
+                )
+        }
+        F::FastStoreScalarRecord {
+            destination,
+            source,
+            ..
+        } => {
+            matches!(
+                &op.kind,
+                K::StoreStructuralField { destination: dst, value, .. }
+                    if dst == destination && value.place == *source
+            ) && matches!(op.result, OperationResult::Unit)
+        }
+        F::FastByteSequenceSubslice {
+            source,
+            result_place,
+            result_type,
+            ..
+        } => {
+            matches!(
+                &op.kind,
+                K::ByteSequenceSubslice { source: src, .. } if src.place == *source && src.path.is_empty()
+            ) && matches!(
+                &op.result,
+                OperationResult::Structural(res)
+                    if res.place == *result_place && res.structural_type == *result_type
+            )
+        }
+        F::FastEstablishStructuralLocal {
+            place,
+            structural_type,
+            ..
+        } => {
+            matches!(op.kind, K::EstablishStructuralLocal {})
+                && matches!(
+                    &op.result,
+                    OperationResult::Structural(res)
+                        if res.place == *place && res.structural_type == *structural_type
+                )
+        }
+        F::FastReleaseDescriptor { source, .. } => {
+            matches!(&op.kind, K::ReleaseReference { source: src, path } if src == source && path.is_empty())
+                && matches!(op.result, OperationResult::Unit)
+        }
+        F::FastByteSequenceLength { .. } => matches!(op.kind, K::ByteSequenceLength { .. }),
+        F::FastByteSequenceRead { .. } => matches!(op.kind, K::ByteSequenceRead { .. }),
+        F::FastElementViewLength { .. } => matches!(op.kind, K::ElementViewLength { .. }),
         // Positive list. In particular, a neutral synchronization row
         // alone would also permit deleting a direct or structural call.
         F::IntegerConstant { .. } => matches!(op.kind, K::IntegerConstant { .. }),
@@ -190,7 +356,29 @@ fn terminator(
     if block.assembly_exit.is_some() {
         return matches!(fast, F::Generic);
     }
-    let edge_ok = |fast: &FastEdge, id: EdgeId, target: BlockId, args: &[ValueId]| {
+    let cleanups_ok = |source: &[terminal_psi::TerminalAffineCleanupAction],
+                       lowered: &[FastCleanupAction]| {
+        source.len() == lowered.len()
+            && source
+                .iter()
+                .zip(lowered.iter())
+                .all(|(src, fast)| match (src, fast) {
+                    (
+                        terminal_psi::TerminalAffineCleanupAction::DiscardRoot(a),
+                        FastCleanupAction::DiscardRoot(b),
+                    )
+                    | (
+                        terminal_psi::TerminalAffineCleanupAction::RetireHome(a),
+                        FastCleanupAction::RetireHome(b),
+                    ) => a == b,
+                    _ => false,
+                })
+    };
+    let edge_ok = |fast: &FastEdge,
+                   id: EdgeId,
+                   target: BlockId,
+                   args: &[ValueId],
+                   cleanups: &[terminal_psi::TerminalAffineCleanupAction]| {
         fast.edge == id
             && fast.target_id == target
             && machine.block_entry_claims.is_empty()
@@ -199,15 +387,22 @@ fn terminator(
                 .get(fast.target_block_idx)
                 .is_some_and(|b| b.id == target)
             && arguments(args, &fast.arg_slots)
+            && cleanups_ok(cleanups, &fast.cleanup_actions)
     };
     let arm_ok = |fast: &FastEdge, arm: &terminal_psi::SuccessorEdge| {
-        arm.cleanup_actions.is_empty() && edge_ok(fast, arm.edge, arm.target, &arm.arguments)
+        edge_ok(
+            fast,
+            arm.edge,
+            arm.target,
+            &arm.arguments,
+            &arm.cleanup_actions,
+        )
     };
     match fast {
         F::Generic => true,
         F::FastJump(f) => matches!(&block.terminator,
             Terminator::Jump { edge, target, cleanup_actions, arguments, .. }
-            if cleanup_actions.is_empty() && edge_ok(f, *edge, *target, arguments)),
+            if edge_ok(f, *edge, *target, arguments, cleanup_actions)),
         F::FastConditional {
             cond_slot,
             when_true: yes,
@@ -219,6 +414,7 @@ fn terminator(
         F::FastReturnScalar {
             value_slot,
             expected_type,
+            cleanup_actions: lowered_cleanups,
             ..
         } => matches!(
             (&machine.result, &block.terminator),
@@ -230,17 +426,42 @@ fn terminator(
                     ..
                 }
             ) if expected.scalar_type == *expected_type
-                && cleanup_actions.is_empty()
+                && cleanups_ok(cleanup_actions, lowered_cleanups)
                 && ScalarSlots::dense_index(*value) == Some(*value_slot)
         ),
-        F::FastReturnUnit { .. } => matches!(
+        F::FastReturnUnit {
+            cleanup_actions: lowered_cleanups,
+            ..
+        } => matches!(
             (&machine.result, &block.terminator),
             (
                 TerminalMachineResult::Unit,
                 Terminator::ReturnUnit {
                     cleanup_actions, ..
                 }
-            ) if cleanup_actions.is_empty()
+            ) if cleanups_ok(cleanup_actions, lowered_cleanups)
+        ),
+        F::FastReturnStructural {
+            source,
+            expected_type,
+            multiplicity,
+            cleanup_actions: lowered_cleanups,
+            ..
+        } => matches!(
+            (&machine.result, &block.terminator),
+            (
+                TerminalMachineResult::Structural(signature),
+                Terminator::ReturnStructural {
+                    source: src,
+                    returned_claims,
+                    cleanup_actions,
+                    ..
+                }
+            ) if src == source
+                && returned_claims.is_empty()
+                && signature.structural_type == *expected_type
+                && signature.multiplicity == *multiplicity
+                && cleanups_ok(cleanup_actions, lowered_cleanups)
         ),
     }
 }
@@ -269,7 +490,7 @@ impl crate::embedding::program::TerminalProgram<'_> {
                     match op {
                         F::Generic => out.push('g'),
                         F::PureScalarCall { callee_idx, .. }
-                        | F::FastBorrowedUnitCall { callee_idx, .. } => {
+                        | F::FastBorrowedCall { callee_idx, .. } => {
                             write!(out, "c:{callee_idx}").unwrap()
                         }
                         F::IntegerConstant { .. }
@@ -283,7 +504,17 @@ impl crate::embedding::program::TerminalProgram<'_> {
                         | F::FastRecordFieldRead { .. }
                         | F::FastRecordFixedArrayRead { .. }
                         | F::FastRecordFieldStore { .. }
-                        | F::FastRecordFixedArrayStore { .. } => out.push('l'),
+                        | F::FastRecordFixedArrayStore { .. }
+                        | F::FastEstablishScalarRecord { .. }
+                        | F::FastSharedDescriptorCopy { .. }
+                        | F::FastCopyScalarRecord { .. }
+                        | F::FastStoreScalarRecord { .. }
+                        | F::FastByteSequenceSubslice { .. }
+                        | F::FastEstablishStructuralLocal { .. }
+                        | F::FastReleaseDescriptor { .. }
+                        | F::FastByteSequenceLength { .. }
+                        | F::FastByteSequenceRead { .. }
+                        | F::FastElementViewLength { .. } => out.push('l'),
                     }
                     out.push(',');
                 }
@@ -324,5 +555,6 @@ fn write_terminator(out: &mut String, term: &CompiledTerminator) {
         }
         F::FastReturnScalar { .. } => out.push('r'),
         F::FastReturnUnit { .. } => out.push('u'),
+        F::FastReturnStructural { .. } => out.push('s'),
     }
 }

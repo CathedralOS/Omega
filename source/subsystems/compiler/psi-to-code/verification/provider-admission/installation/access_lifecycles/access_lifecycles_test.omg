@@ -67,98 +67,34 @@ public machine test_require_image_contract()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
     reaches none {
-    // Diamond DAG: root (1) -> left (2), right (3); both -> leaf (4).
     mutable schemas: [|al|::StructuralSchemaRow; 16];
     schemas[0].schema_type_id = 1;
     schemas[0].shape_kind = |al|::SHAPE_RECORD;
-    schemas[0].field_count = 2;
-    schemas[0].fields[0].field_id = 10;
-    schemas[0].fields[0].has_structural_child = true;
-    schemas[0].fields[0].child_type_id = 2;
-    schemas[0].fields[1].field_id = 11;
-    schemas[0].fields[1].has_structural_child = true;
-    schemas[0].fields[1].child_type_id = 3;
 
-    schemas[1].schema_type_id = 2;
-    schemas[1].shape_kind = |al|::SHAPE_RECORD;
-    schemas[1].field_count = 1;
-    schemas[1].fields[0].field_id = 20;
-    schemas[1].fields[0].has_structural_child = true;
-    schemas[1].fields[0].child_type_id = 4;
-
-    schemas[2].schema_type_id = 3;
-    schemas[2].shape_kind = |al|::SHAPE_FIXED_ARRAY;
-    schemas[2].array_element_type_id = 4;
-    schemas[2].array_length = 4;
-    schemas[2].array_length_is_literal_zero = false;
-
-    schemas[3].schema_type_id = 4;
-    schemas[3].shape_kind = |al|::SHAPE_SCALAR;
-
-    mutable plan: |al|::AccessLifecyclePlanRow;
-    plan.operation_kind = |al|::LIFECYCLE_OPERATION_INITIALIZE;
-    plan.schema_type_id = 1;
-    plan.image_field_count = 2;
-    plan.image_fields[0] = 10;
-    plan.image_fields[1] = 11;
-
-    let ok_dag: |al|::RuntimeValueCheckResult = |al|::require_image_contract(@schemas[..], 4, @plan);
-    require_true(ok_dag.status == |al|::STATUS_OK);
-    // Leaf (4) is visited once thanks to verified_mask DAG reuse (4 nodes, not 5).
-    require_true(ok_dag.visited_nodes == 4);
-
-    // Missing Initialize image field is refused.
-    mutable bad_field_plan: |al|::AccessLifecyclePlanRow = plan;
-    bad_field_plan.image_fields[1] = 99;
-    require_true(|al|::require_image_contract(@schemas[..], 4, @bad_field_plan).status == |al|::STATUS_ERR_IMAGE_FIELD_ABSENT);
-
-    // Erased field is refused.
-    mutable erased_schemas: [|al|::StructuralSchemaRow; 16] = schemas;
-    erased_schemas[1].fields[0].is_erased = true;
-    require_true(|al|::require_image_contract(@erased_schemas[..], 4, @plan).status == |al|::STATUS_ERR_NON_RUNTIME_FIELD);
-
-    // Zero-sized structural reference field is refused.
-    mutable zst_schemas: [|al|::StructuralSchemaRow; 16] = schemas;
-    zst_schemas[1].fields[0].reference_storage_size_is_zero = true;
-    require_true(|al|::require_image_contract(@zst_schemas[..], 4, @plan).status == |al|::STATUS_ERR_NON_RUNTIME_FIELD);
-
-    // Cyclic inline storage (4 -> 1) is refused.
-    mutable cyclic_schemas: [|al|::StructuralSchemaRow; 16] = schemas;
-    cyclic_schemas[3].shape_kind = |al|::SHAPE_RECORD;
-    cyclic_schemas[3].field_count = 1;
-    cyclic_schemas[3].fields[0].field_id = 40;
-    cyclic_schemas[3].fields[0].has_structural_child = true;
-    cyclic_schemas[3].fields[0].child_type_id = 1;
-    require_true(|al|::require_image_contract(@cyclic_schemas[..], 4, @plan).status == |al|::STATUS_ERR_CYCLIC_INLINE_STORAGE);
-
-    // Zero-length FixedArray skips element cycle.
-    mutable zero_arr_schemas: [|al|::StructuralSchemaRow; 16] = cyclic_schemas;
-    zero_arr_schemas[2].array_length = 0;
-    zero_arr_schemas[2].array_length_is_literal_zero = true;
-    zero_arr_schemas[1].fields[0].has_structural_child = false;
-    require_true(|al|::require_image_contract(@zero_arr_schemas[..], 4, @plan).status == |al|::STATUS_OK);
-
-    // View operation delegates to view_content_valid.
+    // View operation delegates strictly to view_content_valid.
     mutable view_plan: |al|::AccessLifecyclePlanRow;
     view_plan.operation_kind = |al|::LIFECYCLE_OPERATION_VIEW;
     view_plan.view_content_valid = false;
-    require_true(|al|::require_image_contract(@schemas[..], 4, @view_plan).status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID);
+    require_true(|al|::require_image_contract(@schemas[..], 1, @view_plan).status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID);
     view_plan.view_content_valid = true;
-    require_true(|al|::require_image_contract(@schemas[..], 4, @view_plan).status == |al|::STATUS_OK);
+    require_true(|al|::require_image_contract(@schemas[..], 1, @view_plan).status == |al|::STATUS_OK);
 
-    // Unknown schema shape_kind and unknown operation_kind fail closed.
-    mutable bad_shape_schemas: [|al|::StructuralSchemaRow; 16] = schemas;
-    bad_shape_schemas[3].shape_kind = 99;
-    require_true(|al|::require_image_contract(@bad_shape_schemas[..], 4, @plan).status == |al|::STATUS_ERR_SCHEMA_ABSENT);
+    // Retired Initialize (2), retired Retire (3), zero (0), and unknown (99) fail closed.
+    mutable retired_init_plan: |al|::AccessLifecyclePlanRow = view_plan;
+    retired_init_plan.operation_kind = 2;
+    require_true(|al|::require_image_contract(@schemas[..], 1, @retired_init_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
 
-    mutable bad_op_plan: |al|::AccessLifecyclePlanRow = plan;
+    mutable retired_retire_plan: |al|::AccessLifecyclePlanRow = view_plan;
+    retired_retire_plan.operation_kind = 3;
+    require_true(|al|::require_image_contract(@schemas[..], 1, @retired_retire_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
+
+    mutable zero_op_plan: |al|::AccessLifecyclePlanRow = view_plan;
+    zero_op_plan.operation_kind = 0;
+    require_true(|al|::require_image_contract(@schemas[..], 1, @zero_op_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
+
+    mutable bad_op_plan: |al|::AccessLifecyclePlanRow = view_plan;
     bad_op_plan.operation_kind = 99;
-    require_true(|al|::require_image_contract(@schemas[..], 4, @bad_op_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
-
-    // Duplicate schema_type_id rows refuse instead of picking the first copy.
-    mutable dup_schemas: [|al|::StructuralSchemaRow; 16] = schemas;
-    dup_schemas[4] = schemas[3];
-    require_true(|al|::require_image_contract(@dup_schemas[..], 5, @plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
+    require_true(|al|::require_image_contract(@schemas[..], 1, @bad_op_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
 }
 
 public machine test_selected_profile_call()
@@ -201,7 +137,8 @@ public machine test_profile_binding_and_traces()
     input.call_position_id = 12;
     input.plan.boundary_id = 50;
     input.plan.execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
-    input.plan.operation_kind = |al|::LIFECYCLE_OPERATION_RETIRE;
+    input.plan.operation_kind = |al|::LIFECYCLE_OPERATION_VIEW;
+    input.plan.boundary_first_param_access = |al|::ACCESS_READING_BORROW;
     input.plan.profile_type_id = 900;
     input.plan.profile_requirement_count = 1;
     input.plan.profile_requirement_boundaries[0] = 77;
@@ -215,7 +152,7 @@ public machine test_profile_binding_and_traces()
 
     input.argument_count = 2;
     input.arguments[0].place_id = 101;
-    input.arguments[0].access_kind = |al|::ACCESS_OWNED;
+    input.arguments[0].access_kind = |al|::ACCESS_READING_BORROW;
     input.arguments[0].path_len = 0;
 
     input.arguments[1].place_id = 201;
@@ -268,10 +205,23 @@ public machine test_profile_binding_and_traces()
 
     require_true(|al|::bind_profile(@input) == |al|::STATUS_OK);
 
-    // Unknown lifecycle operation_kind fails closed in bind_profile.
+    // Retired Initialize (2), retired Retire (3), and unknown (99) fail closed in bind_profile.
+    mutable retired_init_input: |al|::ProfileBindingInput = input;
+    retired_init_input.plan.operation_kind = 2;
+    require_true(|al|::bind_profile(@retired_init_input) == |al|::STATUS_ERR_CONTRACT_REFUSED);
+
+    mutable retired_retire_input: |al|::ProfileBindingInput = input;
+    retired_retire_input.plan.operation_kind = 3;
+    require_true(|al|::bind_profile(@retired_retire_input) == |al|::STATUS_ERR_CONTRACT_REFUSED);
+
     mutable bad_op_input: |al|::ProfileBindingInput = input;
     bad_op_input.plan.operation_kind = 99;
     require_true(|al|::bind_profile(@bad_op_input) == |al|::STATUS_ERR_CONTRACT_REFUSED);
+
+    // Owned storage access on a View plan fails closed.
+    mutable owned_view_input: |al|::ProfileBindingInput = input;
+    owned_view_input.plan.boundary_first_param_access = |al|::ACCESS_OWNED;
+    require_true(|al|::bind_profile(@owned_view_input) == |al|::STATUS_ERR_STORAGE_LOAN_MISSING);
 
     // Storage changed since move is refused.
     mutable changed_move: |al|::ProfileBindingInput = input;
@@ -320,10 +270,9 @@ public machine test_settle_native_lifecycles()
     mutable plans: [|al|::AccessLifecyclePlanRow; 16];
     plans[0].boundary_id = 40;
     plans[0].execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
-    plans[0].operation_kind = |al|::LIFECYCLE_OPERATION_INITIALIZE;
+    plans[0].operation_kind = |al|::LIFECYCLE_OPERATION_VIEW;
     plans[0].schema_type_id = 1;
-    plans[0].image_field_count = 1;
-    plans[0].image_fields[0] = 10;
+    plans[0].view_content_valid = true;
     plans[0].policy_allowed = true;
     plans[0].catalog_present = true;
 
@@ -345,6 +294,17 @@ public machine test_settle_native_lifecycles()
     require_true(settled.settlements[0].boundary_id == 40);
     // Distinct plan image contract checked only once across two call sites.
     require_true(settled.image_checks_performed == 1);
+
+    // Invalid View content and retired Initialize (2) both refuse with zeroed settlements.
+    mutable invalid_view_plans: [|al|::AccessLifecyclePlanRow; 16] = plans;
+    invalid_view_plans[0].view_content_valid = false;
+    let bad_view: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@invalid_view_plans[..], 1, @schemas[..], 1, @sites[..], 2, true);
+    require_true(bad_view.status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID && bad_view.settlement_count == 0);
+
+    mutable retired_plans: [|al|::AccessLifecyclePlanRow; 16] = plans;
+    retired_plans[0].operation_kind = 2;
+    let retired_res: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@retired_plans[..], 1, @schemas[..], 1, @sites[..], 2, true);
+    require_true(retired_res.status == |al|::STATUS_ERR_CONTRACT_REFUSED && retired_res.settlement_count == 0);
 
     // Missing installation refused.
     let no_install: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@plans[..], 1, @schemas[..], 1, @sites[..], 2, false);
@@ -573,10 +533,9 @@ machine fill_unbounded_plans_40(
             mutable p: |al|::AccessLifecyclePlanRow;
             p.boundary_id = 100u64 + rev;
             p.execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
-            p.operation_kind = |al|::LIFECYCLE_OPERATION_INITIALIZE;
+            p.operation_kind = |al|::LIFECYCLE_OPERATION_VIEW;
             p.schema_type_id = 1000u64 + rev;
-            p.image_field_count = 1u64;
-            p.image_fields[0] = 1u64;
+            p.view_content_valid = true;
             p.policy_allowed = true;
             p.catalog_present = true;
             plans[i] = p;
@@ -654,14 +613,12 @@ public machine test_settle_native_lifecycles_unbounded()
     require_true(r_ok.status == |al|::STATUS_OK && r_ok.settlement_count == 40u64 && r_ok.image_checks_performed == 40u64);
     require_true(out[0].boundary_id == 100u64 && out[39].boundary_id == 139u64);
 
-    // 2. Cyclic inline storage at schema 0 -> schema 39 fails closed!
-    mutable cyclic_schemas: [|al|::StructuralSchemaRow; 40];
-    fill_unbounded_schemas_40(@mutable cyclic_schemas[..], 0u64);
-    cyclic_schemas[0].fields[0].has_structural_child = true;
-    cyclic_schemas[0].fields[0].child_type_id = 1039u64;
-    let r_cyc: |al|::UnboundedLifecycleSummary = |al|::settle_native_lifecycles_unbounded(
-        @plans[..],
-        @cyclic_schemas[..],
+    // 2a. Invalid View content fails closed with STATUS_ERR_VIEW_CONTENT_INVALID.
+    mutable bad_view_plans: [|al|::AccessLifecyclePlanRow; 44] = plans;
+    bad_view_plans[5].view_content_valid = false;
+    let r_bad_view: |al|::UnboundedLifecycleSummary = |al|::settle_native_lifecycles_unbounded(
+        @bad_view_plans[..],
+        @schemas[..],
         @sites[..],
         true,
         @mutable plan_idx[..],
@@ -671,7 +628,24 @@ public machine test_settle_native_lifecycles_unbounded()
         @mutable dfs_stack[..],
         @mutable out[..]
     );
-    require_true(r_cyc.status == |al|::STATUS_ERR_CYCLIC_INLINE_STORAGE && r_cyc.settlement_count == 0u64);
+    require_true(r_bad_view.status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID && r_bad_view.settlement_count == 0u64);
+
+    // 2b. Retired Initialize (2) fails closed with STATUS_ERR_CONTRACT_REFUSED.
+    mutable retired_plans: [|al|::AccessLifecyclePlanRow; 44] = plans;
+    retired_plans[5].operation_kind = 2u64;
+    let r_retired: |al|::UnboundedLifecycleSummary = |al|::settle_native_lifecycles_unbounded(
+        @retired_plans[..],
+        @schemas[..],
+        @sites[..],
+        true,
+        @mutable plan_idx[..],
+        @mutable plan_flags[..],
+        @mutable empty_schema_idx[..],
+        @mutable schema_flags[..],
+        @mutable dfs_stack[..],
+        @mutable out[..]
+    );
+    require_true(r_retired.status == |al|::STATUS_ERR_CONTRACT_REFUSED && r_retired.settlement_count == 0u64);
 
     // 3. Undersized output slice fails closed with STATUS_ERR_CAPACITY.
     mutable small_out: [|al|::BoundarySettlementRow; 16];
@@ -907,4 +881,101 @@ public machine test_settle_empty_releases_and_accessors_unbounded()
         @mutable acc_out[..]
     );
     require_true(r_acc_unst.status == |al|::STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY && r_acc_unst.error_boundary_id == 539u64 && r_acc_unst.settlement_count == 0u64);
+}
+
+machine fill_all_44_core_and_alpha_boundaries(
+    boundaries: @mutable [|al|::EmptyReleaseBoundaryRow],
+    reached: @mutable [u64],
+    slot_index: u64
+)
+    requires slot_index <= 44u64 && boundaries.length >= 44u64 && reached.length >= 44u64
+    terminates by 44u64 - slot_index {
+    transition slot_index < 44u64 {
+        true -> {
+            let boundary_id: u64 = 1000u64 + slot_index;
+            let execution_kind: u64 = 1u64 + slot_index;
+            boundaries[slot_index] = |al|::EmptyReleaseBoundaryRow {
+                boundary_id: boundary_id,
+                declared: true,
+                execution_kind: execution_kind,
+                contract_ok: true,
+                policy_allowed: true,
+                catalog_present: true
+            };
+            reached[slot_index] = boundary_id;
+            fill_all_44_core_and_alpha_boundaries(boundaries, reached, slot_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_core_resident_each_and_alpha_console_settlement()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none {
+    // 1. All 44 settled core/Alpha execution kinds (16 CoreResident + PinnedFieldMut + 25 CoreEach + 2 AlphaConsole).
+    require_true(!|al|::is_settled_core_or_alpha_execution(|al|::CHECKED_EXECUTION_OTHER));
+    require_true(|al|::is_core_resident_execution(|al|::CHECKED_EXECUTION_CORE_RESIDENT_INITIALIZE));
+    require_true(|al|::is_core_resident_execution(|al|::CHECKED_EXECUTION_CORE_RESIDENT_RELOCATE));
+    require_true(!|al|::is_core_resident_execution(|al|::CHECKED_EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT));
+    require_true(|al|::is_settled_core_or_alpha_execution(|al|::CHECKED_EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT));
+    require_true(|al|::is_core_each_execution(|al|::CHECKED_EXECUTION_CORE_EACH_EMPTY_QUANTITY));
+    require_true(|al|::is_core_each_execution(|al|::CHECKED_EXECUTION_CORE_EACH_SPARSE_BORROW_ONE_MUT));
+    require_true(!|al|::is_core_each_execution(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_READ_BYTE));
+    require_true(|al|::is_alpha_console_execution(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_READ_BYTE));
+    require_true(|al|::is_alpha_console_execution(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_WRITE_BYTE));
+    require_true(!|al|::is_settled_core_or_alpha_execution(45u64));
+
+    mutable all_bounds: [|al|::EmptyReleaseBoundaryRow; 44];
+    mutable all_reached: [u64; 44];
+    fill_all_44_core_and_alpha_boundaries(@mutable all_bounds[..], @mutable all_reached[..], 0u64);
+
+    mutable empty_u64: [u64; 0];
+    mutable empty_idx: [|al|::AlKeyIndex; 0];
+    mutable all_out: [|al|::BoundarySettlementRow; 44];
+    let settled_all: |al|::UnboundedBoundarySettlementSummary = |al|::settle_empty_releases_unbounded(
+        @all_reached[..],
+        @all_bounds[..],
+        @mutable empty_u64[..],
+        @mutable empty_idx[..],
+        @mutable all_out[..]
+    );
+    require_true(settled_all.status == |al|::STATUS_OK && settled_all.settlement_count == 44u64);
+    require_true(all_out[0].mechanism_kind == |al|::CHECKED_EXECUTION_CORE_RESIDENT_INITIALIZE);
+    require_true(all_out[16].mechanism_kind == |al|::CHECKED_EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT);
+    require_true(all_out[17].mechanism_kind == |al|::CHECKED_EXECUTION_CORE_EACH_EMPTY_QUANTITY);
+    require_true(all_out[41].mechanism_kind == |al|::CHECKED_EXECUTION_CORE_EACH_SPARSE_BORROW_ONE_MUT);
+    require_true(all_out[42].mechanism_kind == |al|::CHECKED_EXECUTION_ALPHA_CONSOLE_READ_BYTE);
+    require_true(all_out[43].mechanism_kind == |al|::CHECKED_EXECUTION_ALPHA_CONSOLE_WRITE_BYTE);
+
+    // Negative twin: unknown execution kind 45 fails closed in unbounded settle_empty_releases_unbounded (not silently skipped).
+    mutable unknown_bounds: [|al|::EmptyReleaseBoundaryRow; 44] = all_bounds;
+    unknown_bounds[43].execution_kind = 45u64;
+    let unknown_res: |al|::UnboundedBoundarySettlementSummary = |al|::settle_empty_releases_unbounded(
+        @all_reached[..],
+        @unknown_bounds[..],
+        @mutable empty_u64[..],
+        @mutable empty_idx[..],
+        @mutable all_out[..]
+    );
+    require_true(unknown_res.status == |al|::STATUS_ERR_CONTRACT_REFUSED && unknown_res.error_boundary_id == 1043u64 && unknown_res.settlement_count == 0u64);
+
+    // 2. AlphaConsole contract admission positive + negative twins (target + exact signature).
+    require_true(|al|::admit_alpha_console_contract(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_READ_BYTE, true, 0u64, 0u64, false, 0u64, false, true, 32u64, true));
+    // Non-alpha target rejected.
+    require_true(!|al|::admit_alpha_console_contract(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_READ_BYTE, false, 0u64, 0u64, false, 0u64, false, true, 32u64, true));
+    // Unsigned i32/u32 mismatch rejected for read_byte.
+    require_true(!|al|::admit_alpha_console_contract(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_READ_BYTE, true, 0u64, 0u64, false, 0u64, false, true, 32u64, false));
+    // Extra scalar parameter rejected for read_byte.
+    require_true(!|al|::admit_alpha_console_contract(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_READ_BYTE, true, 1u64, 8u64, false, 0u64, false, true, 32u64, true));
+
+    require_true(|al|::admit_alpha_console_contract(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_WRITE_BYTE, true, 1u64, 8u64, false, 0u64, true, false, 0u64, false));
+    // Non-alpha target rejected for write_byte.
+    require_true(!|al|::admit_alpha_console_contract(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_WRITE_BYTE, false, 1u64, 8u64, false, 0u64, true, false, 0u64, false));
+    // Signed i8 parameter rejected for write_byte.
+    require_true(!|al|::admit_alpha_console_contract(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_WRITE_BYTE, true, 1u64, 8u64, true, 0u64, true, false, 0u64, false));
+    // Structural parameter rejected for write_byte.
+    require_true(!|al|::admit_alpha_console_contract(|al|::CHECKED_EXECUTION_ALPHA_CONSOLE_WRITE_BYTE, true, 1u64, 8u64, false, 1u64, true, false, 0u64, false));
+    // Non-AlphaConsole execution kind fails closed in admit_alpha_console_contract.
+    require_true(!|al|::admit_alpha_console_contract(|al|::CHECKED_EXECUTION_CORE_EACH_EMPTY, true, 0u64, 0u64, false, 0u64, true, false, 0u64, false));
 }

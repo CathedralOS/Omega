@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use proofs/bounds/parameter_order.omg as order_proof;
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg;
@@ -1274,16 +1275,18 @@ machine check_instruction(
                 }
             };
         },
-        op == |lpir|::OP_COLLECTION_LENGTH || op == |lpir|::OP_STORAGE_ALIGNMENT || op == |lpir|::OP_STORAGE_ADDRESS -> {
-            let result: u32 = match op == |lpir|::OP_STORAGE_ADDRESS {
-                true -> |lowered_types|::TYPE_ADDRESS,
-                false -> |lowered_types|::TYPE_U64
+        op == |lpir|::OP_COLLECTION_LENGTH || op == |lpir|::OP_STORAGE_ALIGNMENT || op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_BYTE_PREDICATE -> {
+            let predicate: bool8 = op == |lpir|::OP_BYTE_PREDICATE;
+            let valid: bool8 = match {
+                predicate -> (inst.arg_b as u64) < |predicates|::PRED_COUNT && |lowered_types|::boolean_width(@facts.pool, inst.type_id) == 8,
+                op == |lpir|::OP_STORAGE_ADDRESS -> inst.arg_b == 0 && inst.type_id == |lowered_types|::TYPE_ADDRESS,
+                _ -> inst.arg_b == 0 && inst.type_id == |lowered_types|::TYPE_U64
             };
             |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             let id: u64 = inst.arg_a as u64;
             match {
                 !|cverdict|::is_ok(verdict) -> {},
-                id == 0 || id > program.insts.length || id >(program.inst_count as u64) || inst.type_id != result || inst.arg_b != 0 || inst.imm_u64 != 0 ->
+                id == 0 || id > program.insts.length || id >(program.inst_count as u64) || !valid || inst.imm_u64 != 0 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
                 _ -> {
                     let subject: |lpir|::LoweredInst = program.insts[id - 1];
@@ -1293,10 +1296,10 @@ machine check_instruction(
                     match {
                         op == |lpir|::OP_COLLECTION_LENGTH && (kind == |lowered_types|::TY_KIND_SLICE || kind == |lowered_types|::TY_KIND_ARRAY) ->
                             |cverdict|::set_value_range(verdict, inst_id, length),
-                        (op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_STORAGE_ALIGNMENT) && (kind != |lowered_types|::TY_KIND_SLICE || (length.known && length.minimum > 0)) -> {
+                        (predicate && kind == |lowered_types|::TY_KIND_SLICE && |lowered_types|::type_data_a(@facts.pool, ty) == |lowered_types|::TYPE_U8) || ((op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_STORAGE_ALIGNMENT) && (kind != |lowered_types|::TY_KIND_SLICE || (length.known && length.minimum > 0))) -> {
                             let reference: bool8 = |lowered_types|::type_kind(@facts.pool, subject.type_id) == |lowered_types|::TY_KIND_REFERENCE;
                             let access: u32 = |lowered_types|::type_data_b(@facts.pool, subject.type_id);
-                            let readable: bool8 = reference && (access == |lowered_types|::REF_ACCESS_SHARED || access == |lowered_types|::REF_ACCESS_MUTABLE);
+                            let readable: bool8 = reference && (access == |lowered_types|::REF_ACCESS_SHARED || (!predicate && access == |lowered_types|::REF_ACCESS_MUTABLE));
                             let alignment: bool8 = op == |lpir|::OP_STORAGE_ALIGNMENT;
                             match readable || (alignment && !reference && workspace.val_origin_local[id - 1] != |lpir|::LOCAL_NONE) {
                                 false ->
@@ -1306,8 +1309,12 @@ machine check_instruction(
                                         true -> 1,
                                         false -> 0
                                     };
-                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(minimum, 18446744073709551615u64));
-                                    // An immediate query returns a number. It cannot
+                                    let maximum: u64 = match predicate {
+                                        true -> 1,
+                                        false -> 18446744073709551615u64
+                                    };
+                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(minimum, maximum));
+                                    // An immediate query returns a scalar. It cannot
                                     // retain its argument or write through the loan.
                                     let count: u64 = workspace.loan_count;
                                     match subject.op == |lpir|::OP_BORROW && id +| 1 == inst_id as u64 && count > 0 && count <= workspace.loans.length

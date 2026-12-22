@@ -186,7 +186,7 @@ machine record_calls(
                 // Boundary exits and callback resolution need facts outside
                 // LoweredProgram. They cannot establish a direct path here.
                 inst.op == |ir|::OP_INDIRECT_CALL || inst.op == |ir|::OP_BOUNDARY_CALL || inst.op == |ir|::OP_AUTHORED_ASSEMBLY -> false,
-                inst.op == |ir|::OP_NONE || inst.op > |ir|::OP_STORAGE_ADDRESS -> false,
+                inst.op == |ir|::OP_NONE || inst.op > |ir|::OP_BYTE_PREDICATE -> false,
                 inst.op != |ir|::OP_CALL -> record_calls(program, graph, slot + 1, end),
                 _ -> {
                     // Match publication's call_arguments::direct: arg_a is
