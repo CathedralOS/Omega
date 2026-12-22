@@ -24,10 +24,12 @@ use crate::selected_rewrites::rewrites::SELECTED_LOWERING_RULE_CATALOG;
 use optimization_core::{Optimization, OptimizationExecutionPhase, OptimizationSelections};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterConstraintKey, RegisterInstructionConstraint};
+#[cfg(test)]
+use selected_instructions::SelectedProgram;
 use selected_instructions::{
     SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionPlan, SelectedInstructionProvenance, SelectedProgram,
-    StagedOptimizedCustodyCore, VirtualRegisterId,
+    SelectedInstructionPlan, SelectedInstructionProvenance, StagedOptimizedCustodyCore,
+    VirtualRegisterId,
 };
 use std::sync::Arc;
 
@@ -82,7 +84,8 @@ impl StructuralRewrite {
     fn apply(
         self,
         functions: &mut Vec<SelectedFunction>,
-        input: &SelectedInstructionPlan,
+        contracts: &selected_instructions::SelectedProgramContracts,
+        entry: semantic_vocabulary::MachineId,
         budget: optimization_core::OptimizationWorkBudget,
         environment: &ValidatedTargetRegisterEnvironment,
     ) -> Result<
@@ -92,7 +95,6 @@ impl StructuralRewrite {
         ),
         StructuralRewriteError,
     > {
-        let contracts = &input.contracts;
         let requires_assembly_sequence = |machine| {
             contracts.function_abi(machine).is_some_and(|abi| {
                 abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
@@ -191,29 +193,42 @@ impl StructuralRewrite {
                 Ok((Vec::new(), Vec::new()))
             }
             Self::AcyclicCallInlining => {
-                let outcome = crate::selected_rewrites::call_inlining::inline_and_simplify(
+                let outcome = crate::selected_rewrites::call_inlining::inline_and_simplify_vec(
                     functions,
                     environment,
                     requires_assembly_sequence,
                 )?;
-                let mut candidates = outcome.pruned_candidates.into_iter();
-                functions.retain(|function| {
-                    !candidates.next().expect("one decision per selected body")
-                        || !internal_body(input, function.machine)
-                });
-                let existing_max_machine = input
-                    .contracts
+                let existing_max_machine = contracts
                     .function_abis()
                     .iter()
                     .map(|row| row.machine)
-                    .chain(input.functions.iter().map(|function| function.machine))
+                    .chain(functions.iter().map(|function| function.machine))
                     .max()
-                    .unwrap_or(input.entry);
+                    .unwrap_or(entry);
+                let mut candidates = outcome.pruned_candidates.into_iter();
+                let mut kept = Vec::with_capacity(functions.len());
+                let mut pruned = Vec::new();
+                for function in functions.drain(..) {
+                    let should_prune = candidates.next().expect("one decision per selected body")
+                        && internal_body(contracts, entry, function.machine);
+                    if should_prune {
+                        pruned.push(function);
+                    } else {
+                        kept.push(function);
+                    }
+                }
+                *functions = kept;
+                if pruned.len() > 1 && worker_budget::current_workers() > 1 {
+                    use worker_budget::prelude::*;
+                    pruned.into_par_iter().for_each(drop);
+                } else {
+                    drop(pruned);
+                }
                 let specialized_clones = crate::selected_rewrites::call_inlining::const_arg_specialization::specialize_constant_arguments(
                     functions,
                     existing_max_machine,
                     environment,
-                    |machine| internal_body(input, machine),
+                    |machine| internal_body(contracts, entry, machine),
                     requires_assembly_sequence,
                 )?;
                 Ok((outcome.inlined_callees, specialized_clones))
@@ -281,13 +296,14 @@ pub(crate) fn selected_structural_rewrites(
     rewrites
 }
 
-/// Drop each intermediate plan as soon as the next rewrite completes.
-pub(crate) fn run_structural_rewrites(
-    program: &SelectedProgram,
+/// Run selected structural rewrites in place when `plan` is uniquely owned,
+/// avoiding redundant whole-plan clones and serial drops between passes.
+pub(crate) fn run_structural_rewrites_in_place(
+    plan: &mut Arc<SelectedInstructionPlan>,
     custody: StagedOptimizedCustodyCore,
     environment: &ValidatedTargetRegisterEnvironment,
     selections: &OptimizationSelections,
-) -> Result<Option<Arc<SelectedInstructionPlan>>, StructuralRewriteError> {
+) -> Result<bool, StructuralRewriteError> {
     if custody.register_environment != environment.identity() {
         return Err(StructuralRewriteError::custody_because(
             "the register environment is not the one selection used",
@@ -296,19 +312,135 @@ pub(crate) fn run_structural_rewrites(
     let rewrites = selected_structural_rewrites(selections);
     let has_rewrites = !rewrites.is_empty();
     require_applicable(&rewrites, environment)?;
-    let mut current = Arc::clone(&program.plan);
+    if !has_rewrites {
+        return super::vector_promotion::select_x86_forms(plan, environment);
+    }
+    if plan.target != environment.target() {
+        return Err(StructuralRewriteError::custody_because(
+            "the register environment names another target",
+        ));
+    }
+
+    let entry = plan.entry;
+    let uniquely_owned = Arc::strong_count(plan) == 1;
+    let (plan_mut, mut functions) = if uniquely_owned {
+        let plan_mut = Arc::make_mut(plan);
+        let original_len = plan_mut.functions.len();
+        let owned_entries = plan_mut.functions.take_owned_entries();
+        debug_assert_eq!(owned_entries.len(), original_len);
+        let functions: Vec<SelectedFunction> = owned_entries
+            .into_iter()
+            .map(Arc::unwrap_or_clone)
+            .collect();
+        (plan_mut, functions)
+    } else {
+        let cloned: Vec<SelectedFunction> = plan.functions.iter().cloned().collect();
+        let plan_mut = Arc::make_mut(plan);
+        (plan_mut, cloned)
+    };
+    let mut contracts = Arc::clone(&plan_mut.contracts);
+
     for rewrite in rewrites {
-        current = Arc::new(execute(
-            rewrite,
-            &current,
-            environment,
+        if rewrite == StructuralRewrite::ScalarCleanup
+            && functions.iter().is_sorted_by_key(|body| body.machine)
+        {
+            continue;
+        }
+        let range_snapshots: Vec<(usize, semantic_vocabulary::MachineId, SelectedFunction)> =
+            if contracts.all_selected_value_ranges().is_empty() {
+                Vec::new()
+            } else {
+                functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, function)| {
+                        contracts.selected_value_ranges(function.machine).is_some()
+                    })
+                    .map(|(position, function)| (position, function.machine, function.clone()))
+                    .collect()
+            };
+        let (inlined_callees, specialized_clones) = rewrite.apply(
+            &mut functions,
+            &contracts,
+            entry,
             custody.budget_per_pass,
-        )?);
+            environment,
+        )?;
+        if !functions.is_sorted_by_key(|function| function.machine) {
+            functions.sort_by_key(|function| function.machine);
+        }
+        if !range_snapshots.is_empty() {
+            let check_snapshot = |(position, machine, before): &(
+                usize,
+                semantic_vocabulary::MachineId,
+                SelectedFunction,
+            )| {
+                let after = functions
+                    .get(*position)
+                    .filter(|after| after.machine == *machine)
+                    .or_else(|| {
+                        functions
+                            .binary_search_by_key(machine, |body| body.machine)
+                            .ok()
+                            .map(|index| &functions[index])
+                    });
+                (after != Some(before)).then_some(*machine)
+            };
+            let mut changed: Vec<semantic_vocabulary::MachineId> =
+                if range_snapshots.len() > 1 && worker_budget::current_workers() > 1 {
+                    use worker_budget::prelude::*;
+                    range_snapshots
+                        .par_iter()
+                        .filter_map(check_snapshot)
+                        .collect()
+                } else {
+                    range_snapshots.iter().filter_map(check_snapshot).collect()
+                };
+            if !changed.is_empty() {
+                changed.sort_unstable();
+                contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));
+            }
+            if range_snapshots.len() > 1 && worker_budget::current_workers() > 1 {
+                use worker_budget::prelude::*;
+                range_snapshots.into_par_iter().for_each(drop);
+            } else {
+                drop(range_snapshots);
+            }
+        }
+        if !inlined_callees.is_empty() {
+            contracts = Arc::new(contracts.with_inlined_callees(inlined_callees));
+        }
+        if !specialized_clones.is_empty() {
+            contracts = Arc::new(
+                contracts
+                    .with_specialized_clones(specialized_clones)
+                    .map_err(StructuralRewriteError::custody_because)?,
+            );
+        }
     }
     // Choose feature-specific forms only after inlining and CFG rewrites have
     // finished, before liveness and allocation see the final operands.
-    let specialized = super::vector_promotion::select_x86_forms(&mut current, environment)?;
-    Ok((has_rewrites || specialized).then_some(current))
+    let specialized = super::vector_promotion::select_x86_forms_in_place(
+        &mut functions,
+        &mut contracts,
+        environment,
+    )?;
+    plan_mut.contracts = contracts;
+    plan_mut.functions = functions.into();
+    Ok(has_rewrites || specialized)
+}
+
+#[cfg(test)]
+/// Drop each intermediate plan as soon as the next rewrite completes.
+pub(crate) fn run_structural_rewrites(
+    program: &SelectedProgram,
+    custody: StagedOptimizedCustodyCore,
+    environment: &ValidatedTargetRegisterEnvironment,
+    selections: &OptimizationSelections,
+) -> Result<Option<Arc<SelectedInstructionPlan>>, StructuralRewriteError> {
+    let mut current = Arc::clone(&program.plan);
+    let changed = run_structural_rewrites_in_place(&mut current, custody, environment, selections)?;
+    Ok(changed.then_some(current))
 }
 
 fn require_applicable(
@@ -326,12 +458,14 @@ fn require_applicable(
     }
 }
 
+#[cfg(test)]
 struct RewrittenBodies {
     functions: Vec<SelectedFunction>,
     inlined_callees: Vec<selected_instructions::InlinedCalleeRecord>,
     specialized_clones: Vec<selected_instructions::SpecializedCalleeRecord>,
 }
 
+#[cfg(test)]
 impl RewrittenBodies {
     fn publish(
         self,
@@ -346,14 +480,13 @@ impl RewrittenBodies {
     }
 }
 
+#[cfg(test)]
 fn execute(
     rewrite: StructuralRewrite,
     input: &SelectedInstructionPlan,
     environment: &ValidatedTargetRegisterEnvironment,
     budget: optimization_core::OptimizationWorkBudget,
 ) -> Result<SelectedInstructionPlan, StructuralRewriteError> {
-    // Scalar cleanup belongs to addressing or promotion. Preserve the
-    // normal target check and canonical ordering for noncanonical inputs.
     if rewrite == StructuralRewrite::ScalarCleanup
         && input.target == environment.target()
         && input.functions.iter().is_sorted_by_key(|body| body.machine)
@@ -363,6 +496,7 @@ fn execute(
     rewrite_bodies(rewrite, input, environment, budget)?.publish(input)
 }
 
+#[cfg(test)]
 fn rewrite_bodies(
     rewrite: StructuralRewrite,
     input: &SelectedInstructionPlan,
@@ -375,8 +509,13 @@ fn rewrite_bodies(
         ));
     }
     let mut functions: Vec<SelectedFunction> = input.functions.iter().cloned().collect();
-    let (inlined_callees, specialized_clones) =
-        rewrite.apply(&mut functions, input, budget, environment)?;
+    let (inlined_callees, specialized_clones) = rewrite.apply(
+        &mut functions,
+        &input.contracts,
+        input.entry,
+        budget,
+        environment,
+    )?;
     if !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
     }
@@ -434,9 +573,12 @@ pub(crate) mod checks;
 // The same closed-world census used for entry normalization includes callbacks,
 // installations, native addresses and independent roots. Absent facts keep
 // every body. Descriptors can publish a code address even without an invocation.
-fn internal_body(input: &SelectedInstructionPlan, machine: semantic_vocabulary::MachineId) -> bool {
-    let contracts = &input.contracts;
-    machine != input.entry
+fn internal_body(
+    contracts: &selected_instructions::SelectedProgramContracts,
+    entry: semantic_vocabulary::MachineId,
+    machine: semantic_vocabulary::MachineId,
+) -> bool {
+    machine != entry
         && !contracts.requires_entry_integer_normalization(machine)
         // Even an intrinsic lowered to plain instructions needs its original
         // function and site provenance when projecting native boundary evidence.

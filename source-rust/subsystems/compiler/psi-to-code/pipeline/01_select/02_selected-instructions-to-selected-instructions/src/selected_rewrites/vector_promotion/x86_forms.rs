@@ -22,6 +22,10 @@ pub(crate) fn select_x86_forms(
     if environment.target().architecture != Architecture::X86_64 {
         return Ok(false);
     }
+    let has_any_candidate = plan.functions.iter().any(has_x86_form_candidate);
+    if !has_any_candidate {
+        return Ok(false);
+    }
     let entries = FunctionMachineContext::entry_features(
         &plan.functions.iter().collect::<Vec<_>>(),
         Some(&plan.contracts),
@@ -32,106 +36,26 @@ pub(crate) fn select_x86_forms(
     let mut changed = Vec::new();
     for (index, entry) in entries.into_iter().enumerate() {
         let function = &plan.functions[index];
-        if !function.instructions().any(|instruction| {
-            matches!(
-                instruction.kind,
-                Kind::TrailingZerosU64
-                    | Kind::TrailingZerosU32
-                    | Kind::PackedFromGpr64Pair
-                    | Kind::PackedShiftLeftUniformI16x8Reg
-                    | Kind::PackedShiftLeftU32x4Reg { .. }
-                    | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
-            )
-        }) {
+        if !has_x86_form_candidate(function) {
             continue;
         }
         let Some(machine) = machines.for_function(function, entry) else {
             continue;
         };
-        let mut next_instruction = None;
-        for block_index in 0..plan.functions[index].blocks.len() {
-            let block = &plan.functions[index].blocks[block_index];
+        let mut needs_edit = false;
+        for block in &function.blocks {
             let features = machine.x86_features_at_block(block.id);
-            let use_tzcnt = features.contains(X86TargetFeature::Bmi1)
-                && block.instructions.iter().any(|instruction| {
-                    matches!(
-                        instruction.kind,
-                        Kind::TrailingZerosU64 | Kind::TrailingZerosU32
-                    )
-                });
-            let use_sse2 = !features.contains(X86TargetFeature::Avx)
-                && block
-                    .instructions
-                    .iter()
-                    .any(|instruction| instruction.kind == Kind::PackedFromGpr64Pair);
-            let use_vex_shift = features.contains(X86TargetFeature::Avx)
-                && block.instructions.iter().any(|row| {
-                    matches!(
-                        row.kind,
-                        Kind::PackedShiftLeftUniformI16x8Reg
-                            | Kind::PackedShiftLeftU32x4Reg { .. }
-                            | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
-                    )
-                });
-            if !use_tzcnt && !use_sse2 && !use_vex_shift {
-                continue;
-            }
-            let function = &mut Arc::make_mut(plan).functions[index];
-            if changed.last() != Some(&function.machine) {
-                changed.push(function.machine);
-            }
-            if use_vex_shift {
-                for row in &mut function.blocks[block_index].instructions {
-                    if let Kind::PackedShiftLeftU32x4Reg { count } = row.kind {
-                        row.kind = Kind::PackedVexShiftLeftU32x4Reg { count };
-                    } else if let Kind::PackedShiftRightArithmeticI32x4Reg { count } = row.kind {
-                        row.kind = Kind::PackedVexShiftRightArithmeticI32x4Reg { count };
-                    } else if row.kind == Kind::PackedShiftLeftUniformI16x8Reg {
-                        // Release the SSE two-address tie before register allocation.
-                        let [source, count, destination] = row.operands.as_slice() else {
-                            return Err(StructuralRewriteError::custody());
-                        };
-                        let key = environment
-                            .selected_keys()
-                            .packed_add_u32x4_reg
-                            .ok_or_else(StructuralRewriteError::custody)?;
-                        *row = instruction_from_row(
-                            row.id,
-                            Kind::PackedVexShiftLeftUniformI16x8Reg,
-                            &[
-                                source.virtual_register,
-                                count.virtual_register,
-                                destination.virtual_register,
-                            ],
-                            row.provenance.clone(),
-                            constraint_row(environment, key)?,
-                        )?;
-                    }
-                }
-            }
-            if use_tzcnt {
-                for instruction in &mut function.blocks[block_index].instructions {
-                    if instruction.kind == Kind::TrailingZerosU64 {
-                        instruction.kind = Kind::Bmi1TrailingZerosU64;
-                    } else if instruction.kind == Kind::TrailingZerosU32 {
-                        instruction.kind = Kind::Bmi1TrailingZerosU32;
-                    }
-                }
-            }
-            if use_sse2 {
-                let next = next_instruction.get_or_insert_with(|| {
-                    function
-                        .instructions_and_terminators()
-                        .map(|instruction| instruction.id.0)
-                        .max()
-                        .unwrap_or(0)
-                        + 1
-                });
-                expand_sse2_pairs(function, block_index, next, environment)?;
+            if block_needs_x86_form_rewrite(block, features) {
+                needs_edit = true;
+                break;
             }
         }
-        if next_instruction.is_some() {
-            renumber_function(&mut Arc::make_mut(plan).functions[index]);
+        if !needs_edit {
+            continue;
+        }
+        let function = &mut Arc::make_mut(plan).functions[index];
+        if apply_x86_forms_to_function(function, machine, environment)? {
+            changed.push(function.machine);
         }
     }
     if !changed.is_empty() && !plan.contracts.all_selected_value_ranges().is_empty() {
@@ -140,6 +64,209 @@ pub(crate) fn select_x86_forms(
             Arc::new(plan.contracts.without_selected_value_ranges_for(&changed));
     }
     Ok(!changed.is_empty())
+}
+
+pub(crate) fn select_x86_forms_in_place(
+    functions: &mut [SelectedFunction],
+    contracts: &mut Arc<selected_instructions::SelectedProgramContracts>,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<bool, StructuralRewriteError> {
+    if environment.target().architecture != Architecture::X86_64 || functions.is_empty() {
+        return Ok(false);
+    }
+    let parallel = functions.len() > 1 && worker_budget::current_workers() > 1;
+    let has_any_candidate = if parallel {
+        use worker_budget::prelude::*;
+        functions.par_iter().any(has_x86_form_candidate)
+    } else {
+        functions.iter().any(has_x86_form_candidate)
+    };
+    if !has_any_candidate {
+        return Ok(false);
+    }
+    let entries = FunctionMachineContext::entry_features(
+        functions,
+        Some(contracts),
+        &[X86TargetFeature::Avx, X86TargetFeature::Bmi1],
+    );
+    let contracts_ref = Arc::clone(contracts);
+    let run = |machines: &mut super::MachineContexts<'_>,
+               (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
+     -> Result<Option<semantic_vocabulary::MachineId>, StructuralRewriteError> {
+        if !has_x86_form_candidate(function) {
+            return Ok(None);
+        }
+        let Some(machine) = machines.for_function(function, entry) else {
+            return Ok(None);
+        };
+        if apply_x86_forms_to_function(function, machine, environment)? {
+            Ok(Some(function.machine))
+        } else {
+            Ok(None)
+        }
+    };
+    let mut changed: Vec<semantic_vocabulary::MachineId> = if parallel {
+        use worker_budget::prelude::*;
+        functions
+            .par_iter_mut()
+            .zip(entries.par_iter())
+            .map_init(
+                || super::MachineContexts::new(&contracts_ref, environment),
+                run,
+            )
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect()
+    } else {
+        let mut machines = super::MachineContexts::new(&contracts_ref, environment);
+        functions
+            .iter_mut()
+            .zip(entries.iter())
+            .map(|item| run(&mut machines, item))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    if !changed.is_empty() && !contracts.all_selected_value_ranges().is_empty() {
+        changed.sort_unstable();
+        *contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));
+    }
+    Ok(!changed.is_empty())
+}
+
+fn has_x86_form_candidate(function: &SelectedFunction) -> bool {
+    function.instructions().any(|instruction| {
+        matches!(
+            instruction.kind,
+            Kind::TrailingZerosU64
+                | Kind::TrailingZerosU32
+                | Kind::PackedFromGpr64Pair
+                | Kind::PackedShiftLeftUniformI16x8Reg
+                | Kind::PackedShiftLeftU32x4Reg { .. }
+                | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+        )
+    })
+}
+
+fn block_needs_x86_form_rewrite(
+    block: &selected_instructions::SelectedBlock,
+    features: target::X86FeatureSet,
+) -> bool {
+    let use_tzcnt = features.contains(X86TargetFeature::Bmi1)
+        && block.instructions.iter().any(|instruction| {
+            matches!(
+                instruction.kind,
+                Kind::TrailingZerosU64 | Kind::TrailingZerosU32
+            )
+        });
+    let use_sse2 = !features.contains(X86TargetFeature::Avx)
+        && block
+            .instructions
+            .iter()
+            .any(|instruction| instruction.kind == Kind::PackedFromGpr64Pair);
+    let use_vex_shift = features.contains(X86TargetFeature::Avx)
+        && block.instructions.iter().any(|row| {
+            matches!(
+                row.kind,
+                Kind::PackedShiftLeftUniformI16x8Reg
+                    | Kind::PackedShiftLeftU32x4Reg { .. }
+                    | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+            )
+        });
+    use_tzcnt || use_sse2 || use_vex_shift
+}
+
+fn apply_x86_forms_to_function(
+    function: &mut SelectedFunction,
+    machine: &FunctionMachineContext,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<bool, StructuralRewriteError> {
+    let mut changed = false;
+    let mut next_instruction = None;
+    for block_index in 0..function.blocks.len() {
+        let block = &function.blocks[block_index];
+        let features = machine.x86_features_at_block(block.id);
+        let use_tzcnt = features.contains(X86TargetFeature::Bmi1)
+            && block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction.kind,
+                    Kind::TrailingZerosU64 | Kind::TrailingZerosU32
+                )
+            });
+        let use_sse2 = !features.contains(X86TargetFeature::Avx)
+            && block
+                .instructions
+                .iter()
+                .any(|instruction| instruction.kind == Kind::PackedFromGpr64Pair);
+        let use_vex_shift = features.contains(X86TargetFeature::Avx)
+            && block.instructions.iter().any(|row| {
+                matches!(
+                    row.kind,
+                    Kind::PackedShiftLeftUniformI16x8Reg
+                        | Kind::PackedShiftLeftU32x4Reg { .. }
+                        | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+                )
+            });
+        if !use_tzcnt && !use_sse2 && !use_vex_shift {
+            continue;
+        }
+        changed = true;
+        if use_vex_shift {
+            for row in &mut function.blocks[block_index].instructions {
+                if let Kind::PackedShiftLeftU32x4Reg { count } = row.kind {
+                    row.kind = Kind::PackedVexShiftLeftU32x4Reg { count };
+                } else if let Kind::PackedShiftRightArithmeticI32x4Reg { count } = row.kind {
+                    row.kind = Kind::PackedVexShiftRightArithmeticI32x4Reg { count };
+                } else if row.kind == Kind::PackedShiftLeftUniformI16x8Reg {
+                    // Release the SSE two-address tie before register allocation.
+                    let [source, count, destination] = row.operands.as_slice() else {
+                        return Err(StructuralRewriteError::custody());
+                    };
+                    let key = environment
+                        .selected_keys()
+                        .packed_add_u32x4_reg
+                        .ok_or_else(StructuralRewriteError::custody)?;
+                    *row = instruction_from_row(
+                        row.id,
+                        Kind::PackedVexShiftLeftUniformI16x8Reg,
+                        &[
+                            source.virtual_register,
+                            count.virtual_register,
+                            destination.virtual_register,
+                        ],
+                        row.provenance.clone(),
+                        constraint_row(environment, key)?,
+                    )?;
+                }
+            }
+        }
+        if use_tzcnt {
+            for instruction in &mut function.blocks[block_index].instructions {
+                if instruction.kind == Kind::TrailingZerosU64 {
+                    instruction.kind = Kind::Bmi1TrailingZerosU64;
+                } else if instruction.kind == Kind::TrailingZerosU32 {
+                    instruction.kind = Kind::Bmi1TrailingZerosU32;
+                }
+            }
+        }
+        if use_sse2 {
+            let next = next_instruction.get_or_insert_with(|| {
+                function
+                    .instructions_and_terminators()
+                    .map(|instruction| instruction.id.0)
+                    .max()
+                    .unwrap_or(0)
+                    + 1
+            });
+            expand_sse2_pairs(function, block_index, next, environment)?;
+        }
+    }
+    if next_instruction.is_some() {
+        renumber_function(function);
+    }
+    Ok(changed)
 }
 
 // Keep both moves visible to allocation. The tied left input of PUNPCKLQDQ

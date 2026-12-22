@@ -2207,7 +2207,7 @@ fn promote_function(
         .map(|slot| (slot.id, slot.byte_size as usize))
         .collect();
     let pre_slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs_pre);
-    dce_and_copy_prop(
+    let pre_dce_changed = dce_and_copy_prop(
         function,
         &slot_sizes,
         &pre_slot_analysis.non_escaping_slots,
@@ -2216,9 +2216,14 @@ fn promote_function(
         |_| false,
     );
 
-    let mut multi_def_vregs = collect_multi_def_vregs(function);
-    let mut slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
-    if external_coalescing::coalesce_16byte_vector_copies(
+    let (mut multi_def_vregs, mut slot_analysis) = if pre_dce_changed {
+        let multi = collect_multi_def_vregs(function);
+        let slots = analyze_non_escaping_slots(function, &slot_sizes, &multi);
+        (multi, slots)
+    } else {
+        (multi_def_vregs_pre, pre_slot_analysis)
+    };
+    let coalesced_16byte = external_coalescing::coalesce_16byte_vector_copies(
         function,
         environment,
         packed_keys,
@@ -2227,7 +2232,8 @@ fn promote_function(
         |slot| slot_sizes.get(&slot).copied(),
         |slot| slot_analysis.non_escaping_slots.contains(&slot),
         |vreg| multi_def_vregs.contains(&vreg),
-    )? {
+    )?;
+    if coalesced_16byte {
         multi_def_vregs = collect_multi_def_vregs(function);
         slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
     }
@@ -3224,7 +3230,7 @@ fn promote_function(
     function.virtual_registers.extend(new_vregs);
     block_state::rehome_promoted_origins(&mut function.virtual_registers, rehomed_origins);
 
-    scalar_float_promotion::promote_scalar_floats(
+    let scalar_floats_ran = scalar_float_promotion::promote_scalar_floats(
         function,
         environment,
         keys,
@@ -3239,30 +3245,32 @@ fn promote_function(
         &mut folded_ext_load_groups,
     );
 
-    let (wide_non_escaping, wide_edge_reads) = vec256_promotion::promote_wide_vectors::<8>(
-        function,
-        environment,
-        keys,
-        &slot_sizes,
-        &multi_def_vregs,
-        &mut next_inst_id,
-        &mut next_vreg_id,
-        &mut next_value_id,
-        &mut parameter_budget,
-        &mut mem_delete,
-    )?;
-    let (vec256_non_escaping, vec256_edge_reads) = vec256_promotion::promote_wide_vectors::<4>(
-        function,
-        environment,
-        keys,
-        &slot_sizes,
-        &multi_def_vregs,
-        &mut next_inst_id,
-        &mut next_vreg_id,
-        &mut next_value_id,
-        &mut parameter_budget,
-        &mut mem_delete,
-    )?;
+    let (wide8_ran, wide_non_escaping, wide_edge_reads) =
+        vec256_promotion::promote_wide_vectors::<8>(
+            function,
+            environment,
+            keys,
+            &slot_sizes,
+            &multi_def_vregs,
+            &mut next_inst_id,
+            &mut next_vreg_id,
+            &mut next_value_id,
+            &mut parameter_budget,
+            &mut mem_delete,
+        )?;
+    let (wide4_ran, vec256_non_escaping, vec256_edge_reads) =
+        vec256_promotion::promote_wide_vectors::<4>(
+            function,
+            environment,
+            keys,
+            &slot_sizes,
+            &multi_def_vregs,
+            &mut next_inst_id,
+            &mut next_vreg_id,
+            &mut next_value_id,
+            &mut parameter_budget,
+            &mut mem_delete,
+        )?;
 
     let mut all_non_escaping = slot_analysis.non_escaping_slots.clone();
     all_non_escaping.extend(vec256_non_escaping);
@@ -3281,6 +3289,7 @@ fn promote_function(
             mem_delete.insert(id);
         },
     );
+    let split_forwarded_any = !split_forwarded_slots.is_empty();
     all_non_escaping.extend(split_forwarded_slots);
     let mut all_edge_reads = slot_analysis.structural_edge_read_slots.clone();
     for (b_idx, slot) in vec256_edge_reads.into_iter().chain(wide_edge_reads) {
@@ -3295,14 +3304,27 @@ fn promote_function(
     );
 
     // Fixpoint CopyI64/PackedCopy256Reg alias propagation, pure DCE, and cross-block dead local-store elision.
-    dce_and_copy_prop(
-        function,
-        &slot_sizes,
-        &all_non_escaping,
-        &all_edge_reads,
-        |v| multi_def_vregs.contains(&v),
-        |id| folded_ext_load_ids.contains(&id),
-    );
+    // Skip when nothing since the pre-promotion DCE could have changed the function or its non-escaping slot sets.
+    let needs_post_promotion_dce = has_packed_op
+        || !slot_analysis.non_escaping_slots.is_empty()
+        || coalesced_16byte
+        || scalar_floats_ran
+        || wide8_ran
+        || wide4_ran
+        || split_forwarded_any
+        || !mem_remap.is_empty()
+        || !mem_delete.is_empty()
+        || !folded_ext_load_groups.is_empty();
+    if needs_post_promotion_dce {
+        dce_and_copy_prop(
+            function,
+            &slot_sizes,
+            &all_non_escaping,
+            &all_edge_reads,
+            |v| multi_def_vregs.contains(&v),
+            |id| folded_ext_load_ids.contains(&id),
+        );
+    }
 
     // Hoist loop-invariant constants, bit-transfers, and immutable vector/scalar loads
     // out of call-free natural loops.
@@ -4533,35 +4555,55 @@ fn insert_module_late_vzeroupper(
         }
     };
 
-    // Flat CSR call graphs (4 Vecs instead of 2*n heap Vecs).
-    let mut direct_callee_offsets = Vec::with_capacity(n + 1);
-    let mut direct_callee_targets: Vec<usize> = Vec::new();
-    let mut tail_callee_offsets = Vec::with_capacity(n + 1);
-    let mut tail_callee_targets: Vec<usize> = Vec::new();
-    for (i, func) in functions.iter().enumerate() {
-        direct_callee_offsets.push(direct_callee_targets.len());
-        tail_callee_offsets.push(tail_callee_targets.len());
+    // Flat CSR call graphs (4 Vecs instead of 2*n heap Vecs), extracted in parallel.
+    let extract_edges = |func: &SelectedFunction| {
+        let mut direct = Vec::new();
+        let mut tail = Vec::new();
+        let mut indirect = false;
         for block in &func.blocks {
             for inst in &block.instructions {
                 if let Some(m) = direct_call_target(&inst.kind)
                     && let Some(callee_idx) = lookup_machine(m)
                 {
-                    direct_callee_targets.push(callee_idx);
+                    direct.push(callee_idx);
                 } else if is_indirect_callable_call(&inst.kind) {
-                    may_dirty_ymm[i] = true;
+                    indirect = true;
                 }
             }
             let term = terminator_instruction(&block.terminator);
             if let Some(m) = direct_call_target(&term.kind)
                 && let Some(callee_idx) = lookup_machine(m)
             {
-                direct_callee_targets.push(callee_idx);
+                direct.push(callee_idx);
                 if matches!(term.kind, SelectedInstructionKind::TailCall { .. }) {
-                    tail_callee_targets.push(callee_idx);
+                    tail.push(callee_idx);
                 }
             } else if is_indirect_callable_call(&term.kind) {
-                may_dirty_ymm[i] = true;
+                indirect = true;
             }
+        }
+        (direct, tail, indirect)
+    };
+    let per_func_edges: Vec<(Vec<usize>, Vec<usize>, bool)> =
+        if n > 1 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            functions.par_iter().map(extract_edges).collect()
+        } else {
+            functions.iter().map(extract_edges).collect()
+        };
+    let total_direct: usize = per_func_edges.iter().map(|(d, _, _)| d.len()).sum();
+    let total_tail: usize = per_func_edges.iter().map(|(_, t, _)| t.len()).sum();
+    let mut direct_callee_offsets = Vec::with_capacity(n + 1);
+    let mut direct_callee_targets: Vec<usize> = Vec::with_capacity(total_direct);
+    let mut tail_callee_offsets = Vec::with_capacity(n + 1);
+    let mut tail_callee_targets: Vec<usize> = Vec::with_capacity(total_tail);
+    for (i, (direct, tail, indirect)) in per_func_edges.into_iter().enumerate() {
+        direct_callee_offsets.push(direct_callee_targets.len());
+        tail_callee_offsets.push(tail_callee_targets.len());
+        direct_callee_targets.extend(direct);
+        tail_callee_targets.extend(tail);
+        if indirect {
+            may_dirty_ymm[i] = true;
         }
     }
     direct_callee_offsets.push(direct_callee_targets.len());
@@ -5464,7 +5506,7 @@ mod packed_inst_promotion;
 #[path = "addressing/pair_memory.rs"]
 mod pair_memory;
 mod x86_forms;
-pub(crate) use x86_forms::select_x86_forms;
+pub(crate) use x86_forms::{select_x86_forms, select_x86_forms_in_place};
 #[path = "scalar/scalar_float_promotion.rs"]
 mod scalar_float_promotion;
 #[path = "scalar/scalar_immediates.rs"]

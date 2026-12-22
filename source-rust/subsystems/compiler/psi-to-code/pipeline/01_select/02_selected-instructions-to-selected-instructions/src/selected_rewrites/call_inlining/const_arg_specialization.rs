@@ -89,8 +89,8 @@ pub(crate) fn specialize_constant_arguments(
     functions: &mut Vec<SelectedFunction>,
     existing_max_machine: MachineId,
     environment: &ValidatedTargetRegisterEnvironment,
-    is_internal_callee: impl Fn(MachineId) -> bool,
-    is_checked_assembly: impl Fn(MachineId) -> bool,
+    is_internal_callee: impl Fn(MachineId) -> bool + Sync,
+    is_checked_assembly: impl Fn(MachineId) -> bool + Sync,
 ) -> Result<Vec<SpecializedCalleeRecord>, StructuralRewriteError> {
     if functions.len() < 2 {
         return Ok(Vec::new());
@@ -114,27 +114,115 @@ pub(crate) fn specialize_constant_arguments(
 
     let machines = MachineIndex::new(functions);
     let schedule = compute_bottom_up_order(functions, &machines);
+    let parallel = functions.len() > 1 && worker_budget::current_workers() > 1;
 
-    // Precompute per-callee eligibility and paying scalar entry parameters.
-    let mut callee_entry_params: Vec<Option<Vec<(RegisterViewId, VirtualRegisterId)>>> =
-        vec![None; functions.len()];
-    for (callee_index, callee) in functions.iter().enumerate() {
+    // Precompute per-callee eligibility and paying scalar entry parameters in parallel.
+    let inspect_callee = |(callee_index, callee): (usize, &SelectedFunction)| {
         if schedule.in_cycle[callee_index]
             || !is_internal_callee(callee.machine)
             || is_checked_assembly(callee.machine)
             || !callee_is_specializable(callee)
         {
-            continue;
+            return None;
         }
         let params = collect_paying_scalar_entry_parameters(callee, materialize_class);
-        if !params.is_empty() {
-            callee_entry_params[callee_index] = Some(params);
-        }
-    }
+        (!params.is_empty()).then_some(params)
+    };
+    let callee_entry_params: Vec<Option<Vec<(RegisterViewId, VirtualRegisterId)>>> = if parallel {
+        use worker_budget::prelude::*;
+        functions
+            .par_iter()
+            .enumerate()
+            .map(inspect_callee)
+            .collect()
+    } else {
+        functions.iter().enumerate().map(inspect_callee).collect()
+    };
 
     if callee_entry_params.iter().all(Option::is_none) {
         return Ok(Vec::new());
     }
+
+    struct CandidateCallSite {
+        caller_index: usize,
+        block_index: usize,
+        instruction_index: Option<usize>,
+        instruction_id: SelectedInstructionId,
+        callee_index: usize,
+        key: SpecializationKey,
+    }
+
+    let collect_caller_candidates = |(caller_index, caller): (usize, &SelectedFunction)| {
+        let mut candidates = Vec::new();
+        if is_checked_assembly(caller.machine) {
+            return candidates;
+        }
+        let caller_constants = collect_single_def_constants(caller);
+        if caller_constants.is_empty() {
+            return candidates;
+        }
+        for (block_index, block) in caller.blocks.iter().enumerate() {
+            for (inst_pos, instruction) in block.instructions.iter().enumerate() {
+                if let Some(callee_machine) = direct_internal_call_target(instruction)
+                    && let Some((callee_index, key)) = match_call_site_specialization(
+                        caller,
+                        caller_index,
+                        instruction,
+                        callee_machine,
+                        &caller_constants,
+                        &machines,
+                        &callee_entry_params,
+                    )
+                {
+                    candidates.push(CandidateCallSite {
+                        caller_index,
+                        block_index,
+                        instruction_index: Some(inst_pos),
+                        instruction_id: instruction.id,
+                        callee_index,
+                        key,
+                    });
+                }
+            }
+            let term_inst = terminator_instruction(&block.terminator);
+            if matches!(block.terminator, SelectedTerminator::TailCall { .. })
+                && let Some(callee_machine) = direct_internal_call_target(term_inst)
+                && let Some((callee_index, key)) = match_call_site_specialization(
+                    caller,
+                    caller_index,
+                    term_inst,
+                    callee_machine,
+                    &caller_constants,
+                    &machines,
+                    &callee_entry_params,
+                )
+            {
+                candidates.push(CandidateCallSite {
+                    caller_index,
+                    block_index,
+                    instruction_index: None,
+                    instruction_id: term_inst.id,
+                    callee_index,
+                    key,
+                });
+            }
+        }
+        candidates
+    };
+    let caller_candidate_lists: Vec<Vec<CandidateCallSite>> = if parallel {
+        use worker_budget::prelude::*;
+        functions
+            .par_iter()
+            .enumerate()
+            .map(collect_caller_candidates)
+            .collect()
+    } else {
+        functions
+            .iter()
+            .enumerate()
+            .map(collect_caller_candidates)
+            .collect()
+    };
 
     let mut next_machine_raw = functions
         .iter()
@@ -146,65 +234,46 @@ pub(crate) fn specialize_constant_arguments(
     let mut planned_clones: Vec<PlannedClone> = Vec::new();
     let mut rewrites: Vec<CallSiteRewrite> = Vec::new();
 
-    for (caller_index, caller) in functions.iter().enumerate() {
-        if is_checked_assembly(caller.machine) {
-            continue;
-        }
-        let caller_constants = collect_single_def_constants(caller);
-        if caller_constants.is_empty() {
-            continue;
-        }
-        for (block_index, block) in caller.blocks.iter().enumerate() {
-            for (inst_pos, instruction) in block.instructions.iter().enumerate() {
-                if let Some(callee_machine) = direct_internal_call_target(instruction) {
-                    try_plan_call_site_specialization(
-                        caller,
-                        caller_index,
-                        block_index,
-                        Some(inst_pos),
-                        instruction,
-                        callee_machine,
-                        &caller_constants,
-                        &machines,
-                        &callee_entry_params,
-                        &mut clones_per_callee,
-                        &mut planned_clones,
-                        &mut rewrites,
-                        &mut next_machine_raw,
-                    );
+    // Assign clone IDs deterministically in caller / block / instruction order.
+    for candidate in caller_candidate_lists.into_iter().flatten() {
+        let clone_machine =
+            if let Some(existing) = planned_clones.iter().find(|plan| plan.key == candidate.key) {
+                existing.clone_machine
+            } else {
+                if clones_per_callee[candidate.callee_index] >= MAX_CLONES_PER_CALLEE
+                    || planned_clones.len() >= MAX_TOTAL_CLONES_PER_MODULE
+                {
+                    continue;
                 }
-            }
-            let term_inst = terminator_instruction(&block.terminator);
-            if matches!(block.terminator, SelectedTerminator::TailCall { .. })
-                && let Some(callee_machine) = direct_internal_call_target(term_inst)
-            {
-                try_plan_call_site_specialization(
-                    caller,
-                    caller_index,
-                    block_index,
-                    None,
-                    term_inst,
-                    callee_machine,
-                    &caller_constants,
-                    &machines,
-                    &callee_entry_params,
-                    &mut clones_per_callee,
-                    &mut planned_clones,
-                    &mut rewrites,
-                    &mut next_machine_raw,
-                );
-            }
-        }
+                let Some(next_raw) = next_machine_raw.checked_add(1) else {
+                    continue;
+                };
+                let Some(fresh_machine) = MachineId::new(next_raw) else {
+                    continue;
+                };
+                next_machine_raw = next_raw;
+                clones_per_callee[candidate.callee_index] += 1;
+                planned_clones.push(PlannedClone {
+                    key: candidate.key,
+                    clone_machine: fresh_machine,
+                });
+                fresh_machine
+            };
+        rewrites.push(CallSiteRewrite {
+            caller_index: candidate.caller_index,
+            block_index: candidate.block_index,
+            instruction_index: candidate.instruction_index,
+            instruction_id: candidate.instruction_id,
+            clone_machine,
+        });
     }
 
     if planned_clones.is_empty() {
         return Ok(Vec::new());
     }
 
-    // Materialize every planned clone and simplify its CFG / dead branches.
-    let mut specialized_functions = Vec::with_capacity(planned_clones.len());
-    let mut records = Vec::with_capacity(planned_clones.len());
-    for planned in &planned_clones {
+    // Materialize every planned clone and simplify its CFG / dead branches in parallel.
+    let build_and_simplify = |planned: &PlannedClone| {
         let Some(callee_index) = machines.function(planned.key.callee) else {
             return Err(StructuralRewriteError::custody_because(
                 "planned specialized callee missing from function roster",
@@ -218,11 +287,32 @@ pub(crate) fn specialize_constant_arguments(
             materialize_class,
         )?;
         simplify_specialized_clone(&mut specialized, environment, &edge_copy_rows)?;
+        Ok((
+            specialized,
+            SpecializedCalleeRecord {
+                clone: planned.clone_machine,
+                original: planned.key.callee,
+            },
+        ))
+    };
+    let built: Vec<(SelectedFunction, SpecializedCalleeRecord)> =
+        if planned_clones.len() > 1 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            planned_clones
+                .par_iter()
+                .map(build_and_simplify)
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            planned_clones
+                .iter()
+                .map(build_and_simplify)
+                .collect::<Result<Vec<_>, _>>()?
+        };
+    let mut specialized_functions = Vec::with_capacity(built.len());
+    let mut records = Vec::with_capacity(built.len());
+    for (specialized, record) in built {
         specialized_functions.push(specialized);
-        records.push(SpecializedCalleeRecord {
-            clone: planned.clone_machine,
-            original: planned.key.callee,
-        });
+        records.push(record);
     }
 
     // Redirect all planned direct call sites in callers.
@@ -245,32 +335,22 @@ pub(crate) fn specialize_constant_arguments(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn try_plan_call_site_specialization(
+fn match_call_site_specialization(
     caller: &SelectedFunction,
     caller_index: usize,
-    block_index: usize,
-    instruction_index: Option<usize>,
     instruction: &SelectedInstruction,
     callee_machine: MachineId,
     caller_constants: &[Option<IntegerValue>],
     machines: &MachineIndex,
     callee_entry_params: &[Option<Vec<(RegisterViewId, VirtualRegisterId)>>],
-    clones_per_callee: &mut [usize],
-    planned_clones: &mut Vec<PlannedClone>,
-    rewrites: &mut Vec<CallSiteRewrite>,
-    next_machine_raw: &mut u64,
-) {
-    let Some(callee_index) = machines.function(callee_machine) else {
-        return;
-    };
+) -> Option<(usize, SpecializationKey)> {
+    let callee_index = machines.function(callee_machine)?;
     if callee_index == caller_index {
-        return;
+        return None;
     }
-    let Some(paying_params) = callee_entry_params[callee_index].as_deref() else {
-        return;
-    };
+    let paying_params = callee_entry_params[callee_index].as_deref()?;
     if !call_contract_allows_specialization(caller, instruction.id, callee_machine) {
-        return;
+        return None;
     }
 
     let mut bindings = Vec::new();
@@ -305,47 +385,18 @@ fn try_plan_call_site_specialization(
     }
 
     if bindings.is_empty() {
-        return;
+        return None;
     }
     bindings.sort_unstable();
     bindings.dedup();
 
-    let key = SpecializationKey {
-        callee: callee_machine,
-        bindings,
-    };
-
-    // Deduplicate identical `(callee, paying_constant_args)` tuples.
-    let clone_machine = if let Some(existing) = planned_clones.iter().find(|plan| plan.key == key) {
-        existing.clone_machine
-    } else {
-        if clones_per_callee[callee_index] >= MAX_CLONES_PER_CALLEE
-            || planned_clones.len() >= MAX_TOTAL_CLONES_PER_MODULE
-        {
-            return;
-        }
-        let Some(next_raw) = next_machine_raw.checked_add(1) else {
-            return;
-        };
-        let Some(fresh_machine) = MachineId::new(next_raw) else {
-            return;
-        };
-        *next_machine_raw = next_raw;
-        clones_per_callee[callee_index] += 1;
-        planned_clones.push(PlannedClone {
-            key,
-            clone_machine: fresh_machine,
-        });
-        fresh_machine
-    };
-
-    rewrites.push(CallSiteRewrite {
-        caller_index,
-        block_index,
-        instruction_index,
-        instruction_id: instruction.id,
-        clone_machine,
-    });
+    Some((
+        callee_index,
+        SpecializationKey {
+            callee: callee_machine,
+            bindings,
+        },
+    ))
 }
 
 fn callee_is_specializable(callee: &SelectedFunction) -> bool {

@@ -123,6 +123,10 @@ impl InstSet {
         Self::default()
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.words.iter().all(|&word| word == 0)
+    }
+
     pub(super) fn contains(&self, key: &SelectedInstructionId) -> bool {
         let instruction_index = key.0 as usize;
         let word_index = instruction_index >> 6;

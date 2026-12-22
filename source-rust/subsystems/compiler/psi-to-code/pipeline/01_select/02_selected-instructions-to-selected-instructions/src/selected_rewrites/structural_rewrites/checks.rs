@@ -112,7 +112,7 @@ impl StructuralRewrite {
                 return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
             }
             for record in &new_specialized_clones {
-                if !internal_body(input, record.original)
+                if !internal_body(&input.contracts, input.entry, record.original)
                     || input.function(record.original).is_none()
                 {
                     return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
@@ -146,7 +146,7 @@ impl StructuralRewrite {
                 if graph
                     .as_ref()
                     .is_some_and(|graph| graph.targets.contains(&target))
-                    && internal_body(input, machine)
+                    && internal_body(&input.contracts, input.entry, machine)
                     && !output
                         .functions
                         .iter()

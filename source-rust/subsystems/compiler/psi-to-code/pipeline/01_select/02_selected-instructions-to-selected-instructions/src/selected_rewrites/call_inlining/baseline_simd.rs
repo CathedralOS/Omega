@@ -273,8 +273,26 @@ pub(super) fn build_inline_env<'a>(
     })
 }
 
+#[cfg(test)]
 pub(super) fn inline_with_policy(
     functions: &mut [SelectedFunction],
+    environment: &ValidatedTargetRegisterEnvironment,
+    has_assembly_return: impl Fn(MachineId) -> bool + Sync,
+    explicit_inlining: bool,
+) -> Result<InlineOutcome, StructuralRewriteError> {
+    let mut owned = functions.to_vec();
+    let outcome = inline_with_policy_vec(
+        &mut owned,
+        environment,
+        has_assembly_return,
+        explicit_inlining,
+    )?;
+    functions.clone_from_slice(&owned);
+    Ok(outcome)
+}
+
+pub(super) fn inline_with_policy_vec(
+    functions: &mut Vec<SelectedFunction>,
     environment: &ValidatedTargetRegisterEnvironment,
     has_assembly_return: impl Fn(MachineId) -> bool + Sync,
     explicit_inlining: bool,
@@ -305,18 +323,29 @@ pub(super) fn inline_with_policy(
         explicit_inlining || is_baseline_simd_candidate(caller, callee, &costs[index], environment)
     };
 
-    // A caller can only expand non-cyclic callees, including calls copied
-    // from an expansion. Every such callee is complete in an earlier batch.
-    // Keep each caller's growth accounting and call-site order local.
-    let mut records = vec![Vec::new(); functions.len()];
+    // Move functions into `Option` slots so each batch can take ownership of its
+    // own callers for in-place mutation (`Arc::strong_count == 1`, zero deep
+    // block/contract clones and zero serial drops) while borrowing completed
+    // callees from earlier batches immutably.
+    let function_count = functions.len();
+    let mut slots: Vec<Option<SelectedFunction>> = functions.drain(..).map(Some).collect();
+    let mut records = vec![Vec::new(); function_count];
     for batch in batches {
-        let rewrite = |&caller_idx: &usize| {
-            let mut body = functions[caller_idx].clone();
-            let caller = &mut body;
+        let mut batch_work: Vec<(usize, SelectedFunction)> = Vec::with_capacity(batch.len());
+        for &caller_idx in &batch {
+            let body = slots[caller_idx]
+                .take()
+                .expect("each function belongs to exactly one batch");
+            batch_work.push((caller_idx, body));
+        }
+        let slots_ref: &[Option<SelectedFunction>] = &slots;
+        let rewrite = |(caller_idx, body): &mut (usize, SelectedFunction)| {
+            let caller_idx = *caller_idx;
+            let caller = body;
             let mut inlined_callees = Vec::new();
             // Preserve Stage 09 return-transport spans.
             if !caller.normalized_foreign_calls.is_empty() {
-                return Ok((caller_idx, body, inlined_callees));
+                return Ok((caller_idx, inlined_callees));
             }
             let next_call_site: u32 = caller
                 .local_storage_slots
@@ -368,7 +397,9 @@ pub(super) fn inline_with_policy(
                     {
                         continue;
                     }
-                    let callee = &functions[callee_idx];
+                    let callee = slots_ref[callee_idx]
+                        .as_ref()
+                        .expect("non-cyclic callee completed in an earlier batch");
                     if !callee_eligible(caller, callee, callee_idx) {
                         continue;
                     }
@@ -397,7 +428,9 @@ pub(super) fn inline_with_policy(
                     && !in_cycle[callee_idx]
                     && !has_assembly_return(callee_machine)
                 {
-                    let callee = &functions[callee_idx];
+                    let callee = slots_ref[callee_idx]
+                        .as_ref()
+                        .expect("non-cyclic callee completed in an earlier batch");
                     if callee_eligible(caller, callee, callee_idx)
                         && let Some(record) = try_inline_call_site_with_record(
                             caller,
@@ -409,13 +442,14 @@ pub(super) fn inline_with_policy(
                             &env,
                         )?
                     {
-                        inlined_any = true;
                         inlined_callees.push(record);
                     }
                 }
-                if !inlined_any {
-                    block_idx += 1;
-                }
+                // `apply_inline` splits `block_idx` at `inst_pos` (moving remaining
+                // instructions into a newly appended continuation block) and appends
+                // only argument copies plus a `Jump` to `block_idx`. Either way,
+                // `block_idx` has no remaining eligible calls to revisit.
+                block_idx += 1;
             }
             if explicit_inlining || !inlined_callees.is_empty() {
                 fold_edge_transfer_chains(caller, &edge_copy_rows)?;
@@ -435,22 +469,32 @@ pub(super) fn inline_with_policy(
                 selected_instructions::compaction::prune_dead_metadata(caller);
                 renumber_function(caller);
             }
-            Ok::<_, StructuralRewriteError>((caller_idx, body, inlined_callees))
+            Ok::<_, StructuralRewriteError>((caller_idx, inlined_callees))
         };
-        let results = if batch.len() > 1 && worker_budget::current_workers() > 1 {
+        let batch_records = if batch_work.len() > 1 && worker_budget::current_workers() > 1 {
             use worker_budget::prelude::*;
-            batch
-                .par_iter()
+            batch_work
+                .par_iter_mut()
                 .map(rewrite)
                 .collect::<Result<Vec<_>, _>>()?
         } else {
-            batch.iter().map(rewrite).collect::<Result<Vec<_>, _>>()?
+            batch_work
+                .iter_mut()
+                .map(rewrite)
+                .collect::<Result<Vec<_>, _>>()?
         };
-        for (index, body, sites) in results {
-            functions[index] = body;
+        for (index, body) in batch_work {
+            slots[index] = Some(body);
+        }
+        for (index, sites) in batch_records {
             records[index] = sites;
         }
     }
+    functions.extend(
+        slots
+            .into_iter()
+            .map(|slot| slot.expect("every function restored")),
+    );
 
     // Publish in the original Tarjan order, independently of batch boundaries.
     let inlined_callees: Vec<_> = order
@@ -470,12 +514,34 @@ pub(super) fn inline_with_policy(
     if explicit_inlining && inlined.contains(&true) {
         // A copied call may still need the original body, even when all of its
         // original sites vanished. Count terminators as well as ordinary calls.
-        for function in functions.iter() {
-            for instruction in function.instructions_and_terminators() {
-                if let Some(target) = instruction.kind.machine_callee()
-                    && let Some(position) = machines.function(target)
-                {
-                    inlined[position] = false;
+        if functions.len() > 1 && worker_budget::current_workers() > 1 {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            use worker_budget::prelude::*;
+            let still_called: Vec<AtomicBool> = (0..functions.len())
+                .map(|_| AtomicBool::new(false))
+                .collect();
+            functions.par_iter().for_each(|function| {
+                for instruction in function.instructions_and_terminators() {
+                    if let Some(target) = instruction.kind.machine_callee()
+                        && let Some(position) = machines.function(target)
+                    {
+                        still_called[position].store(true, Ordering::Relaxed);
+                    }
+                }
+            });
+            for (flag, called) in inlined.iter_mut().zip(still_called.iter()) {
+                if called.load(Ordering::Relaxed) {
+                    *flag = false;
+                }
+            }
+        } else {
+            for function in functions.iter() {
+                for instruction in function.instructions_and_terminators() {
+                    if let Some(target) = instruction.kind.machine_callee()
+                        && let Some(position) = machines.function(target)
+                    {
+                        inlined[position] = false;
+                    }
                 }
             }
         }
@@ -567,7 +633,7 @@ pub(crate) fn normalize_baseline_simd(
     let contracts = Arc::clone(&program.plan.contracts);
     let mut inlined_callees = Vec::new();
     if run_inline {
-        let outcome = inline_with_policy(
+        let outcome = inline_with_policy_vec(
             &mut functions,
             environment,
             |machine| {

@@ -521,6 +521,52 @@ pub(super) fn unroll_tiny_constant_loops(
             }
         }
 
+        // Fast CFG pre-check: only build `OriginInstructionIndex` and register
+        // tables if at least one non-entry 2-predecessor header has a short
+        // single-predecessor body chain looping back to it.
+        let has_candidate_loop = (0..function.blocks.len()).any(|header_idx| {
+            let header_id = function.blocks[header_idx].id;
+            if header_id == function.entry_block || preds[header_idx].len() != 2 {
+                return false;
+            }
+            let succs = terminator_successors(&function.blocks[header_idx].terminator);
+            if succs.len() != 2 {
+                return false;
+            }
+            succs.iter().any(|succ| {
+                let Some(&body_start) = block_index_by_id.get(succ.block.0) else {
+                    return false;
+                };
+                if body_start == header_idx {
+                    return false;
+                }
+                let mut cur = body_start;
+                let mut expected_pred = header_idx;
+                for _ in 0..MAX_UNROLL_BODY_BLOCKS {
+                    if preds[cur].len() != 1 || preds[cur][0] != expected_pred {
+                        return false;
+                    }
+                    let SelectedTerminator::Jump { successor, .. } =
+                        &function.blocks[cur].terminator
+                    else {
+                        return false;
+                    };
+                    let Some(&next) = block_index_by_id.get(successor.block.0) else {
+                        return false;
+                    };
+                    if next == header_idx {
+                        return true;
+                    }
+                    expected_pred = cur;
+                    cur = next;
+                }
+                false
+            })
+        });
+        if !has_candidate_loop {
+            break;
+        }
+
         // Collect single-def counts and constant materializations across the function.
         let origin_index =
             selected_instructions::compaction::OriginInstructionIndex::from_function(function);
