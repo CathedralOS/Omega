@@ -232,6 +232,7 @@ fn materialize_bundled_live_build(
         pre_executed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
+        settled_by_identity: Vec::new(),
         target_profiles: vec![context.profile],
         toolchain_identity_slot: None,
         project_core: Default::default(),
@@ -310,6 +311,7 @@ pub fn resolve_build_sources(
         pre_executed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
+        settled_by_identity: Vec::new(),
         target_profiles: vec![profile],
         toolchain_identity_slot: None,
         project_core: Default::default(),
@@ -507,6 +509,7 @@ struct SourceHost<'session, 'policy> {
     pre_executed: Vec<(AcquiredBuildSource, ExecutedBuild)>, // Speculatively pre-executed independent local-path Product dependency Builds.
     active: Vec<AcquiredBuildSource>, // Current descent stack for cycle detection.
     settled: Vec<SettledSource>,      // Deduplicated settled dependency Builds in settlement order.
+    settled_by_identity: Vec<(semantic_vocabulary::PackageKeyIdentity, usize)>, // Sorted by identity for O(log N) requester lookup.
     project_core: package_compilation::source_assembly::ProjectCore,
     toolchain_identity_slot: Option<(String, std::path::PathBuf)>, // Cached once per host so all store keys share one toolchain identity.
     active_bundled_children: bundled_store::BundledChildStack, // Tracks transitive bundled children for the currently executing Build frame.
@@ -593,12 +596,17 @@ impl SourceHost<'_, '_> {
                 }
                 ExecutedSourceResolution::Request(pending) => pending,
             };
-            let requester = std::iter::once(&declaration)
-                .chain(self.settled.iter().map(|settled| &settled.declaration))
-                .find(|declared| declared.identity() == pending.requester())
-                .ok_or_else(|| {
-                    "source resolution lost the requesting Build declaration".to_owned()
-                })?;
+            let requester = if declaration.identity() == pending.requester() {
+                &declaration
+            } else if let Ok(slot) = search_sorted_by(&self.settled_by_identity, |(id, _)| {
+                id.cmp(&pending.requester())
+            }) {
+                &self.settled[self.settled_by_identity[slot].1].declaration
+            } else {
+                return Err("source resolution lost the requesting Build declaration"
+                    .to_owned()
+                    .into());
+            };
             let purpose = pending.purpose();
             let alias = pending.explicit_alias().map(str::to_owned);
             let backing = pending.backing(requester).cloned().unwrap_or_default();
@@ -1152,6 +1160,7 @@ fn open_products_with(
             pre_executed: Vec::new(),
             active: Vec::new(),
             settled: Vec::new(),
+            settled_by_identity: Vec::new(),
             target_profiles: canonical_targets,
             toolchain_identity_slot: None,
             project_core: Default::default(),

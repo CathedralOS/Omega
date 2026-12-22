@@ -81,8 +81,9 @@ pub use planning::registered_tests::{RegisteredTestPlan, TestExecution};
 pub use planning::source::build_recheck_test_support;
 pub use planning::source::{
     AssembledPlanningStage, OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest,
-    PlanningSources, PreparedPlanningStage, assemble_in_project, finish_assembled_in_project,
-    prepare, prepare_in_project, rechecks_outlive_caller, with_build_rechecks,
+    PlanningSources, PreparedPlanningStage, SpeculativeBuildRecheck, assemble_in_project,
+    finish_assembled_in_project, prepare, prepare_in_project, rechecks_outlive_caller,
+    with_build_rechecks,
 };
 pub use planning::wave_scheduler::{PackageId, PackageJobQueue, PackageWaves, WaveScheduleError};
 pub use source_compiler::AutomaticDischargeMode;
@@ -220,6 +221,54 @@ impl SettledDependency {
     ) -> Result<PlannedProduct, CompileFailure> {
         self.open_pending(inputs, DependencyCheck::DemandedClosure)?
             .settle()
+    }
+
+    /// Starts a speculative Build recheck from `Build`-scope sources only so it
+    /// can overlap with dependency handoff waves; adopted only on an exact
+    /// fail-closed fingerprint match in [`Self::open_pending_with_speculative_recheck`].
+    pub fn start_speculative_build_recheck(
+        &self,
+        inputs: &PackageCompilationInputs,
+        scope: DependencyCheck,
+    ) -> Option<SpeculativeBuildRecheck> {
+        if self.require_own_graph(inputs).is_err() {
+            return None;
+        }
+        let mut evaluated = self.evaluated.clone();
+        if scope == DependencyCheck::FullPackage
+            && evaluated.subject_validation
+                == crate::build_execution::BuildSubjectValidation::EntryOnly
+        {
+            evaluated.subject_validation =
+                crate::build_execution::BuildSubjectValidation::NeedsOwnerCheck;
+        }
+        let source = self.source.as_ref()?.clone();
+        source.start_speculative_build_recheck(evaluated, Some(inputs))
+    }
+
+    /// Like [`Self::open_pending`], adopting `speculative` when its canonical
+    /// `Build`-scope fingerprint matches the opened Product byte-for-byte.
+    pub fn open_pending_with_speculative_recheck(
+        &self,
+        inputs: PackageCompilationInputs,
+        scope: DependencyCheck,
+        speculative: Option<SpeculativeBuildRecheck>,
+    ) -> Result<PendingProduct, CompileFailure> {
+        self.require_own_graph(&inputs)?;
+        let mut evaluated = self.evaluated.clone();
+        if scope == DependencyCheck::FullPackage
+            && evaluated.subject_validation
+                == crate::build_execution::BuildSubjectValidation::EntryOnly
+        {
+            evaluated.subject_validation =
+                crate::build_execution::BuildSubjectValidation::NeedsOwnerCheck;
+        }
+        let source = self
+            .source
+            .as_ref()
+            .ok_or_else(|| refusal("restored bundled Build has no live planning source".into()))?
+            .clone();
+        source.open_pending_with_speculative(evaluated, Some(&inputs), speculative)
     }
 
     /// Opens the Product while an idle worker rechecks this Build on the Product's

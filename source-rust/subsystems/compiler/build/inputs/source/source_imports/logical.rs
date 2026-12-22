@@ -38,7 +38,8 @@ pub(crate) trait LogicalSourceDiscovery {
         excluded_paths: &[PathBuf],
         catalogue: &mut CompilationSources,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
-        self.operator_family_sources_with_shared(
+        self.operator_family_sources_for_owner(
+            None,
             root,
             source,
             filesystem,
@@ -49,8 +50,9 @@ pub(crate) trait LogicalSourceDiscovery {
         .map(Option::unwrap_or_default)
     }
 
-    fn operator_family_sources_with_shared(
+    fn operator_family_sources_for_owner(
         &mut self,
+        owner_index: Option<usize>,
         root: &Path,
         source: &Path,
         filesystem: &SourceFileSystem,
@@ -61,8 +63,9 @@ pub(crate) trait LogicalSourceDiscovery {
 }
 
 impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
-    fn operator_family_sources_with_shared(
+    fn operator_family_sources_for_owner(
         &mut self,
+        owner_index: Option<usize>,
         root: &Path,
         source: &Path,
         filesystem: &SourceFileSystem,
@@ -72,10 +75,21 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
     ) -> Result<Option<Vec<PathBuf>>, Vec<Diagnostic>> {
         // A Product may select one of its own Build files; include the same
         // operator homes as any other admitted Product unit.
-        let selected_build = self
-            .iter()
-            .any(|owner| owner.root == root && owner.contains_build_file(source));
-        let inventory = owner_inventory(self, root, filesystem, excluded_paths, shared, catalogue)?;
+        let selected_build = match owner_index {
+            Some(index) => self[index].contains_build_file(source),
+            None => self
+                .iter()
+                .any(|owner| owner.root == root && owner.contains_build_file(source)),
+        };
+        let inventory = owner_inventory_at(
+            self,
+            owner_index,
+            root,
+            filesystem,
+            excluded_paths,
+            shared,
+            catalogue,
+        )?;
         if !selected_build && !inventory.contains_path(source) {
             // An excluded file cannot discharge the next unit's discovery.
             return Ok(None);
@@ -102,7 +116,30 @@ pub(super) fn owner_inventory<'a>(
     shared: Option<&crate::source_assembly::SharedLogicalInventories>,
     catalogue: &mut CompilationSources,
 ) -> Result<&'a LogicalSourceInventory, Vec<Diagnostic>> {
-    let owner = RegisteredPackageRoot::for_root(owners, root);
+    owner_inventory_at(
+        owners,
+        None,
+        root,
+        filesystem,
+        excluded_paths,
+        shared,
+        catalogue,
+    )
+}
+
+fn owner_inventory_at<'a>(
+    owners: &'a mut Vec<RegisteredPackageRoot>,
+    owner_index: Option<usize>,
+    root: &Path,
+    filesystem: &SourceFileSystem,
+    excluded_paths: &[PathBuf],
+    shared: Option<&crate::source_assembly::SharedLogicalInventories>,
+    catalogue: &mut CompilationSources,
+) -> Result<&'a LogicalSourceInventory, Vec<Diagnostic>> {
+    let owner = match owner_index {
+        Some(index) => &mut owners[index],
+        None => RegisteredPackageRoot::for_root(owners, root),
+    };
     if excluded_paths.is_empty()
         && owner.build_files.is_empty()
         && owner.logical_inventory.as_ref().is_some_and(|inventory| {

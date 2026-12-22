@@ -297,6 +297,113 @@ impl BuildScopeStageInputs {
         &self.files
     }
 
+    /// Canonical content-and-structure fingerprint independent of numeric
+    /// `SourceId` assignment, used to fail-closed verify whether a speculative
+    /// Build recheck observed the exact same `Build`-scope inputs as the full
+    /// Product assembly.
+    pub fn canonical_fingerprint(&self) -> [u8; 32] {
+        let mut selected: Vec<_> = self.files.selected_files().collect();
+        selected.sort_unstable_by(|left, right| {
+            left.path
+                .cmp(&right.path)
+                .then_with(|| left.package_root.cmp(&right.package_root))
+                .then_with(|| left.package_identity.cmp(&right.package_identity))
+                .then_with(|| (left.origin as u8).cmp(&(right.origin as u8)))
+                .then_with(|| {
+                    (left.resolution_stratum as u8).cmp(&(right.resolution_stratum as u8))
+                })
+                .then_with(|| left.dependency_scope.cmp(&right.dependency_scope))
+                .then_with(|| left.source_id.0.cmp(&right.source_id.0))
+        });
+        let mut id_to_canonical: Vec<(usize, usize)> = selected
+            .iter()
+            .enumerate()
+            .map(|(canonical, file)| (file.source_id.0, canonical))
+            .collect();
+        id_to_canonical.sort_unstable_by_key(|&(source_id, _)| source_id);
+        let map_id = |id: source_text::SourceId| -> usize {
+            id_to_canonical
+                .binary_search_by_key(&id.0, |&(source_id, _)| source_id)
+                .map(|slot| id_to_canonical[slot].1)
+                .unwrap_or(usize::MAX)
+        };
+
+        let mut hasher = wire::crypto::blake3::Hasher::new();
+        hasher.update(b"omega.build_scope_stage_inputs.v1\0");
+        hasher.update(&(selected.len() as u64).to_le_bytes());
+        for file in &selected {
+            let path_bytes = file.path.as_os_str().as_encoded_bytes();
+            hasher.update(&(path_bytes.len() as u64).to_le_bytes());
+            hasher.update(path_bytes);
+            let root_bytes = file.package_root.as_os_str().as_encoded_bytes();
+            hasher.update(&(root_bytes.len() as u64).to_le_bytes());
+            hasher.update(root_bytes);
+            match file.package_identity {
+                Some(identity) => {
+                    hasher.update(&[1]);
+                    hasher.update(&identity.digest());
+                }
+                None => {
+                    hasher.update(&[0]);
+                }
+            }
+            hasher.update(&[
+                file.origin as u8,
+                file.resolution_stratum as u8,
+                file.dependency_scope as u8,
+            ]);
+            hasher.update(&(file.source.len() as u64).to_le_bytes());
+            hasher.update(file.source.as_bytes());
+        }
+        hasher.update(&(self.roots.len() as u64).to_le_bytes());
+        for &root in &self.roots {
+            hasher.update(&(map_id(root) as u64).to_le_bytes());
+        }
+        hasher.update(&(self.build_sources.len() as u64).to_le_bytes());
+        for &source in &self.build_sources {
+            hasher.update(&(map_id(source) as u64).to_le_bytes());
+        }
+        hasher.update(&(map_id(self.entry.source_id) as u64).to_le_bytes());
+        hasher.update(&(self.entry.span.start as u64).to_le_bytes());
+        hasher.update(&(self.entry.span.end as u64).to_le_bytes());
+        hasher.update(&(self.pending_imports.len() as u64).to_le_bytes());
+        for pending in &self.pending_imports {
+            hasher.update(&(map_id(pending.source) as u64).to_le_bytes());
+            hasher.update(&(pending.span.start as u64).to_le_bytes());
+            hasher.update(&(pending.span.end as u64).to_le_bytes());
+            if let Some(root) = &pending.target.root {
+                hasher.update(&[1]);
+                hasher.update(&(root.len() as u64).to_le_bytes());
+                hasher.update(root.as_bytes());
+            } else {
+                hasher.update(&[0]);
+            }
+            hasher.update(&(pending.target.path.len() as u64).to_le_bytes());
+            hasher.update(pending.target.path.as_bytes());
+            hasher.update(&(pending.target.alias.len() as u64).to_le_bytes());
+            hasher.update(pending.target.alias.as_bytes());
+            hasher.update(&(pending.declarations.len() as u64).to_le_bytes());
+            for decl in &pending.declarations {
+                hasher.update(&(decl.start as u64).to_le_bytes());
+                hasher.update(&(decl.end as u64).to_le_bytes());
+            }
+        }
+        let mut remapped_imports = self.imports.clone();
+        for binding in &mut remapped_imports {
+            binding.remap_sources(|id| source_text::SourceId(map_id(id)));
+        }
+        if let Ok(encoded) =
+            record_storage::encode(&remapped_imports, record_storage::RecordLimits::default())
+        {
+            hasher.update(&(encoded.len() as u64).to_le_bytes());
+            hasher.update(&encoded);
+        } else {
+            // Fail closed by mixing an unmatchable nonce if encoding ever fails.
+            hasher.update(b"encode-failed");
+        }
+        *hasher.finalize().as_bytes()
+    }
+
     pub fn prepare(
         self,
         timings: &mut CompileTimings,
@@ -664,5 +771,134 @@ impl ImmutableSourceParseCheckpoint {
             pending_build_imports,
         };
         Ok((source_file_count, syntax))
+    }
+
+    /// Assemble only `Build`-scope sources (providers, Build-scope core
+    /// vocabulary, and Build prelude) without loading Product-scope files.
+    pub(super) fn assemble_build_scope_sources(
+        mut self,
+        package_inputs: Option<&PackageCompilationInputs>,
+        providers: &crate::InterpretedProviderSelections,
+        timings: &mut CompileTimings,
+        catalogue: &mut source_compiler::CompilationSources,
+    ) -> Result<BuildScopeStageInputs, Vec<Diagnostic>> {
+        crate::core_artifact_store::ensure_registered();
+        self.validate_child(package_inputs)?;
+        let mut source_storage = Arc::unwrap_or_clone(self.source_storage);
+        let mut imports = ImportQueue::default();
+        for source in source_storage.sources.selected_files() {
+            imports.mark_loaded(&source.path, source.dependency_scope);
+        }
+        imports::load_provider_sources(
+            &mut source_storage,
+            &mut imports,
+            imports::SourceRouting::Compilation {
+                package_inputs,
+                phase: PackageImportPhase::FrozenView,
+            },
+            providers,
+            timings,
+            catalogue,
+        )?;
+        let core_root = crate::source::source_imports::bundled_core_root()?;
+        if source_storage
+            .sources
+            .selected_files()
+            .any(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
+        {
+            seed_core_vocabulary(
+                &mut imports,
+                &core_root,
+                source_provenance::DependencyScope::Build,
+            );
+        }
+        load_imports(
+            &mut source_storage,
+            &mut imports,
+            package_inputs,
+            PackageImportPhase::FrozenView,
+            timings,
+            catalogue,
+        )?;
+        if let Some(original) = self.build_source {
+            let file = source_storage
+                .sources
+                .get(original.source_id())
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error("source preparation lost its authored Build source")
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::SourceAssemblyInvalid,
+                            ),
+                    ]
+                })?;
+            self.build_source = Some(
+                source_storage
+                    .sources
+                    .rejoined_source_id(file)
+                    .map(|source_id| original.rejoined(source_id))
+                    .ok_or_else(|| {
+                        vec![
+                            Diagnostic::error(
+                                "selected Build source has no admitted consumer correspondence",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::SourceAssemblyInvalid,
+                            ),
+                        ]
+                    })?,
+            );
+        }
+        let mut source_scoped_top_level_bindings = append_build_prelude(
+            &mut source_storage,
+            &mut imports,
+            SourceRouting::Compilation {
+                package_inputs,
+                phase: PackageImportPhase::FrozenView,
+            },
+            self.build_source,
+            timings,
+            catalogue,
+        )?;
+        source_scoped_top_level_bindings.extend(
+            crate::source::source_imports::retain_import_bindings(&source_storage, None)?,
+        );
+        let pending_build_imports =
+            crate::source::source_imports::pending_build_imports(&source_storage);
+        let root_sources = source_storage.root_sources();
+        let build_scope_sources = collect_sorted_source_ids(
+            source_storage
+                .sources
+                .selected_files()
+                .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
+                .map(|file| file.source_id),
+        );
+        let selection = self.build_source.ok_or_else(|| {
+            vec![
+                Diagnostic::error("Build stage requires a selected declaration")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+            ]
+        })?;
+        let mut files = source_storage.sources;
+        files.retain_selected_sources(|file| {
+            file.dependency_scope == source_provenance::DependencyScope::Build
+        });
+        let files = Arc::new(files);
+        let roots = root_sources
+            .into_iter()
+            .filter(|id| files.source_is_selected(*id))
+            .collect();
+        let imports = source_scoped_top_level_bindings
+            .into_iter()
+            .filter(|binding| files.source_is_selected(binding.reference_source()))
+            .collect();
+        Ok(BuildScopeStageInputs {
+            files,
+            roots,
+            imports,
+            build_sources: build_scope_sources,
+            pending_imports: pending_build_imports,
+            entry: selection.entry(),
+        })
     }
 }

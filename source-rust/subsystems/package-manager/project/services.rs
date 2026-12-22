@@ -1098,9 +1098,22 @@ impl HandoffSources<'_> {
     ) -> Result<(project_build::PlannedProduct, DependencyRechecks), HandoffFailure> {
         let alongside = alongside && project_build::rechecks_outlive_caller();
         project_build::with_build_rechecks(|| {
+            let speculative = if worker_budget::current_workers() > 1 {
+                self.select_dependency_inputs(settled, purpose, target)
+                    .ok()
+                    .and_then(|base_inputs| {
+                        settled.start_speculative_build_recheck(&base_inputs, scope)
+                    })
+            } else {
+                None
+            };
             let opened = self
                 .dependency_inputs(settled, purpose, target, products)
-                .and_then(|inputs| settled.open_pending(inputs, scope).map_err(Into::into));
+                .and_then(|inputs| {
+                    settled
+                        .open_pending_with_speculative_recheck(inputs, scope, speculative)
+                        .map_err(Into::into)
+                });
             if alongside
                 && opened.is_ok()
                 && products

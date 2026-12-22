@@ -301,20 +301,40 @@ impl PackageCompilationInputs {
             errors.push(PackageCompilationInputError::DependencyCycle { cycle });
         }
 
-        let mut filesystem =
-            build_consent::source_acquisition::capture::SourceFileSystem::default();
-        for (identity, record) in &canonical_packages {
-            if let Some(tree) = &record.captured_source
-                && let Err(error) =
-                    filesystem.add_capture(record.source_root.clone(), Arc::clone(tree))
-            {
-                errors.push(PackageCompilationInputError::InvalidSourceRoot {
-                    identity: *identity,
-                    path: record.source_root.clone(),
-                    reason: error.to_string(),
-                });
-            }
-        }
+        let captured_entries: Vec<_> = canonical_packages
+            .iter()
+            .filter_map(|(_, record)| {
+                record
+                    .captured_source
+                    .as_ref()
+                    .map(|tree| (record.source_root.clone(), Arc::clone(tree)))
+            })
+            .collect();
+        let filesystem =
+            match build_consent::source_acquisition::capture::SourceFileSystem::from_captures(
+                captured_entries,
+            ) {
+                Ok(filesystem) => filesystem,
+                Err(_) => {
+                    // Fall back to per-package insertion only on error so every
+                    // failing package reports its exact identity and reason.
+                    let mut filesystem =
+                        build_consent::source_acquisition::capture::SourceFileSystem::default();
+                    for (identity, record) in &canonical_packages {
+                        if let Some(tree) = &record.captured_source
+                            && let Err(error) =
+                                filesystem.add_capture(record.source_root.clone(), Arc::clone(tree))
+                        {
+                            errors.push(PackageCompilationInputError::InvalidSourceRoot {
+                                identity: *identity,
+                                path: record.source_root.clone(),
+                                reason: error.to_string(),
+                            });
+                        }
+                    }
+                    filesystem
+                }
+            };
 
         if errors.is_empty() {
             Ok(Self {

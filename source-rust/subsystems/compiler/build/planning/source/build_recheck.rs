@@ -87,6 +87,43 @@ impl BuildRecheck {
         Some((recheck, token))
     }
 
+    pub(super) fn from_stage_inputs(
+        stage: package_compilation::source_assembly::BuildScopeStageInputs,
+        evaluated: &super::EvaluatedBuild,
+        inputs: Option<PackageCompilationInputs>,
+        timings: bool,
+    ) -> (Self, Arc<()>, [u8; 32]) {
+        let fingerprint = stage.canonical_fingerprint();
+        let files = Arc::clone(stage.files());
+        let token = Arc::new(());
+        let recheck = Self {
+            stage: Ok(stage),
+            files,
+            inputs,
+            declaration: evaluated
+                .configuration
+                .selected_build_declaration()
+                .cloned(),
+            constants: evaluated.constants.clone(),
+            interpreter_providers: evaluated.interpreter_providers.clone(),
+            subject_validation: evaluated.subject_validation,
+            timings,
+            product: Arc::clone(&token),
+        };
+        (recheck, token, fingerprint)
+    }
+
+    pub(super) fn stage_fingerprint(&self) -> Option<[u8; 32]> {
+        self.stage
+            .as_ref()
+            .ok()
+            .map(package_compilation::source_assembly::BuildScopeStageInputs::canonical_fingerprint)
+    }
+
+    pub(super) fn subject_validation(&self) -> BuildSubjectValidation {
+        self.subject_validation
+    }
+
     pub(super) fn run(self) -> CheckedBuildRecheck {
         let mut timings = if self.timings {
             CompileTimings::enabled()
@@ -181,6 +218,47 @@ impl PlannedProduct {
             self.evaluated.subject_validation = BuildSubjectValidation::Checked;
         }
         Ok(self)
+    }
+}
+
+/// A Build recheck started before dependency handoffs finish so it overlaps
+/// with handoff waves. Adopted by `open_pending_with_speculative_recheck` ONLY
+/// when its canonical `Build`-scope input fingerprint and validation mode match
+/// the opened Product's `BuildScopeStageInputs` byte-for-byte; otherwise dropped
+/// and re-run fail-closed.
+pub struct SpeculativeBuildRecheck {
+    fingerprint: [u8; 32],
+    subject_validation: BuildSubjectValidation,
+    token: Arc<()>,
+    pending: PendingRecheck,
+}
+
+impl SpeculativeBuildRecheck {
+    pub(super) fn new(
+        fingerprint: [u8; 32],
+        subject_validation: BuildSubjectValidation,
+        token: Arc<()>,
+        pending: PendingRecheck,
+    ) -> Self {
+        Self {
+            fingerprint,
+            subject_validation,
+            token,
+            pending,
+        }
+    }
+
+    pub(super) fn into_owed_if_matches(
+        self,
+        recheck: &BuildRecheck,
+    ) -> Option<(Arc<()>, PendingRecheck)> {
+        if self.subject_validation == recheck.subject_validation()
+            && recheck.stage_fingerprint() == Some(self.fingerprint)
+        {
+            Some((self.token, self.pending))
+        } else {
+            None
+        }
     }
 }
 

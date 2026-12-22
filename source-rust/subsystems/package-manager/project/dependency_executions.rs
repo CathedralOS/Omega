@@ -96,7 +96,14 @@ impl SourceHost<'_, '_> {
             return Ok(index);
         }
         let index = self.settled.len();
+        let identity = source.declaration.identity();
         self.settled.push(source);
+        match super::search_sorted_by(&self.settled_by_identity, |(existing, _)| {
+            existing.cmp(&identity)
+        }) {
+            Ok(slot) => self.settled_by_identity[slot].1 = index,
+            Err(slot) => self.settled_by_identity.insert(slot, (identity, index)),
+        }
         Ok(index)
     }
 }
