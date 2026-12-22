@@ -1,4 +1,4 @@
-; Share the evaluator's checked I32 arithmetic, division and shift meaning.
+; Checked arithmetic can trap. Bitwise operations return an integer directly.
 (def epsilon_compiled_finish_scalar ((outcome EpsilonEvaluatorScalarOutcome))
   EpsilonCompiledOutcome
   (match outcome
@@ -21,18 +21,17 @@
 ; low ones exactly when its successor divides 2^31. Delta Int holds
 ; that successor even at i32::MAX. Check positivity before remainder
 ; so -1 and other negative masks take the general path.
-(def epsilon_compiled_and ((left Int) (right Int)) EpsilonCompiledOutcome
+(def epsilon_compiled_and ((left Int) (right Int)) Int
   (let scale Int (+ right 1)
-    (EpsilonCompiledScalar
-      (if (if (lt 0 scale) (eq (% 2147483648 scale) 0) 0)
-        (% (epsilon_evaluator_unsigned_i32 left) scale)
-        (epsilon_evaluator_bitwise left right 1)))))
+    (if (if (lt 0 scale) (eq (% 2147483648 scale) 0) 0)
+      (% (epsilon_evaluator_unsigned_i32 left) scale)
+      (epsilon_evaluator_bitwise left right 1))))
 
-(def epsilon_compiled_or ((left Int) (right Int)) EpsilonCompiledOutcome
-  (EpsilonCompiledScalar (epsilon_evaluator_bitwise left right 2)))
+(def epsilon_compiled_or ((left Int) (right Int)) Int
+  (epsilon_evaluator_bitwise left right 2))
 
-(def epsilon_compiled_xor ((left Int) (right Int)) EpsilonCompiledOutcome
-  (EpsilonCompiledScalar (epsilon_evaluator_bitwise left right 3)))
+(def epsilon_compiled_xor ((left Int) (right Int)) Int
+  (epsilon_evaluator_bitwise left right 3))
 
 ; A checked count has five bits. Multiply the powers selected by
 ; those bits to get 2^count without a recursive call for each bit.

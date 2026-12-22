@@ -54,8 +54,8 @@
 (def epsilon_delta_stored_binary_result ((pool EpsilonDeltaPool) (operator EpsilonBinaryOperator)
   (left Bytes) (right Bytes) (store Bytes) (output Bytes)) Bytes
   (match (epsilon_delta_binary_flow operator)
-    ((EpsilonDeltaCompare predicate reverse invert)
-      (epsilon_emit_stored_integer pool (epsilon_delta_comparison_text predicate reverse invert left right) store output))
+    ((EpsilonDeltaTotal operation reverse invert)
+      (epsilon_emit_stored_integer pool (epsilon_delta_total_binary_text operation reverse invert left right) store output))
     ((EpsilonDeltaEvaluateBoth name)
       (epsilon_delta_stored_checked_result pool (epsilon_delta_checked_binary_result name left right) store output))
     ((EpsilonDeltaArithmetic helper)
@@ -98,7 +98,7 @@
               (match (epsilon_delta_binary_flow operator)
                 ((EpsilonDeltaEvaluateBoth name) rightText)
                 ((EpsilonDeltaArithmetic helper) rightText)
-                ((EpsilonDeltaCompare predicate reverse invert) rightText)
+                ((EpsilonDeltaTotal operation reverse invert) rightText)
                 (EpsilonDeltaShortOnTrue (epsilon_delta_stored_logical_left pool scalar one_tok rightText store output))
                 (EpsilonDeltaShortOnFalse (epsilon_delta_stored_logical_left pool scalar zero_tok rightText store output))))))))))
 
