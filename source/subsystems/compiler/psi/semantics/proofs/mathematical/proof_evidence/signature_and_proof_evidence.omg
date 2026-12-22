@@ -5,6 +5,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
 // {signature.rs, proof_evidence/proof_evidence.rs, quotient/quotient.rs}` 1:1.
 
+use typing/delta_congruence.omg as delta;
+use term/structural_equality.omg as seq_eq;
 use term/levels.omg as lv;
 use proof_evidence/signature_prefixes.omg as prefixes;
 use term/terms_and_whnf.omg as tw;
@@ -84,10 +86,12 @@ public machine check_signature(
     start_pos: u64,
     budget: |tw|::Budget,
     scratch_ctx: @mutable [u32],
-    scratch_frames: @mutable [|tc|::JudgmentFrame]
+    scratch_frames: @mutable [|tc|::JudgmentFrame],
+    applications: @mutable [|delta|::Application],
+    visits: @mutable [|seq_eq|::PairVisit]
 ) -> SignatureCheckResult
     requires start_pos <= decls.length {
-    walk(terms, term_len, levels, level_len, decls, start_pos, budget, scratch_ctx, scratch_frames)
+    walk(terms, term_len, levels, level_len, decls, start_pos, budget, scratch_ctx, scratch_frames, applications, visits)
 
     machine walk(
         terms: @mutable [|tw|::TermNode],
@@ -98,7 +102,9 @@ public machine check_signature(
         pos: u64,
         budget: |tw|::Budget,
         scratch_ctx: @mutable [u32],
-        scratch_frames: @mutable [|tc|::JudgmentFrame]
+        scratch_frames: @mutable [|tc|::JudgmentFrame],
+        applications: @mutable [|delta|::Application],
+        visits: @mutable [|seq_eq|::PairVisit]
     ) -> SignatureCheckResult
         requires pos <= decls.length
         terminates by decls.length - pos {
@@ -127,7 +133,9 @@ public machine check_signature(
                             |tc|::Judgment::Infer { term: d.ty },
                             budget,
                             scratch_ctx,
-                            scratch_frames
+                            scratch_frames,
+                            applications,
+                            visits
                         );
                         match inf.status != |tc|::TYPE_OK {
                             true ->
@@ -161,7 +169,9 @@ public machine check_signature(
                                                     pos + 1u64,
                                                     sr.budget,
                                                     scratch_ctx,
-                                                    scratch_frames
+                                                    scratch_frames,
+                                                    applications,
+                                                    visits
                                                 ),
                                             _ -> {
                                                 let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -175,7 +185,9 @@ public machine check_signature(
                                                     |tc|::Judgment::Check { term: d.body, expected: d.ty },
                                                     sr.budget,
                                                     scratch_ctx,
-                                                    scratch_frames
+                                                    scratch_frames,
+                                                    applications,
+                                                    visits
                                                 );
                                                 match chk.status != |tc|::TYPE_OK {
                                                     true ->
@@ -196,7 +208,9 @@ public machine check_signature(
                                                             pos + 1u64,
                                                             chk.budget,
                                                             scratch_ctx,
-                                                            scratch_frames
+                                                            scratch_frames,
+                                                            applications,
+                                                            visits
                                                         )
                                                 }
                                             }
@@ -235,11 +249,25 @@ public machine verify_mathematical_proof_evidence(
     expected: u32,
     budget: |tw|::Budget,
     scratch_ctx: @mutable [u32],
-    scratch_frames: @mutable [|tc|::JudgmentFrame]
+    scratch_frames: @mutable [|tc|::JudgmentFrame],
+    applications: @mutable [|delta|::Application],
+    visits: @mutable [|seq_eq|::PairVisit]
 ) -> ProofEvidenceVerificationResult
     requires ind_meta.length == decls.length {
     let hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(cache, nodes, decls, ind_meta);
-    let sig: SignatureCheckResult = check_signature(terms, term_len, levels, level_len, decls, hit.prefix_len, budget, scratch_ctx, scratch_frames);
+    let sig: SignatureCheckResult = check_signature(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        hit.prefix_len,
+        budget,
+        scratch_ctx,
+        scratch_frames,
+        applications,
+        visits
+    );
     let result: ProofEvidenceVerificationResult = match sig.status != PROOF_EVIDENCE_OK {
         true ->
             ProofEvidenceVerificationResult {
@@ -264,7 +292,9 @@ public machine verify_mathematical_proof_evidence(
                 expected,
                 sig.budget,
                 scratch_ctx,
-                scratch_frames
+                scratch_frames,
+                applications,
+                visits
             )
     };
     match result.status == PROOF_EVIDENCE_OK {
@@ -291,7 +321,9 @@ public machine verify_mathematical_proof_evidence(
         expected: u32,
         budget: |tw|::Budget,
         scratch_ctx: @mutable [u32],
-        scratch_frames: @mutable [|tc|::JudgmentFrame]
+        scratch_frames: @mutable [|tc|::JudgmentFrame],
+        applications: @mutable [|delta|::Application],
+        visits: @mutable [|seq_eq|::PairVisit]
     ) -> ProofEvidenceVerificationResult
         requires ctx_index <= ctx.length
         terminates by ctx.length - ctx_index {
@@ -308,7 +340,9 @@ public machine verify_mathematical_proof_evidence(
                     |tc|::Judgment::Infer { term: ctx[ctx_index] },
                     budget,
                     scratch_ctx,
-                    scratch_frames
+                    scratch_frames,
+                    applications,
+                    visits
                 );
                 match inf.status != |tc|::TYPE_OK {
                     true ->
@@ -346,7 +380,9 @@ public machine verify_mathematical_proof_evidence(
                                     expected,
                                     sr.budget,
                                     scratch_ctx,
-                                    scratch_frames
+                                    scratch_frames,
+                                    applications,
+                                    visits
                                 )
                         }
                     }
@@ -365,7 +401,9 @@ public machine verify_mathematical_proof_evidence(
                     |tc|::Judgment::Infer { term: expected },
                     budget,
                     scratch_ctx,
-                    scratch_frames
+                    scratch_frames,
+                    applications,
+                    visits
                 );
                 match einf.status != |tc|::TYPE_OK {
                     true ->
@@ -401,7 +439,9 @@ public machine verify_mathematical_proof_evidence(
                                     |tc|::Judgment::Check { term: term, expected: expected },
                                     esr.budget,
                                     scratch_ctx,
-                                    scratch_frames
+                                    scratch_frames,
+                                    applications,
+                                    visits
                                 );
                                 ProofEvidenceVerificationResult {
                                     status: chk.status,

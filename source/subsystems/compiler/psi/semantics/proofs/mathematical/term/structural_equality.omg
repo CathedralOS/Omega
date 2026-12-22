@@ -132,6 +132,14 @@ machine enter(
     }
 }
 
+// Admission of the root, then at most four child edges and one finish
+// per distinct pair. The traversal may also accept a smaller work budget.
+public machine visit_budget(
+    capacity: u64
+) -> u64 {
+    (capacity *| 5) +| 1
+}
+
 public machine structurally_equal(
     terms: @[|tw|::TermNode],
     term_len: u32,

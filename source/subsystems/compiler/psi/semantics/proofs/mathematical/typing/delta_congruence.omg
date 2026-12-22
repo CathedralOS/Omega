@@ -1,0 +1,242 @@
+// Fast congruence for applications and value-shaped definitions. Other
+// heads stay with the ordinary conversion driver for weak-head reduction.
+use term/levels.omg;
+use term/terms_and_whnf.omg as terms;
+use term/structural_equality.omg as equality;
+
+public data Outcome [copy] {
+    case Proven;
+    case NoMatch;
+    case Capacity;
+    case Exhausted;
+}
+
+public data Result [copy] {
+    outcome: Outcome;
+    budget: |terms|::Budget;
+}
+
+data Pair [copy] {
+    left: u32;
+    right: u32;
+}
+
+data Phase [copy] {
+    case Function;
+    case Argument;
+    case Complete;
+}
+
+// Each distinct application pair has one row. Only finished comparisons
+// can discharge a later occurrence of the same pair in a shared DAG.
+public data Application [copy] {
+    pair: Pair;
+    parent: u64;
+    phase: Phase;
+}
+
+data Work [copy] {
+    pair: Pair;
+    top: u64;
+    used: u64;
+}
+
+data Next [copy] {
+    case Compare(work: Work);
+    case Finish(outcome: Outcome);
+}
+
+machine find(
+    rows: @[Application],
+    pair: Pair,
+    index: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition {
+        index == rows.length -> index,
+        rows[index].pair.left == pair.left && rows[index].pair.right == pair.right -> index,
+        _ -> find(rows, pair, index + 1)
+    }
+}
+
+machine resume(
+    arena: @[|terms|::TermNode],
+    rows: @mutable [Application],
+    used: u64,
+    top: u64
+) -> Next
+    terminates by top {
+    transition {
+        top == 0 -> Next::Finish { outcome: Outcome::Proven },
+        top > rows.length -> Next::Finish { outcome: Outcome::Capacity },
+        _ -> {
+            let i: u64 = top - 1;
+            let row: Application = rows[i];
+            let left: u64 = row.pair.left as u64;
+            let right: u64 = row.pair.right as u64;
+            transition {
+                row.parent >= top || left >= arena.length || right >= arena.length -> Next::Finish { outcome: Outcome::NoMatch },
+                row.phase in Phase::Function -> {
+                    rows[i].phase = Phase::Argument;
+                    let pair: Pair = Pair { left: arena[left].c1, right: arena[right].c1 };
+                    Next::Compare { work: Work { pair: pair, top: top, used: used } }
+                },
+                _ -> {
+                    rows[i].phase = Phase::Complete;
+                    resume(arena, rows, used, row.parent)
+                }
+            }
+        }
+    }
+}
+
+data ValueBody [copy] {
+    available: bool8;
+    handle: u32;
+    tag: u8;
+}
+
+machine value_body(
+    arena: @[|terms|::TermNode],
+    decls: @[|terms|::Declaration],
+    node: |terms|::TermNode
+) -> ValueBody {
+    let none: ValueBody = ValueBody { available: false, .. };
+    let index: u64 = node.payload as u64;
+    transition {
+        node.tag != |terms|::TERM_CONSTANT || index >= decls.length -> none,
+        !decls[index].has_body -> none,
+        _ -> {
+            let body: u64 = decls[index].body as u64;
+            match body < arena.length && (arena[body].tag == |terms|::TERM_CONSTANT || arena[body].tag == |terms|::TERM_APPLY) {
+                true -> ValueBody {
+                        available: true,
+                        handle: decls[index].body,
+                        tag: arena[body].tag
+                    },
+                false -> none
+            }
+        }
+    }
+}
+
+machine unfold(
+    arena: @[|terms|::TermNode],
+    decls: @[|terms|::Declaration],
+    current: Work,
+    left: |terms|::TermNode,
+    right: |terms|::TermNode
+) -> Next {
+    let l: ValueBody = value_body(arena, decls, left);
+    let r: ValueBody = value_body(arena, decls, right);
+    let has_l: bool8 = l.available;
+    let has_r: bool8 = r.available;
+    let advance_left: bool8 = has_l && (!has_r || left.payload >= right.payload);
+    transition {
+        // A mismatch on the same declaration is a disagreement in universe
+        // arguments. Unfolding both sides here would erase that distinction.
+        left.tag == |terms|::TERM_CONSTANT && right.tag == left.tag && left.payload == right.payload -> Next::Finish { outcome: Outcome::NoMatch },
+        !has_l && !has_r -> Next::Finish { outcome: Outcome::NoMatch },
+        !has_r && l.tag == |terms|::TERM_APPLY && right.tag != |terms|::TERM_APPLY -> Next::Finish { outcome: Outcome::NoMatch },
+        !has_l && r.tag == |terms|::TERM_APPLY && left.tag != |terms|::TERM_APPLY -> Next::Finish { outcome: Outcome::NoMatch },
+        _ -> {
+            let pair: Pair = match advance_left {
+                true -> Pair { left: l.handle, right: current.pair.right },
+                false -> Pair { left: current.pair.left, right: r.handle }
+            };
+            Next::Compare {
+                work: Work { pair: pair, top: current.top, used: current.used }
+            }
+        }
+    }
+}
+
+public machine compare(
+    arena: @[|terms|::TermNode],
+    term_len: u32,
+    universe: @[|levels|::LevelNode],
+    level_len: u32,
+    decls: @[|terms|::Declaration],
+    left: u32,
+    right: u32,
+    budget: |terms|::Budget,
+    rows: @mutable [Application],
+    visits: @mutable [|equality|::PairVisit]
+) -> Result {
+    let count: u64 = term_len as u64;
+    let initial: Work = Work { pair: Pair { left: left, right: right }, top: 0, used: 0 };
+    // Every application schedules two children. Each other continuation
+    // is a single definition unfolding charged to the kernel budget.
+    let limit: u64 = (rows.length *| 2) +| (budget.remaining_steps as u64) +| 1;
+    transition count <= arena.length {
+        false -> Result { outcome: Outcome::NoMatch, budget: budget },
+        true -> walk(@arena[..count], term_len, universe, level_len, decls, rows, visits, initial, budget, limit)
+    }
+
+    machine walk(
+        arena: @[|terms|::TermNode],
+        term_len: u32,
+        universe: @[|levels|::LevelNode],
+        level_len: u32,
+        decls: @[|terms|::Declaration],
+        rows: @mutable [Application],
+        visits: @mutable [|equality|::PairVisit],
+        current: Work,
+        budget: |terms|::Budget,
+        remaining: u64
+    ) -> Result
+        terminates by remaining {
+        let l: u64 = current.pair.left as u64;
+        let r: u64 = current.pair.right as u64;
+        let used: u64 = current.used;
+        transition {
+            remaining == 0 || used > rows.length -> Result { outcome: Outcome::Capacity, budget: budget },
+            l >= arena.length || r >= arena.length -> Result { outcome: Outcome::NoMatch, budget: budget },
+            _ -> {
+                let left: |terms|::TermNode = arena[l];
+                let right: |terms|::TermNode = arena[r];
+                mutable next_budget: |terms|::Budget = budget;
+                let action: Next = match {
+                    // Descend distinct applications once. Retrying a structural walk
+                    // on every suffix revisits all the same function pairs.
+                    l != r && left.tag == |terms|::TERM_APPLY && right.tag == |terms|::TERM_APPLY -> {
+                        let found: u64 = find(@rows[..used], current.pair, 0);
+                        match {
+                            found < used && found < rows.length && rows[found].phase in Phase::Complete -> resume(arena, rows, used, current.top),
+                            found < used -> Next::Finish { outcome: Outcome::NoMatch },
+                            used >= rows.length -> Next::Finish { outcome: Outcome::Capacity },
+                            _ -> {
+                                rows[used] = Application {
+                                    pair: current.pair,
+                                    parent: current.top,
+                                    phase: Phase::Function
+                                };
+                                let pair: Pair = Pair { left: left.c0, right: right.c0 };
+                                Next::Compare { work: Work { pair: pair, top: used + 1, used: used + 1 } }
+                            }
+                        }
+                    },
+                    |equality|::structurally_equal(arena, term_len, universe, level_len, current.pair.left, current.pair.right, |equality|::Comparison::CheckedDag, visits, |equality|::visit_budget(visits.length)) ->
+                        resume(arena, rows, used, current.top),
+
+                    _ -> {
+                        let next: Next = unfold(arena, decls, current, left, right);
+                        match {
+                            !(next in Next::Compare) -> next,
+                            budget.remaining_steps == 0 -> Next::Finish { outcome: Outcome::Exhausted },
+                            _ -> {
+                                next_budget.remaining_steps = budget.remaining_steps - 1;
+                                next
+                            }
+                        }
+                    }
+                };
+                transition action {
+                    Next::Finish { outcome } -> Result { outcome: outcome, budget: next_budget },
+                    Next::Compare { work } -> walk(arena, term_len, universe, level_len, decls, rows, visits, work, next_budget, remaining - 1)
+                }
+            }
+        }
+    }
+}

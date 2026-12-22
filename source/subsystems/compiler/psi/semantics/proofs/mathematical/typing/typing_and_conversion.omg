@@ -5,6 +5,8 @@
 // {typing/typing.rs, typing/judgments/{driver.rs, operations.rs,
 // inferred_frames.rs, compared.rs, comparison.rs}}` 1:1 with zero heap allocation.
 
+use typing/delta_congruence.omg as delta;
+use term/structural_equality.omg as seq_eq;
 use term/levels.omg as levels_mod;
 use term/terms_and_whnf.omg as terms_mod;
 
@@ -260,836 +262,6 @@ machine push_sort_node(
     level: u32
 ) -> PushTermOutcome {
     push_node(terms, term_len, |terms_mod|::TermNode { tag: |terms_mod|::TERM_SORT, payload: sort_kind as u32, c0: level, c1: 0u32, c2: 0u32, c3: 0u32 })
-}
-
-machine is_pair_seen(
-    seen_left: @[u32],
-    seen_right: @[u32],
-    seen_len: u64,
-    left: u32,
-    right: u32,
-    pair_index: u64
-) -> bool8
-    requires seen_len <= seen_left.length && seen_len <= seen_right.length && pair_index <= seen_len
-    terminates by seen_len - pair_index {
-    match pair_index >= seen_len {
-        true -> false,
-        _ ->
-            match seen_left[pair_index] == left && seen_right[pair_index] == right {
-                true -> true,
-                _ -> is_pair_seen(seen_left, seen_right, seen_len, left, right, pair_index + 1u64)
-            }
-    }
-}
-
-// Unbounded slice entry for structural DAG equality over flat `TermNode` and
-// `LevelNode` arenas (dirty-scratch safe; lifts the 64-frame stack and 256-entry
-// visited-pair ceilings).
-public machine terms_structurally_equal_slice(
-    terms: @[|terms_mod|::TermNode],
-    term_len: u32,
-    levels: @[|levels_mod|::LevelNode],
-    level_len: u32,
-    left: u32,
-    right: u32,
-    stack_left: @mutable [u32],
-    stack_right: @mutable [u32],
-    seen_left: @mutable [u32],
-    seen_right: @mutable [u32]
-) -> bool8 {
-    let effective_len: u64 = match (term_len as u64) <= terms.length {
-        true -> term_len as u64,
-        _ -> terms.length
-    };
-    let left_index: u64 = left as u64;
-    let right_index: u64 = right as u64;
-    match left_index >= effective_len || right_index >= effective_len {
-        true -> false,
-        _ ->
-            match left == right {
-                true -> {
-                    let node: |terms_mod|::TermNode = terms[left_index];
-                    node.tag != |terms_mod|::TERM_DUMMY && node.tag <= |terms_mod|::TERM_CONSTANT && (node.tag != |terms_mod|::TERM_SORT || node.payload <= 1u32)
-                },
-                _ -> {
-                    let stack_cap: u64 = match stack_left.length <= stack_right.length {
-                        true -> stack_left.length,
-                        _ -> stack_right.length
-                    };
-                    let seen_cap: u64 = match seen_left.length <= seen_right.length {
-                        true -> seen_left.length,
-                        _ -> seen_right.length
-                    };
-                    match stack_cap > 1073741824u64 || seen_cap > 1073741824u64 {
-                        true -> false,
-                        _ ->
-                            compare_dag_pairs(
-                                terms,
-                                effective_len,
-                                levels,
-                                level_len,
-                                left,
-                                right,
-                                stack_left,
-                                stack_right,
-                                stack_cap,
-                                0u64,
-                                seen_left,
-                                seen_right,
-                                seen_cap,
-                                0u64,
-                                seen_cap
-                            )
-                    }
-                }
-            }
-    }
-
-    machine push_remaining_children(
-        left_node: |terms_mod|::TermNode,
-        right_node: |terms_mod|::TermNode,
-        child_index: u64,
-        child_count: u64,
-        stack_left: @mutable [u32],
-        stack_right: @mutable [u32],
-        stack_cap: u64,
-        stack_top: u64
-    ) -> u64
-        requires stack_cap <= stack_left.length
-            && stack_cap <= stack_right.length
-            && stack_cap <= 1073741824u64
-            && child_index <= child_count
-            && child_count <= 4u64
-            && stack_top <= stack_cap
-            && stack_top + (child_count - child_index) <= stack_cap
-        ensures result <= stack_cap && result <= 1073741824u64
-        terminates by child_count - child_index {
-        match child_index >= child_count {
-            true -> stack_top,
-            _ -> {
-                stack_left[stack_top] = match child_index {
-                    1u64 -> left_node.c1,
-                    2u64 -> left_node.c2,
-                    _ -> left_node.c3
-                };
-                stack_right[stack_top] = match child_index {
-                    1u64 -> right_node.c1,
-                    2u64 -> right_node.c2,
-                    _ -> right_node.c3
-                };
-                push_remaining_children(left_node, right_node, child_index + 1u64, child_count, stack_left, stack_right, stack_cap, stack_top + 1u64)
-            }
-        }
-    }
-
-    machine compare_dag_pairs(
-        terms: @[|terms_mod|::TermNode],
-        effective_len: u64,
-        levels: @[|levels_mod|::LevelNode],
-        level_len: u32,
-        current_left: u32,
-        current_right: u32,
-        stack_left: @mutable [u32],
-        stack_right: @mutable [u32],
-        stack_cap: u64,
-        stack_top: u64,
-        seen_left: @mutable [u32],
-        seen_right: @mutable [u32],
-        seen_cap: u64,
-        seen_len: u64,
-        remaining_seen: u64
-    ) -> bool8
-        requires effective_len <= terms.length
-            && stack_cap <= stack_left.length
-            && stack_cap <= stack_right.length
-            && stack_cap <= 1073741824u64
-            && stack_top <= stack_cap
-            && stack_top <= 1073741824u64
-            && seen_cap <= seen_left.length
-            && seen_cap <= seen_right.length
-            && seen_cap <= 1073741824u64
-            && seen_len <= seen_cap
-            && remaining_seen <= seen_cap
-            && remaining_seen <= 1073741824u64
-        terminates by 1073741825u64 * remaining_seen + stack_top {
-        let left_index: u64 = current_left as u64;
-        let right_index: u64 = current_right as u64;
-        match left_index >= effective_len || right_index >= effective_len {
-            true -> false,
-            _ -> {
-                let same_valid: bool8 = match current_left == current_right {
-                    true -> {
-                        let node: |terms_mod|::TermNode = terms[left_index];
-                        node.tag != |terms_mod|::TERM_DUMMY && node.tag <= |terms_mod|::TERM_CONSTANT && (node.tag != |terms_mod|::TERM_SORT || node.payload <= 1u32)
-                    },
-                    _ -> false
-                };
-                match same_valid || is_pair_seen(@seen_left[..], @seen_right[..], seen_len, current_left, current_right, 0u64) {
-                    true ->
-                        match stack_top == 0u64 {
-                            true -> true,
-                            _ -> {
-                                let next_top: u64 = stack_top - 1u64;
-                                compare_dag_pairs(
-                                    terms,
-                                    effective_len,
-                                    levels,
-                                    level_len,
-                                    stack_left[next_top],
-                                    stack_right[next_top],
-                                    stack_left,
-                                    stack_right,
-                                    stack_cap,
-                                    next_top,
-                                    seen_left,
-                                    seen_right,
-                                    seen_cap,
-                                    seen_len,
-                                    remaining_seen
-                                )
-                            }
-                        },
-                    _ -> {
-                        let left_node: |terms_mod|::TermNode = terms[left_index];
-                        let right_node: |terms_mod|::TermNode = terms[right_index];
-                        match left_node.tag != right_node.tag || left_node.tag == |terms_mod|::TERM_DUMMY || left_node.tag > |terms_mod|::TERM_CONSTANT {
-                            true -> false,
-                            _ ->
-                                match left_node.tag == |terms_mod|::TERM_SORT {
-                                    true ->
-                                        match left_node.payload > 1u32 || right_node.payload > 1u32 {
-                                            true -> false,
-                                            _ -> {
-                                                let left_sort: |levels_mod|::Sort = |levels_mod|::Sort {
-                                                    kind: match left_node.payload == 0u32 {
-                                                        true -> |levels_mod|::SORT_TYPE,
-                                                        _ -> |levels_mod|::SORT_STRICT
-                                                    },
-                                                    level: left_node.c0
-                                                };
-                                                let right_sort: |levels_mod|::Sort = |levels_mod|::Sort {
-                                                    kind: match right_node.payload == 0u32 {
-                                                        true -> |levels_mod|::SORT_TYPE,
-                                                        _ -> |levels_mod|::SORT_STRICT
-                                                    },
-                                                    level: right_node.c0
-                                                };
-                                                match |levels_mod|::sorts_equal(levels, level_len, left_sort, right_sort) {
-                                                    false -> false,
-                                                    _ ->
-                                                        match stack_top == 0u64 {
-                                                            true -> true,
-                                                            _ -> {
-                                                                let next_top: u64 = stack_top - 1u64;
-                                                                compare_dag_pairs(
-                                                                    terms,
-                                                                    effective_len,
-                                                                    levels,
-                                                                    level_len,
-                                                                    stack_left[next_top],
-                                                                    stack_right[next_top],
-                                                                    stack_left,
-                                                                    stack_right,
-                                                                    stack_cap,
-                                                                    next_top,
-                                                                    seen_left,
-                                                                    seen_right,
-                                                                    seen_cap,
-                                                                    seen_len,
-                                                                    remaining_seen
-                                                                )
-                                                            }
-                                                        }
-                                                }
-                                            }
-                                        },
-                                    _ -> {
-                                        let payload_ok: bool8 = match left_node.tag == |terms_mod|::TERM_CONSTANT {
-                                            true -> left_node.payload == right_node.payload && left_node.c0 == right_node.c0 && left_node.c1 == right_node.c1,
-                                            _ -> left_node.payload == right_node.payload
-                                        };
-                                        match !payload_ok {
-                                            true -> false,
-                                            _ -> {
-                                                let child_count: u64 = |terms_mod|::term_child_count(left_node.tag);
-                                                match child_count == 0u64 {
-                                                    true ->
-                                                        match stack_top == 0u64 {
-                                                            true -> true,
-                                                            _ -> {
-                                                                let next_top: u64 = stack_top - 1u64;
-                                                                compare_dag_pairs(
-                                                                    terms,
-                                                                    effective_len,
-                                                                    levels,
-                                                                    level_len,
-                                                                    stack_left[next_top],
-                                                                    stack_right[next_top],
-                                                                    stack_left,
-                                                                    stack_right,
-                                                                    stack_cap,
-                                                                    next_top,
-                                                                    seen_left,
-                                                                    seen_right,
-                                                                    seen_cap,
-                                                                    seen_len,
-                                                                    remaining_seen
-                                                                )
-                                                            }
-                                                        },
-                                                    _ ->
-                                                        match seen_len >= seen_cap || remaining_seen == 0u64 || child_count > 4u64 || stack_top + (child_count - 1u64) > stack_cap {
-                                                            true -> false,
-                                                            _ -> {
-                                                                seen_left[seen_len] = current_left;
-                                                                seen_right[seen_len] = current_right;
-                                                                let new_top: u64 = push_remaining_children(
-                                                                    left_node,
-                                                                    right_node,
-                                                                    1u64,
-                                                                    child_count,
-                                                                    stack_left,
-                                                                    stack_right,
-                                                                    stack_cap,
-                                                                    stack_top
-                                                                );
-                                                                let next_remaining_seen: u64 = remaining_seen - 1u64;
-                                                                match 1073741825u64 * next_remaining_seen + new_top < 1073741825u64 * remaining_seen + stack_top {
-                                                                    true ->
-                                                                        compare_dag_pairs(
-                                                                            terms,
-                                                                            effective_len,
-                                                                            levels,
-                                                                            level_len,
-                                                                            left_node.c0,
-                                                                            right_node.c0,
-                                                                            stack_left,
-                                                                            stack_right,
-                                                                            stack_cap,
-                                                                            new_top,
-                                                                            seen_left,
-                                                                            seen_right,
-                                                                            seen_cap,
-                                                                            seen_len + 1u64,
-                                                                            next_remaining_seen
-                                                                        ),
-                                                                    _ -> false
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Structural DAG equality over flat `TermNode` and `LevelNode` arenas.
-// Mirrors `TermArena::structurally_equal_dag` 1:1 with zero heap allocation.
-public machine terms_structurally_equal(
-    terms: @[|terms_mod|::TermNode],
-    term_len: u32,
-    levels: @[|levels_mod|::LevelNode],
-    level_len: u32,
-    left: u32,
-    right: u32
-) -> bool8 {
-    mutable stack_left: [u32; 64];
-    mutable stack_right: [u32; 64];
-    mutable seen_left: [u32; 256];
-    mutable seen_right: [u32; 256];
-    terms_structurally_equal_slice(
-        terms,
-        term_len,
-        levels,
-        level_len,
-        left,
-        right,
-        @mutable stack_left[..],
-        @mutable stack_right[..],
-        @mutable seen_left[..],
-        @mutable seen_right[..]
-    )
-}
-
-// Unbounded slice entry for fast-path delta congruence over caller-owned
-// delta and structural-equality scratch slices (dirty-scratch safe).
-public machine try_delta_congruent_slice(
-    terms: @[|terms_mod|::TermNode],
-    term_len: u32,
-    levels: @[|levels_mod|::LevelNode],
-    level_len: u32,
-    decls: @[|terms_mod|::Declaration],
-    left: u32,
-    right: u32,
-    budget: |terms_mod|::Budget,
-    stack_left: @mutable [u32],
-    stack_right: @mutable [u32],
-    seen_left: @mutable [u32],
-    seen_right: @mutable [u32],
-    eq_stack_left: @mutable [u32],
-    eq_stack_right: @mutable [u32],
-    eq_seen_left: @mutable [u32],
-    eq_seen_right: @mutable [u32]
-) -> JudgmentResult {
-    let effective_len: u64 = match (term_len as u64) <= terms.length {
-        true -> term_len as u64,
-        _ -> terms.length
-    };
-    let stack_cap: u64 = match stack_left.length <= stack_right.length {
-        true -> stack_left.length,
-        _ -> stack_right.length
-    };
-    let seen_cap: u64 = match seen_left.length <= seen_right.length {
-        true -> seen_left.length,
-        _ -> seen_right.length
-    };
-    match stack_cap > 1073741824u64 || seen_cap > 1073741824u64 {
-        true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
-        _ ->
-            compare_delta_pairs(
-                terms,
-                effective_len,
-                term_len,
-                levels,
-                level_len,
-                decls,
-                left,
-                right,
-                stack_left,
-                stack_right,
-                stack_cap,
-                0u64,
-                seen_left,
-                seen_right,
-                seen_cap,
-                0u64,
-                seen_cap,
-                budget.remaining_steps as u64,
-                eq_stack_left,
-                eq_stack_right,
-                eq_seen_left,
-                eq_seen_right
-            )
-    }
-
-    machine is_value_body(
-        terms: @[|terms_mod|::TermNode],
-        effective_len: u64,
-        handle: u32
-    ) -> bool8
-        requires effective_len <= terms.length {
-        let term_index: u64 = handle as u64;
-        match term_index < effective_len {
-            true -> terms[term_index].tag == |terms_mod|::TERM_APPLY || terms[term_index].tag == |terms_mod|::TERM_CONSTANT,
-            _ -> false
-        }
-    }
-
-    machine can_align(
-        terms: @[|terms_mod|::TermNode],
-        effective_len: u64,
-        term_len: u32,
-        levels: @[|levels_mod|::LevelNode],
-        level_len: u32,
-        unfolded: u32,
-        other: u32,
-        eq_stack_left: @mutable [u32],
-        eq_stack_right: @mutable [u32],
-        eq_seen_left: @mutable [u32],
-        eq_seen_right: @mutable [u32]
-    ) -> bool8
-        requires effective_len <= terms.length {
-        match terms_structurally_equal_slice(terms, term_len, levels, level_len, unfolded, other, eq_stack_left, eq_stack_right, eq_seen_left, eq_seen_right) {
-            true -> true,
-            _ -> {
-                let unfolded_index: u64 = unfolded as u64;
-                let other_index: u64 = other as u64;
-                match unfolded_index < effective_len {
-                    false -> false,
-                    _ ->
-                        match terms[unfolded_index].tag == |terms_mod|::TERM_CONSTANT {
-                            true -> true,
-                            _ ->
-                                other_index < effective_len && terms[unfolded_index].tag == |terms_mod|::TERM_APPLY && terms[other_index].tag == |terms_mod|::TERM_APPLY
-                        }
-                }
-            }
-        }
-    }
-
-    machine compare_delta_pairs(
-        terms: @[|terms_mod|::TermNode],
-        effective_len: u64,
-        term_len: u32,
-        levels: @[|levels_mod|::LevelNode],
-        level_len: u32,
-        decls: @[|terms_mod|::Declaration],
-        current_left: u32,
-        current_right: u32,
-        stack_left: @mutable [u32],
-        stack_right: @mutable [u32],
-        stack_cap: u64,
-        stack_top: u64,
-        seen_left: @mutable [u32],
-        seen_right: @mutable [u32],
-        seen_cap: u64,
-        seen_len: u64,
-        remaining_seen: u64,
-        remaining_steps: u64,
-        eq_stack_left: @mutable [u32],
-        eq_stack_right: @mutable [u32],
-        eq_seen_left: @mutable [u32],
-        eq_seen_right: @mutable [u32]
-    ) -> JudgmentResult
-        requires effective_len <= terms.length
-            && stack_cap <= stack_left.length
-            && stack_cap <= stack_right.length
-            && stack_cap <= 1073741824u64
-            && stack_top <= stack_cap
-            && stack_top <= 1073741824u64
-            && seen_cap <= seen_left.length
-            && seen_cap <= seen_right.length
-            && seen_cap <= 1073741824u64
-            && seen_len <= seen_cap
-            && remaining_seen <= seen_cap
-            && remaining_seen <= 1073741824u64
-            && remaining_steps <= 4294967295u64
-        terminates by remaining_steps + 1073741825u64 * remaining_seen + stack_top {
-        let current_budget: |terms_mod|::Budget = |terms_mod|::Budget { remaining_steps: remaining_steps as u32 };
-        match terms_structurally_equal_slice(
-                terms,
-                term_len,
-                levels,
-                level_len,
-                current_left,
-                current_right,
-                eq_stack_left,
-                eq_stack_right,
-                eq_seen_left,
-                eq_seen_right
-            ) || is_pair_seen(@seen_left[..], @seen_right[..], seen_len, current_left, current_right, 0u64) {
-            true ->
-                match stack_top == 0u64 {
-                    true ->
-                        JudgmentResult {
-                            status: TYPE_OK,
-                            term: 0u32,
-                            converted: true,
-                            next_term_len: term_len,
-                            next_level_len: level_len,
-                            budget: current_budget
-                        },
-                    _ -> {
-                        let popped_top: u64 = stack_top - 1u64;
-                        compare_delta_pairs(
-                            terms,
-                            effective_len,
-                            term_len,
-                            levels,
-                            level_len,
-                            decls,
-                            stack_left[popped_top],
-                            stack_right[popped_top],
-                            stack_left,
-                            stack_right,
-                            stack_cap,
-                            popped_top,
-                            seen_left,
-                            seen_right,
-                            seen_cap,
-                            seen_len,
-                            remaining_seen,
-                            remaining_steps,
-                            eq_stack_left,
-                            eq_stack_right,
-                            eq_seen_left,
-                            eq_seen_right
-                        )
-                    }
-                },
-            _ -> {
-                let left_index: u64 = current_left as u64;
-                let right_index: u64 = current_right as u64;
-                match left_index >= effective_len || right_index >= effective_len {
-                    true ->
-                        JudgmentResult {
-                            status: TYPE_OK,
-                            term: 0u32,
-                            converted: false,
-                            next_term_len: term_len,
-                            next_level_len: level_len,
-                            budget: current_budget
-                        },
-                    _ -> {
-                        let left_node: |terms_mod|::TermNode = terms[left_index];
-                        let right_node: |terms_mod|::TermNode = terms[right_index];
-                        match left_node.tag == |terms_mod|::TERM_APPLY && right_node.tag == |terms_mod|::TERM_APPLY {
-                            true ->
-                                match stack_top >= stack_cap || seen_len >= seen_cap || remaining_seen == 0u64 {
-                                    true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, current_budget),
-                                    _ -> {
-                                        seen_left[seen_len] = current_left;
-                                        seen_right[seen_len] = current_right;
-                                        stack_left[stack_top] = left_node.c1;
-                                        stack_right[stack_top] = right_node.c1;
-                                        let next_remaining_seen: u64 = remaining_seen - 1u64;
-                                        let next_top: u64 = stack_top + 1u64;
-                                        compare_delta_pairs(
-                                            terms,
-                                            effective_len,
-                                            term_len,
-                                            levels,
-                                            level_len,
-                                            decls,
-                                            left_node.c0,
-                                            right_node.c0,
-                                            stack_left,
-                                            stack_right,
-                                            stack_cap,
-                                            next_top,
-                                            seen_left,
-                                            seen_right,
-                                            seen_cap,
-                                            seen_len + 1u64,
-                                            next_remaining_seen,
-                                            remaining_steps,
-                                            eq_stack_left,
-                                            eq_stack_right,
-                                            eq_seen_left,
-                                            eq_seen_right
-                                        )
-                                    }
-                                },
-                            _ -> {
-                                let left_decl_index: u64 = left_node.payload as u64;
-                                let right_decl_index: u64 = right_node.payload as u64;
-                                let left_body: u32 = match left_node.tag == |terms_mod|::TERM_CONSTANT && left_decl_index < decls.length {
-                                    true -> decls[left_decl_index].body,
-                                    _ -> 0u32
-                                };
-                                let right_body: u32 = match right_node.tag == |terms_mod|::TERM_CONSTANT && right_decl_index < decls.length {
-                                    true -> decls[right_decl_index].body,
-                                    _ -> 0u32
-                                };
-                                let left_has_value_body: bool8 = left_node.tag == |terms_mod|::TERM_CONSTANT && left_decl_index < decls.length
-                                    && decls[left_decl_index].has_body && is_value_body(terms, effective_len, left_body);
-                                let right_has_value_body: bool8 = right_node.tag == |terms_mod|::TERM_CONSTANT && right_decl_index < decls.length
-                                    && decls[right_decl_index].has_body && is_value_body(terms, effective_len, right_body);
-                                match left_has_value_body && right_has_value_body {
-                                    true ->
-                                        match remaining_steps == 0u64 {
-                                            true -> error_judgment(TYPE_ERR_STEP_CEILING, term_len, level_len, current_budget),
-                                            _ -> {
-                                                let next_left: u32 = match left_node.payload >= right_node.payload {
-                                                    true -> left_body,
-                                                    _ -> current_left
-                                                };
-                                                let next_right: u32 = match left_node.payload >= right_node.payload {
-                                                    true -> current_right,
-                                                    _ -> right_body
-                                                };
-                                                compare_delta_pairs(
-                                                    terms,
-                                                    effective_len,
-                                                    term_len,
-                                                    levels,
-                                                    level_len,
-                                                    decls,
-                                                    next_left,
-                                                    next_right,
-                                                    stack_left,
-                                                    stack_right,
-                                                    stack_cap,
-                                                    stack_top,
-                                                    seen_left,
-                                                    seen_right,
-                                                    seen_cap,
-                                                    seen_len,
-                                                    remaining_seen,
-                                                    remaining_steps - 1u64,
-                                                    eq_stack_left,
-                                                    eq_stack_right,
-                                                    eq_seen_left,
-                                                    eq_seen_right
-                                                )
-                                            }
-                                        },
-                                    _ ->
-                                        match left_has_value_body {
-                                            true ->
-                                                match can_align(
-                                                        terms,
-                                                        effective_len,
-                                                        term_len,
-                                                        levels,
-                                                        level_len,
-                                                        left_body,
-                                                        current_right,
-                                                        eq_stack_left,
-                                                        eq_stack_right,
-                                                        eq_seen_left,
-                                                        eq_seen_right
-                                                    ) {
-                                                    true ->
-                                                        match remaining_steps == 0u64 {
-                                                            true -> error_judgment(TYPE_ERR_STEP_CEILING, term_len, level_len, current_budget),
-                                                            _ ->
-                                                                compare_delta_pairs(
-                                                                    terms,
-                                                                    effective_len,
-                                                                    term_len,
-                                                                    levels,
-                                                                    level_len,
-                                                                    decls,
-                                                                    left_body,
-                                                                    current_right,
-                                                                    stack_left,
-                                                                    stack_right,
-                                                                    stack_cap,
-                                                                    stack_top,
-                                                                    seen_left,
-                                                                    seen_right,
-                                                                    seen_cap,
-                                                                    seen_len,
-                                                                    remaining_seen,
-                                                                    remaining_steps - 1u64,
-                                                                    eq_stack_left,
-                                                                    eq_stack_right,
-                                                                    eq_seen_left,
-                                                                    eq_seen_right
-                                                                )
-                                                        },
-                                                    _ ->
-                                                        JudgmentResult {
-                                                            status: TYPE_OK,
-                                                            term: 0u32,
-                                                            converted: false,
-                                                            next_term_len: term_len,
-                                                            next_level_len: level_len,
-                                                            budget: current_budget
-                                                        }
-                                                },
-                                            _ ->
-                                                match right_has_value_body {
-                                                    true ->
-                                                        match can_align(
-                                                                terms,
-                                                                effective_len,
-                                                                term_len,
-                                                                levels,
-                                                                level_len,
-                                                                right_body,
-                                                                current_left,
-                                                                eq_stack_left,
-                                                                eq_stack_right,
-                                                                eq_seen_left,
-                                                                eq_seen_right
-                                                            ) {
-                                                            true ->
-                                                                match remaining_steps == 0u64 {
-                                                                    true -> error_judgment(TYPE_ERR_STEP_CEILING, term_len, level_len, current_budget),
-                                                                    _ ->
-                                                                        compare_delta_pairs(
-                                                                            terms,
-                                                                            effective_len,
-                                                                            term_len,
-                                                                            levels,
-                                                                            level_len,
-                                                                            decls,
-                                                                            current_left,
-                                                                            right_body,
-                                                                            stack_left,
-                                                                            stack_right,
-                                                                            stack_cap,
-                                                                            stack_top,
-                                                                            seen_left,
-                                                                            seen_right,
-                                                                            seen_cap,
-                                                                            seen_len,
-                                                                            remaining_seen,
-                                                                            remaining_steps - 1u64,
-                                                                            eq_stack_left,
-                                                                            eq_stack_right,
-                                                                            eq_seen_left,
-                                                                            eq_seen_right
-                                                                        )
-                                                                },
-                                                            _ ->
-                                                                JudgmentResult {
-                                                                    status: TYPE_OK,
-                                                                    term: 0u32,
-                                                                    converted: false,
-                                                                    next_term_len: term_len,
-                                                                    next_level_len: level_len,
-                                                                    budget: current_budget
-                                                                }
-                                                        },
-                                                    _ ->
-                                                        JudgmentResult {
-                                                            status: TYPE_OK,
-                                                            term: 0u32,
-                                                            converted: false,
-                                                            next_term_len: term_len,
-                                                            next_level_len: level_len,
-                                                            budget: current_budget
-                                                        }
-                                                }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Fast-path congruence under single-step unfolding of value-shaped definitions
-// (`Apply` or `Constant` bodies). Mirrors `comparison.rs::try_delta_congruent` 1:1.
-public machine try_delta_congruent(
-    terms: @[|terms_mod|::TermNode],
-    term_len: u32,
-    levels: @[|levels_mod|::LevelNode],
-    level_len: u32,
-    decls: @[|terms_mod|::Declaration],
-    left: u32,
-    right: u32,
-    budget: |terms_mod|::Budget
-) -> JudgmentResult {
-    mutable stack_left: [u32; 64];
-    mutable stack_right: [u32; 64];
-    mutable seen_left: [u32; 256];
-    mutable seen_right: [u32; 256];
-    mutable eq_stack_left: [u32; 64];
-    mutable eq_stack_right: [u32; 64];
-    mutable eq_seen_left: [u32; 256];
-    mutable eq_seen_right: [u32; 256];
-    try_delta_congruent_slice(
-        terms,
-        term_len,
-        levels,
-        level_len,
-        decls,
-        left,
-        right,
-        budget,
-        @mutable stack_left[..],
-        @mutable stack_right[..],
-        @mutable seen_left[..],
-        @mutable seen_right[..],
-        @mutable eq_stack_left[..],
-        @mutable eq_stack_right[..],
-        @mutable eq_seen_left[..],
-        @mutable eq_seen_right[..]
-    )
 }
 
 // Weak-head normalizes `inferred` and extracts its universe sort (`Type` or `Strict`).
@@ -1377,11 +549,22 @@ machine enter_heads_once(
     left: u32,
     right: u32,
     shared_type: u32,
-    budget: |terms_mod|::Budget
+    budget: |terms_mod|::Budget,
+    visits: @mutable [|seq_eq|::PairVisit]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
-    match terms_structurally_equal(@terms[..], term_len, levels, level_len, left, right) {
+    match |seq_eq|::structurally_equal(
+            @terms[..],
+            term_len,
+            levels,
+            level_len,
+            left,
+            right,
+            |seq_eq|::Comparison::CheckedDag,
+            visits,
+            |seq_eq|::visit_budget(visits.length)
+        ) {
         true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
         _ -> {
             let left_index: u64 = left as u64;
@@ -2069,15 +1252,18 @@ machine start_non_strict_once(
     left: u32,
     right: u32,
     shared_type: u32,
-    budget: |terms_mod|::Budget
+    budget: |terms_mod|::Budget,
+    applications: @mutable [|delta|::Application],
+    visits: @mutable [|seq_eq|::PairVisit]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
-    let delta_result: JudgmentResult = try_delta_congruent(@terms[..], term_len, levels, level_len, decls, left, right, budget);
-    match delta_result.status != TYPE_OK {
-        true -> step_error(delta_result.status, term_len, level_len, ctx_len, frame_top, delta_result.budget),
+    let delta_result: |delta|::Result = |delta|::compare(@terms[..], term_len, levels, level_len, decls, left, right, budget, applications, visits);
+    match {
+        delta_result.outcome in |delta|::Outcome::Capacity -> step_error(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, frame_top, delta_result.budget),
+        delta_result.outcome in |delta|::Outcome::Exhausted -> step_error(TYPE_ERR_STEP_CEILING, term_len, level_len, ctx_len, frame_top, delta_result.budget),
         _ ->
-            match delta_result.converted {
+            match delta_result.outcome in |delta|::Outcome::Proven {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, delta_result.budget),
                 _ -> {
                     let whnf_left: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, left, delta_result.budget);
@@ -2107,7 +1293,8 @@ machine start_non_strict_once(
                                         whnf_left.handle,
                                         whnf_right.handle,
                                         shared_type,
-                                        whnf_right.budget
+                                        whnf_right.budget,
+                                        visits
                                     )
                             }
                         }
@@ -2131,7 +1318,9 @@ machine step_op_once(
     frames: @mutable [JudgmentFrame],
     frame_top: u64,
     operation: Judgment,
-    budget: |terms_mod|::Budget
+    budget: |terms_mod|::Budget,
+    applications: @mutable [|delta|::Application],
+    visits: @mutable [|seq_eq|::PairVisit]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -2583,7 +1772,17 @@ machine step_op_once(
             }
         },
         Judgment::Convert { left, right, shared_type } ->
-            match terms_structurally_equal(@terms[..], term_len, @levels[..], level_len, left, right) {
+            match |seq_eq|::structurally_equal(
+                    @terms[..],
+                    term_len,
+                    @levels[..],
+                    level_len,
+                    left,
+                    right,
+                    |seq_eq|::Comparison::CheckedDag,
+                    visits,
+                    |seq_eq|::visit_budget(visits.length)
+                ) {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
                     let shared_type_index: u64 = shared_type as u64;
@@ -2603,7 +1802,9 @@ machine step_op_once(
                                 left,
                                 right,
                                 shared_type,
-                                budget
+                                budget,
+                                applications,
+                                visits
                             ),
                         _ ->
                             push_frame_and_next(
@@ -3291,7 +2492,9 @@ machine resume_conv_once(
     frame_top: u64,
     frame: JudgmentFrame,
     value_state: ValueState,
-    budget: |terms_mod|::Budget
+    budget: |terms_mod|::Budget,
+    applications: @mutable [|delta|::Application],
+    visits: @mutable [|seq_eq|::PairVisit]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -3352,7 +2555,9 @@ machine resume_conv_once(
                                 frame.a,
                                 frame.b,
                                 frame.c,
-                                shared_sort.budget
+                                shared_sort.budget,
+                                applications,
+                                visits
                             )
                     }
             }
@@ -3544,7 +2749,9 @@ public machine drive_judgment(
     initial_operation: Judgment,
     budget: |terms_mod|::Budget,
     ctx: @mutable [u32],
-    frames: @mutable [JudgmentFrame]
+    frames: @mutable [JudgmentFrame],
+    applications: @mutable [|delta|::Application],
+    visits: @mutable [|seq_eq|::PairVisit]
 ) -> JudgmentResult {
     match init_ctx.length > ctx.length || ctx.length > 4294967295u64 {
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
@@ -3562,7 +2769,9 @@ public machine drive_judgment(
                 frames,
                 0u64,
                 Pending::Run { judgment: initial_operation },
-                budget.remaining_steps
+                budget.remaining_steps,
+                applications,
+                visits
             )
         }
     }
@@ -3595,7 +2804,9 @@ public machine drive_judgment(
         frames: @mutable [JudgmentFrame],
         frame_top: u64,
         pending: Pending,
-        remaining_steps: u32
+        remaining_steps: u32,
+        applications: @mutable [|delta|::Application],
+        visits: @mutable [|seq_eq|::PairVisit]
     ) -> JudgmentResult
         requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
         terminates by remaining_steps {
@@ -3606,7 +2817,22 @@ public machine drive_judgment(
                 let step_budget: |terms_mod|::Budget = |terms_mod|::Budget { remaining_steps: remaining_steps - 1u32 };
                 let step: DriverStep = match pending {
                     Pending::Run { judgment } ->
-                        step_op_once(terms, term_len, levels, level_len, decls, ctx, ctx_len, level_arity, frames, frame_top, judgment, step_budget),
+                        step_op_once(
+                            terms,
+                            term_len,
+                            levels,
+                            level_len,
+                            decls,
+                            ctx,
+                            ctx_len,
+                            level_arity,
+                            frames,
+                            frame_top,
+                            judgment,
+                            step_budget,
+                            applications,
+                            visits
+                        ),
                     Pending::Resume { value } ->
                         match frame_top > 0 {
                             false -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, step_budget),
@@ -3642,7 +2868,9 @@ public machine drive_judgment(
                                             next_top,
                                             frame,
                                             value,
-                                            step_budget
+                                            step_budget,
+                                            applications,
+                                            visits
                                         )
                                 }
                             }
@@ -3678,7 +2906,9 @@ public machine drive_judgment(
                                     frames,
                                     step.next_top,
                                     next,
-                                    left
+                                    left,
+                                    applications,
+                                    visits
                                 )
                         }
                     }
