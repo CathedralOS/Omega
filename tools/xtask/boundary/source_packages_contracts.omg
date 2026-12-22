@@ -637,7 +637,17 @@ machine permits_compiler_pair_part_one(
         true -> @file[owner.length..file.length],
         false -> @file[file.length..file.length]
     };
-    permits_facade_installed_entry(consumer, input, has_imported, imported) || (|byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(
+    let verifies_loans: bool8 = |byte_buffers|::slice_equal(
+        consumer,
+        "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans"
+    ) && (!has_imported || |byte_buffers|::slice_equal(tail, "/loans_verification.omg") || |byte_buffers|::slice_equal(tail, "/loans_verification_test.omg"));
+    (verifies_loans && ((|byte_buffers|::slice_equal(input, "psi/types/structural/queries") && reads_two(has_imported, imported, "fields.omg", "queries.omg"))
+        || (|byte_buffers|::slice_equal(input, "psi/semantics/supply/module-analyses") && reads_two(
+        has_imported,
+        imported,
+        "machine_slots.omg",
+        "module_analyses.omg"
+    )))) || permits_facade_installed_entry(consumer, input, has_imported, imported) || (|byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(
         input,
         "source-to-psi"
     ) && (reads_from(owner, file, has_imported, imported, "/rewrite.omg", "source_to_psi_envelope.omg") || reads_from(

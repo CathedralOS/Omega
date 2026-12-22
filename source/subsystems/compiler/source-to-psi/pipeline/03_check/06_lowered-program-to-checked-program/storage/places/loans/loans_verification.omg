@@ -5,6 +5,8 @@
 // 1:1 Omega port of:
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/loans.rs
 
+use {psi_semantics_module_analyses}/machine_slots.omg as slots;
+use {psi_semantics_module_analyses}/module_analyses.omg as analysis;
 use conflicts.omg as conflicts_mod;
 use ancestry.omg as ancestry_mod;
 use sources_and_formation.omg as sources_formation_mod;
@@ -62,7 +64,6 @@ public const LOAN_SOURCE_ERR_WRITABLE_PROVIDER_NEEDS_PAYLOAD: u64 = 10u64;
 public const LOAN_SOURCE_ERR_OTHER_FOREIGN: u64 = 11u64;
 
 // `DescriptorGraphError` kinds (`loans.rs::graph_refusal`)
-public const GRAPH_ERR_NONE: u64 = 0u64;
 public const GRAPH_ERR_MISSING_OR_AMBIGUOUS_MACHINE: u64 = 1u64;
 public const GRAPH_ERR_INCOMPLETE_MACHINE: u64 = 2u64;
 
@@ -252,13 +253,6 @@ public data StaticSchemaSpec [copy] {
     requirement_address: u64;
 }
 
-public data CachedModuleAnalyses [copy] {
-    present: bool8;
-    module_identifier: u64;
-    cached_row_count: u64;
-    cached_error: DescriptorGraphErrorSpec;
-}
-
 public data ReferenceGraphResult [copy] {
     status: u64;
     demanded: bool8;
@@ -401,18 +395,6 @@ public machine empty_refusal_record(
         construct_kind: CONSTRUCT_MACHINE,
         construct_identifier: 0u64,
         detail_code: DETAIL_NONE
-    }
-}
-
-public machine empty_graph_error_spec(
-) -> DescriptorGraphErrorSpec {
-    DescriptorGraphErrorSpec {
-        error_kind: GRAPH_ERR_NONE,
-        machine_identifier: 0u64,
-        has_position: false,
-        position_block: 0u64,
-        position_index: 0u64,
-        detail_category: GRAPH_DETAIL_UNSUPPORTED_OTHER
     }
 }
 
@@ -1027,27 +1009,6 @@ public machine competing_borrows(
 // Section 2: Reference Graph Demand, Reuse & `graph_refusal` (`loans.rs:468-597`)
 // ---------------------------------------------------------------------------
 
-machine find_graph_machine_index_step(
-    machines: @[GraphMachineSpec],
-    machine_count: u64,
-    machine_index: u64,
-    target_machine: u64
-) -> u64
-    requires machine_count <= machines.length
-    requires machine_index <= machine_count
-    terminates by machine_count - machine_index {
-    match machine_index < machine_count {
-        false -> |conflicts_mod|::ABSENT_U64,
-        true -> {
-            let candidate_machine: GraphMachineSpec = machines[machine_index];
-            match candidate_machine.machine_identifier == target_machine {
-                true -> machine_index,
-                false -> find_graph_machine_index_step(machines, machine_count, machine_index + 1u64, target_machine)
-            }
-        }
-    }
-}
-
 // An overflow returns an end below start. Validate the resulting range
 // against its own table before taking a slice.
 machine graph_end(
@@ -1063,14 +1024,17 @@ machine graph_end(
 machine callee_publishes_sum_write(
     target: u64,
     machines: @[GraphMachineSpec],
+    by_id: @[|slots|::MachineSlotEntry],
+    dense: @[u32],
     parameters: @[GraphMachineParam],
     writes: @[GraphPublishedWrite],
     path: @[u64],
     types: @[|fields|::StructuralTypeDecl],
     members: @[|fields|::StructuralFieldDecl]
 ) -> bool8 {
-    let pos: u64 = find_graph_machine_index_step(machines, machines.length, 0, target);
-    transition pos >= machines.length {
+    let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(target, by_id, by_id.length, dense);
+    let pos: u64 = hit.slot;
+    transition !hit.found || pos >= machines.length {
         true -> false,
         false -> {
             let callee: GraphMachineSpec = machines[pos];
@@ -1184,6 +1148,8 @@ machine operation_demand(
     operations: @[GraphOperationSpec],
     index: u64,
     machines: @[GraphMachineSpec],
+    by_id: @[|slots|::MachineSlotEntry],
+    dense: @[u32],
     machine_params: @[GraphMachineParam],
     published_writes: @[GraphPublishedWrite],
     write_fields: @[u64],
@@ -1198,9 +1164,9 @@ machine operation_demand(
             let op: GraphOperationSpec = operations[index];
             transition {
                 operation_is_reference_or_view_op(op.operation_kind) -> true,
-                op.operation_kind == OP_DIRECT_CALL && op.has_direct_callee && callee_publishes_sum_write(op.direct_callee_machine, machines, machine_params, published_writes, write_fields, types, members) ->
+                op.operation_kind == OP_DIRECT_CALL && op.has_direct_callee && callee_publishes_sum_write(op.direct_callee_machine, machines, by_id, dense, machine_params, published_writes, write_fields, types, members) ->
                     true,
-                _ -> operation_demand(operations, index + 1, machines, machine_params, published_writes, write_fields, types, members)
+                _ -> operation_demand(operations, index + 1, machines, by_id, dense, machine_params, published_writes, write_fields, types, members)
             }
         }
     }
@@ -1212,6 +1178,8 @@ machine block_demand(
     block_params: @[GraphBlockParam],
     operations: @[GraphOperationSpec],
     machines: @[GraphMachineSpec],
+    by_id: @[|slots|::MachineSlotEntry],
+    dense: @[u32],
     machine_params: @[GraphMachineParam],
     published_writes: @[GraphPublishedWrite],
     write_fields: @[u64],
@@ -1237,7 +1205,7 @@ machine block_demand(
                 p > params_end || params_end > block_params.length -> true,
                 o > ops_end || ops_end > operations.length -> true,
                 block_parameter_demand(@block_params[p..params_end], 0, types, cases, members, pending, visited) -> true,
-                operation_demand(@operations[o..ops_end], 0, machines, machine_params, published_writes, write_fields, types, members) -> true,
+                operation_demand(@operations[o..ops_end], 0, machines, by_id, dense, machine_params, published_writes, write_fields, types, members) -> true,
                 _ ->
                     block_demand(
                         blocks,
@@ -1245,6 +1213,8 @@ machine block_demand(
                         block_params,
                         operations,
                         machines,
+                        by_id,
+                        dense,
                         machine_params,
                         published_writes,
                         write_fields,
@@ -1263,6 +1233,8 @@ machine block_demand(
 machine machine_demands_reference_graph(
     lowered: GraphMachineSpec,
     machines: @[GraphMachineSpec],
+    by_id: @[|slots|::MachineSlotEntry],
+    dense: @[u32],
     machine_params: @[GraphMachineParam],
     place_types: @[u64],
     blocks: @[GraphBlockSpec],
@@ -1297,6 +1269,8 @@ machine machine_demands_reference_graph(
                 block_params,
                 operations,
                 machines,
+                by_id,
+                dense,
                 machine_params,
                 published_writes,
                 write_fields,
@@ -1317,7 +1291,7 @@ public machine descriptor_graph_refusal_reason(
         true -> REFUSAL_FOREIGN_IDENTITY,
         false ->
             match error_spec.error_kind == GRAPH_ERR_INCOMPLETE_MACHINE {
-                false -> REFUSAL_NONE,
+                false -> REFUSAL_UNSUPPORTED,
                 true ->
                     match error_spec.detail_category >= GRAPH_DETAIL_CALL_ORDINAL_OVERFLOWS && error_spec.detail_category <= GRAPH_DETAIL_DESCRIPTOR_CASE_OR_FLOW_MISMATCH {
                         true -> REFUSAL_FOREIGN_IDENTITY,
@@ -1379,75 +1353,110 @@ public machine graph_refusal(
     }
 }
 
-machine count_scoped_schemas_step(
-    machines: @[GraphMachineSpec],
-    machine_count: u64,
+machine scoped_addresses(
     schemas: @[StaticSchemaSpec],
-    schema_count: u64,
-    schema_index: u64,
-    matched_count: u64
+    index: u64,
+    by_id: @[|slots|::MachineSlotEntry],
+    dense: @[u32],
+    count: u64
 ) -> u64
-    requires machine_count <= machines.length
-    requires schema_count <= schemas.length
-    requires schema_index <= schema_count
-    requires matched_count <= schema_index
-    terminates by schema_count - schema_index {
-    match schema_index < schema_count {
-        false -> matched_count,
-        true -> {
-            let schema_entry: StaticSchemaSpec = schemas[schema_index];
-            let machine_slot: u64 = find_graph_machine_index_step(machines, machine_count, 0u64, schema_entry.machine_identifier);
-            let next_matched: u64 = match machine_slot < machine_count {
-                true -> matched_count + 1u64,
-                false -> matched_count
+    requires count <= index && index <= schemas.length
+    terminates by schemas.length - index {
+    transition index >= schemas.length {
+        true -> count,
+        false -> {
+            let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(schemas[index].machine_identifier, by_id, by_id.length, dense);
+            let next: u64 = match hit.found {
+                true -> count + 1,
+                false -> count
             };
-            count_scoped_schemas_step(machines, machine_count, schemas, schema_count, schema_index + 1u64, next_matched)
+            scoped_addresses(schemas, index + 1, by_id, dense, next)
         }
     }
 }
 
-machine resolve_graph_outcome(
-    reused_analyses: bool8,
-    scoped_address_count: u64,
-    computed_row_count: u64,
-    computed_error: DescriptorGraphErrorSpec,
-    operations: @[GraphOperationSpec],
-    operation_count: u64
-) -> ReferenceGraphResult
-    requires operation_count <= operations.length {
-    match computed_error.error_kind == GRAPH_ERR_NONE {
-        true ->
-            ReferenceGraphResult {
-                status: |sources_formation_mod|::STATUS_OK,
-                demanded: true,
-                reused_analyses: reused_analyses,
-                scoped_address_count: scoped_address_count,
-                row_count: computed_row_count,
-                refusal: empty_refusal_record()
+machine refused_graph(
+    target: u64,
+    status: u64,
+    demanded: bool8,
+    scoped: u64
+) -> ReferenceGraphResult {
+    let foreign: bool8 = status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY;
+    ReferenceGraphResult {
+        status: status,
+        demanded: demanded,
+        reused_analyses: false,
+        scoped_address_count: scoped,
+        row_count: 0,
+        refusal: RefusalRecord {
+            reason: match foreign {
+                true -> REFUSAL_FOREIGN_IDENTITY,
+                false -> REFUSAL_UNSUPPORTED
             },
-        false -> {
-            let refusal: RefusalRecord = graph_refusal(computed_error, operations, operation_count);
-            let status_code: u64 = match refusal.reason == REFUSAL_FOREIGN_IDENTITY {
-                true -> |sources_formation_mod|::STATUS_FOREIGN_IDENTITY,
-                false -> |sources_formation_mod|::STATUS_UNSUPPORTED
-            };
-            ReferenceGraphResult {
-                status: status_code,
-                demanded: true,
-                reused_analyses: reused_analyses,
-                scoped_address_count: scoped_address_count,
-                row_count: 0u64,
-                refusal: refusal
+            conflict_kind: |conflicts_mod|::CONFLICT_NONE,
+            machine_identifier: target,
+            construct_kind: CONSTRUCT_MACHINE,
+            construct_identifier: target,
+            detail_code: match foreign {
+                true -> DETAIL_MISSING_REFERENCE_MACHINE,
+                false -> GRAPH_DETAIL_UNSUPPORTED_OTHER
             }
         }
     }
 }
 
-// 1:1 port of `loans.rs::reference_graph_with_generic_calls`.
+machine graph_result(
+    outcome: |analysis|::ClosureOutcome,
+    target: u64,
+    reused: bool8,
+    scoped: u64,
+    machines: @[GraphMachineSpec],
+    failures: @[DescriptorGraphErrorSpec],
+    operations: @[GraphOperationSpec]
+) -> ReferenceGraphResult {
+    match outcome {
+        |analysis|::ClosureOutcome::Members { count } ->
+            ReferenceGraphResult {
+                status: |sources_formation_mod|::STATUS_OK,
+                demanded: true,
+                reused_analyses: reused,
+                scoped_address_count: scoped,
+                row_count: count,
+                refusal: empty_refusal_record()
+            },
+        |analysis|::ClosureOutcome::Missing { machine_id } -> refused_graph(machine_id, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, true, scoped),
+        |analysis|::ClosureOutcome::RowError { slot, code } ->
+            match {
+                slot >= machines.length || code >= failures.length -> refused_graph(target, |sources_formation_mod|::STATUS_UNSUPPORTED, true, scoped),
+                failures[code].machine_identifier != machines[slot].machine_identifier ->
+                    refused_graph(target, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, true, scoped),
+                _ -> {
+                    let refusal: RefusalRecord = graph_refusal(failures[code], operations, operations.length);
+                    let status: u64 = match refusal.reason == REFUSAL_FOREIGN_IDENTITY {
+                        true -> |sources_formation_mod|::STATUS_FOREIGN_IDENTITY,
+                        false -> |sources_formation_mod|::STATUS_UNSUPPORTED
+                    };
+                    ReferenceGraphResult {
+                        status: status,
+                        demanded: true,
+                        reused_analyses: reused,
+                        scoped_address_count: scoped,
+                        row_count: 0,
+                        refusal: refusal
+                    }
+                }
+            },
+        |analysis|::ClosureOutcome::Recompute -> refused_graph(target, |sources_formation_mod|::STATUS_UNSUPPORTED, true, scoped),
+        |analysis|::ClosureOutcome::Incomplete -> refused_graph(target, |sources_formation_mod|::STATUS_UNSUPPORTED, true, scoped)
+    }
+}
+
+// The slot index maps machine IDs to module-order descriptor rows. The
+// pending buffer is reused for type queries and then holds the sorted
+// member slots. A failed descriptor row indexes the error table by code.
 public machine reference_graph(
     module_identifier: u64,
     target_machine: u64,
-    analyses: CachedModuleAnalyses,
     machines: @[GraphMachineSpec],
     machine_params: @[GraphMachineParam],
     place_types: @[u64],
@@ -1459,68 +1468,79 @@ public machine reference_graph(
     types: @[|fields|::StructuralTypeDecl],
     cases: @[|fields|::StructuralCaseDecl],
     members: @[|fields|::StructuralFieldDecl],
-    pending: @mutable [u64],
-    visited: @mutable [bool8],
     nominal_calls: @[NominalCallSpec],
     schemas: @[StaticSchemaSpec],
-    fresh_row_count: u64,
-    fresh_error: DescriptorGraphErrorSpec
+    cached_module: u64,
+    shared: @[|analysis|::DescriptorRow],
+    prepared: @[|analysis|::DescriptorRow],
+    callees: @[u64],
+    failures: @[DescriptorGraphErrorSpec],
+    slots_by_id: @mutable [|slots|::MachineSlotEntry],
+    handles: @mutable [u32],
+    pending: @mutable [u64],
+    visited: @mutable [bool8]
 ) -> ReferenceGraphResult {
-    let machine_index: u64 = find_graph_machine_index_step(machines, machines.length, 0u64, target_machine);
-    match machine_index < machines.length {
-        false ->
-            ReferenceGraphResult {
-                status: |sources_formation_mod|::STATUS_FOREIGN_IDENTITY,
-                demanded: false,
-                reused_analyses: false,
-                scoped_address_count: 0u64,
-                row_count: 0u64,
-                refusal: RefusalRecord {
-                    reason: REFUSAL_FOREIGN_IDENTITY,
-                    conflict_kind: |conflicts_mod|::CONFLICT_NONE,
-                    machine_identifier: target_machine,
-                    construct_kind: CONSTRUCT_MACHINE,
-                    construct_identifier: target_machine,
-                    detail_code: DETAIL_MISSING_REFERENCE_MACHINE
-                }
-            },
-        true -> {
-            let lowered_machine: GraphMachineSpec = machines[machine_index];
-            let demanded: bool8 = machine_demands_reference_graph(
-                lowered_machine,
-                machines,
-                machine_params,
-                place_types,
-                blocks,
-                block_params,
-                operations,
-                published_writes,
-                write_fields,
-                types,
-                cases,
-                members,
-                pending,
-                visited
-            );
-            match demanded {
-                false ->
+    transition machines.length > pending.length || machines.length > slots_by_id.length || machines.length > visited.length {
+        true -> refused_graph(target_machine, |sources_formation_mod|::STATUS_BUFFER_TOO_SMALL, false, 0),
+        false -> {
+            machine_ids(machines, 0, pending);
+            let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@pending[..machines.length], slots_by_id, handles);
+            let by_id: @[|slots|::MachineSlotEntry] = @slots_by_id[..built.count];
+            let dense: @[u32] = @handles[..built.dense_len];
+            let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(target_machine, by_id, by_id.length, dense);
+            transition {
+                built.status == |slots|::BUILD_DUPLICATE -> refused_graph(built.duplicate_id, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, false, 0),
+                built.status != |slots|::BUILD_OK -> refused_graph(target_machine, |sources_formation_mod|::STATUS_BUFFER_TOO_SMALL, false, 0),
+                !hit.found || hit.slot >= machines.length -> refused_graph(target_machine, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, false, 0),
+                !machine_demands_reference_graph(machines[hit.slot], machines, by_id, dense, machine_params, place_types, blocks, block_params, operations, published_writes, write_fields, types, cases, members, pending, visited) ->
                     ReferenceGraphResult {
                         status: |sources_formation_mod|::STATUS_OK,
                         demanded: false,
                         reused_analyses: false,
-                        scoped_address_count: 0u64,
-                        row_count: 0u64,
+                        scoped_address_count: 0,
+                        row_count: 0,
                         refusal: empty_refusal_record()
                     },
-                true -> {
-                    let scoped_count: u64 = count_scoped_schemas_step(machines, machines.length, schemas, schemas.length, 0u64, 0u64);
-                    let can_reuse_analyses: bool8 = analyses.present && analyses.module_identifier == module_identifier && nominal_calls.length == 0u64
-                        && scoped_count == 0u64;
-                    match can_reuse_analyses {
-                        true -> resolve_graph_outcome(true, scoped_count, analyses.cached_row_count, analyses.cached_error, operations, operations.length),
-                        false -> resolve_graph_outcome(false, scoped_count, fresh_row_count, fresh_error, operations, operations.length)
+                _ -> {
+                    let scoped: u64 = scoped_addresses(schemas, 0, by_id, dense, 0);
+                    let roots: [u64; 1] = [target_machine];
+                    let cached: |analysis|::ClosureOutcome = match cached_module == module_identifier && shared.length > 0 && nominal_calls.length == 0
+                            && scoped == 0 {
+                        true -> |analysis|::descriptor_closure(@roots[..], by_id, dense, shared, callees, visited, pending),
+                        false -> |analysis|::ClosureOutcome::Recompute
+                    };
+                    transition cached in |analysis|::ClosureOutcome::Recompute {
+                        false -> graph_result(cached, target_machine, true, scoped, machines, failures, operations),
+                        true -> {
+                            let owned: |analysis|::ClosureOutcome = |analysis|::descriptor_closure(
+                                @roots[..],
+                                by_id,
+                                dense,
+                                prepared,
+                                callees,
+                                visited,
+                                pending
+                            );
+                            graph_result(owned, target_machine, false, scoped, machines, failures, operations)
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    machine machine_ids(
+        machines: @[GraphMachineSpec],
+        index: u64,
+        ids: @mutable [u64]
+    )
+        requires index <= machines.length && machines.length <= ids.length
+        terminates by machines.length - index {
+        transition index == machines.length {
+            true -> {},
+            false -> {
+                ids[index] = machines[index].machine_identifier;
+                machine_ids(machines, index + 1, ids)
             }
         }
     }

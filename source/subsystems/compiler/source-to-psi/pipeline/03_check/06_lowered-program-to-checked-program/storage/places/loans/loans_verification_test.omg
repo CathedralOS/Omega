@@ -6,6 +6,8 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/tests.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/loans.rs
 
+use {psi_semantics_module_analyses}/machine_slots.omg as slots;
+use {psi_semantics_module_analyses}/module_analyses.omg as analysis;
 use conflicts.omg as conflicts_mod;
 use ancestry.omg as ancestry_mod;
 use sources_and_formation.omg as sources_formation_mod;
@@ -595,16 +597,16 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
             published_write_count: 1u64
         }
     ];
-    let no_error: |verify_mod|::DescriptorGraphErrorSpec = |verify_mod|::empty_graph_error_spec();
-
+    let leaf: |analysis|::DescriptorRow = |analysis|::DescriptorRow::Ready { start: 0, count: 0, dynamic: false };
+    let caller: |analysis|::DescriptorRow = |analysis|::DescriptorRow::Ready { start: 0, count: 1, dynamic: false };
+    mutable shared: [|analysis|::DescriptorRow; 3] = [|analysis|::DescriptorRow::Cold, caller, leaf];
+    mutable prepared: [|analysis|::DescriptorRow; 3] = [leaf, caller, leaf];
+    mutable callees: [u64; 1] = [3];
+    let failures: [|verify_mod|::DescriptorGraphErrorSpec; 1] = [|verify_mod|::DescriptorGraphErrorSpec { error_kind: |verify_mod|::GRAPH_ERR_INCOMPLETE_MACHINE, machine_identifier: 2, has_position: true, position_block: 20, position_index: 0, detail_category: |verify_mod|::GRAPH_DETAIL_UNSUPPORTED_OTHER }];
+    mutable machine_index: [|slots|::MachineSlotEntry; 3];
+    mutable handles: [u32; 4];
     let nominal_calls: [|verify_mod|::NominalCallSpec; 1] = [|verify_mod|::NominalCallSpec { machine_identifier: 2u64, call_ordinal: 0u64, nominal_type: 5u64 }];
     let schemas: [|verify_mod|::StaticSchemaSpec; 1] = [|verify_mod|::StaticSchemaSpec { machine_identifier: 2u64, requirement_address: 50u64 }];
-    let empty_analyses: |verify_mod|::CachedModuleAnalyses = |verify_mod|::CachedModuleAnalyses {
-        present: false,
-        module_identifier: 0,
-        cached_row_count: 0,
-        cached_error: no_error
-    };
     assert_true(|queries|::type_contains(
         @types[..],
         @cases[..0],
@@ -628,7 +630,6 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
     let res_undemanded: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         1u64,
-        empty_analyses,
         @machines[..],
         @machine_params[..],
         @place_types[..],
@@ -640,26 +641,24 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         @types[..],
         @cases[..0],
         @members[..],
-        @mutable pending[..],
-        @mutable visited[..],
         @nominal_calls[..0],
         @schemas[..0],
-        12u64,
-        no_error
+        99,
+        @shared[..],
+        @prepared[..],
+        @callees[..],
+        @failures[..],
+        @mutable machine_index[..],
+        @mutable handles[..],
+        @mutable pending[..],
+        @mutable visited[..]
     );
     assert_true(res_undemanded.status == |sources_formation_mod|::STATUS_OK && !res_undemanded.demanded && res_undemanded.row_count == 0u64);
 
     // Positive twin 2: machine 2 demands graph via callee 3's sum write and reuses matching cached analyses when generic calls/schemas are empty.
-    let cached: |verify_mod|::CachedModuleAnalyses = |verify_mod|::CachedModuleAnalyses {
-        present: true,
-        module_identifier: 99u64,
-        cached_row_count: 7u64,
-        cached_error: no_error
-    };
     let res_reused: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         2u64,
-        cached,
         @machines[..],
         @machine_params[..],
         @place_types[..],
@@ -671,20 +670,25 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         @types[..],
         @cases[..0],
         @members[..],
-        @mutable pending[..],
-        @mutable visited[..],
         @nominal_calls[..0],
         @schemas[..0],
-        12u64,
-        no_error
+        99,
+        @shared[..],
+        @prepared[..],
+        @callees[..],
+        @failures[..],
+        @mutable machine_index[..],
+        @mutable handles[..],
+        @mutable pending[..],
+        @mutable visited[..]
     );
-    assert_true(res_reused.status == |sources_formation_mod|::STATUS_OK && res_reused.demanded && res_reused.reused_analyses && res_reused.row_count == 7u64);
+    assert_true(res_reused.status == |sources_formation_mod|::STATUS_OK && res_reused.demanded && res_reused.reused_analyses && res_reused.row_count == 2
+        && pending[0] == 1 && pending[1] == 2);
 
     // With scoped schema present, bypasses cached analyses and computes fresh rows.
     let res_fresh: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         2u64,
-        cached,
         @machines[..],
         @machine_params[..],
         @place_types[..],
@@ -696,21 +700,140 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         @types[..],
         @cases[..0],
         @members[..],
-        @mutable pending[..],
-        @mutable visited[..],
         @nominal_calls[..0],
         @schemas[..],
-        12u64,
-        no_error
+        99,
+        @shared[..],
+        @prepared[..],
+        @callees[..],
+        @failures[..],
+        @mutable machine_index[..],
+        @mutable handles[..],
+        @mutable pending[..],
+        @mutable visited[..]
     );
     assert_true(res_fresh.status == |sources_formation_mod|::STATUS_OK && !res_fresh.reused_analyses && res_fresh.scoped_address_count == 1u64
-        && res_fresh.row_count == 12u64);
+        && res_fresh.row_count == 2 && pending[0] == 1 && pending[1] == 2);
 
+    shared[1] = |analysis|::DescriptorRow::Cold;
+    let cold: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
+        99u64,
+        2u64,
+        @machines[..],
+        @machine_params[..],
+        @place_types[..],
+        @blocks[..],
+        @block_params[..],
+        @operations[..],
+        @published_writes[..],
+        @write_fields[..],
+        @types[..],
+        @cases[..0],
+        @members[..],
+        @nominal_calls[..0],
+        @schemas[..0],
+        99,
+        @shared[..],
+        @prepared[..],
+        @callees[..],
+        @failures[..],
+        @mutable machine_index[..],
+        @mutable handles[..],
+        @mutable pending[..],
+        @mutable visited[..]
+    );
+    assert_true(cold.status == |sources_formation_mod|::STATUS_OK && !cold.reused_analyses && cold.row_count == 2);
+    shared[1] = caller;
+    callees[0] = 88;
+    let foreign: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
+        99u64,
+        2u64,
+        @machines[..],
+        @machine_params[..],
+        @place_types[..],
+        @blocks[..],
+        @block_params[..],
+        @operations[..],
+        @published_writes[..],
+        @write_fields[..],
+        @types[..],
+        @cases[..0],
+        @members[..],
+        @nominal_calls[..0],
+        @schemas[..0],
+        99,
+        @shared[..],
+        @prepared[..],
+        @callees[..],
+        @failures[..],
+        @mutable machine_index[..],
+        @mutable handles[..],
+        @mutable pending[..],
+        @mutable visited[..]
+    );
+    assert_true(foreign.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY && foreign.refusal.machine_identifier == 88);
+    callees[0] = 3;
+    prepared[1] = |analysis|::DescriptorRow::Failed { code: 0 };
+    let nominal: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
+        99u64,
+        2u64,
+        @machines[..],
+        @machine_params[..],
+        @place_types[..],
+        @blocks[..],
+        @block_params[..],
+        @operations[..],
+        @published_writes[..],
+        @write_fields[..],
+        @types[..],
+        @cases[..0],
+        @members[..],
+        @nominal_calls[..],
+        @schemas[..0],
+        99,
+        @shared[..],
+        @prepared[..],
+        @callees[..],
+        @failures[..],
+        @mutable machine_index[..],
+        @mutable handles[..],
+        @mutable pending[..],
+        @mutable visited[..]
+    );
+    assert_true(nominal.status == |sources_formation_mod|::STATUS_UNSUPPORTED && !nominal.reused_analyses && nominal.refusal.construct_kind == |verify_mod|::CONSTRUCT_OPERATION
+        && nominal.refusal.construct_identifier == 200);
+    prepared[1] = leaf;
+    let stale: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
+        99u64,
+        2u64,
+        @machines[..],
+        @machine_params[..],
+        @place_types[..],
+        @blocks[..],
+        @block_params[..],
+        @operations[..],
+        @published_writes[..],
+        @write_fields[..],
+        @types[..],
+        @cases[..0],
+        @members[..],
+        @nominal_calls[..0],
+        @schemas[..0],
+        100,
+        @shared[..],
+        @prepared[..],
+        @callees[..],
+        @failures[..],
+        @mutable machine_index[..],
+        @mutable handles[..],
+        @mutable pending[..],
+        @mutable visited[..]
+    );
+    assert_true(stale.status == |sources_formation_mod|::STATUS_OK && !stale.reused_analyses && stale.row_count == 1 && pending[0] == 1);
     // Negative twin 1: missing machine returns ForeignIdentity at CONSTRUCT_MACHINE.
     let res_missing: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         999u64,
-        empty_analyses,
         @machines[..],
         @machine_params[..],
         @place_types[..],
@@ -722,12 +845,17 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         @types[..],
         @cases[..0],
         @members[..],
-        @mutable pending[..],
-        @mutable visited[..],
         @nominal_calls[..0],
         @schemas[..0],
-        12u64,
-        no_error
+        99,
+        @shared[..],
+        @prepared[..],
+        @callees[..],
+        @failures[..],
+        @mutable machine_index[..],
+        @mutable handles[..],
+        @mutable pending[..],
+        @mutable visited[..]
     );
     assert_true(res_missing.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY && res_missing.refusal.reason == |verify_mod|::REFUSAL_FOREIGN_IDENTITY
         && res_missing.refusal.construct_kind == |verify_mod|::CONSTRUCT_MACHINE);
