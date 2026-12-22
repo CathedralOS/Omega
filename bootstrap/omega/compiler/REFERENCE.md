@@ -1824,6 +1824,10 @@ assigning it or creating an owned instance.
 [Qualified linear loans](../../../tests/fixtures/bootstrap/compiler_cases/qualified_linear_loans/cases.tsv)
 The [multiplicity controls](../../../tests/fixtures/bootstrap/compiler_cases/data_multiplicity)
 exercise a copyable record, both linear shapes and conflicting properties.
+An empty `[erased]` marker retains its multiplicity and checked static
+parameters. It supplies neither a runtime extent nor a referent for a loan.
+Erased fields, nonempty erased declarations, predicates on erased markers
+and construction or transfer of witnesses still require proof checking.
 
 The parser retains `Result::<T>::Empty` as an applied literal with zero
 fields. Its span ends at `Empty`, leaving the separator to its enclosing

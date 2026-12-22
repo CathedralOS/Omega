@@ -1,0 +1,2 @@
+data Proof<T, T> [erased] {}
+machine main() -> u8 { 42 }

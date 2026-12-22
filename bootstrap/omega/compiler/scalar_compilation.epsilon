@@ -214,6 +214,8 @@ data OmegaDataLayoutStatus {
     case VisitingBorrowOnly;
     case Known;
     case Unbound;
+    // A checked proof carrier has no address or runtime extent.
+    case Erased;
     // Field offsets for an existing linear referent. Never a by-value size.
     case BorrowOnly;
     // Verified lifetime-only data<'a> layout. Lifetimes are erased for size
@@ -6429,6 +6431,18 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine classify_loaded(index: i32) {
+        transition self.parser.data_items[index].is_erased {
+            1 -> check_marker(index)
+            _ -> classify_record(index)
+        }
+    }
+    machine check_marker(index: i32) {
+        transition self.check_generic_data_template(source, self.parser.data_items[index]) {
+            1 -> templates(index + 1)
+            _ -> {}
+        }
+    }
+    machine classify_record(index: i32) {
         self.record_templates[index] = self.fixed_record_template(source, self.parser.data_items[index]);
         transition true { true -> templates(index + 1) }
     }
@@ -6516,8 +6530,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine scoped_demanded_item(index: i32) {
-        transition self.demand.types[index] {
-            1 -> scoped_demanded_unit(index)
+        transition (self.demand.types[index] == 1) && (self.parser.data_items[index].is_erased == 0) {
+            true -> scoped_demanded_unit(index)
             _ -> check_scoped_demanded_data(index + 1)
         }
     }
@@ -9317,7 +9331,10 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
         }
     }
     machine record_name(row: OmegaTypeReferenceSyntax, index: i32) {
-        transition index >= 0 { true -> 4000000 + row.payload1 * 1000000 + index _ -> 0 }
+        transition (index >= 0) && (self.parser.data_items[index].is_erased == 0) {
+            true -> 4000000 + row.payload1 * 1000000 + index
+            _ -> 0
+        }
     }
 }
 
@@ -9514,8 +9531,27 @@ machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: 
         transition item.kind {
             OmegaStaticParameterKind::Type -> prior_binder(offset, 0, item.name)
             OmegaStaticParameterKind::Lifetime -> prior_binder(offset, 0, item.name)
-            OmegaStaticParameterKind::Const -> prior_binder(offset, 0, item.name)
+            OmegaStaticParameterKind::Const -> index_binder(offset, item)
+            OmegaStaticParameterKind::Value -> index_binder(offset, item)
             _ -> unsupported(item.name.start)
+        }
+    }
+    machine index_binder(offset: i32, item: OmegaStaticParameterSyntax) {
+        transition item.type_reference >= 0 {
+            true -> index_type(offset, item.name, self.parser.type_references[item.type_reference])
+            _ -> unsupported(item.name.start)
+        }
+    }
+    machine index_type(offset: i32, name: OmegaRelativeSpan, ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> index_carrier(offset, name, self.scalar_name(source, ref.payload0, ref.payload1))
+            _ -> unsupported(name.start)
+        }
+    }
+    machine index_carrier(offset: i32, name: OmegaRelativeSpan, kind: i32) {
+        transition (omega_plain_zero_scalar(kind) == 1) || (omega_is_wide_int(kind) == 1) {
+            true -> prior_binder(offset, 0, name)
+            _ -> unsupported(name.start)
         }
     }
     machine prior_binder(offset: i32, earlier: i32, name: OmegaRelativeSpan) {
@@ -10452,13 +10488,24 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
             OmegaDataLayoutStatus::Oversized -> 1
             OmegaDataLayoutStatus::BorrowOnly -> 1
             OmegaDataLayoutStatus::Unbound -> 1
+            OmegaDataLayoutStatus::Erased -> 1
             OmegaDataLayoutStatus::Visiting -> unsupported()
             OmegaDataLayoutStatus::VisitingBorrowOnly -> unsupported()
             _ -> shape()
         }
     }
     machine shape() {
-        let row: OmegaDataSyntax = self.parser.data_items[index];
+        transition self.parser.data_items[index].is_erased {
+            1 -> erased()
+            _ -> runtime_shape(self.parser.data_items[index])
+        }
+    }
+    machine erased() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Erased;
+        self.data_copy[index] = 0;
+        return 1;
+    }
+    machine runtime_shape(row: OmegaDataSyntax) {
         transition row.is_opaque {
             1 -> unbound()
             _ -> generic_or_authored(row)

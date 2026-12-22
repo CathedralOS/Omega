@@ -1,0 +1,4 @@
+data Token [linear, erased] {}
+data Ticket<Space, base: address, length: u64> [erased, linear] {}
+data Proof [copy, erased] {}
+machine main() -> u8 { 42 }
