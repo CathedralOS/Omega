@@ -10,13 +10,13 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Host identity checks for `omega_compiler.epsilon`, `epsilon_compiler.delta`,
 // the execution adapter, and the Epsilon execution receipt.
-// Matches `tests/bootstrap/interpreted/gate_lib.py`.
 
 public const EPSILON_COMPILER_LEN: u64 = 648903u64;
 public const EXECUTION_ADAPTER_LEN: u64 = 2150u64;
 // The executable gate uses the profile 2 ConstructionBytesV1 receipt.
-// Rebuild it with the execution adapter when the evaluator closure changes.
-public const EPSILON_RECEIPT_LEN: u64 = 736606u64;
+// Compile the packed evaluator followed by execution_driver.delta.
+// The profile 1 receipt in evaluator_env.sh binds a different adapter profile.
+public const EPSILON_RECEIPT_LEN: u64 = 737456u64;
 
 public machine epsilon_compiler_sha256_hex(
 ) -> @[u8]
@@ -33,7 +33,7 @@ public machine execution_adapter_sha256_hex(
 public machine epsilon_receipt_sha256_hex(
 ) -> @[u8]
     reaches none {
-    "e47faf15b45571afb0dc5fd9cd408a882270ffb406eb9d6218a08132db694304"
+    "03e09cefd347e82b95aacaed7f6482a9c91b9dc184d221d52ccf073f14ed420d"
 }
 
 public data CompilerPin [copy] {
