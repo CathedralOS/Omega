@@ -1,622 +1,212 @@
-// Structural DAG equality and shifted structural correspondence over flat
-// `TermNode` and `LevelNode` arenas with zero heap allocation.
-// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/term/term.rs`
-// (`TermArena::structurally_equal`, `structurally_equal_dag`, `structurally_equal_shifted`) 1:1.
-
+// Ordinary and shifted comparisons share a depth-first walk. Checked DAGs
+// may skip identical handles. Unchecked terms must visit them to detect
+// cycles, and shifts must also distinguish occurrences at different depths.
 use term/levels.omg as lv;
 use term/terms_and_whnf.omg as tw;
 
-public const SEQ_MAX_PENDING: u64 = 128u64;
-public const SEQ_MAX_ACTIVE: u64 = 64u64;
-public const SEQ_MAX_COMPLETE: u64 = 128u64;
-
-public data PairKey [copy] {
-    left: u32;
-    right: u32;
+public data Comparison [copy] {
+    case CheckedDag;
+    case Shifted(inserted: u32);
 }
 
-public data ShiftedKey [copy] {
+data Pair [copy] {
     left: u32;
     right: u32;
     depth: u32;
 }
 
-public data PendingEntry [copy] {
-    finish: bool8;
-    left: u32;
-    right: u32;
-    depth: u32;
+// Active rows link to their parent. Completed rows in the same table
+// memoize successful comparisons for the remainder of this query.
+public data PairVisit [copy] {
+    pair: Pair;
+    parent: u64;
+    next_child: u64;
+    complete: bool8;
 }
 
-public data StructuralEqScratch {
-    pending: [PendingEntry; 128];
-    active: [PairKey; 64];
-    complete: [ShiftedKey; 128];
+data Walk [copy] {
+    used: u64;
+    // One-based row of the active pair, or zero after finishing the root.
+    current: u64;
+    failed: bool8;
 }
 
-machine effective_term_len(
-    terms: @[|tw|::TermNode],
-    term_len: u32
-) -> u64
-    ensures result <= terms.length {
-    let n: u64 = term_len as u64;
-    match n <= terms.length {
-        true -> n,
-        _ -> terms.length
+data Known [copy] {
+    case New;
+    case Active;
+    case Complete;
+}
+
+machine lookup(
+    visits: @[PairVisit],
+    pair: Pair,
+    i: u64
+) -> Known
+    requires i <= visits.length
+    terminates by visits.length - i {
+    transition {
+        i == visits.length -> Known::New,
+        visits[i].pair.left != pair.left || visits[i].pair.right != pair.right -> lookup(visits, pair, i + 1),
+        // A back edge remains a cycle even when it traverses a binder.
+        !visits[i].complete -> Known::Active,
+        visits[i].pair.depth == pair.depth -> Known::Complete,
+        _ -> lookup(visits, pair, i + 1)
     }
 }
 
-machine complete_contains_pair(
-    complete: @[ShiftedKey],
-    len: u64,
-    left: u32,
-    right: u32,
-    depth: u32
-) -> bool8
-    requires len <= complete.length {
-    scan(complete, len, left, right, depth, 0u64)
-
-    machine scan(
-        complete: @[ShiftedKey],
-        len: u64,
-        left: u32,
-        right: u32,
-        depth: u32,
-        entry_index: u64
-    ) -> bool8
-        requires len <= complete.length && entry_index <= len
-        terminates by len - entry_index {
-        transition entry_index < len {
-            true -> {
-                let entry: ShiftedKey = complete[entry_index];
-                match entry.left == left && entry.right == right && entry.depth == depth {
-                    true -> true,
-                    _ -> scan(complete, len, left, right, depth, entry_index + 1u64)
-                }
-            },
-            _ -> false
-        }
-    }
-}
-
-machine active_contains_pair(
-    active: @[PairKey],
-    len: u64,
-    left: u32,
-    right: u32
-) -> bool8
-    requires len <= active.length {
-    scan(active, len, left, right, 0u64)
-
-    machine scan(
-        active: @[PairKey],
-        len: u64,
-        left: u32,
-        right: u32,
-        entry_index: u64
-    ) -> bool8
-        requires len <= active.length && entry_index <= len
-        terminates by len - entry_index {
-        transition entry_index < len {
-            true -> {
-                let entry: PairKey = active[entry_index];
-                match entry.left == left && entry.right == right {
-                    true -> true,
-                    _ -> scan(active, len, left, right, entry_index + 1u64)
-                }
-            },
-            _ -> false
-        }
-    }
-}
-
-// Mirrors `Term::payloads_equal` plus shifted free-variable correspondence.
-// `TERM_DUMMY` is never equal to anything (including itself).
-public machine seq_payloads_equal(
+machine payloads_equal(
     levels: @[|lv|::LevelNode],
     level_len: u32,
-    ln: |tw|::TermNode,
-    rn: |tw|::TermNode,
+    left: |tw|::TermNode,
+    right: |tw|::TermNode,
     depth: u32,
-    inserted_binders: u32
+    inserted: u32
 ) -> bool8 {
-    match ln.tag != rn.tag || ln.tag > |tw|::TERM_CONSTANT {
-        true -> false,
-        _ ->
-            match ln.tag == |tw|::TERM_DUMMY {
-                true -> false,
-                _ ->
-                    match ln.tag == |tw|::TERM_VARIABLE {
-                        true ->
-                            match ln.payload >= depth {
-                                true -> inserted_binders <= |lv|::U32_MAX - ln.payload && ln.payload + inserted_binders == rn.payload,
-                                _ -> ln.payload == rn.payload
-                            },
-                        _ ->
-                            match ln.tag == |tw|::TERM_SORT {
-                                true ->
-                                    match ln.payload > 1u32 || rn.payload > 1u32 {
-                                        true -> false,
-                                        _ -> {
-                                            let ls: |lv|::Sort = |lv|::Sort {
-                                                kind: match ln.payload == 0u32 {
-                                                    true -> |lv|::SORT_TYPE,
-                                                    _ -> |lv|::SORT_STRICT
-                                                },
-                                                level: ln.c0
-                                            };
-                                            let rs: |lv|::Sort = |lv|::Sort {
-                                                kind: match rn.payload == 0u32 {
-                                                    true -> |lv|::SORT_TYPE,
-                                                    _ -> |lv|::SORT_STRICT
-                                                },
-                                                level: rn.c0
-                                            };
-                                            |lv|::sorts_equal(levels, level_len, ls, rs)
-                                        }
-                                    },
-                                _ ->
-                                    match ln.tag == |tw|::TERM_CONSTANT {
-                                        true -> ln.payload == rn.payload && ln.c0 == rn.c0 && ln.c1 == rn.c1,
-                                        _ -> true
-                                    }
-                            }
-                    }
-            }
+    match {
+        left.tag != right.tag || left.tag == |tw|::TERM_DUMMY || left.tag > |tw|::TERM_CONSTANT -> false,
+        left.tag == |tw|::TERM_VARIABLE && left.payload >= depth -> inserted <= |lv|::U32_MAX - left.payload && left.payload + inserted == right.payload,
+        left.tag == |tw|::TERM_VARIABLE -> left.payload == right.payload,
+        left.tag == |tw|::TERM_CONSTANT -> left.payload == right.payload && left.c0 == right.c0 && left.c1 == right.c1,
+        left.tag == |tw|::TERM_SORT -> {
+            let lk: u8 = match left.payload == 0 {
+                true -> |lv|::SORT_TYPE,
+                false -> |lv|::SORT_STRICT
+            };
+            let rk: u8 = match right.payload == 0 {
+                true -> |lv|::SORT_TYPE,
+                false -> |lv|::SORT_STRICT
+            };
+            left.payload <= 1 && right.payload <= 1 && |lv|::sorts_equal(
+                levels,
+                level_len,
+                |lv|::Sort { kind: lk, level: left.c0 },
+                |lv|::Sort { kind: rk, level: right.c0 }
+            )
+        },
+        _ -> true
     }
 }
 
-data PushShiftedResult [copy] {
-    ok: bool8;
-    next_len: u64;
-}
-
-// Structural equality for well-formed acyclic DAG terms over caller-owned
-// `pending` and `complete` slices and caller-chosen step budget `max_steps`.
-// Short-circuits identical handles in O(1) and fails closed if any scratch
-// slice or the step budget is exhausted.
-// Mirrors `TermArena::structurally_equal_dag` 1:1.
-public machine seq_structurally_equal_dag_slice(
+machine enter(
     terms: @[|tw|::TermNode],
-    term_len: u32,
     levels: @[|lv|::LevelNode],
     level_len: u32,
-    left: u32,
-    right: u32,
-    pending: @mutable [PendingEntry],
-    complete: @mutable [ShiftedKey],
-    max_steps: u64
-) -> bool8 {
-    let eff: u64 = effective_term_len(terms, term_len);
-    let li: u64 = left as u64;
-    let ri: u64 = right as u64;
-    match li >= eff || ri >= eff {
-        true -> false,
+    checked: bool8,
+    inserted: u32,
+    visits: @mutable [PairVisit],
+    walk: Walk,
+    pair: Pair
+) -> Walk {
+    let l: u64 = pair.left as u64;
+    let r: u64 = pair.right as u64;
+    let rejected: Walk = Walk { failed: true, .. };
+    transition {
+        l >= terms.length || r >= terms.length || walk.used > visits.length -> rejected,
+        checked && l == r -> {
+            let node: |tw|::TermNode = terms[l];
+            match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT || (node.tag == |tw|::TERM_SORT && node.payload > 1) {
+                true -> rejected,
+                false -> walk
+            }
+        },
         _ ->
-            match left == right {
-                true -> {
-                    let n: |tw|::TermNode = terms[li];
-                    n.tag != |tw|::TERM_DUMMY && n.tag <= |tw|::TERM_CONSTANT && (n.tag != |tw|::TERM_SORT || n.payload <= 1u32)
-                },
-                _ ->
-                    match pending.length == 0u64 {
-                        true -> false,
+            match lookup(@visits[..walk.used], pair, 0) {
+                Known::Active -> rejected,
+                Known::Complete -> walk,
+                Known::New -> {
+                    let row: u64 = walk.used;
+                    transition {
+                        row >= visits.length || !payloads_equal(levels, level_len, terms[l], terms[r], pair.depth, inserted) -> rejected,
                         _ -> {
-                            pending[0u64] = PendingEntry { finish: false, left: left, right: right, depth: 0u32 };
-                            walk(terms, eff, levels, level_len, pending, complete, 1u64, 0u64, max_steps)
-                        }
-                    }
-            }
-    }
-
-    machine walk(
-        terms: @[|tw|::TermNode],
-        eff: u64,
-        levels: @[|lv|::LevelNode],
-        level_len: u32,
-        pending: @mutable [PendingEntry],
-        complete: @mutable [ShiftedKey],
-        pending_len: u64,
-        complete_len: u64,
-        remaining_steps: u64
-    ) -> bool8
-        requires eff <= terms.length && pending_len <= pending.length && complete_len <= complete.length
-        terminates by remaining_steps {
-        transition remaining_steps == 0u64 {
-            true -> false,
-            _ -> {
-                transition pending_len == 0u64 {
-                    true -> true,
-                    _ -> {
-                        let next_pending: u64 = pending_len - 1u64;
-                        let top: PendingEntry = pending[next_pending];
-                        let li: u64 = top.left as u64;
-                        let ri: u64 = top.right as u64;
-                        match li >= eff || ri >= eff {
-                            true -> false,
-                            _ ->
-                                match top.left == top.right {
-                                    true -> {
-                                        let n: |tw|::TermNode = terms[li];
-                                        match n.tag != |tw|::TERM_DUMMY && n.tag <= |tw|::TERM_CONSTANT && (n.tag != |tw|::TERM_SORT || n.payload <= 1u32) {
-                                            true -> walk(terms, eff, levels, level_len, pending, complete, next_pending, complete_len, remaining_steps - 1u64),
-                                            _ -> false
-                                        }
-                                    },
-                                    _ ->
-                                        match complete_contains_pair(@complete[..], complete_len, top.left, top.right, 0u32) {
-                                            true -> walk(terms, eff, levels, level_len, pending, complete, next_pending, complete_len, remaining_steps - 1u64),
-                                            _ ->
-                                                match complete_len >= complete.length {
-                                                    true -> false,
-                                                    _ -> {
-                                                        complete[complete_len] = ShiftedKey { left: top.left, right: top.right, depth: 0u32 };
-                                                        let next_complete: u64 = complete_len + 1u64;
-                                                        let ln: |tw|::TermNode = terms[li];
-                                                        let rn: |tw|::TermNode = terms[ri];
-                                                        match seq_payloads_equal(levels, level_len, ln, rn, 0u32, 0u32) {
-                                                            false -> false,
-                                                            _ -> {
-                                                                let cc: u64 = |tw|::term_child_count(ln.tag);
-                                                                match cc > pending.length - next_pending {
-                                                                    true -> false,
-                                                                    _ -> {
-                                                                        let pending_cap: u64 = pending.length;
-                                                                        let pushed: u64 = push_children_dag(
-                                                                            terms,
-                                                                            eff,
-                                                                            ln,
-                                                                            rn,
-                                                                            cc,
-                                                                            pending,
-                                                                            pending_cap,
-                                                                            next_pending
-                                                                        );
-                                                                        walk(
-                                                                            terms,
-                                                                            eff,
-                                                                            levels,
-                                                                            level_len,
-                                                                            pending,
-                                                                            complete,
-                                                                            pushed,
-                                                                            next_complete,
-                                                                            remaining_steps - 1u64
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                }
+                            visits[row] = PairVisit {
+                                pair: pair,
+                                parent: walk.current,
+                                next_child: 0,
+                                complete: false
+                            };
+                            Walk { used: row + 1, current: row + 1, failed: false }
                         }
                     }
                 }
             }
-        }
-    }
-
-    machine push_children_dag(
-        terms: @[|tw|::TermNode],
-        eff: u64,
-        ln: |tw|::TermNode,
-        rn: |tw|::TermNode,
-        rem: u64,
-        pending: @mutable [PendingEntry],
-        pending_cap: u64,
-        pending_len: u64
-    ) -> u64
-        requires eff <= terms.length && rem <= 4u64 && pending_cap == pending.length && pending_len <= pending_cap
-        ensures result <= pending_cap
-        terminates by rem {
-        transition rem == 0u64 {
-            true -> pending_len,
-            _ -> {
-                let slot: u64 = rem - 1u64;
-                let lc: u32 = |tw|::term_child_at(ln, slot);
-                let rc: u32 = |tw|::term_child_at(rn, slot);
-                let lci: u64 = lc as u64;
-                let can_skip: bool8 = match lc == rc && lci < eff {
-                    true -> {
-                        let cn: |tw|::TermNode = terms[lci];
-                        cn.tag != |tw|::TERM_DUMMY && cn.tag <= |tw|::TERM_CONSTANT && (cn.tag != |tw|::TERM_SORT || cn.payload <= 1u32)
-                    },
-                    _ -> false
-                };
-                match !can_skip && pending_len < pending_cap {
-                    true -> {
-                        pending[pending_len] = PendingEntry { finish: false, left: lc, right: rc, depth: 0u32 };
-                        push_children_dag(terms, eff, ln, rn, slot, pending, pending_cap, pending_len + 1u64)
-                    },
-                    _ -> push_children_dag(terms, eff, ln, rn, slot, pending, pending_cap, pending_len)
-                }
-            }
-        }
     }
 }
 
-// Structural equality for well-formed acyclic DAG terms, short-circuiting
-// identical handles in O(1) and memoizing verified pairs in `scratch.complete`.
-// Mirrors `TermArena::structurally_equal_dag` 1:1.
-public machine seq_structurally_equal_dag(
+public machine structurally_equal(
     terms: @[|tw|::TermNode],
     term_len: u32,
     levels: @[|lv|::LevelNode],
     level_len: u32,
     left: u32,
     right: u32,
-    scratch: @mutable StructuralEqScratch
-) -> bool8 {
-    seq_structurally_equal_dag_slice(terms, term_len, levels, level_len, left, right, @mutable scratch.pending[..], @mutable scratch.complete[..], 1024u64)
-}
-
-// Compare a term with the same value carried under `inserted_binders` additional
-// binders over caller-owned `pending`, `active`, and `complete` slices and
-// step budget `max_steps`. Locally bound variables keep their indices; free
-// variables shift by `inserted_binders`. Cycles, `TERM_DUMMY`, and exhausted
-// scratch slices or step budgets fail closed even when `source == shifted`.
-// Mirrors `TermArena::structurally_equal_shifted` 1:1.
-public machine seq_structurally_equal_shifted_slice(
-    terms: @[|tw|::TermNode],
-    term_len: u32,
-    levels: @[|lv|::LevelNode],
-    level_len: u32,
-    source: u32,
-    shifted: u32,
-    inserted_binders: u32,
-    pending: @mutable [PendingEntry],
-    active: @mutable [PairKey],
-    complete: @mutable [ShiftedKey],
+    mode: Comparison,
+    visits: @mutable [PairVisit],
     max_steps: u64
 ) -> bool8 {
-    let eff: u64 = effective_term_len(terms, term_len);
-    match pending.length == 0u64 {
-        true -> false,
+    let checked: bool8 = mode in Comparison::CheckedDag;
+    let shift: u32 = match mode {
+        Comparison::CheckedDag -> 0,
+        Comparison::Shifted { inserted } -> inserted
+    };
+    let n: u64 = term_len as u64;
+    transition {
+        n > terms.length || max_steps == 0 -> false,
         _ -> {
-            pending[0u64] = PendingEntry { finish: false, left: source, right: shifted, depth: 0u32 };
-            walk(terms, eff, levels, level_len, inserted_binders, pending, active, complete, 1u64, 0u64, 0u64, max_steps)
+            let root: Pair = Pair { left: left, right: right, depth: 0 };
+            let start: Walk = enter(@terms[..n], levels, level_len, checked, shift, visits, Walk { .. }, root);
+            traverse(@terms[..n], levels, level_len, checked, shift, visits, start, max_steps - 1)
         }
     }
 
-    machine walk(
+    machine traverse(
         terms: @[|tw|::TermNode],
-        eff: u64,
         levels: @[|lv|::LevelNode],
         level_len: u32,
-        inserted_binders: u32,
-        pending: @mutable [PendingEntry],
-        active: @mutable [PairKey],
-        complete: @mutable [ShiftedKey],
-        pending_len: u64,
-        active_len: u64,
-        complete_len: u64,
-        remaining_steps: u64
+        checked: bool8,
+        inserted: u32,
+        visits: @mutable [PairVisit],
+        walk: Walk,
+        remaining: u64
     ) -> bool8
-        requires eff <= terms.length && pending_len <= pending.length && active_len <= active.length && complete_len <= complete.length
-        terminates by remaining_steps {
-        transition remaining_steps == 0u64 {
-            true -> false,
+        terminates by remaining {
+        transition {
+            walk.failed || walk.current > visits.length -> false,
+            walk.current == 0 -> true,
+            remaining == 0 -> false,
             _ -> {
-                transition pending_len == 0u64 {
-                    true -> true,
+                let i: u64 = walk.current - 1;
+                let row: PairVisit = visits[i];
+                let l: u64 = row.pair.left as u64;
+                let r: u64 = row.pair.right as u64;
+                transition {
+                    l >= terms.length || r >= terms.length -> false,
+                    row.next_child >= |tw|::term_child_count(terms[l].tag) -> {
+                        visits[i].complete = true;
+                        let up: Walk = Walk { current: row.parent, used: walk.used, failed: false };
+                        traverse(terms, levels, level_len, checked, inserted, visits, up, remaining - 1)
+                    },
                     _ -> {
-                        let next_pending: u64 = pending_len - 1u64;
-                        let entry: PendingEntry = pending[next_pending];
-                        match entry.finish {
-                            true ->
-                                match active_len == 0u64 || complete_len >= complete.length {
-                                    true -> false,
-                                    _ -> {
-                                        let next_active: u64 = active_len - 1u64;
-                                        complete[complete_len] = ShiftedKey { left: entry.left, right: entry.right, depth: entry.depth };
-                                        walk(
-                                            terms,
-                                            eff,
-                                            levels,
-                                            level_len,
-                                            inserted_binders,
-                                            pending,
-                                            active,
-                                            complete,
-                                            next_pending,
-                                            next_active,
-                                            complete_len + 1u64,
-                                            remaining_steps - 1u64
-                                        )
-                                    }
-                                },
-                            _ ->
-                                match complete_contains_pair(@complete[..], complete_len, entry.left, entry.right, entry.depth) {
-                                    true ->
-                                        walk(
-                                            terms,
-                                            eff,
-                                            levels,
-                                            level_len,
-                                            inserted_binders,
-                                            pending,
-                                            active,
-                                            complete,
-                                            next_pending,
-                                            active_len,
-                                            complete_len,
-                                            remaining_steps - 1u64
-                                        ),
-                                    _ ->
-                                        match active_contains_pair(@active[..], active_len, entry.left, entry.right) {
-                                            true -> false,
-                                            _ ->
-                                                match active_len >= active.length {
-                                                    true -> false,
-                                                    _ -> {
-                                                        let li: u64 = entry.left as u64;
-                                                        let ri: u64 = entry.right as u64;
-                                                        match li >= eff || ri >= eff {
-                                                            true -> false,
-                                                            _ -> {
-                                                                let ln: |tw|::TermNode = terms[li];
-                                                                let rn: |tw|::TermNode = terms[ri];
-                                                                match seq_payloads_equal(levels, level_len, ln, rn, entry.depth, inserted_binders) {
-                                                                    false -> false,
-                                                                    _ -> {
-                                                                        let cc: u64 = |tw|::term_child_count(ln.tag);
-                                                                        match cc > pending.length - pending_len {
-                                                                            true -> false,
-                                                                            _ -> {
-                                                                                active[active_len] = PairKey { left: entry.left, right: entry.right };
-                                                                                pending[next_pending] = PendingEntry {
-                                                                                    finish: true,
-                                                                                    left: entry.left,
-                                                                                    right: entry.right,
-                                                                                    depth: entry.depth
-                                                                                };
-                                                                                let pending_cap: u64 = pending.length;
-                                                                                let pushed: PushShiftedResult = push_children_shifted(
-                                                                                    ln,
-                                                                                    rn,
-                                                                                    cc,
-                                                                                    entry.depth,
-                                                                                    inserted_binders,
-                                                                                    pending,
-                                                                                    pending_cap,
-                                                                                    pending_len
-                                                                                );
-                                                                                match !pushed.ok {
-                                                                                    true -> false,
-                                                                                    _ ->
-                                                                                        walk(
-                                                                                            terms,
-                                                                                            eff,
-                                                                                            levels,
-                                                                                            level_len,
-                                                                                            inserted_binders,
-                                                                                            pending,
-                                                                                            active,
-                                                                                            complete,
-                                                                                            pushed.next_len,
-                                                                                            active_len + 1u64,
-                                                                                            complete_len,
-                                                                                            remaining_steps - 1u64
-                                                                                        )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Returns `ok = false` on binder-depth overflow or insufficient pending capacity.
-    machine push_children_shifted(
-        ln: |tw|::TermNode,
-        rn: |tw|::TermNode,
-        rem: u64,
-        depth: u32,
-        inserted_binders: u32,
-        pending: @mutable [PendingEntry],
-        pending_cap: u64,
-        pending_len: u64
-    ) -> PushShiftedResult
-        requires rem <= 4u64 && pending_cap == pending.length && pending_len <= pending_cap
-        ensures result.next_len <= pending_cap
-        terminates by rem {
-        transition rem == 0u64 {
-            true -> PushShiftedResult { ok: true, next_len: pending_len },
-            _ ->
-                match pending_len >= pending_cap {
-                    true -> PushShiftedResult { ok: false, next_len: pending_len },
-                    _ -> {
-                        let slot: u64 = rem - 1u64;
-                        let lc: u32 = |tw|::term_child_at(ln, slot);
-                        let rc: u32 = |tw|::term_child_at(rn, slot);
-                        match inserted_binders == 0u32 {
-                            true -> {
-                                pending[pending_len] = PendingEntry { finish: false, left: lc, right: rc, depth: 0u32 };
-                                push_children_shifted(ln, rn, slot, depth, inserted_binders, pending, pending_cap, pending_len + 1u64)
-                            },
+                        let slot: u64 = row.next_child;
+                        let binders: u32 = match inserted == 0 {
+                            true -> 0,
+                            false -> |tw|::term_child_binders(terms[l].tag, slot)
+                        };
+                        transition {
+                            binders > |lv|::U32_MAX - row.pair.depth || slot >= 4 -> false,
                             _ -> {
-                                let binders: u32 = |tw|::term_child_binders(ln.tag, slot);
-                                match binders > |lv|::U32_MAX - depth {
-                                    true -> PushShiftedResult { ok: false, next_len: pending_len },
-                                    _ -> {
-                                        pending[pending_len] = PendingEntry { finish: false, left: lc, right: rc, depth: depth + binders };
-                                        push_children_shifted(ln, rn, slot, depth, inserted_binders, pending, pending_cap, pending_len + 1u64)
-                                    }
-                                }
+                                visits[i].next_child = slot + 1;
+                                let child: Pair = Pair {
+                                    left: |tw|::term_child_at(terms[l], slot),
+                                    right: |tw|::term_child_at(terms[r], slot),
+                                    depth: row.pair.depth + binders
+                                };
+                                let down: Walk = enter(terms, levels, level_len, checked, inserted, visits, walk, child);
+                                traverse(terms, levels, level_len, checked, inserted, visits, down, remaining - 1)
                             }
                         }
                     }
                 }
+            }
         }
     }
-}
-
-// Compare a term with the same value carried under `inserted_binders` additional
-// binders. Locally bound variables keep their indices; free variables shift by
-// `inserted_binders`. Cycles and `TERM_DUMMY` are rejected even when `source == shifted`.
-// Mirrors `TermArena::structurally_equal_shifted` 1:1.
-public machine seq_structurally_equal_shifted(
-    terms: @[|tw|::TermNode],
-    term_len: u32,
-    levels: @[|lv|::LevelNode],
-    level_len: u32,
-    source: u32,
-    shifted: u32,
-    inserted_binders: u32,
-    scratch: @mutable StructuralEqScratch
-) -> bool8 {
-    seq_structurally_equal_shifted_slice(
-        terms,
-        term_len,
-        levels,
-        level_len,
-        source,
-        shifted,
-        inserted_binders,
-        @mutable scratch.pending[..],
-        @mutable scratch.active[..],
-        @mutable scratch.complete[..],
-        2048u64
-    )
-}
-
-// Mirrors `TermArena::structurally_equal` 1:1 over caller-owned slices.
-public machine seq_structurally_equal_slice(
-    terms: @[|tw|::TermNode],
-    term_len: u32,
-    levels: @[|lv|::LevelNode],
-    level_len: u32,
-    left: u32,
-    right: u32,
-    pending: @mutable [PendingEntry],
-    active: @mutable [PairKey],
-    complete: @mutable [ShiftedKey],
-    max_steps: u64
-) -> bool8 {
-    seq_structurally_equal_shifted_slice(terms, term_len, levels, level_len, left, right, 0u32, pending, active, complete, max_steps)
-}
-
-// Mirrors `TermArena::structurally_equal` 1:1.
-public machine seq_structurally_equal(
-    terms: @[|tw|::TermNode],
-    term_len: u32,
-    levels: @[|lv|::LevelNode],
-    level_len: u32,
-    left: u32,
-    right: u32,
-    scratch: @mutable StructuralEqScratch
-) -> bool8 {
-    seq_structurally_equal_shifted(terms, term_len, levels, level_len, left, right, 0u32, scratch)
 }
