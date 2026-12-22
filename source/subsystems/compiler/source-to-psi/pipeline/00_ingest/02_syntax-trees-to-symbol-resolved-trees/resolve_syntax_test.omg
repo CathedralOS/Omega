@@ -1,6 +1,7 @@
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use build_prelude.omg;
 use declaration_lookup.omg as declarations;
 use {stage02_declared_types}/declared_types.omg as decl_types;
 use resolve_syntax.omg as resolver;
@@ -2451,4 +2452,23 @@ public machine test_select_membership_resolves_file_qualified_variants()
     // Negative twins: unknown variant and non-variant machine fail closed.
     require_ok(|declarations|::select_membership(source, @tables, make_span(2, 2), @mutable resolved) == |rside|::SYMBOL_NONE);
     require_ok(|declarations|::select_membership(source, @tables, make_span(4, 1), @mutable resolved) == |rside|::SYMBOL_NONE);
+}
+
+public machine test_ios_build_targets_seeded_in_build_scope()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    |build_prelude|::install_build_prelude(@mutable resolved);
+    require_ok(|rside|::is_ok(@resolved));
+    require_ok(resolved.build_targets[17].constant_symbol != |rside|::SYMBOL_NONE);
+    require_ok(resolved.build_targets[17].variant_symbol != |rside|::SYMBOL_NONE);
+    require_ok(resolved.build_targets[18].constant_symbol != |rside|::SYMBOL_NONE);
+    require_ok(resolved.build_targets[18].variant_symbol != |rside|::SYMBOL_NONE);
+    let ios_name: u32 = |rside|::lookup_name_id(@resolved.names, "ios_arm64");
+    let sim_name: u32 = |rside|::lookup_name_id(@resolved.names, "ios_arm64_simulator");
+    let missing_name: u32 = |rside|::lookup_name_id(@resolved.names, "ios_x86_64");
+    require_ok(|rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, ios_name, |rside|::NS_VALUE) == resolved.build_targets[17].constant_symbol);
+    require_ok(|rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, sim_name, |rside|::NS_VALUE) == resolved.build_targets[18].constant_symbol);
+    require_ok(missing_name == 0 || |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, missing_name, |rside|::NS_VALUE) == |rside|::SYMBOL_NONE);
 }
