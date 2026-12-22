@@ -742,8 +742,38 @@ public machine test_boundary_execution_and_realizations()
     require_true(!prov_bad.valid);
 
     let zero32: [u8; 32] = [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
     ];
     let d1: [u8; 32] = sample_digest(1u8);
     let d2: [u8; 32] = sample_digest(2u8);
@@ -1666,10 +1696,10 @@ public machine test_calling_plan_and_boundary_identity_codecs()
     };
     let empty_bytes: [u8; 0] = [];
     |de|::dde_init(@mutable enc1, @dom[..]);
-    |cfi|::encode_boundary_execution_identity(@mutable enc1, bexec_a, @empty_bytes[..]);
+    require_true(|cfi|::try_encode_boundary_execution_identity(@mutable enc1, bexec_a, @empty_bytes[..]));
     let db1: [u8; 32] = |de|::dde_finish(@enc1);
     |de|::dde_init(@mutable enc2, @dom[..]);
-    |cfi|::encode_boundary_execution_identity(@mutable enc2, bexec_b, @empty_bytes[..]);
+    require_true(|cfi|::try_encode_boundary_execution_identity(@mutable enc2, bexec_b, @empty_bytes[..]));
     require_true(!digests_equal(db1, |de|::dde_finish(@enc2)));
 
     // Accessor scalar demand: scalar vs structural (0xff tag) must differ.
@@ -1747,10 +1777,10 @@ public machine test_calling_plan_and_boundary_identity_codecs()
         accessor_demand: dem_struct
     };
     |de|::dde_init(@mutable enc1, @dom[..]);
-    |cfi|::encode_boundary_builtin_realization(@mutable enc1, real_a);
+    require_true(|cfi|::try_encode_boundary_builtin_realization(@mutable enc1, real_a));
     let dr1: [u8; 32] = |de|::dde_finish(@enc1);
     |de|::dde_init(@mutable enc2, @dom[..]);
-    |cfi|::encode_boundary_builtin_realization(@mutable enc2, real_b);
+    require_true(|cfi|::try_encode_boundary_builtin_realization(@mutable enc2, real_b));
     require_true(!digests_equal(dr1, |de|::dde_finish(@enc2)));
 
     // Verify exact Rust wire tags for Wasm, AlphaConsole, CoreResident, CoreResidentPinnedFieldMut, and CoreEach.
@@ -2304,8 +2334,38 @@ public machine test_wired_all_target_vocabulary_entrypoints()
     let bad_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: 255u8, sign: 0u8, bits: 64u16 };
     require_true(!|tv_ep|::tv_is_fixed_integer_word(bad_int));
     let zeros: [u8; 32] = [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
     ];
     let nonzeros: [u8; 32] = "0123456789abcdef0123456789abcdef";
     require_true(|tv_ep|::tv_digest32_is_zero(@zeros));

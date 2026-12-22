@@ -424,9 +424,10 @@ public machine validate_acquired_region_layout(
         param.region_byte_size != 0u64 -> VERDICT_ACQUIRED_REGION_NONZERO_REGION,
         param.has_ticket_field && !param.ticket_field_is_structural -> VERDICT_ACQUIRED_REGION_FIELD_LAYOUT,
         param.has_ticket_field && param.ticket_byte_size != 0u64 -> VERDICT_ACQUIRED_REGION_NONZERO_TICKET,
-        !(param.base_size > 0u64 && param.length_size > 0u64 && param.base_offset <= 1048576u64 && param.base_size <= 1048576u64 && param.length_offset >= param.base_offset + param.base_size && param.length_offset <= 1048576u64 && param.length_size <= 1048576u64 && param.byte_size >= param.length_offset + param.length_size && param.byte_size <= 1048576u64) ->
-            VERDICT_EXTENT_LAYOUT_OVERFLOW,
-        _ -> VERDICT_OK
+        // ProgramEntryExtentValueLayout is exactly two aligned 64-bit words.
+        param.byte_size == 16 && param.alignment == 8 && param.base_offset == 0 && param.base_size == 8 && param.length_offset == 8 && param.length_size == 8 ->
+            VERDICT_OK,
+        _ -> VERDICT_ACQUIRED_REGION_FIELD_LAYOUT
     }
 }
 
@@ -487,7 +488,7 @@ machine validate_storage_params_loop(
                         accepted_count: param_index,
                         total_extent_bytes: acc_bytes
                     },
-                acc_bytes > 1000000000u64 || param.byte_size > 1000000000u64 ->
+                param.byte_size > 18446744073709551615u64 - acc_bytes ->
                     VisibleParameterSummary {
                         verdict: VERDICT_EXTENT_LAYOUT_OVERFLOW,
                         accepted_count: param_index,
