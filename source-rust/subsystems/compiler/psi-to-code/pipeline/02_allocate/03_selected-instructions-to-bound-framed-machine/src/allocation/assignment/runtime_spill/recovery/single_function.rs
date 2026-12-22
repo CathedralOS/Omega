@@ -350,6 +350,33 @@ fn take_owned_selected_plan(
     }
 }
 
+fn flush_pending_cold_splits(
+    current: RuntimeSpillStepRewrite,
+    pending_cold_splits_function: &mut Option<usize>,
+    pending_cold_splits: &mut Vec<
+        crate::allocation::runtime_spill_and_split::cold_call_split::PlannedColdCallSplit<'_>,
+    >,
+) -> RuntimeSpillStepRewrite {
+    let Some(function) = pending_cold_splits_function.take() else {
+        return current;
+    };
+    if pending_cold_splits.is_empty() {
+        return current;
+    }
+    let batch = std::mem::take(pending_cold_splits);
+    let (plan, optimization_unit, work_schedule) = take_owned_selected_plan(current);
+    let transformed =
+        crate::allocation::runtime_spill_and_split::cold_call_split::apply_cold_call_splits_batch(
+            plan, function, batch,
+        )
+        .expect("planned cold-call split batch applies cleanly");
+    RuntimeSpillStepRewrite::Merged(selected_instructions::SelectedProgram {
+        plan: std::sync::Arc::new(transformed),
+        optimization_unit,
+        work_schedule,
+    })
+}
+
 fn flush_pending_spills(
     current: RuntimeSpillStepRewrite,
     pending_spills_function: &mut Option<usize>,
@@ -435,6 +462,10 @@ fn recover_single_function_pass(
     ));
     let mut home_reuse =
         FunctionHomeReuse::with_options(search.ipra, search.post_coloring_coalescing);
+    // Spill, split, and rematerialization rewrites never modify CFG blocks or
+    // edges, so loop depths computed on the first placement probe stay valid
+    // for every subsequent probe of this single function.
+    home_reuse.scratch_mut().reuse_single_function_depths = true;
     let mut recorded = Vec::new();
     // Allow a trial to resolve the initial backlog, but bound additional
     // rewrites. The ordinary pass remains the fallback.
@@ -452,6 +483,10 @@ fn recover_single_function_pass(
     // function's recovery loop.
     let mut dominance = None;
     let mut cached_topology: Option<std::sync::Arc<candidates::LoopTopology>> = None;
+    let mut cold_split_state =
+        crate::allocation::runtime_spill_and_split::cold_call_split::ColdCallSplitState::default();
+    let mut slot_reuse_scratch =
+        crate::allocation::rewrites::runtime_spill::slot::BatchSlotReuseScratch::default();
     let mut round_had_single_failure = pending_pressure.is_empty();
     let mut constants =
         crate::allocation::rewrites::runtime_rematerialization::constants::ConstantBatch::default();
@@ -463,6 +498,10 @@ fn recover_single_function_pass(
     )> = Vec::new();
     let mut pending_spills_function: Option<usize> = None;
     let mut claimed_shared_slots: Vec<selected_instructions::LocalStorageSlotId> = Vec::new();
+    let mut pending_cold_splits: Vec<
+        crate::allocation::runtime_spill_and_split::cold_call_split::PlannedColdCallSplit<'_>,
+    > = Vec::new();
+    let mut pending_cold_splits_function: Option<usize> = None;
     let finish = |rewrite: RuntimeSpillStepRewrite,
                   unsealed: UnsealedRecoveryFacts,
                   home_reuse: &mut FunctionHomeReuse,
@@ -663,6 +702,7 @@ fn recover_single_function_pass(
         let regional = if allow_shared
             && recorded.is_empty()
             && pending_spills.is_empty()
+            && pending_cold_splits.is_empty()
             && let Some(ranges) = current_facts.range_functions().get(pressured)
         {
             let tree = step_dominance(&mut dominance, &selected, pressured)?;
@@ -730,6 +770,7 @@ fn recover_single_function_pass(
         if regional.is_none()
             && batch.is_none()
             && pending_spills.is_empty()
+            && pending_cold_splits.is_empty()
             && (!pending_pressure.is_empty() || !constants.is_empty())
             && let Some(pressure) = domain.as_ref()
             && !pressure.intrinsic
@@ -816,9 +857,8 @@ fn recover_single_function_pass(
         } else {
             None
         };
-        let cold_split = if regional.is_some() {
-            regional
-        } else if search.cold_call_split
+        let planned_cold_split = if regional.is_none()
+            && search.cold_call_split
             && allow_shared
             && batch.is_none()
             && split.is_none()
@@ -845,7 +885,7 @@ fn recover_single_function_pass(
                 candidates
             };
             let step_dom = step_dominance(&mut dominance, &selected, pressured)?;
-            crate::allocation::runtime_spill_and_split::cold_call_split::try_split_cold_call_register(
+            crate::allocation::runtime_spill_and_split::cold_call_split::plan_cold_call_split_with_state(
                 &selected,
                 pressured,
                 func_ranges,
@@ -853,6 +893,7 @@ fn recover_single_function_pass(
                 &batch_index.components,
                 environment,
                 step_dom,
+                &mut cold_split_state,
             )
         } else {
             None
@@ -864,13 +905,16 @@ fn recover_single_function_pass(
             split.as_ref().map(|(candidate, _)| candidate.1),
             before_use.is_some(),
             remat.as_ref().map(|(candidate, _)| candidate.1),
-            cold_split.as_ref().map(|(reg, _)| reg)
+            regional.as_ref().map(|(reg, _)| reg).or(planned_cold_split
+                .as_ref()
+                .map(|planned| &planned.candidate))
         ));
         if (batch.is_some()
             || split.is_some()
             || before_use.is_some()
             || remat.is_some()
-            || cold_split.is_some())
+            || regional.is_some()
+            || planned_cold_split.is_some())
             && !pending_spills.is_empty()
         {
             drop(domain);
@@ -880,6 +924,22 @@ fn recover_single_function_pass(
                 &mut pending_spills,
                 &mut claimed_shared_slots,
             )?;
+            continue;
+        }
+        if (batch.is_some()
+            || split.is_some()
+            || before_use.is_some()
+            || remat.is_some()
+            || regional.is_some()
+            || (planned_cold_split.is_none() && !pending_cold_splits.is_empty()))
+            && !pending_cold_splits.is_empty()
+        {
+            drop(domain);
+            current = flush_pending_cold_splits(
+                current,
+                &mut pending_cold_splits_function,
+                &mut pending_cold_splits,
+            );
             continue;
         }
         let mut failed_crossing = None;
@@ -933,7 +993,7 @@ fn recover_single_function_pass(
                 RuntimeSpillStepRewrite::Rematerialization(remat),
                 PostAllocationSelectedTransformation::RuntimeRematerialization,
             )
-        } else if let Some((reg, rewritten)) = cold_split {
+        } else if let Some((reg, rewritten)) = regional {
             *performed_spill = true;
             rewritten_candidate = (pressured, reg);
             pending_pressure.clear();
@@ -941,6 +1001,57 @@ fn recover_single_function_pass(
                 RuntimeSpillStepRewrite::Merged(rewritten),
                 PostAllocationSelectedTransformation::RuntimeSplit,
             )
+        } else if let Some(planned) = planned_cold_split {
+            let candidate = planned.candidate;
+            *performed_spill = true;
+            rewritten_candidate = (pressured, candidate);
+            let can_batch_cold = !planned.has_clobbers
+                && (pending_cold_splits.is_empty()
+                    || pending_cold_splits_function == Some(pressured))
+                && (!pending_pressure.is_empty() || !pending_cold_splits.is_empty());
+            if can_batch_cold {
+                pending_cold_splits_function = Some(pressured);
+                pending_cold_splits.push(planned);
+                recorded.push(PostAllocationSelectedTransformation::RuntimeSplit);
+                if let Some(domain) = &domain {
+                    domain.retain_unrelieved(candidate, &mut pending_pressure);
+                } else {
+                    pending_pressure.clear();
+                }
+                if let Some(next_failure) = pending_pressure.pop() {
+                    failure = next_failure;
+                    continue;
+                }
+                (current, PostAllocationSelectedTransformation::RuntimeSplit)
+            } else {
+                let current_after_flush = if !pending_cold_splits.is_empty() {
+                    flush_pending_cold_splits(
+                        current,
+                        &mut pending_cold_splits_function,
+                        &mut pending_cold_splits,
+                    )
+                } else {
+                    current
+                };
+                let (plan, optimization_unit, work_schedule) =
+                    take_owned_selected_plan(current_after_flush);
+                let transformed =
+                    crate::allocation::runtime_spill_and_split::cold_call_split::apply_cold_call_splits_batch(
+                        plan,
+                        pressured,
+                        vec![planned],
+                    )
+                    .expect("planned cold-call split applies cleanly");
+                pending_pressure.clear();
+                (
+                    RuntimeSpillStepRewrite::Merged(selected_instructions::SelectedProgram {
+                        plan: std::sync::Arc::new(transformed),
+                        optimization_unit,
+                        work_schedule,
+                    }),
+                    PostAllocationSelectedTransformation::RuntimeSplit,
+                )
+            }
         } else {
             let Some((function, register, pressure_block)) =
                 select_spill(&failure, roster, domain.as_ref())
@@ -1203,7 +1314,7 @@ fn recover_single_function_pass(
                                 .map(AsRef::as_ref)
                         });
                     let admitted =
-                        match crate::allocation::rewrites::runtime_spill::derive_runtime_spill_with_excluded_slots(
+                        match crate::allocation::rewrites::runtime_spill::derive_runtime_spill_with_scratch(
                             &selected_for_spill,
                             function,
                             register,
@@ -1216,6 +1327,7 @@ fn recover_single_function_pass(
                                 excluded_slots: &claimed_shared_slots,
                                 ranges: spill_ranges,
                             },
+                            Some(&mut slot_reuse_scratch),
                         ) {
                             Ok(admitted) => admitted,
                             Err(error) if inadmissible(&error) => continue,
@@ -1330,7 +1442,7 @@ fn recover_single_function_pass(
             rewritten_candidate.1.0,
             pending_spills.len()
         ));
-        if pending_spills.is_empty() {
+        if pending_spills.is_empty() && pending_cold_splits.is_empty() {
             if matches!(
                 step_transformation,
                 PostAllocationSelectedTransformation::RuntimeSpill
@@ -1357,6 +1469,15 @@ fn recover_single_function_pass(
         let reserve_scratch = std::env::var_os("OMEGA_RESEARCH_RESERVE_DIRECT_SCRATCH").is_some();
         #[cfg(not(feature = "allocation-research"))]
         let reserve_scratch = false;
+        let rewrite = if !pending_cold_splits.is_empty() {
+            flush_pending_cold_splits(
+                rewrite,
+                &mut pending_cold_splits_function,
+                &mut pending_cold_splits,
+            )
+        } else {
+            rewrite
+        };
         let mut rewrite = if !pending_spills.is_empty() {
             flush_pending_spills(
                 rewrite,

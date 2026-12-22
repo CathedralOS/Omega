@@ -158,14 +158,50 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
     cold
 }
 
-struct CallSiteInfo<'a> {
+#[derive(Clone, Copy)]
+struct IndexedCallSite {
     block_idx: usize,
     block_id: SelectedBlockId,
     inst_idx: usize,
     after_point: LiveRangePoint, // Point immediately after the call (`block_start + 2*inst_idx + 1`).
     is_cold: bool, // True when `block_idx` is a conditional cold call block in a natural loop.
-    clobbers: &'a [RegisterUnitId],
-    inst: &'a SelectedInstruction,
+}
+
+/// Reusable per-function state for `try_split_cold_call_register_with_state`.
+///
+/// `cold_blocks` depends only on CFG edges and dominance (invariant across the
+/// entire function recovery loop). The round state (`call_sites`, `pressure`,
+/// `range_by_reg`, and `rejected_candidates`) depends only on the immutable
+/// `(SelectedFunction, FunctionLiveRanges)` snapshot and is reused across every
+/// iteration within a round until a rewrite changes either `Arc`.
+#[derive(Default)]
+pub(crate) struct ColdCallSplitState {
+    cold_blocks: Option<Vec<bool>>,
+    has_cold_blocks: bool,
+    snapshot_function: Option<Arc<SelectedFunction>>,
+    snapshot_ranges: Option<Arc<FunctionLiveRanges>>,
+    round_valid: bool,
+    has_work: bool,
+    word_class: Option<register_model::RegisterClassId>,
+    call_sites: Vec<IndexedCallSite>,
+    pressure: Vec<bool>,
+    range_by_reg: Vec<u32>,
+    class_units: Vec<Option<UnitBitSet>>,
+    rejected_candidates: Vec<bool>,
+    component_non_cold: Vec<u8>, // 0 = unknown, 1 = no non-cold call crossed, 2 = crosses non-cold call.
+    pressure_scratch: Vec<isize>,
+    block_call_indices: Vec<usize>,
+}
+
+/// Planned cold-call split for one virtual register on the current immutable
+/// `SelectedFunction` snapshot, ready to be applied alone or in a batch.
+pub(crate) struct PlannedColdCallSplit<'env> {
+    pub(crate) candidate: VirtualRegisterId,
+    slot_id: LocalStorageSlotId,
+    descriptor: selected_instructions::SelectedLocalStorageSlot,
+    constraints: SpillAccessConstraints<'env>,
+    intervals_by_block: Vec<(usize, Vec<(usize, usize)>)>,
+    pub(crate) has_clobbers: bool,
 }
 
 fn clobbers_intersect_class(clobbers: &[RegisterUnitId], class_units: &UnitBitSet) -> bool {
@@ -173,28 +209,81 @@ fn clobbers_intersect_class(clobbers: &[RegisterUnitId], class_units: &UnitBitSe
 }
 
 // Block domains and disjoint live fragments follow program point order.
-// Visit only calls inside the half-open fragments, preserving instruction order.
-fn crossed_calls<'sites>(
-    sites: &'sites [CallSiteInfo<'sites>],
-    range: &'sites selected_instructions::VirtualLiveRange,
+// Visit only calls inside the half-open fragments, preserving instruction order,
+// using a monotonic cursor over `sites` instead of re-searching from index 0.
+struct CrossedCallsIter<'a> {
+    func: &'a SelectedFunction,
+    sites: &'a [IndexedCallSite],
+    fragments: &'a [selected_instructions::LiveRangeFragment],
     register: VirtualRegisterId,
-) -> impl Iterator<Item = &'sites CallSiteInfo<'sites>> {
-    range.fragments.iter().flat_map(move |fragment| {
-        let start = sites.partition_point(|site| site.after_point < fragment.start);
-        sites[start..]
-            .iter()
-            .take_while(move |site| site.after_point < fragment.end)
-            .filter(move |site| {
-                site.block_id == fragment.block
-                    && !site.inst.operands.iter().any(|operand| {
-                        operand.virtual_register == register
-                            && matches!(
-                                operand.access,
-                                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                            )
-                    })
-            })
-    })
+    frag_idx: usize,
+    site_idx: usize,
+}
+
+impl<'a> Iterator for CrossedCallsIter<'a> {
+    type Item = (IndexedCallSite, &'a [RegisterUnitId]);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let fragment = self.fragments.get(self.frag_idx)?;
+            if self.site_idx >= self.sites.len() {
+                return None;
+            }
+            if self.sites[self.site_idx].after_point < fragment.start {
+                let remaining = &self.sites[self.site_idx..];
+                self.site_idx +=
+                    remaining.partition_point(|site| site.after_point < fragment.start);
+                if self.site_idx >= self.sites.len() {
+                    return None;
+                }
+            }
+            let site = self.sites[self.site_idx];
+            if site.after_point >= fragment.end {
+                self.frag_idx += 1;
+                continue;
+            }
+            self.site_idx += 1;
+            if site.block_id != fragment.block {
+                continue;
+            }
+            let inst = &self.func.blocks[site.block_idx].instructions[site.inst_idx];
+            if inst.operands.iter().any(|operand| {
+                operand.virtual_register == self.register
+                    && matches!(
+                        operand.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    )
+            }) {
+                continue;
+            }
+            return Some((site, inst.clobbers.as_slice()));
+        }
+    }
+}
+
+fn crossed_calls<'a>(
+    func: &'a SelectedFunction,
+    sites: &'a [IndexedCallSite],
+    range: &'a selected_instructions::VirtualLiveRange,
+    register: VirtualRegisterId,
+) -> CrossedCallsIter<'a> {
+    let fragments = if sites.is_empty()
+        || range.fragments.is_empty()
+        || range.fragments.last().unwrap().end <= sites[0].after_point
+        || range.fragments[0].start > sites.last().unwrap().after_point
+    {
+        &[][..]
+    } else {
+        range.fragments.as_slice()
+    };
+    CrossedCallsIter {
+        func,
+        sites,
+        fragments,
+        register,
+        frag_idx: 0,
+        site_idx: 0,
+    }
 }
 
 fn build_block_call_intervals(
@@ -579,46 +668,159 @@ fn peak_pressure(
     cold: &[bool],
     class: register_model::RegisterClassId,
 ) -> Vec<usize> {
-    let mut changes = vec![Vec::<isize>::new(); cold.len()];
+    let block_count = cold.len();
+    let mut peaks = vec![0usize; block_count];
+    let mut block_offsets = vec![u32::MAX; block_count];
+    let mut total_slots = 0usize;
+    for block_index in 0..block_count {
+        if cold[block_index] {
+            let domain = &ranges.block_domains[block_index];
+            let len = (domain.end.0 - domain.start.0) as usize + 1;
+            block_offsets[block_index] = total_slots as u32;
+            total_slots += len;
+        }
+    }
+    if total_slots == 0 {
+        return peaks;
+    }
+    let mut scratch = vec![0isize; total_slots];
+    let fast_block_index = |block_id: SelectedBlockId| -> Option<usize> {
+        let direct = block_id.0 as usize;
+        if function
+            .blocks
+            .get(direct)
+            .is_some_and(|block| block.id == block_id)
+        {
+            Some(direct)
+        } else {
+            function.block_index(block_id)
+        }
+    };
     for range in ranges
         .virtual_registers
         .iter()
         .filter(|range| range.class == class)
     {
         for fragment in &range.fragments {
-            let Some(index) = function.block_index(fragment.block) else {
+            let Some(index) = fast_block_index(fragment.block) else {
                 continue;
             };
-            if !cold[index] {
+            let base = block_offsets[index];
+            if base == u32::MAX {
                 continue;
             }
             let domain = &ranges.block_domains[index];
-            let counts = &mut changes[index];
-            if counts.is_empty() {
-                counts.resize((domain.end.0 - domain.start.0) as usize + 1, 0);
-            }
-            counts[(fragment.start.0 - domain.start.0) as usize] += 1;
-            counts[(fragment.end.0 - domain.start.0) as usize] -= 1;
+            let base = base as usize;
+            scratch[base + (fragment.start.0 - domain.start.0) as usize] += 1;
+            scratch[base + (fragment.end.0 - domain.start.0) as usize] -= 1;
         }
     }
-    changes
-        .into_iter()
-        .map(|counts| {
-            let mut live = 0;
-            counts
-                .into_iter()
-                .map(|delta| {
-                    live += delta;
-                    live as usize
-                })
-                .max()
-                .unwrap_or(0)
-        })
-        .collect()
+    for block_index in 0..block_count {
+        let base = block_offsets[block_index];
+        if base == u32::MAX {
+            continue;
+        }
+        let domain = &ranges.block_domains[block_index];
+        let len = (domain.end.0 - domain.start.0) as usize + 1;
+        let base = base as usize;
+        let mut live = 0isize;
+        let mut max_live = 0usize;
+        for &delta in &scratch[base..base + len] {
+            live += delta;
+            if live > 0 {
+                max_live = max_live.max(live as usize);
+            }
+        }
+        peaks[block_index] = max_live;
+    }
+    peaks
+}
+
+/// Half-open fragments let a dying operand and its replacement share a home.
+fn peak_pressure_into(
+    function: &SelectedFunction,
+    ranges: &FunctionLiveRanges,
+    cold: &[bool],
+    class: register_model::RegisterClassId,
+    capacity: usize,
+    scratch: &mut Vec<isize>,
+    out_over_capacity: &mut Vec<bool>,
+) {
+    let block_count = cold.len();
+    out_over_capacity.clear();
+    out_over_capacity.resize(block_count, false);
+    // Pack only cold blocks into one flat difference-array scratch buffer to
+    // avoid allocating one `Vec<isize>` per block.
+    let mut block_offsets = vec![u32::MAX; block_count];
+    let mut total_slots = 0usize;
+    for block_index in 0..block_count {
+        if cold[block_index] {
+            let domain = &ranges.block_domains[block_index];
+            let len = (domain.end.0 - domain.start.0) as usize + 1;
+            block_offsets[block_index] = total_slots as u32;
+            total_slots += len;
+        }
+    }
+    if total_slots == 0 {
+        return;
+    }
+    if scratch.len() < total_slots {
+        scratch.resize(total_slots, 0);
+    }
+    scratch[..total_slots].fill(0);
+    let fast_block_index = |block_id: SelectedBlockId| -> Option<usize> {
+        let direct = block_id.0 as usize;
+        if function
+            .blocks
+            .get(direct)
+            .is_some_and(|block| block.id == block_id)
+        {
+            Some(direct)
+        } else {
+            function.block_index(block_id)
+        }
+    };
+    for range in ranges
+        .virtual_registers
+        .iter()
+        .filter(|range| range.class == class)
+    {
+        for fragment in &range.fragments {
+            let Some(index) = fast_block_index(fragment.block) else {
+                continue;
+            };
+            let base = block_offsets[index];
+            if base == u32::MAX {
+                continue;
+            }
+            let domain = &ranges.block_domains[index];
+            let base = base as usize;
+            scratch[base + (fragment.start.0 - domain.start.0) as usize] += 1;
+            scratch[base + (fragment.end.0 - domain.start.0) as usize] -= 1;
+        }
+    }
+    for block_index in 0..block_count {
+        let base = block_offsets[block_index];
+        if base == u32::MAX {
+            continue;
+        }
+        let domain = &ranges.block_domains[block_index];
+        let len = (domain.end.0 - domain.start.0) as usize + 1;
+        let base = base as usize;
+        let mut live = 0isize;
+        for &delta in &scratch[base..base + len] {
+            live += delta;
+            if live > capacity as isize {
+                out_over_capacity[block_index] = true;
+                break;
+            }
+        }
+    }
 }
 
 /// Split one candidate around conditional calls or an over-capacity block
 /// body. Both forms share the same unit-effect and settlement checks.
+#[cfg(test)]
 pub(crate) fn try_split_cold_call_register(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,
@@ -628,85 +830,174 @@ pub(crate) fn try_split_cold_call_register(
     environment: &ValidatedTargetRegisterEnvironment,
     dominance: &BlockDominance,
 ) -> Option<(VirtualRegisterId, SelectedProgram)> {
+    let mut state = ColdCallSplitState::default();
+    try_split_cold_call_register_with_state(
+        source,
+        function_index,
+        &Arc::new(ranges.clone()),
+        candidates,
+        same_home,
+        environment,
+        dominance,
+        &mut state,
+    )
+}
+
+/// Stateful variant of `try_split_cold_call_register` that plans one split
+/// without mutating `source` so callers can batch disjoint cold-call splits
+/// in a single rewrite pass per round.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_cold_call_split_with_state<'env>(
+    source: &impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    ranges_arc: &Arc<FunctionLiveRanges>,
+    candidates: impl FnOnce() -> Vec<VirtualRegisterId>,
+    same_home: &SameHomeComponents,
+    environment: &'env ValidatedTargetRegisterEnvironment,
+    dominance: &BlockDominance,
+    state: &mut ColdCallSplitState,
+) -> Option<PlannedColdCallSplit<'env>> {
     let plan = source.selected_plan();
-    let func = plan.functions.get(function_index)?;
-    let cold_blocks = conditional_loop_blocks(func, dominance);
-    if !cold_blocks.iter().any(|&b| b) {
+    let func_arc = plan.functions.shared_at(function_index)?;
+    let func = func_arc.as_ref();
+    let ranges = ranges_arc.as_ref();
+    if state.cold_blocks.is_none() {
+        let cold_blocks = conditional_loop_blocks(func, dominance);
+        state.has_cold_blocks = cold_blocks.iter().any(|&b| b);
+        state.cold_blocks = Some(cold_blocks);
+    }
+    if !state.has_cold_blocks {
         return None;
     }
 
-    // Collect all body call sites with clobbers across the function.
-    let mut call_sites: Vec<CallSiteInfo<'_>> = Vec::new();
-    for (block_idx, sb) in func.blocks.iter().enumerate() {
-        let domain = ranges.block_domains.get(block_idx)?;
-        if domain.block != sb.id {
-            return None;
-        }
-        let expected_len = (sb.instructions.len() as u32)
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(2));
-        if expected_len.and_then(|n| domain.start.0.checked_add(n)) != Some(domain.end.0) {
-            return None;
-        }
-        let is_cold = cold_blocks[block_idx];
-        for (inst_idx, inst) in sb.instructions.iter().enumerate() {
-            if is_body_call_with_clobbers(inst) {
-                let after_point = LiveRangePoint(domain.start.0 + (inst_idx as u32) * 2 + 1);
-                call_sites.push(CallSiteInfo {
-                    block_idx,
-                    block_id: sb.id,
-                    inst_idx,
-                    after_point,
-                    is_cold,
-                    clobbers: &inst.clobbers,
-                    inst,
-                });
-            }
-        }
-    }
-
-    let (word_class, capacity) = word_capacity(environment)?;
-    let pressure = peak_pressure(func, ranges, &cold_blocks, word_class)
-        .into_iter()
-        .map(|peak| peak > capacity)
-        .collect::<Vec<_>>();
-    if !pressure.iter().any(|&over| over) && !call_sites.iter().any(|site| site.is_cold) {
-        return None;
-    }
+    let snapshot_matches = state
+        .snapshot_function
+        .as_ref()
+        .is_some_and(|existing| Arc::ptr_eq(existing, &func_arc))
+        && state
+            .snapshot_ranges
+            .as_ref()
+            .is_some_and(|existing| Arc::ptr_eq(existing, ranges_arc));
 
     let model = environment.physical().model();
     let reserved = environment.reservations().reserved_units();
-    let mut class_units: Vec<Option<UnitBitSet>> = vec![None; model.classes.len()];
-
-    // Index ranges by virtual register ID for O(1) lookup.
-    let max_reg_id = func
-        .virtual_registers
-        .iter()
-        .map(|r| r.id.0 as usize)
-        .max()
-        .unwrap_or(0);
-    let mut range_by_reg = vec![u32::MAX; max_reg_id + 1];
-    for (idx, r) in ranges.virtual_registers.iter().enumerate() {
-        if (r.virtual_register.0 as usize) < range_by_reg.len() {
-            range_by_reg[r.virtual_register.0 as usize] = idx as u32;
-        }
+    if state.class_units.len() < model.classes.len() {
+        state.class_units.resize(model.classes.len(), None);
     }
 
-    let mut block_call_indices: Vec<usize> = Vec::new();
+    if !snapshot_matches {
+        state.snapshot_function = Some(Arc::clone(&func_arc));
+        state.snapshot_ranges = Some(Arc::clone(ranges_arc));
+        state.round_valid = false;
+        state.has_work = false;
+        state.call_sites.clear();
+        let cold_blocks = state.cold_blocks.as_deref().unwrap();
+        let mut domain_ok = true;
+        for (block_idx, sb) in func.blocks.iter().enumerate() {
+            let Some(domain) = ranges.block_domains.get(block_idx) else {
+                domain_ok = false;
+                break;
+            };
+            if domain.block != sb.id {
+                domain_ok = false;
+                break;
+            }
+            let expected_len = (sb.instructions.len() as u32)
+                .checked_add(1)
+                .and_then(|n| n.checked_mul(2));
+            if expected_len.and_then(|n| domain.start.0.checked_add(n)) != Some(domain.end.0) {
+                domain_ok = false;
+                break;
+            }
+            let is_cold = cold_blocks[block_idx];
+            for (inst_idx, inst) in sb.instructions.iter().enumerate() {
+                if is_body_call_with_clobbers(inst) {
+                    let after_point = LiveRangePoint(domain.start.0 + (inst_idx as u32) * 2 + 1);
+                    state.call_sites.push(IndexedCallSite {
+                        block_idx,
+                        block_id: sb.id,
+                        inst_idx,
+                        after_point,
+                        is_cold,
+                    });
+                }
+            }
+        }
+        if !domain_ok {
+            return None;
+        }
+        let (word_class, capacity) = word_capacity(environment)?;
+        state.word_class = Some(word_class);
+        peak_pressure_into(
+            func,
+            ranges,
+            cold_blocks,
+            word_class,
+            capacity,
+            &mut state.pressure_scratch,
+            &mut state.pressure,
+        );
+        state.round_valid = true;
+        state.has_work = state.pressure.iter().any(|&over| over)
+            || state.call_sites.iter().any(|site| site.is_cold);
+        if !state.has_work {
+            return None;
+        }
+        let max_reg_id = func
+            .virtual_registers
+            .iter()
+            .map(|r| r.id.0 as usize)
+            .max()
+            .unwrap_or(0);
+        state.range_by_reg.clear();
+        state.range_by_reg.resize(max_reg_id + 1, u32::MAX);
+        for (idx, r) in ranges.virtual_registers.iter().enumerate() {
+            if (r.virtual_register.0 as usize) < state.range_by_reg.len() {
+                state.range_by_reg[r.virtual_register.0 as usize] = idx as u32;
+            }
+        }
+        state.rejected_candidates.clear();
+        state.rejected_candidates.resize(max_reg_id + 1, false);
+        state.component_non_cold.clear();
+        state.component_non_cold.resize(max_reg_id + 1, 0);
+    }
+
+    if !state.round_valid || !state.has_work {
+        return None;
+    }
+    let word_class = state.word_class?;
+
     for candidate in candidates() {
+        let candidate_slot = candidate.0 as usize;
+        if state
+            .rejected_candidates
+            .get(candidate_slot)
+            .copied()
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let mark_rejected = |rejected: &mut [bool]| {
+            if let Some(slot) = rejected.get_mut(candidate_slot) {
+                *slot = true;
+            }
+        };
         let Some(vreg) = func.virtual_register(candidate) else {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         };
         if vreg.entry_fixed_view.is_some()
             || vreg.origin == VirtualRegisterOrigin::ActivationOwner
             || super::runtime_spill::is_foreign_call_return_transport(func, vreg)
         {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         }
         let Some(class) = model.class(vreg.class) else {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         };
-        let units = class_units[usize::from(vreg.class.0)].get_or_insert_with(|| {
+        let units = state.class_units[usize::from(vreg.class.0)].get_or_insert_with(|| {
             let mut units = UnitBitSet::default();
             for &view_id in &class.views {
                 if let Some(view) = model.view(view_id)
@@ -724,38 +1015,57 @@ pub(crate) fn try_split_cold_call_register(
             units
         });
         let Some(width) = spill_width_for_register(vreg) else {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         };
         let Ok(constraints) = verify_spill_constraints(environment, vreg, width, false) else {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         };
         if constraints.bits_conversion.is_some() {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         }
 
         // Verify no member of `candidate`'s same-home component crosses a
         // non-cold call (otherwise splitting only in cold blocks cannot unlock
-        // caller-saved registers for this component).
-        let component_members = same_home.members_slice(candidate);
-        let crosses_non_cold = component_members.iter().any(|&member| {
-            let Some(&r_idx) = range_by_reg.get(member.0 as usize) else {
-                return false;
-            };
-            if r_idx == u32::MAX {
-                return false;
+        // caller-saved registers for this component). Memoize by component
+        // leader so multi-member components are scanned at most once per round.
+        let leader_slot = same_home.leader(candidate).0 as usize;
+        let crosses_non_cold = match state.component_non_cold.get(leader_slot).copied() {
+            Some(1) => false,
+            Some(2) => true,
+            _ => {
+                let component_members = same_home.members_slice(candidate);
+                let result = component_members.iter().any(|&member| {
+                    let Some(&r_idx) = state.range_by_reg.get(member.0 as usize) else {
+                        return false;
+                    };
+                    if r_idx == u32::MAX {
+                        return false;
+                    }
+                    let r = &ranges.virtual_registers[r_idx as usize];
+                    crossed_calls(func, &state.call_sites, r, member).any(|(site, clobbers)| {
+                        !site.is_cold && clobbers_intersect_class(clobbers, units)
+                    })
+                });
+                if let Some(slot) = state.component_non_cold.get_mut(leader_slot) {
+                    *slot = if result { 2 } else { 1 };
+                }
+                result
             }
-            let r = &ranges.virtual_registers[r_idx as usize];
-            crossed_calls(&call_sites, r, member)
-                .any(|site| !site.is_cold && clobbers_intersect_class(site.clobbers, units))
-        });
+        };
         if crosses_non_cold {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         }
 
-        let Some(&cand_r_idx) = range_by_reg.get(candidate.0 as usize) else {
+        let Some(&cand_r_idx) = state.range_by_reg.get(candidate.0 as usize) else {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         };
         if cand_r_idx == u32::MAX {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         }
         let cand_range = &ranges.virtual_registers[cand_r_idx as usize];
@@ -764,16 +1074,16 @@ pub(crate) fn try_split_cold_call_register(
         // save/reload intervals (`call_sites` is strictly ascending by `(block_idx, inst_idx)`).
         let mut intervals_by_block: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
         let mut current_block_idx: Option<usize> = None;
-        block_call_indices.clear();
+        state.block_call_indices.clear();
         let mut valid = true;
-        for site in crossed_calls(&call_sites, cand_range, candidate) {
-            if site.is_cold && clobbers_intersect_class(site.clobbers, units) {
+        for (site, clobbers) in crossed_calls(func, &state.call_sites, cand_range, candidate) {
+            if site.is_cold && clobbers_intersect_class(clobbers, units) {
                 if let Some(prev_block) = current_block_idx
                     && prev_block != site.block_idx
                 {
                     if let Some(intervals) = build_block_call_intervals(
                         &func.blocks[prev_block],
-                        &block_call_indices,
+                        &state.block_call_indices,
                         candidate,
                     ) {
                         intervals_by_block.push((prev_block, intervals));
@@ -781,16 +1091,18 @@ pub(crate) fn try_split_cold_call_register(
                         valid = false;
                         break;
                     }
-                    block_call_indices.clear();
+                    state.block_call_indices.clear();
                 }
                 current_block_idx = Some(site.block_idx);
-                block_call_indices.push(site.inst_idx);
+                state.block_call_indices.push(site.inst_idx);
             }
         }
         if valid && let Some(last_block) = current_block_idx {
-            if let Some(intervals) =
-                build_block_call_intervals(&func.blocks[last_block], &block_call_indices, candidate)
-            {
+            if let Some(intervals) = build_block_call_intervals(
+                &func.blocks[last_block],
+                &state.block_call_indices,
+                candidate,
+            ) {
                 intervals_by_block.push((last_block, intervals));
             } else {
                 valid = false;
@@ -800,20 +1112,34 @@ pub(crate) fn try_split_cold_call_register(
         // an operand or overwrite a definition with the saved entry value.
         if valid && vreg.class == word_class {
             for fragment in &cand_range.fragments {
-                let block_index = func.block_index(fragment.block)?;
-                if !pressure[block_index] {
+                let block_index = {
+                    let direct = fragment.block.0 as usize;
+                    if func
+                        .blocks
+                        .get(direct)
+                        .is_some_and(|block| block.id == fragment.block)
+                    {
+                        direct
+                    } else {
+                        func.block_index(fragment.block)?
+                    }
+                };
+                if !state.pressure[block_index] {
                     continue;
                 }
                 let domain = &ranges.block_domains[block_index];
                 let block = &func.blocks[block_index];
                 if fragment.start != domain.start
                     || fragment.end != domain.end
-                    || block.instructions.iter().any(|instruction| {
-                        instruction
-                            .operands
-                            .iter()
-                            .any(|operand| operand.virtual_register == candidate)
-                    })
+                    || (func
+                        .blocks
+                        .block_references_register(block_index, candidate)
+                        && block.instructions.iter().any(|instruction| {
+                            instruction
+                                .operands
+                                .iter()
+                                .any(|operand| operand.virtual_register == candidate)
+                        }))
                 {
                     continue;
                 }
@@ -829,6 +1155,7 @@ pub(crate) fn try_split_cold_call_register(
             }
         }
         if !valid || intervals_by_block.is_empty() {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         }
 
@@ -877,7 +1204,8 @@ pub(crate) fn try_split_cold_call_register(
                     .copied(),
             );
         }
-        if !before_call_clobbers.is_empty() || !after_call_clobbers.is_empty() {
+        let has_clobbers = !before_call_clobbers.is_empty() || !after_call_clobbers.is_empty();
+        if has_clobbers {
             let mut before_call_positions = Vec::new();
             before_call_positions.resize_with(func.blocks.len(), BlockUsePositions::default);
             let mut after_call_positions = Vec::new();
@@ -903,6 +1231,7 @@ pub(crate) fn try_split_cold_call_register(
             )
             .is_err()
             {
+                mark_rejected(&mut state.rejected_candidates);
                 continue;
             }
         }
@@ -915,113 +1244,196 @@ pub(crate) fn try_split_cold_call_register(
             .iter()
             .any(|slot| slot.id == slot_id)
         {
+            mark_rejected(&mut state.rejected_candidates);
             continue;
         }
+        // Mark candidate as handled for this snapshot so a batched round will
+        // never plan two cold-call splits for the same virtual register.
+        mark_rejected(&mut state.rejected_candidates);
         let descriptor = constraints.transfer_kind.descriptor();
-        let mut next_inst = next_instruction_id(func)?;
-        let mut next_reg = next_register_id(func)?;
+        return Some(PlannedColdCallSplit {
+            candidate,
+            slot_id,
+            descriptor: SelectedLocalStorageSlot {
+                id: slot_id,
+                byte_size: descriptor.byte_size,
+                alignment: descriptor.alignment,
+            },
+            constraints,
+            intervals_by_block,
+            has_clobbers,
+        });
+    }
 
-        let mut transformed = plan.clone();
-        let rewrite_ok = transformed.functions.function_parts_mut(
-            function_index,
-            |local_storage_slots, virtual_registers, boundary_settlements, blocks| -> Option<()> {
-                local_storage_slots.push(SelectedLocalStorageSlot {
-                    id: slot_id,
-                    byte_size: descriptor.byte_size,
-                    alignment: descriptor.alignment,
-                });
-                let mut added_vregs = Vec::new();
-                for (block_idx, intervals) in intervals_by_block {
-                    let block = &blocks[block_idx];
-                    let block_id = block.id;
-                    let carries_settlements =
-                        boundary_settlements.iter().any(|s| s.block == block_id);
-                    let (mut boundaries, mut positions) =
-                        settlement_gaps::gap_tables(carries_settlements, block);
-                    let mut new_insts =
-                        Vec::with_capacity(block.instructions.len() + intervals.len() * 4);
-                    let mut interval_pos = 0usize;
-                    for (inst_idx, inst) in block.instructions.iter().enumerate() {
-                        settlement_gaps::push_position(
-                            &mut boundaries,
-                            carries_settlements,
-                            new_insts.len(),
-                        )?;
-                        let is_start = intervals
-                            .get(interval_pos)
-                            .is_some_and(|&(start, _)| start == inst_idx);
-                        if is_start {
-                            emit_cold_store(
-                                &constraints,
-                                slot_id,
-                                candidate,
-                                &mut next_inst,
-                                &mut next_reg,
-                                &mut added_vregs,
-                                &mut new_insts,
-                            )?;
-                        }
-                        settlement_gaps::push_position(
-                            &mut positions,
-                            carries_settlements,
-                            new_insts.len(),
-                        )?;
-                        new_insts.push(inst.clone());
-                        let is_end = intervals
-                            .get(interval_pos)
-                            .is_some_and(|&(_, end)| end == inst_idx);
-                        if is_end {
-                            emit_cold_reload(
-                                &constraints,
-                                slot_id,
-                                candidate,
-                                &mut next_inst,
-                                &mut next_reg,
-                                &mut added_vregs,
-                                &mut new_insts,
-                            )?;
-                            interval_pos += 1;
-                        }
-                    }
+    None
+}
+
+/// Apply one or more disjoint `PlannedColdCallSplit` rewrites to `plan` in a
+/// single pass over each touched block.
+pub(crate) fn apply_cold_call_splits_batch(
+    mut plan: selected_instructions::SelectedInstructionPlan,
+    function_index: usize,
+    batch: Vec<PlannedColdCallSplit<'_>>,
+) -> Option<selected_instructions::SelectedInstructionPlan> {
+    if batch.is_empty() {
+        return Some(plan);
+    }
+    let func = plan.functions.get(function_index)?;
+    let mut next_inst = next_instruction_id(func)?;
+    let mut next_reg = next_register_id(func)?;
+
+    // Collect per-block start/end events across all planned splits in batch order.
+    let mut touched_blocks: Vec<usize> = Vec::new();
+    let mut start_events: Vec<(usize, usize, usize)> = Vec::new(); // (block_idx, inst_idx, batch_idx)
+    let mut end_events: Vec<(usize, usize, usize)> = Vec::new(); // (block_idx, inst_idx, batch_idx)
+    for (batch_idx, planned) in batch.iter().enumerate() {
+        for &(block_idx, ref intervals) in &planned.intervals_by_block {
+            touched_blocks.push(block_idx);
+            for &(start, end) in intervals {
+                start_events.push((block_idx, start, batch_idx));
+                end_events.push((block_idx, end, batch_idx));
+            }
+        }
+    }
+    touched_blocks.sort_unstable();
+    touched_blocks.dedup();
+    start_events.sort_unstable();
+    end_events.sort_unstable();
+
+    plan.functions.function_parts_mut(
+        function_index,
+        |local_storage_slots, virtual_registers, boundary_settlements, blocks| -> Option<()> {
+            for planned in &batch {
+                local_storage_slots.push(planned.descriptor.clone());
+            }
+            let mut added_vregs = Vec::new();
+            let mut start_cursor = 0usize;
+            let mut end_cursor = 0usize;
+            for block_idx in touched_blocks {
+                let block = &blocks[block_idx];
+                let block_id = block.id;
+                let carries_settlements = boundary_settlements.iter().any(|s| s.block == block_id);
+                let (mut boundaries, mut positions) =
+                    settlement_gaps::gap_tables(carries_settlements, block);
+                let block_start_begin = start_cursor;
+                while start_cursor < start_events.len() && start_events[start_cursor].0 == block_idx
+                {
+                    start_cursor += 1;
+                }
+                let block_starts = &start_events[block_start_begin..start_cursor];
+                let block_end_begin = end_cursor;
+                while end_cursor < end_events.len() && end_events[end_cursor].0 == block_idx {
+                    end_cursor += 1;
+                }
+                let block_ends = &end_events[block_end_begin..end_cursor];
+                let mut new_insts = Vec::with_capacity(
+                    block.instructions.len() + (block_starts.len() + block_ends.len()) * 2,
+                );
+                let mut s_pos = 0usize;
+                let mut e_pos = 0usize;
+                for (inst_idx, inst) in block.instructions.iter().enumerate() {
                     settlement_gaps::push_position(
                         &mut boundaries,
                         carries_settlements,
                         new_insts.len(),
                     )?;
+                    while s_pos < block_starts.len() && block_starts[s_pos].1 == inst_idx {
+                        let planned = &batch[block_starts[s_pos].2];
+                        emit_cold_store(
+                            &planned.constraints,
+                            planned.slot_id,
+                            planned.candidate,
+                            &mut next_inst,
+                            &mut next_reg,
+                            &mut added_vregs,
+                            &mut new_insts,
+                        )?;
+                        s_pos += 1;
+                    }
                     settlement_gaps::push_position(
                         &mut positions,
                         carries_settlements,
                         new_insts.len(),
                     )?;
-                    if carries_settlements {
-                        settlement_gaps::remap(
-                            boundary_settlements,
-                            &boundaries,
-                            &positions,
-                            block_id,
+                    new_insts.push(inst.clone());
+                    while e_pos < block_ends.len() && block_ends[e_pos].1 == inst_idx {
+                        let planned = &batch[block_ends[e_pos].2];
+                        emit_cold_reload(
+                            &planned.constraints,
+                            planned.slot_id,
+                            planned.candidate,
+                            &mut next_inst,
+                            &mut next_reg,
+                            &mut added_vregs,
+                            &mut new_insts,
                         )?;
+                        e_pos += 1;
                     }
-                    let terminator = block.terminator.clone();
-                    blocks.replace_block_contents(block_idx, new_insts, terminator);
                 }
-                virtual_registers.extend(added_vregs);
-                Some(())
-            },
-        );
-        if rewrite_ok.is_none() {
-            continue;
-        }
-        return Some((
-            candidate,
-            SelectedProgram {
-                plan: Arc::new(transformed),
-                optimization_unit: source.optimization_unit_identity(),
-                work_schedule: source.work_schedule_identity(),
-            },
-        ));
-    }
+                settlement_gaps::push_position(
+                    &mut boundaries,
+                    carries_settlements,
+                    new_insts.len(),
+                )?;
+                settlement_gaps::push_position(
+                    &mut positions,
+                    carries_settlements,
+                    new_insts.len(),
+                )?;
+                if carries_settlements {
+                    settlement_gaps::remap(
+                        boundary_settlements,
+                        &boundaries,
+                        &positions,
+                        block_id,
+                    )?;
+                }
+                let terminator = block.terminator.clone();
+                blocks.replace_block_contents(block_idx, new_insts, terminator);
+            }
+            virtual_registers.extend(added_vregs);
+            Some(())
+        },
+    )?;
+    Some(plan)
+}
 
-    None
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn try_split_cold_call_register_with_state(
+    source: &impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    ranges_arc: &Arc<FunctionLiveRanges>,
+    candidates: impl FnOnce() -> Vec<VirtualRegisterId>,
+    same_home: &SameHomeComponents,
+    environment: &ValidatedTargetRegisterEnvironment,
+    dominance: &BlockDominance,
+    state: &mut ColdCallSplitState,
+) -> Option<(VirtualRegisterId, SelectedProgram)> {
+    let planned = plan_cold_call_split_with_state(
+        source,
+        function_index,
+        ranges_arc,
+        candidates,
+        same_home,
+        environment,
+        dominance,
+        state,
+    )?;
+    let candidate = planned.candidate;
+    let transformed = apply_cold_call_splits_batch(
+        source.selected_plan().clone(),
+        function_index,
+        vec![planned],
+    )?;
+    Some((
+        candidate,
+        SelectedProgram {
+            plan: Arc::new(transformed),
+            optimization_unit: source.optimization_unit_identity(),
+            work_schedule: source.work_schedule_identity(),
+        },
+    ))
 }
 
 #[cfg(test)]
