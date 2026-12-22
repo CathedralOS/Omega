@@ -47,19 +47,13 @@ public machine test_ieee_basic_ops_neg_abs_copysign_classify_min_max()
     require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_negate(pos_zero), neg_zero));
     require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_negate(neg_zero), pos_zero));
     require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_negate(one_f64), neg_one_f64));
-    require_true(|ibl|::prove_ieee_negate_involution(|ibl|::IEEE_FMT_BINARY64, nan_val).proved);
-    require_true(|ibl|::prove_ieee_negate_involution(|ibl|::IEEE_FMT_BINARY64, neg_inf).proved);
-    require_true(|ibl|::prove_ieee_negate_involution(|ibl|::IEEE_FMT_BINARY64, neg_zero).proved);
-    require_true(|ibl|::prove_ieee_negate_involution(|ibl|::IEEE_FMT_BINARY64, neg_one_f64).proved);
-
-    // Abs + copysign laws.
-    require_true(|ibl|::prove_ieee_abs_laws(|ibl|::IEEE_FMT_BINARY64, nan_val).proved);
-    require_true(|ibl|::prove_ieee_abs_laws(|ibl|::IEEE_FMT_BINARY64, neg_inf).proved);
-    require_true(|ibl|::prove_ieee_abs_laws(|ibl|::IEEE_FMT_BINARY64, neg_zero).proved);
-    require_true(|ibl|::prove_ieee_abs_laws(|ibl|::IEEE_FMT_BINARY64, neg_one_f64).proved);
-    require_true(|ibl|::prove_ieee_copysign_laws(|ibl|::IEEE_FMT_BINARY64, one_f64, neg_zero).proved);
-    require_true(|ibl|::prove_ieee_copysign_laws(|ibl|::IEEE_FMT_BINARY64, neg_zero, pos_inf).proved);
-    require_true(|ibl|::prove_ieee_copysign_laws(|ibl|::IEEE_FMT_BINARY64, nan_val, neg_one_f64).proved);
+    check_sign(nan_val);
+    check_sign(neg_inf);
+    check_sign(neg_zero);
+    check_sign(neg_one_f64);
+    check_copysign(one_f64, neg_zero);
+    check_copysign(neg_zero, pos_inf);
+    check_copysign(nan_val, neg_one_f64);
 
     // All 9 IEEE classifications in Binary64 and Binary32.
     require_true(|ibl|::ieee_classify(|ibl|::IEEE_FMT_BINARY64, sub_pos_f64) == |ibl|::IEEE_CLASS_POS_SUBNORMAL);
@@ -71,11 +65,11 @@ public machine test_ieee_basic_ops_neg_abs_copysign_classify_min_max()
     require_true(|ibl|::ieee_classify(|ibl|::IEEE_FMT_BINARY32, norm_pos_f32) == |ibl|::IEEE_CLASS_POS_NORMAL);
     require_true(|ibl|::ieee_classify(|ibl|::IEEE_FMT_BINARY32, norm_neg_f32) == |ibl|::IEEE_CLASS_NEG_NORMAL);
 
-    // Min, max, and special-value theorem builders.
+    // Min, max and special values.
     require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_min(one_f64, neg_one_f64), neg_one_f64));
     require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_max(one_f64, neg_one_f64), one_f64));
-    require_true(|ibl|::prove_ieee_special_value_laws(|ibl|::IEEE_FMT_BINARY32).proved);
-    require_true(|ibl|::prove_ieee_special_value_laws(|ibl|::IEEE_FMT_BINARY64).proved);
+    check_special_values(|ibl|::IEEE_FMT_BINARY32);
+    check_special_values(|ibl|::IEEE_FMT_BINARY64);
 }
 
 public machine test_ieee_widen_32_to_64_and_narrow_64_to_32_roundtrip()
@@ -96,18 +90,18 @@ public machine test_ieee_widen_32_to_64_and_narrow_64_to_32_roundtrip()
     require_true(|ibl|::ieee_meaning_to_f64_bits(|ibl|::ieee_widen_32_to_64(pi_32)) == 4614256656748904448u64);
     require_true(|ibl|::ieee_meaning_to_f64_bits(|ibl|::ieee_widen_32_to_64(max_fin_32)) == 5183643170566569984u64);
 
-    require_true(|ibl|::prove_ieee_narrow_widen_32(|ibl|::ieee_nan()).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(|ibl|::ieee_pos_inf()).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(|ibl|::ieee_neg_inf()).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(|ibl|::ieee_pos_zero()).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(|ibl|::ieee_neg_zero()).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(min_sub_32).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(|ibl|::ieee_negate(min_sub_32)).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(mid_sub_32).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(max_sub_32).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(min_norm_32).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(pi_32).proved);
-    require_true(|ibl|::prove_ieee_narrow_widen_32(max_fin_32).proved);
+    check_roundtrip(|ibl|::ieee_nan());
+    check_roundtrip(|ibl|::ieee_pos_inf());
+    check_roundtrip(|ibl|::ieee_neg_inf());
+    check_roundtrip(|ibl|::ieee_pos_zero());
+    check_roundtrip(|ibl|::ieee_neg_zero());
+    check_roundtrip(min_sub_32);
+    check_roundtrip(|ibl|::ieee_negate(min_sub_32));
+    check_roundtrip(mid_sub_32);
+    check_roundtrip(max_sub_32);
+    check_roundtrip(min_norm_32);
+    check_roundtrip(pi_32);
+    check_roundtrip(max_fin_32);
 
     // Narrowing Binary64 -> Binary32 rounding edge cases (ties-to-even, subnormal carry, overflow).
     let tie_down_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182419068452864u64); // 0x3ff0_0000_1000_0000
@@ -128,7 +122,7 @@ public machine test_ieee_widen_32_to_64_and_narrow_64_to_32_roundtrip()
     require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_narrow_64_to_32(|ibl|::ieee_negate(huge_64)), |ibl|::ieee_neg_inf()));
 }
 
-public machine test_ieee_rounded_arithmetic_and_theorem_builders()
+public machine test_ieee_rounded_arithmetic()
     satisfies IeeeArithmeticTests::run
     crashes? Trap {
     let f64_fmt: u8 = |ibl|::IEEE_FMT_BINARY64;
@@ -150,39 +144,39 @@ public machine test_ieee_rounded_arithmetic_and_theorem_builders()
     let neg_max_64: |imo|::IeeeMeaning = |ibl|::ieee_negate(max_64);
 
     // Exact cancellation: 1.0 + (-1.0) = +0.0 (RNE), -0.0 (RTN).
-    require_true(|ibl|::prove_ieee_add_exact_witness(f64_fmt, rne, one_64, neg_one_64, pos_zero).proved);
-    require_true(|ibl|::prove_ieee_add_exact_witness(f64_fmt, rtn, one_64, neg_one_64, neg_zero).proved);
-    // Negative twin: wrong expected witness must fail closed.
-    require_true(!|ibl|::prove_ieee_add_exact_witness(f64_fmt, rne, one_64, neg_one_64, neg_zero).proved);
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f64_fmt, rne, one_64, neg_one_64), pos_zero));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f64_fmt, rtn, one_64, neg_one_64), neg_zero));
+    // Check that the sign of an exact zero matters.
+    require_true(!|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f64_fmt, rne, one_64, neg_one_64), neg_zero));
 
     // Huge gap add/sub across all four IEEE-754 rounding directions.
-    require_true(|ibl|::prove_ieee_add_exact_witness(f64_fmt, rne, one_64, tiny_64, one_64).proved);
-    require_true(|ibl|::prove_ieee_add_exact_witness(f64_fmt, rtp, one_64, tiny_64, next_up_one).proved);
-    require_true(|ibl|::prove_ieee_sub_exact_witness(f64_fmt, rne, one_64, tiny_64, one_64).proved);
-    require_true(|ibl|::prove_ieee_sub_exact_witness(f64_fmt, rtz, one_64, tiny_64, next_down_one).proved);
-    require_true(|ibl|::prove_ieee_sub_exact_witness(f64_fmt, rtn, one_64, tiny_64, next_down_one).proved);
-    require_true(|ibl|::prove_ieee_sub_exact_witness(f64_fmt, rtp, one_64, tiny_64, one_64).proved);
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f64_fmt, rne, one_64, tiny_64), one_64));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f64_fmt, rtp, one_64, tiny_64), next_up_one));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_sub(f64_fmt, rne, one_64, tiny_64), one_64));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_sub(f64_fmt, rtz, one_64, tiny_64), next_down_one));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_sub(f64_fmt, rtn, one_64, tiny_64), next_down_one));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_sub(f64_fmt, rtp, one_64, tiny_64), one_64));
 
     // Overflow clamping across all 4 modes.
-    require_true(|ibl|::prove_ieee_add_exact_witness(f64_fmt, rne, max_64, max_64, |ibl|::ieee_pos_inf()).proved);
-    require_true(|ibl|::prove_ieee_add_exact_witness(f64_fmt, rtz, max_64, max_64, max_64).proved);
-    require_true(|ibl|::prove_ieee_add_exact_witness(f64_fmt, rtp, neg_max_64, neg_max_64, neg_max_64).proved);
-    require_true(|ibl|::prove_ieee_add_exact_witness(f64_fmt, rtn, neg_max_64, neg_max_64, |ibl|::ieee_neg_inf()).proved);
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f64_fmt, rne, max_64, max_64), |ibl|::ieee_pos_inf()));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f64_fmt, rtz, max_64, max_64), max_64));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f64_fmt, rtp, neg_max_64, neg_max_64), neg_max_64));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f64_fmt, rtn, neg_max_64, neg_max_64), |ibl|::ieee_neg_inf()));
 
     // Binary64 mul: worst-case 53x53 (pi * e) and subnormal underflow across modes.
     let pi_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4614256656552045848u64);
     let euler_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4613303445314885481u64);
     let pi_times_euler_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4620997061037642868u64);
-    require_true(|ibl|::prove_ieee_mul_exact_witness(f64_fmt, rne, pi_64, euler_64, pi_times_euler_64).proved);
-    require_true(|ibl|::prove_ieee_mul_exact_witness(f64_fmt, rne, tiny_64, tiny_64, pos_zero).proved);
-    require_true(|ibl|::prove_ieee_mul_exact_witness(f64_fmt, rtp, tiny_64, tiny_64, tiny_64).proved);
-    require_true(|ibl|::prove_ieee_mul_exact_witness(f64_fmt, rtn, neg_tiny_64, tiny_64, neg_tiny_64).proved);
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_mul(f64_fmt, rne, pi_64, euler_64), pi_times_euler_64));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_mul(f64_fmt, rne, tiny_64, tiny_64), pos_zero));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_mul(f64_fmt, rtp, tiny_64, tiny_64), tiny_64));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_mul(f64_fmt, rtn, neg_tiny_64, tiny_64), neg_tiny_64));
 
     // Binary64 FMA (single rounding, zero double-rounding!): (1 + 2^-52)*(1 - 2^-52) - 1 = -2^-104.
     let factor_a_fma: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182418800017409u64);
     let factor_b_fma: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182418800017406u64);
     let expected_fma: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(13362180094408261632u64);
-    require_true(|ibl|::prove_ieee_fma_exact_witness(f64_fmt, rne, factor_a_fma, factor_b_fma, neg_one_64, expected_fma).proved);
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_fma(f64_fmt, rne, factor_a_fma, factor_b_fma, neg_one_64), expected_fma));
 
     // Binary32 add, mul, subnormal-to-normal carry, and integer conversions.
     let pi_32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(1078530011u32);
@@ -193,9 +187,9 @@ public machine test_ieee_rounded_arithmetic_and_theorem_builders()
     let min_sub_32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(1u32);
     let min_norm_32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(8388608u32);
 
-    require_true(|ibl|::prove_ieee_add_exact_witness(f32_fmt, rne, pi_32, euler_32, pi_add_euler_32).proved);
-    require_true(|ibl|::prove_ieee_mul_exact_witness(f32_fmt, rne, pi_32, euler_32, pi_mul_euler_32).proved);
-    require_true(|ibl|::prove_ieee_add_exact_witness(f32_fmt, rne, max_sub_32, min_sub_32, min_norm_32).proved);
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f32_fmt, rne, pi_32, euler_32), pi_add_euler_32));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_mul(f32_fmt, rne, pi_32, euler_32), pi_mul_euler_32));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f32_fmt, rne, max_sub_32, min_sub_32), min_norm_32));
 
     // `ieee_from_u128` ties-to-even in f32 (`2^24 + 1 -> 2^24`, `2^24 + 3 -> 2^24 + 4`) and `u128::MAX` in f64.
     let f32_tie_down: |imo|::IeeeMeaning = |ibl|::ieee_from_u128(f32_fmt, rne, false, 0u64, 16777217u64);
@@ -210,12 +204,21 @@ public machine test_ieee_rounded_arithmetic_and_theorem_builders()
     let neg_two_to_64: |imo|::IeeeMeaning = |ibl|::ieee_from_u128(f64_fmt, rne, true, 1, 0);
     require_true(|ibl|::ieee_meaning_to_f64_bits(neg_two_to_64) == 0xc3f0000000000000u64);
 
-    // Algebraic theorem builders (commutativity, sub == add(neg), fma(a, b, ±0) == mul(a, b)).
-    require_true(|ibl|::prove_ieee_add_comm(f64_fmt, rne, pi_64, euler_64).proved);
-    require_true(|ibl|::prove_ieee_sub_eq_add_negate(f64_fmt, rtz, one_64, tiny_64).proved);
-    require_true(|ibl|::prove_ieee_mul_comm(f64_fmt, rne, pi_64, euler_64).proved);
-    require_true(|ibl|::prove_ieee_fma_zero_addend_eq_mul(f64_fmt, rne, pi_64, euler_64).proved);
-    require_true(|ibl|::prove_ieee_fma_zero_addend_eq_mul(f32_fmt, rne, pi_32, euler_32).proved);
+    // Arithmetic identities (commutativity, sub == add(neg), fma(a, b, ±0) == mul(a, b)).
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(f64_fmt, rne, pi_64, euler_64), |ibl|::ieee_add(f64_fmt, rne, euler_64, pi_64)));
+    require_true(|ibl|::ieee_meaning_structural_eq(
+        |ibl|::ieee_sub(f64_fmt, rtz, one_64, tiny_64),
+        |ibl|::ieee_add(f64_fmt, rtz, one_64, |ibl|::ieee_negate(tiny_64))
+    ));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_mul(f64_fmt, rne, pi_64, euler_64), |ibl|::ieee_mul(f64_fmt, rne, euler_64, pi_64)));
+    require_true(|ibl|::ieee_meaning_structural_eq(
+        |ibl|::ieee_fma(f64_fmt, rne, pi_64, euler_64, |ibl|::ieee_pos_zero()),
+        |ibl|::ieee_mul(f64_fmt, rne, pi_64, euler_64)
+    ));
+    require_true(|ibl|::ieee_meaning_structural_eq(
+        |ibl|::ieee_fma(f32_fmt, rne, pi_32, euler_32, |ibl|::ieee_pos_zero()),
+        |ibl|::ieee_mul(f32_fmt, rne, pi_32, euler_32)
+    ));
 }
 
 public machine test_signed_zero_laws()
@@ -224,7 +227,10 @@ public machine test_signed_zero_laws()
     let z: |imo|::IeeeMeaning = |ibl|::ieee_pos_zero();
     let one: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182418800017408u64);
     require_true(|imo|::ieee_lt(z, one) && |imo|::ieee_eq(z, z));
-    require_true(|ibl|::prove_ieee_add_comm(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, z, one).proved);
+    require_true(|ibl|::ieee_meaning_structural_eq(
+        |ibl|::ieee_add(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, z, one),
+        |ibl|::ieee_add(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, one, z)
+    ));
 }
 
 public machine test_ieee_order_laws_and_bitlist_roundtrip_semantics()
@@ -368,4 +374,59 @@ public machine test_ieee_div_rounds_at_the_range_limits()
     let one32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(0x3f800000u32);
     let three32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(0x40400000u32);
     require_true(|ibl|::ieee_meaning_to_f32_bits(|idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY32, |ibl|::IEEE_DIR_RNE, one32, three32)) == 0x3eaaaaabu32);
+}
+
+machine check_sign(
+    value: |imo|::IeeeMeaning
+)
+    crashes? Trap {
+    let negative: |imo|::IeeeMeaning = |ibl|::ieee_negate(value);
+    let magnitude: |imo|::IeeeMeaning = |ibl|::ieee_abs(value);
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_negate(negative), value));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_abs(magnitude), magnitude));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_abs(negative), magnitude));
+    require_true(!|ibl|::ieee_is_negative(magnitude));
+}
+
+machine check_copysign(
+    value: |imo|::IeeeMeaning,
+    sign: |imo|::IeeeMeaning
+)
+    crashes? Trap {
+    let negative: |imo|::IeeeMeaning = |ibl|::ieee_negate(value);
+    let copied: |imo|::IeeeMeaning = |ibl|::ieee_copysign(value, sign);
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_copysign(value, value), value));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_copysign(value, negative), negative));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_abs(copied), |ibl|::ieee_abs(value)));
+    require_true(value.tag == 0u8 || |ibl|::ieee_is_negative(copied) == |ibl|::ieee_is_negative(sign));
+}
+
+machine check_special_values(
+    format: u8
+)
+    crashes? Trap {
+    let nan: |imo|::IeeeMeaning = |ibl|::ieee_nan();
+    let pos_inf: |imo|::IeeeMeaning = |ibl|::ieee_pos_inf();
+    let neg_inf: |imo|::IeeeMeaning = |ibl|::ieee_neg_inf();
+    let pos: |imo|::IeeeMeaning = |ibl|::ieee_pos_zero();
+    let neg: |imo|::IeeeMeaning = |ibl|::ieee_neg_zero();
+    let rne: u8 = |ibl|::IEEE_DIR_RNE;
+    require_true(|ibl|::ieee_classify(format, nan) == |ibl|::IEEE_CLASS_NAN);
+    require_true(|ibl|::ieee_classify(format, pos_inf) == |ibl|::IEEE_CLASS_POS_INF);
+    require_true(|ibl|::ieee_classify(format, neg_inf) == |ibl|::IEEE_CLASS_NEG_INF);
+    require_true(|ibl|::ieee_classify(format, pos) == |ibl|::IEEE_CLASS_POS_ZERO);
+    require_true(|ibl|::ieee_classify(format, neg) == |ibl|::IEEE_CLASS_NEG_ZERO);
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(format, rne, pos_inf, neg_inf), nan));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_mul(format, rne, pos, pos_inf), nan));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(format, rne, neg, neg), neg));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(format, rne, pos, neg), pos));
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_add(format, |ibl|::IEEE_DIR_RTN, pos, neg), neg));
+}
+
+machine check_roundtrip(
+    value: |imo|::IeeeMeaning
+)
+    crashes? Trap {
+    let wide: |imo|::IeeeMeaning = |ibl|::ieee_widen_32_to_64(value);
+    require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_narrow_64_to_32(wide), value));
 }
