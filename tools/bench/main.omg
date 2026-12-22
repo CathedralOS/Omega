@@ -18,11 +18,11 @@
 // by mutable reference so recursive state-machine loops never carry megabytes of
 // stack state across transitions.
 // Scope boundary: `omega_bench` is a pure-Omega orchestrator over pre-mounted
-// sandbox paths (`/tools/omega`, `/tools/rust_lexer`, `/kernels/*`, `/out`,
-// `workloads/*`, `corpus/*`). It intentionally does not compile `omega` or the
+// sandbox paths (`/tools/omega`, `/out/bins/rust_lexer`, `/out/bins/bench_runtime_*`,
+// `/out`, `workloads/*`, `corpus/*`). It intentionally does not compile `omega` or the
 // runtime kernels, manage host CPU budgets, or touch git; the outer caller
-// (`omega run` or `./target/release/xtask bench`) builds binaries and binds directory/program
-// grants before invoking us.
+// (`omega run` or `./target/release/xtask bench`) builds binaries and mounts
+// mapped directories with `--run-allow ProgramLaunch` before invoking us.
 // Provenance: built by `tools/bench/build.omg`; copy-paste CLI invocations and
 // mount flags live in `tools/bench/README.md`.
 
@@ -1036,7 +1036,7 @@ machine invoke_omega(
                     "build_out",
                     workload_path
                 ];
-                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 0, @mutable st.stdout_buf[..], @mutable st.stderr_buf[..])
+                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 180000, @mutable st.stdout_buf[..], @mutable st.stderr_buf[..])
             },
             false -> {
                 let args: [@[u8]; 6] = [
@@ -1047,7 +1047,7 @@ machine invoke_omega(
                     "build_out",
                     workload_path
                 ];
-                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 0, @mutable st.stdout_buf[..], @mutable st.stderr_buf[..])
+                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 180000, @mutable st.stdout_buf[..], @mutable st.stderr_buf[..])
             }
         }
     }
@@ -1076,11 +1076,11 @@ machine invoke_omega(
                     "build_out",
                     workload_path
                 ];
-                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 0, @mutable st.stdout_buf[..], @mutable st.stderr_buf[..])
+                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 180000, @mutable st.stdout_buf[..], @mutable st.stderr_buf[..])
             },
             false -> {
                 let args: [@[u8]; 4] = [mode_flag, "--build-dir", "build_out", workload_path];
-                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 0, @mutable st.stdout_buf[..], @mutable st.stderr_buf[..])
+                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 180000, @mutable st.stdout_buf[..], @mutable st.stderr_buf[..])
             }
         }
     }
@@ -1617,7 +1617,7 @@ machine cmd_run(
     st.scale_family_active = |wl|::SCALE_NONE;
 
     // Ensure `/out/generated` exists before launching `/tools/omega` so
-    // `--run-program-read out/generated` always resolves cleanly.
+    // Ensure `/out/generated` exists before running generated workloads.
     let gen_root_ok: bool8 = blocks? |scale_gen|::ensure_generated_root();
     let out_ok: bool8 = blocks? open_out_tsv(cfg, st);
     transition gen_root_ok && out_ok {

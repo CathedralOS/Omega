@@ -60,7 +60,7 @@ machine write_file_checked(
     }
 }
 
-// Always ensure `/out/generated` exists so `--run-program-read out/generated`
+// Always ensure `/out/generated` exists before launching generated workloads.
 // resolves cleanly even when only non-scaling workloads run.
 public machine ensure_generated_root(
 ) -> bool8

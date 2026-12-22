@@ -257,7 +257,8 @@ pub struct RuntimeProgramGrant {
     _pinned_handle: Arc<File>, // Held open so the OS cannot recycle the file identity while granted.
     read_paths: FlatBytePaths,
     write_paths: FlatBytePaths,
-    timeout_ms: u64, // Per-grant ceiling in 1..=MAX_RUNTIME_PROGRAM_TIMEOUT_MS.
+    default_timeout_ms: u64, // Used when guest passes `timeout_ms == 0`.
+    max_timeout_ms: u64,     // Per-grant ceiling in 1..=MAX_RUNTIME_PROGRAM_TIMEOUT_MS.
     artifact_store_base: Option<PathBuf>,
 }
 
@@ -273,13 +274,15 @@ impl RuntimeProgramGrant {
             .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
         let file = File::open(&canonical_path)
             .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+        let timeout_ms = validate_timeout(&logical_path, timeout)?;
         Self::pin_open_file(
             logical_path,
             file,
             canonical_path,
             read_paths,
             write_paths,
-            timeout,
+            timeout_ms,
+            timeout_ms,
         )
     }
 
@@ -289,12 +292,12 @@ impl RuntimeProgramGrant {
         canonical_path: PathBuf,
         read_paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
         write_paths: impl IntoIterator<Item = impl AsRef<[u8]>>,
-        timeout: Option<Duration>,
+        default_timeout_ms: u64,
+        max_timeout_ms: u64,
     ) -> Result<Self, String> {
         validate_logical_program_path(&logical_path)?;
         let read_paths = FlatBytePaths::from_validated_paths(&logical_path, read_paths)?;
         let write_paths = FlatBytePaths::from_validated_paths(&logical_path, write_paths)?;
-        let timeout_ms = validate_timeout(&logical_path, timeout)?;
 
         let metadata = file
             .metadata()
@@ -317,7 +320,8 @@ impl RuntimeProgramGrant {
             _pinned_handle: Arc::new(file),
             read_paths,
             write_paths,
-            timeout_ms,
+            default_timeout_ms,
+            max_timeout_ms,
             artifact_store_base: None,
         })
     }
@@ -353,7 +357,7 @@ impl RuntimeProgramGrant {
     }
 
     pub fn timeout_ms(&self) -> u64 {
-        self.timeout_ms
+        self.max_timeout_ms
     }
 
     fn verify_pinned_before_launch(&self) -> Result<(), String> {
@@ -893,6 +897,39 @@ fn write_back_outputs(
     Ok(())
 }
 
+fn resolve_mapped_executable_path(
+    logical_path: &str,
+    mappings: &DirectoryMappings,
+) -> Result<(File, PathBuf), String> {
+    let try_resolve =
+        |candidate: &str| -> Result<(File, PathBuf), String> {
+            let (mapping, relative) =
+                mappings.resolve_file(candidate.as_bytes()).map_err(|_| {
+                    format!("Product has no ProgramLaunch grant for logical path `{logical_path}`")
+                })?;
+            mapping.resolve_regular_file_path(relative).map_err(|error| {
+            format!("Product has no ProgramLaunch grant for logical path `{logical_path}`: {error}")
+        })
+        };
+    match try_resolve(logical_path) {
+        Ok(resolved) => Ok(resolved),
+        Err(first_error) => {
+            #[cfg(windows)]
+            {
+                let has_exe_suffix = logical_path.len() >= 4
+                    && logical_path[logical_path.len() - 4..].eq_ignore_ascii_case(".exe");
+                if !has_exe_suffix {
+                    let windows_candidate = format!("{logical_path}.exe");
+                    if let Ok(resolved) = try_resolve(&windows_candidate) {
+                        return Ok(resolved);
+                    }
+                }
+            }
+            Err(first_error)
+        }
+    }
+}
+
 fn resolve_mapped_executable_grant(
     logical_path: &str,
     mapped_directories: Option<&DirectoryMappings>,
@@ -903,22 +940,118 @@ fn resolve_mapped_executable_grant(
     let mappings = mapped_directories.ok_or_else(|| {
         format!("Product has no ProgramLaunch grant for logical path `{logical_path}`")
     })?;
-    let (mapping, relative) = mappings
-        .resolve_file(logical_path.as_bytes())
-        .map_err(|_| {
-            format!("Product has no ProgramLaunch grant for logical path `{logical_path}`")
-        })?;
-    let (file, canonical_path) = mapping.resolve_regular_file_path(relative).map_err(|e| {
-        format!("Product has no ProgramLaunch grant for logical path `{logical_path}`: {e}")
-    })?;
+    let (file, canonical_path) = resolve_mapped_executable_path(logical_path, mappings)?;
     RuntimeProgramGrant::pin_open_file(
         logical_path.to_owned(),
         file,
         canonical_path,
         std::iter::empty::<&[u8]>(),
         std::iter::empty::<&[u8]>(),
-        None,
+        DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS,
+        MAX_RUNTIME_PROGRAM_TIMEOUT_MS,
     )
+}
+
+struct MountedLinksCleanup(Vec<PathBuf>);
+
+impl Drop for MountedLinksCleanup {
+    fn drop(&mut self) {
+        for link_path in self.0.drain(..).rev() {
+            #[cfg(windows)]
+            let _ = fs::remove_dir(&link_path);
+            #[cfg(unix)]
+            let _ = fs::remove_file(&link_path);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(stripped) = text.strip_prefix(r"\\?\")
+        && !stripped.starts_with(r"UNC\")
+    {
+        return PathBuf::from(stripped);
+    }
+    path.to_path_buf()
+}
+
+fn link_mapped_directory(link_path: &Path, host_target: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(host_target, link_path).map_err(|error| {
+            format!(
+                "cannot expose mapped directory `{}`: {error}",
+                link_path.display()
+            )
+        })
+    }
+    #[cfg(windows)]
+    {
+        let clean_link = strip_windows_verbatim_prefix(link_path);
+        let clean_target = strip_windows_verbatim_prefix(host_target);
+        let output = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&clean_link)
+            .arg(&clean_target)
+            .output()
+            .map_err(|error| {
+                format!(
+                    "cannot expose mapped directory `{}`: {error}",
+                    link_path.display()
+                )
+            })?;
+        if !output.status.success() {
+            return Err(format!(
+                "cannot expose mapped directory `{}`: {}",
+                link_path.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn single_root_mapping(mappings: &DirectoryMappings) -> Option<&Path> {
+    let mut entries = mappings.entries();
+    let (guest_path, mapping) = entries.next()?;
+    if guest_path == "/" && entries.next().is_none() {
+        Some(mapping.backing().host_root())
+    } else {
+        None
+    }
+}
+
+fn expose_mapped_directories_in_work_dir(
+    mappings: &DirectoryMappings,
+    work_dir: &Path,
+    links: &mut MountedLinksCleanup,
+) -> Result<(), String> {
+    for (guest_path, mapping) in mappings.entries() {
+        let Some(relative_guest) = guest_path.strip_prefix('/') else {
+            continue;
+        };
+        if relative_guest.is_empty() {
+            continue;
+        }
+        let target_in_work = work_dir.join(relative_scratch_path(relative_guest));
+        if mappings.descendants(guest_path).next().is_some() {
+            fs::create_dir_all(&target_in_work).map_err(|error| {
+                format!("cannot prepare mapped parent directory `{guest_path}`: {error}")
+            })?;
+            continue;
+        }
+        if let Some(parent) = target_in_work.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|error| {
+                format!("cannot prepare mapped parent directory `{guest_path}`: {error}")
+            })?;
+        }
+        link_mapped_directory(&target_in_work, mapping.backing().host_root())?;
+        links.0.push(target_in_work);
+    }
+    Ok(())
 }
 
 fn execute_grant(
@@ -943,60 +1076,90 @@ fn execute_grant(
     grant.verify_pinned_before_launch()?;
 
     let effective_ms = if call_timeout_ms == 0 {
-        grant.timeout_ms
+        grant.default_timeout_ms
     } else {
-        call_timeout_ms.min(grant.timeout_ms)
+        call_timeout_ms.min(grant.max_timeout_ms)
     };
     let timeout = Duration::from_millis(effective_ms);
 
-    let scratch = TemporaryDirectory::create("run-program", false)
-        .map_err(|e| format!("cannot create private scratch directory: {e}"))?;
-    let work_dir = scratch.path().join("work");
-    fs::create_dir(&work_dir)
-        .map_err(|e| format!("cannot create private scratch work directory: {e}"))?;
-    let work = WorkDirCleanup(Some(
-        CapabilityDir::open_ambient_dir(&work_dir, ambient_authority())
-            .map_err(|e| format!("cannot open private scratch work directory: {e}"))?,
-    ));
+    let has_explicit_file_grants = !grant.read_paths.is_empty() || !grant.write_paths.is_empty();
+    let direct_root_dir = if !has_explicit_file_grants {
+        mapped_directories.and_then(single_root_mapping)
+    } else {
+        None
+    };
 
-    let mut bytes_left = MAX_STAGED_BYTES;
-    let mut files_left = MAX_STAGED_FILES;
-    if !grant.read_paths.is_empty() || !grant.write_paths.is_empty() {
-        let mappings = mapped_directories.ok_or_else(|| {
-            format!(
-                "program `{}` requires mapped Product directories for its read/write grants",
-                grant.logical_path
-            )
-        })?;
-        for read_path in grant.read_paths.iter() {
-            stage_read_path(
-                mappings,
-                read_path,
-                work.dir(),
-                &mut bytes_left,
-                &mut files_left,
-            )?;
-        }
-        for write_path in grant.write_paths.iter() {
-            let rel_text = verify_writable_grant(mappings, write_path)?;
-            let target = relative_scratch_path(rel_text);
-            if let Some(parent) = target.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                work.dir()
-                    .create_dir_all(parent)
-                    .map_err(|e| format!("cannot prepare scratch directory for output: {e}"))?;
+    let _scratch;
+    let work;
+    let mut mounted_links = MountedLinksCleanup(Vec::new());
+    let child_working_dir: PathBuf;
+
+    if let Some(root_host_path) = direct_root_dir {
+        _scratch = None;
+        work = None;
+        child_working_dir = root_host_path.to_path_buf();
+    } else {
+        let scratch = TemporaryDirectory::create("run-program", false)
+            .map_err(|e| format!("cannot create private scratch directory: {e}"))?;
+        let work_dir = scratch.path().join("work");
+        fs::create_dir(&work_dir)
+            .map_err(|e| format!("cannot create private scratch work directory: {e}"))?;
+        let work_cleanup = WorkDirCleanup(Some(
+            CapabilityDir::open_ambient_dir(&work_dir, ambient_authority())
+                .map_err(|e| format!("cannot open private scratch work directory: {e}"))?,
+        ));
+
+        if has_explicit_file_grants {
+            let mut bytes_left = MAX_STAGED_BYTES;
+            let mut files_left = MAX_STAGED_FILES;
+            let mappings = mapped_directories.ok_or_else(|| {
+                format!(
+                    "program `{}` requires mapped Product directories for its read/write grants",
+                    grant.logical_path
+                )
+            })?;
+            for read_path in grant.read_paths.iter() {
+                stage_read_path(
+                    mappings,
+                    read_path,
+                    work_cleanup.dir(),
+                    &mut bytes_left,
+                    &mut files_left,
+                )?;
             }
+            for write_path in grant.write_paths.iter() {
+                let rel_text = verify_writable_grant(mappings, write_path)?;
+                let target = relative_scratch_path(rel_text);
+                if let Some(parent) = target.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    work_cleanup
+                        .dir()
+                        .create_dir_all(parent)
+                        .map_err(|e| format!("cannot prepare scratch directory for output: {e}"))?;
+                }
+            }
+        } else if let Some(mappings) = mapped_directories {
+            expose_mapped_directories_in_work_dir(mappings, &work_dir, &mut mounted_links)?;
         }
+
+        child_working_dir = work_dir;
+        work = Some(work_cleanup);
+        _scratch = Some(scratch);
     }
 
     let mut command = Command::new(&grant.canonical_path);
     command
         .args(&arg_strings)
-        .current_dir(&work_dir)
+        .current_dir(&child_working_dir)
         .env_clear();
     if let Some(store_base) = &grant.artifact_store_base {
         command.env("OMEGA_ARTIFACT_STORE_BASE", store_base);
+    } else if let Some(host_store_base) = std::env::var_os("OMEGA_ARTIFACT_STORE_BASE")
+        && let Ok(canonical_store) = fs::canonicalize(&host_store_base)
+        && canonical_store.is_dir()
+    {
+        command.env("OMEGA_ARTIFACT_STORE_BASE", canonical_store);
     }
     let Ok(mut prepared) =
         BoundedProcessPrepared::new(command, process_limits(timeout), "runtime ProgramLauncher")
@@ -1023,6 +1186,10 @@ fn execute_grant(
         BoundedCaptureBudget::new(drain_ceiling),
     );
 
+    // Always unlink exposed directory junctions/symlinks before writing back or
+    // cleaning up `work`.
+    drop(mounted_links);
+
     match result {
         Ok(output) => {
             let outcome =
@@ -1036,8 +1203,9 @@ fn execute_grant(
 
             if !grant.write_paths.is_empty()
                 && let Some(mappings) = mapped_directories
+                && let Some(work_cleanup) = work.as_ref()
             {
-                write_back_outputs(mappings, &grant.write_paths, work.dir())?;
+                write_back_outputs(mappings, &grant.write_paths, work_cleanup.dir())?;
             }
 
             let elapsed_ns = u64::try_from(output.elapsed.as_nanos()).unwrap_or(u64::MAX);

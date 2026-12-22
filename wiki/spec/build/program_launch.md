@@ -90,24 +90,15 @@ arguments. Psi takes its UTF-8 list from its launcher on every host.
 
 ## Grant and delegation
 
-`omega build --allow ProgramLaunch` raises the root ceiling, and each
-`--program <logical-path> <executable>` adds one grant—for example,
-`--program /tools/packer ./tools/linux/packer` binds `/tools/packer` to that
-executable. The host resolves the external locator at grant creation and pins
-the executable's identity and runtime files through launch; replacing the file
-at that path later cannot authorize the new binary. Duplicate logical bindings
-reject. Embedding hosts may supply the same table directly.
-
-Repeated `--program-read <path>` and `--program-write <path>` select readable
-inputs and writable outputs for the preceding grant in the activation's
-[logical filesystem](scoped_execution.md#snapshot-and-staging-protocol).
-`--program-timeout <milliseconds>` sets a positive wall-time limit; omitting it
-applies a finite host default. The child sees only granted paths inside the
-caller's view plus bounded private scratch—no ambient working directory,
-credentials, environment, inherited handles, or network access. The host
-enforces the grant across the entire launched process tree and manages its
-lifetime through completion, timeout, or cancellation. Declaring reach or
-approving a path alone does not provide confinement.
+`omega build --allow ProgramLaunch` raises the root Build ceiling. On the CLI,
+executables come from the Build's mapped directories (for example,
+`--build-directories-readonly ./tools::/tools`). Before Build entry, the host
+resolves and pins native executables inside those mapped directories by
+content digest, keeping each child confined with no ambient working directory,
+credentials, environment, inherited handles, or network access, under a finite
+host timeout ceiling. Embedding hosts may alternatively supply an explicit
+`ProgramLaunchTable` with pinned executable images, per-grant readable/writable
+staged paths, and explicit wall-time limits directly.
 
 At registration, a parent may delegate program paths from its launch table; an
 omitted or empty list delegates none, and paths the parent lacks reject. The
@@ -164,24 +155,17 @@ stderr into caller-borrowed `@mutable [u8]` buffers and returns a
 `omega run --run-allow ProgramLaunch` gates the launch privilege directly for
 the runtime Product (named decision `runtime-program-launch-privilege-gate`).
 Reaching `ProgramLaunch` without `--run-allow ProgramLaunch` refuses before
-guest entry. Once granted, a runtime Product may launch executables located
-inside its mapped directories—including binaries compiled during the same run—
-under direct-launch confinement (no shell parsing, no `PATH` lookup, no ambient
-environment, and bounded wall-time timeout), without requiring a mandatory
-per-executable startup whitelist.
-
-Optional `--run-program <logical-path> <executable>` (with optional
-`--run-program-read <path>`, `--run-program-write <path>`, and
-`--run-program-timeout <milliseconds>`) remains available when a caller
-explicitly wants to bind a logical alias or pin specific executables for an
-untrusted `.psi` artifact; when explicit `--run-program` bindings are supplied,
-calls targeting those logical paths use the pinned executable identity, and
-ungranted paths outside the mapped directories still refuse before starting any
-process. Build-time `omega build` keeps mandatory per-executable `--program`
-pinning for third-party build scripts. Build and runtime grants stay isolated
-([Embedding](embedding.md#products-and-composition)): `--run-allow ProgramLaunch`
-and `--run-program*` never grant authority to `build.omg`, and Build
-`--allow ProgramLaunch` grants never carry over into the runtime Product.
+guest entry. Once granted, a runtime Product may launch native executables
+located inside its mapped directories—including binaries compiled during the
+same run—under direct-launch confinement (no shell parsing, no `PATH` lookup,
+cleared environment, and bounded wall-time timeouts controlled by the program's
+`timeout_ms` call argument), without per-executable CLI micro-flags. Paths
+outside the mapped directories still refuse before starting any process.
+Embedding hosts may still supply an explicit `RuntimeProgramLaunchTable` when
+they want to pin specific logical aliases. Build and runtime grants stay
+isolated ([Embedding](embedding.md#products-and-composition)): `--run-allow
+ProgramLaunch` never grants authority to `build.omg`, and Build `--allow
+ProgramLaunch` grants never carry over into the runtime Product.
 
 ### Interpreter sandbox versus native OS process control
 

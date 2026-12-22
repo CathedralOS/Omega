@@ -139,6 +139,7 @@ impl PackageCommandTransaction {
             targets: requested_targets,
             offline,
             build_inputs,
+            build_directories,
             ..
         } = options.clone();
         let files = &self.files;
@@ -230,9 +231,17 @@ impl PackageCommandTransaction {
         let build_inputs = recovered
             .as_ref()
             .map_or(build_inputs, |proposal| proposal.build_inputs.clone());
-        let build_snapshot = build_inputs
-            .clone()
-            .map(|inputs| BuildSnapshotRequest::scoped(Vec::new(), inputs));
+        let build_snapshot = match (build_inputs.clone(), !build_directories.is_empty()) {
+            (Some(inputs), true) => Some(
+                BuildSnapshotRequest::scoped(Vec::new(), inputs)
+                    .with_directories(build_directories),
+            ),
+            (Some(inputs), false) => Some(BuildSnapshotRequest::scoped(Vec::new(), inputs)),
+            (None, true) => Some(
+                BuildSnapshotRequest::for_activation(false).with_directories(build_directories),
+            ),
+            (None, false) => None,
+        };
         let stage = stage_build_dependency_edit(
             &replacement,
             storage.resolver(),
@@ -935,6 +944,7 @@ pub struct PackageCommandOptions {
     pub targets: Vec<TargetProfile>, // explicit targets augment every previously accepted target
     pub offline: bool, // use cached recorded Git pins only; never fetch or refresh a selector
     pub build_inputs: Option<package_compilation::BuildSourceCaptureRequest>, // root-only immutable input selection for a new install/update
+    pub build_directories: platform_custody::directory_mappings::DirectoryMappings, // caller-mapped Build directories
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

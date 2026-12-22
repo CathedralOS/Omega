@@ -4509,73 +4509,34 @@ public machine run_bench_cli(
                                                                 |arithmetic|::push_list_step(
                                                                     |arithmetic|::push_list_step(
                                                                         |arithmetic|::push_list_step(
-                                                                            |arithmetic|::push_list_step(
+                                                                            push_tools_readonly_mount(
                                                                                 |arithmetic|::push_list_step(
                                                                                     |arithmetic|::push_list_step(
                                                                                         |arithmetic|::push_list_step(
                                                                                             |arithmetic|::push_list_step(
-                                                                                                |arithmetic|::push_list_step(
-                                                                                                    |arithmetic|::push_list_step(
-                                                                                                        |arithmetic|::push_list_step(
-                                                                                                            |arithmetic|::push_list_step(
-                                                                                                                |arithmetic|::push_list_step(
-                                                                                                                    |page_arena|::text_list_push(
-                                                                                                                        move args,
-                                                                                                                        "run"
-                                                                                                                    ),
-                                                                                                                    "--psi-work-budget"
-                                                                                                                ),
-                                                                                                                "100000000"
-                                                                                                            ),
-                                                                                                            "--run-directories-readonly"
-                                                                                                        ),
-                                                                                                        arena_slice(@mount_workloads)
-                                                                                                    ),
-                                                                                                    "--run-directories-readwrite"
-                                                                                                ),
-                                                                                                arena_slice(@mount_out_dir)
+                                                                                                |page_arena|::text_list_push(move args, "run"),
+                                                                                                "--psi-work-budget"
                                                                                             ),
-                                                                                            "--run-allow"
+                                                                                            "100000000"
                                                                                         ),
-                                                                                        "ProgramLaunch"
+                                                                                        "--run-directories-readonly"
                                                                                     ),
-                                                                                    "--run-program"
+                                                                                    arena_slice(@mount_workloads)
                                                                                 ),
-                                                                                "/tools/omega"
+                                                                                omega_bin
                                                                             ),
-                                                                            omega_bin
+                                                                            "--run-directories-readwrite"
                                                                         ),
-                                                                        "--run-program-read"
+                                                                        arena_slice(@mount_out_dir)
                                                                     ),
-                                                                    "workloads"
+                                                                    "--run-allow"
                                                                 ),
-                                                                "--run-program-read"
+                                                                "ProgramLaunch"
                                                             );
-                                                            let with_timeout: |page_arena|::TextListOutcome = push_key_value_flag_u64(
-                                                                |arithmetic|::push_list_step(move sandbox_args, "out/generated"),
-                                                                "--run-program-timeout",
-                                                                options.timeout_ms
-                                                            );
-                                                            let store_base_out: |page_arena|::ArenaOpenOutcome = blocks? resolve_host_artifact_store_base();
-                                                            let with_store: |page_arena|::TextListOutcome = match store_base_out {
-                                                                |page_arena|::ArenaOpenOutcome::Failed -> move with_timeout,
-                                                                |page_arena|::ArenaOpenOutcome::Ready { arena as store_base } -> {
-                                                                    let store_slice: @[u8] = arena_slice(@store_base);
-                                                                    let next_list: |page_arena|::TextListOutcome = match blocks? |arithmetic|::ensure_directory_path(store_slice) {
-                                                                        true ->
-                                                                            |arithmetic|::push_list_step(
-                                                                                |arithmetic|::push_list_step(move with_timeout, "--run-program-artifact-store"),
-                                                                                store_slice
-                                                                            ),
-                                                                        false -> move with_timeout
-                                                                    };
-                                                                    |page_arena|::arena_close(move store_base);
-                                                                    move next_list
-                                                                }
-                                                            };
+                                                            let env_with_store: |page_arena|::TextListOutcome = blocks? append_host_artifact_store_env(move environment_list);
                                                             let is_suite_subcommand: bool8 = |byte_text|::bytes_equal(harness_command, "suite");
                                                             let with_harness_prefix: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                                                                |arithmetic|::push_list_step(move with_store, "tools/bench/build.omg"),
+                                                                |arithmetic|::push_list_step(move sandbox_args, "tools/bench/build.omg"),
                                                                 "--"
                                                             );
                                                             let with_harness: |page_arena|::TextListOutcome = match is_suite_subcommand {
@@ -4634,30 +4595,43 @@ public machine run_bench_cli(
                                                             match with_target {
                                                                 |page_arena|::TextListOutcome::Failed { list as kept } -> {
                                                                     |page_arena|::text_list_close(move kept);
-                                                                    |page_arena|::text_list_close(move environment_list);
+                                                                    match env_with_store {
+                                                                        |page_arena|::TextListOutcome::Failed { list as kept_environment } ->
+                                                                            |page_arena|::text_list_close(move kept_environment),
+                                                                        |page_arena|::TextListOutcome::Ready { list as kept_environment } ->
+                                                                            |page_arena|::text_list_close(move kept_environment)
+                                                                    };
                                                                     1i32
                                                                 },
                                                                 |page_arena|::TextListOutcome::Ready { list as ready_args } ->
-                                                                    match |apps|::make_omega_library_environment(library_root, move environment_list) {
+                                                                    match env_with_store {
                                                                         |page_arena|::TextListOutcome::Failed { list as kept_environment } -> {
                                                                             |page_arena|::text_list_close(move kept_environment);
                                                                             |page_arena|::text_list_close(move ready_args);
                                                                             1i32
                                                                         },
-                                                                        |page_arena|::TextListOutcome::Ready { list as ready_environment } -> {
-                                                                            let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
-                                                                                omega_bin,
-                                                                                @ready_args,
-                                                                                repo_root,
-                                                                                @ready_environment,
-                                                                                "",
-                                                                                0u64,
-                                                                                0u32
-                                                                            );
-                                                                            |page_arena|::text_list_close(move ready_args);
-                                                                            |page_arena|::text_list_close(move ready_environment);
-                                                                            emit_captured_and_status(move capture)
-                                                                        }
+                                                                        |page_arena|::TextListOutcome::Ready { list as seeded_environment } ->
+                                                                            match |apps|::make_omega_library_environment(library_root, move seeded_environment) {
+                                                                                |page_arena|::TextListOutcome::Failed { list as kept_environment } -> {
+                                                                                    |page_arena|::text_list_close(move kept_environment);
+                                                                                    |page_arena|::text_list_close(move ready_args);
+                                                                                    1i32
+                                                                                },
+                                                                                |page_arena|::TextListOutcome::Ready { list as ready_environment } -> {
+                                                                                    let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
+                                                                                        omega_bin,
+                                                                                        @ready_args,
+                                                                                        repo_root,
+                                                                                        @ready_environment,
+                                                                                        "",
+                                                                                        0u64,
+                                                                                        0u32
+                                                                                    );
+                                                                                    |page_arena|::text_list_close(move ready_args);
+                                                                                    |page_arena|::text_list_close(move ready_environment);
+                                                                                    emit_captured_and_status(move capture)
+                                                                                }
+                                                                            }
                                                                     }
                                                             }
                                                         }
@@ -4750,6 +4724,66 @@ public machine run_bench_cli(
         transition is_host_path_absolute(input_path) {
             true -> allocate_text_or_empty(input_path),
             false -> join_repo_relative(repo_root, input_path)
+        }
+    }
+
+    machine push_tools_readonly_mount(
+        list_outcome: |page_arena|::TextListOutcome,
+        omega_bin: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let mount_tools_out: |page_arena|::ArenaOpenOutcome = make_mount_spec(split_parent_and_name(omega_bin, true), "/tools");
+        transition mount_tools_out {
+            |page_arena|::ArenaOpenOutcome::Failed ->
+                match list_outcome {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+                    |page_arena|::TextListOutcome::Ready { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept }
+                },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as mount_tools } -> {
+                let pushed: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
+                    |arithmetic|::push_list_step(move list_outcome, "--run-directories-readonly"),
+                    arena_slice(@mount_tools)
+                );
+                |page_arena|::arena_close(move mount_tools);
+                move pushed
+            }
+        }
+    }
+
+    machine append_host_artifact_store_env(
+        environment_list: |page_arena|::TextList
+    ) -> |page_arena|::TextListOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+        let store_base_out: |page_arena|::ArenaOpenOutcome = blocks? resolve_host_artifact_store_base();
+        transition store_base_out {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Ready { list: move environment_list },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as store_base } -> {
+                let store_ready: bool8 = blocks? |arithmetic|::ensure_directory_path(arena_slice(@store_base));
+                transition store_ready {
+                    false -> {
+                        |page_arena|::arena_close(move store_base);
+                        |page_arena|::TextListOutcome::Ready { list: move environment_list }
+                    },
+                    true -> {
+                        let env_entry_out: |page_arena|::ArenaOpenOutcome = join_with_suffix("OMEGA_ARTIFACT_STORE_BASE=", arena_slice(@store_base));
+                        |page_arena|::arena_close(move store_base);
+                        transition env_entry_out {
+                            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Ready { list: move environment_list },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as store_entry } -> {
+                                let pushed: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move environment_list, arena_slice(@store_entry));
+                                |page_arena|::arena_close(move store_entry);
+                                move pushed
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -6328,6 +6362,8 @@ public machine run_bench_cli(
                             1i32
                         },
                         |page_arena|::TextListOpenOutcome::Ready { list as environment_list } -> {
+                            let _unused_rust_lexer: @[u8] = staged_rust_lexer;
+                            let _unused_timeout: u64 = effective_timeout;
                             let prefix_args: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
                                 |arithmetic|::push_list_step(
                                     |arithmetic|::push_list_step(
@@ -6336,84 +6372,41 @@ public machine run_bench_cli(
                                                 |arithmetic|::push_list_step(
                                                     |arithmetic|::push_list_step(
                                                         |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(
+                                                            push_tools_readonly_mount(
                                                                 |arithmetic|::push_list_step(
                                                                     |arithmetic|::push_list_step(
                                                                         |arithmetic|::push_list_step(
                                                                             |arithmetic|::push_list_step(
-                                                                                |arithmetic|::push_list_step(
-                                                                                    |arithmetic|::push_list_step(
-                                                                                        |arithmetic|::push_list_step(
-                                                                                            |arithmetic|::push_list_step(
-                                                                                                |arithmetic|::push_list_step(
-                                                                                                    |page_arena|::text_list_push(move args, "run"),
-                                                                                                    "--psi-work-budget"
-                                                                                                ),
-                                                                                                "100000000"
-                                                                                            ),
-                                                                                            "--run-directories-readonly"
-                                                                                        ),
-                                                                                        mount_workloads
-                                                                                    ),
-                                                                                    "--run-directories-readonly"
-                                                                                ),
-                                                                                mount_runtime
+                                                                                |page_arena|::text_list_push(move args, "run"),
+                                                                                "--psi-work-budget"
                                                                             ),
-                                                                            "--run-directories-readonly"
+                                                                            "100000000"
                                                                         ),
-                                                                        mount_corpus
+                                                                        "--run-directories-readonly"
                                                                     ),
-                                                                    "--run-directories-readwrite"
+                                                                    mount_workloads
                                                                 ),
-                                                                mount_out
+                                                                omega_bin
                                                             ),
-                                                            "--run-allow"
+                                                            "--run-directories-readonly"
                                                         ),
-                                                        "ProgramLaunch"
+                                                        mount_runtime
                                                     ),
-                                                    "--run-program"
+                                                    "--run-directories-readonly"
                                                 ),
-                                                "/tools/omega"
+                                                mount_corpus
                                             ),
-                                            omega_bin
+                                            "--run-directories-readwrite"
                                         ),
-                                        "--run-program-read"
+                                        mount_out
                                     ),
-                                    "corpus"
+                                    "--run-allow"
                                 ),
-                                "--run-program-read"
+                                "ProgramLaunch"
                             );
-                            let with_omega_timeout: |page_arena|::TextListOutcome = push_key_value_flag_u64(
-                                |arithmetic|::push_list_step(move prefix_args, "tools/bench/runtime"),
-                                "--run-program-timeout",
-                                effective_timeout
-                            );
-                            let with_rust_lexer: |page_arena|::TextListOutcome = match staged_rust_lexer.length > 0u64 {
-                                false -> move with_omega_timeout,
-                                true ->
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(move with_omega_timeout, "--run-program"),
-                                                            "/tools/rust_lexer"
-                                                        ),
-                                                        staged_rust_lexer
-                                                    ),
-                                                    "--run-program-read"
-                                                ),
-                                                "corpus"
-                                            ),
-                                            "--run-program-timeout"
-                                        ),
-                                        "120000"
-                                    )
-                            };
                             let only_slice: @[u8] = arena_slice(@options.only_filter);
-                            let with_kernels: |page_arena|::TextListOutcome = blocks? append_selected_kernel_programs(
-                                move with_rust_lexer,
+                            let with_kernels: |page_arena|::TextListOutcome = blocks? verify_selected_kernel_binaries(
+                                move prefix_args,
                                 bins_abs,
                                 only_slice,
                                 is_windows,
@@ -6485,7 +6478,7 @@ public machine run_bench_cli(
                     }
             }
 
-            machine append_selected_kernel_programs(
+            machine verify_selected_kernel_binaries(
                 list_outcome: |page_arena|::TextListOutcome,
                 bins_abs: @[u8],
                 only_slice: @[u8],
@@ -6504,27 +6497,25 @@ public machine run_bench_cli(
                         let kernel_name: @[u8] = runtime_kernel_name_at(kernel_index);
                         let selected: bool8 = only_slice.length == 0u64 || |byte_text|::bytes_equal(only_slice, kernel_name);
                         match selected {
-                            false -> blocks? append_selected_kernel_programs(move list_outcome, bins_abs, only_slice, is_windows, kernel_index + 1u64),
+                            false -> blocks? verify_selected_kernel_binaries(move list_outcome, bins_abs, only_slice, is_windows, kernel_index + 1u64),
                             true ->
                                 match kernel_staged_binary_path(bins_abs, kernel_name, is_windows) {
                                     |page_arena|::ArenaOpenOutcome::Failed -> fail_list_outcome(move list_outcome),
                                     |page_arena|::ArenaOpenOutcome::Ready { arena as bin_path } -> {
-                                        let next_list: |page_arena|::TextListOutcome = blocks? verify_and_push_kernel_bin(
+                                        let next_list: |page_arena|::TextListOutcome = blocks? verify_kernel_bin_present(
                                             move list_outcome,
-                                            kernel_name,
                                             arena_slice(@bin_path)
                                         );
                                         |page_arena|::arena_close(move bin_path);
-                                        blocks? append_selected_kernel_programs(move next_list, bins_abs, only_slice, is_windows, kernel_index + 1u64)
+                                        blocks? verify_selected_kernel_binaries(move next_list, bins_abs, only_slice, is_windows, kernel_index + 1u64)
                                     }
                                 }
                         }
                     }
                 }
 
-                machine verify_and_push_kernel_bin(
+                machine verify_kernel_bin_present(
                     list_outcome: |page_arena|::TextListOutcome,
-                    kernel_name: @[u8],
                     bin_slice: @[u8]
                 ) -> |page_arena|::TextListOutcome
                     blocks?
@@ -6539,7 +6530,7 @@ public machine run_bench_cli(
                             |stderr|::ErrorConsole::write_line("` (omit --skip-kernel-build to build it)");
                             fail_list_outcome(move list_outcome)
                         },
-                        true -> push_kernel_program_flags(move list_outcome, kernel_name, bin_slice)
+                        true -> move list_outcome
                     }
                 }
 
@@ -6550,45 +6541,6 @@ public machine run_bench_cli(
                     transition move list_outcome {
                         |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
                         |page_arena|::TextListOutcome::Ready { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept }
-                    }
-                }
-
-                machine push_program_read_if_lexer(
-                    step_prog: |page_arena|::TextListOutcome,
-                    kernel_name: @[u8]
-                ) -> |page_arena|::TextListOutcome
-                    reaches |virtual_memory|::OsPageMemory
-                    crashes? Trap
-                    crashes? Abort {
-                    transition |byte_text|::bytes_equal(kernel_name, "omega_lexer") {
-                        true -> |arithmetic|::push_list_step(|arithmetic|::push_list_step(move step_prog, "--run-program-read"), "corpus"),
-                        false -> move step_prog
-                    }
-                }
-
-                machine push_kernel_program_flags(
-                    list_outcome: |page_arena|::TextListOutcome,
-                    kernel_name: @[u8],
-                    bin_slice: @[u8]
-                ) -> |page_arena|::TextListOutcome
-                    reaches |virtual_memory|::OsPageMemory
-                    crashes? Trap
-                    crashes? Abort {
-                    transition join_with_suffix("/kernels/", kernel_name) {
-                        |page_arena|::ArenaOpenOutcome::Failed -> fail_list_outcome(move list_outcome),
-                        |page_arena|::ArenaOpenOutcome::Ready { arena as guest_path } -> {
-                            let step_prog: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(|arithmetic|::push_list_step(move list_outcome, "--run-program"), arena_slice(@guest_path)),
-                                bin_slice
-                            );
-                            let step_corpus: |page_arena|::TextListOutcome = push_program_read_if_lexer(move step_prog, kernel_name);
-                            let step_timeout: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(move step_corpus, "--run-program-timeout"),
-                                "120000"
-                            );
-                            |page_arena|::arena_close(move guest_path);
-                            move step_timeout
-                        }
                     }
                 }
             }

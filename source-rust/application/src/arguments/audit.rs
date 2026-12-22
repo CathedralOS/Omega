@@ -5,7 +5,7 @@ use package_compilation::BuildSourceCaptureRequest;
 use package_manager::operations::PackageInspectionOptions;
 use std::path::PathBuf;
 
-pub(super) const USAGE: &str = "usage: omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\nChecks current project source with accepted dependency pins; no lock means fresh unaccepted inspection.\n--allow Network raises the root Build network ceiling.\nProject audits can bind a reviewed executable with --allow ProgramLaunch --program <logical-path> <executable>.\n--offline disables package source network acquisition for this invocation.\n--details includes full normalized policy after the readable summary.\nExit 0: checked; 1: unavailable; 3: policy requires review; 64: invalid arguments.\nInspection never accepts changes or resumes a pending publication.";
+pub(super) const USAGE: &str = "usage: omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]... [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]...\nChecks current project source with accepted dependency pins; no lock means fresh unaccepted inspection.\n--allow Network raises the root Build network ceiling.\n--allow ProgramLaunch raises the root Build program-launch ceiling for mapped Build directories.\n--offline disables package source network acquisition for this invocation.\n--details includes full normalized policy after the readable summary.\nExit 0: checked; 1: unavailable; 3: policy requires review; 64: invalid arguments.\nInspection never accepts changes or resumes a pending publication.";
 
 pub(super) enum ParsedAudit {
     Locator(SourceArguments),
@@ -25,6 +25,7 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
     let mut details = false;
     let mut offline = false;
     let mut build_inputs = Vec::new();
+    let mut build_directories = Default::default();
     let mut grants = super::build_grants::Arguments::default();
     let mut source_kind = None;
     let mut rev = None;
@@ -37,6 +38,9 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
             Some(flag @ "--help") => set_flag(&mut help, flag)?,
             Some("--details") => set_flag(&mut details, "--details")?,
             Some("--offline") => set_flag(&mut offline, "--offline")?,
+            Some(flag @ ("--build-directories-readonly" | "--build-directories-readwrite")) => {
+                super::parse_directory(arguments, flag, &mut build_directories)?;
+            }
             Some(flag @ ("--build-input" | "--optional-build-input")) => {
                 build_inputs.push(parse_build_input(arguments, flag)?);
             }
@@ -69,7 +73,8 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
         || !target_names.is_empty()
         || details
         || offline
-        || !build_inputs.is_empty();
+        || !build_inputs.is_empty()
+        || !build_directories.is_empty();
     let locator_arguments = source_kind.is_some() || rev.is_some() || locator.is_some();
     // Locator audits (`--kind`/`--rev`/positional) and project audits
     // (`--project`/`--target`/`--details`/`--offline`/build grants) are
@@ -109,6 +114,7 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
         details,
         offline,
         build_inputs,
+        build_directories,
     })))
 }
 

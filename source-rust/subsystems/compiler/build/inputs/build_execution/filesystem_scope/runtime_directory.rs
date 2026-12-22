@@ -47,6 +47,13 @@ impl BuildDirectory {
         Self(Backing::Live(directory))
     }
 
+    pub fn live_bound(&self) -> Option<&BoundDirectory> {
+        match &self.0 {
+            Backing::Live(directory) => Some(directory),
+            Backing::Staging { .. } | Backing::Captured { .. } => None,
+        }
+    }
+
     pub(super) fn output(directory: BoundDirectory, scope: BuildMachineFilesystemScope) -> Self {
         Self(Backing::Staging {
             directory,

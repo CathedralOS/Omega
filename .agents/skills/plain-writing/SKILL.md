@@ -70,9 +70,9 @@ Run the check against the commit you started from:
 
 ```bash
 omega run --psi-work-budget 100000000 \
+  --run-directories-readwrite .::/ \
+  --run-directories-readonly "$(dirname "$(which git)")"::/tools \
   --run-allow ProgramLaunch \
-  --run-program /tools/git "$(which git)" \
-  --run-program-read .git \
   .agents/skills/plain-writing/scripts/check_rewrite/build.omg -- --base <commit> <files...>
 ```
 

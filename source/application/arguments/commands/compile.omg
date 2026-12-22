@@ -97,59 +97,6 @@ machine parse_list_profiles(
     }
 }
 
-machine parse_program_binding(
-    args: @mutable |cursor|::Arguments,
-    output: @mutable [u8],
-    options: @mutable |compile|::BuildOptions
-) -> BuildStep
-    reaches |process|::ProcessArguments {
-    transition |cursor|::next_value(args, output) {
-        |argv|::ArgumentRead::End -> BuildStep::Stop {
-                command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue }
-            },
-        |argv|::ArgumentRead::Ok { length as first_len } -> {
-            transition first_len <= output.length {
-                false -> BuildStep::Stop { command: |request|::Invocation::ReadError },
-                true -> {
-                    transition |policies|::take_value_admissible(@output[..first_len]) {
-                        false -> BuildStep::Stop {
-                                command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue }
-                            },
-                        true -> {
-                            transition |cursor|::next_value(args, output) {
-                                |argv|::ArgumentRead::End ->
-                                    BuildStep::Stop {
-                                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue }
-                                    },
-                                |argv|::ArgumentRead::Ok { length as second_len } -> {
-                                    transition second_len <= output.length {
-                                        false -> BuildStep::Stop { command: |request|::Invocation::ReadError },
-                                        true -> {
-                                            transition |policies|::take_value_admissible(@output[..second_len]) {
-                                                false ->
-                                                    BuildStep::Stop {
-                                                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue }
-                                                    },
-                                                true -> {
-                                                    options.grants.program_count = options.grants.program_count +| 1u64;
-                                                    options.grants.has_program_timeout = false;
-                                                    BuildStep::Next
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                _ -> BuildStep::Stop { command: |request|::Invocation::ReadError }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        _ -> BuildStep::Stop { command: |request|::Invocation::ReadError }
-    }
-}
-
 machine build_arguments(
     args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
@@ -174,13 +121,6 @@ machine build_arguments(
                             transition step {
                                 BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
                                 BuildStep::Stop { command } -> command,
-                                BuildStep::Program -> {
-                                    transition parse_program_binding(args, output, options) {
-                                        BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
-                                        BuildStep::Stop { command } -> command,
-                                        _ -> |request|::Invocation::ReadError
-                                    }
-                                },
                                 BuildStep::TestSelector { kind } -> {
                                     transition |cursor|::take_test_selector(args, output, kind, @mutable inputs.test_selection) {
                                         |filters|::Result::Accepted -> blocks? build_arguments(args, output, names, inputs, options, false),
@@ -248,9 +188,6 @@ data BuildValue [copy] {
     case WorkBudget;
     case BuildDirectoryMapping;
     case AllowService;
-    case ProgramRead;
-    case ProgramWrite;
-    case ProgramTimeout;
     case BootstrapAssumptions;
     case InterruptDeliveryAssumptions;
 }
@@ -318,9 +255,6 @@ machine missing_build_value(
                             false -> |compile|::BuildRefusal::MissingBuildDirectoryMapping
                         },
                     BuildValue::AllowService -> |compile|::BuildRefusal::MissingGrantValue,
-                    BuildValue::ProgramRead -> |compile|::BuildRefusal::MissingGrantValue,
-                    BuildValue::ProgramWrite -> |compile|::BuildRefusal::MissingGrantValue,
-                    BuildValue::ProgramTimeout -> |compile|::BuildRefusal::MissingGrantValue,
                     BuildValue::BootstrapAssumptions -> |compile|::BuildRefusal::MissingAssumptionPath,
                     BuildValue::InterruptDeliveryAssumptions -> |compile|::BuildRefusal::MissingAssumptionPath,
                     BuildValue::Report -> |compile|::BuildRefusal::MissingReport,
@@ -445,38 +379,6 @@ machine accept_build_value(
                     }
             }
         },
-        kind in BuildValue::ProgramRead || kind in BuildValue::ProgramWrite || kind in BuildValue::ProgramTimeout -> {
-            let is_timeout: bool8 = kind in BuildValue::ProgramTimeout;
-            let timeout_valid: bool8 = match is_timeout {
-                true -> |policies|::parse_positive_u64(value).found,
-                false -> true
-            };
-            match |tokens|::validate_program_modifier(
-                    options.grants.program_count > 0,
-                    false,
-                    false,
-                    is_timeout,
-                    options.grants.has_program_timeout,
-                    timeout_valid
-                ) {
-                |tokens|::ProgramModifierStatus::Valid -> {
-                    match is_timeout {
-                        true -> {
-                            options.grants.has_program_timeout = true;
-                        },
-                        false -> {}
-                    };
-                    BuildStep::Next
-                },
-                |tokens|::ProgramModifierStatus::InvalidTimeoutMs ->
-                    BuildStep::Stop {
-                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidProgramTimeout }
-                    },
-                _ -> BuildStep::Stop {
-                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidGrantCombination }
-                    }
-            }
-        },
         _ -> {
             match kind {
                 BuildValue::Input { optional } -> |capture|::add(inputs, value, optional),
@@ -513,7 +415,6 @@ data BuildStep [copy] {
     case Next;
     case Value(kind: BuildValue);
     case TestSelector(kind: |filters|::Kind);
-    case Program;
     case Section(short: bool8);
     case Stop(command: |request|::Invocation);
 }
@@ -582,10 +483,6 @@ machine build_option(
         |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
             BuildStep::Value { kind: BuildValue::BuildDirectoryMapping },
         |tokens|::bytes_equal(token, "--allow") -> BuildStep::Value { kind: BuildValue::AllowService },
-        |tokens|::bytes_equal(token, "--program") -> BuildStep::Program,
-        |tokens|::bytes_equal(token, "--program-read") -> BuildStep::Value { kind: BuildValue::ProgramRead },
-        |tokens|::bytes_equal(token, "--program-write") -> BuildStep::Value { kind: BuildValue::ProgramWrite },
-        |tokens|::bytes_equal(token, "--program-timeout") -> BuildStep::Value { kind: BuildValue::ProgramTimeout },
         |tokens|::bytes_equal(token, "--bootstrap-assumptions") ->
             build_value(BuildValue::BootstrapAssumptions, options.bootstrap_assumptions_arg_index != 0, token.length),
         |tokens|::bytes_equal(token, "--interrupt-delivery-assumptions") ->
