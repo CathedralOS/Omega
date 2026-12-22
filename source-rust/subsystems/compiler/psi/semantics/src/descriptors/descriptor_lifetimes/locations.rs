@@ -949,13 +949,20 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
                     Some(fields) => fields,
                     None => fields(declaration)?,
                 };
-                let mut matching = fields
-                    .iter()
-                    .filter(|field| field.identity == *name && !field.relevance.is_erased());
-                let field = matching.next()?;
-                if matching.next().is_some()
-                    || fields.iter().filter(|other| other.id == field.id).count() != 1
-                {
+                let mut matched_index = None;
+                for (field_index, candidate) in fields.iter().enumerate() {
+                    if candidate.identity == *name && !candidate.relevance.is_erased() {
+                        if matched_index.is_some() {
+                            return None;
+                        }
+                        matched_index = Some(field_index);
+                    }
+                }
+                let matched_index = matched_index?;
+                let field = &fields[matched_index];
+                if fields.iter().enumerate().any(|(other_index, other)| {
+                    other_index != matched_index && other.id == field.id
+                }) {
                     return None;
                 }
                 tip = match field.field_type {
@@ -974,17 +981,20 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
             Some(fields) => fields,
             None => fields(declaration)?,
         };
-        let mut matching = fields
-            .iter()
-            .filter(|field| field.id == id && !field.relevance.is_erased());
-        let field = matching.next()?;
-        if matching.next().is_some()
-            || fields
-                .iter()
-                .filter(|other| other.identity == field.identity)
-                .count()
-                != 1
-        {
+        let mut matched_index = None;
+        for (field_index, candidate) in fields.iter().enumerate() {
+            if candidate.id == id && !candidate.relevance.is_erased() {
+                if matched_index.is_some() {
+                    return None;
+                }
+                matched_index = Some(field_index);
+            }
+        }
+        let matched_index = matched_index?;
+        let field = &fields[matched_index];
+        if fields.iter().enumerate().any(|(other_index, other)| {
+            other_index != matched_index && other.identity == field.identity
+        }) {
             return None;
         }
         result.path.push(DescriptorPathSegment::Field(id));

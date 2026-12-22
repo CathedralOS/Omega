@@ -29,10 +29,7 @@ fn consume_call(
         if argument.access == StructuralAccess::Owned
             && access == StructuralAccess::Owned
             && (multiplicity != StructuralMultiplicity::Unrestricted
-                || terminal_psi::structural_type_contains_reference_by(
-                    |id| types.find(id),
-                    structural_type,
-                ))
+                || types.contains_reference(structural_type))
         {
             consume(argument)?;
         }

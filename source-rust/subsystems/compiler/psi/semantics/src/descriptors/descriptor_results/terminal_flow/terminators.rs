@@ -326,10 +326,10 @@ impl FlowAdapter<'_> {
                 step.inputs.push((Some(source.observation()), None));
                 if parameter.access == StructuralAccess::Owned
                     && (parameter.multiplicity != StructuralMultiplicity::Unrestricted
-                        || terminal_psi::structural_type_contains_reference_by(
-                            |id| self.zeroed_cases.types().find(id),
-                            parameter.structural_type,
-                        ))
+                        || self
+                            .zeroed_cases
+                            .types()
+                            .contains_reference(parameter.structural_type))
                 {
                     definitions.push(source.observation());
                 }
