@@ -11,17 +11,17 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 // Host identity checks for `omega_compiler.epsilon`, `epsilon_compiler.delta`,
 // the execution adapter, and the Epsilon execution receipt.
 
-public const EPSILON_COMPILER_LEN: u64 = 648903u64;
+public const EPSILON_COMPILER_LEN: u64 = 649197u64;
 public const EXECUTION_ADAPTER_LEN: u64 = 2150u64;
 // The executable gate uses the profile 2 ConstructionBytesV1 receipt.
 // Compile the packed evaluator followed by execution_driver.delta.
 // The profile 1 receipt in evaluator_env.sh binds a different adapter profile.
-public const EPSILON_RECEIPT_LEN: u64 = 737456u64;
+public const EPSILON_RECEIPT_LEN: u64 = 737610u64;
 
 public machine epsilon_compiler_sha256_hex(
 ) -> @[u8]
     reaches none {
-    "0f5469c923996d8989964b3b7dc244021e948842906056377ea71256030f8084"
+    "402b74d5694ff8557f178772642fec04993506191dfea7c3ec539fb71fff1e6e"
 }
 
 public machine execution_adapter_sha256_hex(
@@ -33,7 +33,7 @@ public machine execution_adapter_sha256_hex(
 public machine epsilon_receipt_sha256_hex(
 ) -> @[u8]
     reaches none {
-    "03e09cefd347e82b95aacaed7f6482a9c91b9dc184d221d52ccf073f14ed420d"
+    "4c05abd2c360fdec2be771d7e91ec80fe0bef0f5fefba6dd54b1536ac1f889de"
 }
 
 public data CompilerPin [copy] {
