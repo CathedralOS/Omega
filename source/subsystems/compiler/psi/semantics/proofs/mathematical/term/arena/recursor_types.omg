@@ -1,12 +1,12 @@
 // Derive the canonical dependent eliminator for a checked mutual block.
 // The shared binders are [parameters, motives, minors]; each tail then
 // binds the selected member's indices and its major premise.
-use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/levels.omg as lv;
-use {psi_mathematical_term_arena}/builder.omg as build;
-use {psi_mathematical_term_arena}/signature_shape.omg as shape;
-use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use inductive_rules.omg as rules;
+use terms_and_whnf.omg as tw;
+use levels.omg as lv;
+use builder.omg as build;
+use signature_shape.omg as shape;
+use remap_memo.omg as rm;
 
 public data Layout [copy] {
     base: u32;

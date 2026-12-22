@@ -1,0 +1,207 @@
+// Closed, monomorphic inductives in arithmetic signatures. A constructor's
+// fields are the slice between successive ends, as in Rust PlainData.
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
+use {psi_mathematical_term_arena}/recursor_types.omg as rec;
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+use integer_core_and_order.omg as ico;
+
+public data Field [copy] {
+    case Recursive;
+    case Payload(ty: u32);
+}
+
+public machine emit(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    ends: @[u64],
+    fields: @[Field],
+    ctors: @mutable [|rules|::Constructor],
+    domains: @mutable [u32],
+    recursive: @mutable [|rules|::RecursiveField]
+) -> u32
+    requires ends.length < (|ico|::U32_MAXIMUM as u64)
+    requires ctors.length == ends.length {
+    let count: u64 = ends.length;
+    let sort: u32 = |ico|::term_sort_type(arena, terms, |ico|::TYPE_ZERO);
+    let base: u32 = |ico|::publish(
+        arena,
+        terms,
+        decls,
+        |tw|::Declaration {
+            ty: sort,
+            kind: |tw|::DeclarationKind::Inductive {
+                block: |tw|::Inductive { num_mutual: 1, num_constructors: count as u32, .. }
+            },
+            ..
+        },
+        0,
+        |shape|::Conclusion::Value
+    );
+    let family: u32 = |ico|::term_constant_zero(arena, terms, base);
+    let nrec: u64 = constructors(arena, terms, decls, base, family, ends, fields, ctors, domains, recursive, 0, 0, 0);
+    transition {
+        arena.status != |ico|::ARITH_STATUS_OK -> |ico|::U32_MAXIMUM,
+        nrec > recursive.length -> invalid(arena),
+        _ -> {
+            let members: [|rules|::Member; 1] = [|rules|::Member { .. }];
+            let motive: u32 = |ico|::term_sort_type(arena, terms, |ico|::MOTIVE_LEVEL);
+            let layout: |rec|::Layout = |rec|::Layout { base: base, members: 1, motive_sort: motive, .. };
+            mutable state: |shape|::State = |shape|::State { term_count: arena.term_count, .. };
+            let ty: u32 = |rec|::derive(@mutable state, terms, memo, work, arena.shift_steps, layout, @members[..], @ctors[..], @recursive[..], @domains[..], 0);
+            transition state.status == |tw|::KERNEL_OK {
+                false -> {
+                    arena.status = |ico|::arithmetic_status(state.status);
+                    |ico|::U32_MAXIMUM
+                },
+                true -> {
+                    arena.term_count = state.term_count;
+                    _ = |ico|::publish(
+                        arena,
+                        terms,
+                        decls,
+                        |tw|::Declaration {
+                            ty: ty,
+                            level_arity: 1,
+                            kind: |tw|::DeclarationKind::Recursor { inductive: base },
+                            ..
+                        },
+                        count +| 2,
+                        |shape|::Conclusion::Motive
+                    );
+                    base
+                }
+            }
+        }
+    }
+}
+
+machine invalid(
+    arena: @mutable |ico|::IntegerProofState
+) -> u32 {
+    arena.status = |ico|::ARITH_STATUS_INVALID_HANDLE;
+    |ico|::U32_MAXIMUM
+}
+
+machine constructors(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    base: u32,
+    family: u32,
+    ends: @[u64],
+    fields: @[Field],
+    ctors: @mutable [|rules|::Constructor],
+    domains: @mutable [u32],
+    recursive: @mutable [|rules|::RecursiveField],
+    i: u64,
+    start: u64,
+    next: u64
+) -> u64
+    requires i <= ends.length
+    terminates by ends.length - i {
+    transition {
+        arena.status != |ico|::ARITH_STATUS_OK -> next,
+        i == ends.length && start == fields.length -> next,
+        i >= ends.length || i >= ctors.length || i >= (|ico|::U32_MAXIMUM as u64) -> {
+            _ = invalid(arena);
+            next
+        },
+        _ -> {
+            let end: u64 = ends[i];
+            transition start <= end && end <= fields.length && end <= domains.length && end <= (|ico|::U32_MAXIMUM as u64) {
+                false -> {
+                    _ = invalid(arena);
+                    next
+                },
+                true -> {
+                    let n: u64 = describe(arena, fields, family, domains, recursive, start, start, end, next);
+                    ctors[i] = |rules|::Constructor {
+                        fields: |rules|::Span { start: start, end: end },
+                        recursive: |rules|::Span { start: next, end: n },
+                        ..
+                    };
+                    let ty: u32 = bind(arena, terms, @domains[start..end], family);
+                    _ = |ico|::publish(
+                        arena,
+                        terms,
+                        decls,
+                        |tw|::Declaration {
+                            ty: ty,
+                            kind: |tw|::DeclarationKind::Constructor {
+                                slot: |tw|::Constructor { inductive: base, constructor_index: i as u32 }
+                            },
+                            ..
+                        },
+                        end - start,
+                        |shape|::Conclusion::Value
+                    );
+                    constructors(arena, terms, decls, base, family, ends, fields, ctors, domains, recursive, i + 1, end, n)
+                }
+            }
+        }
+    }
+}
+
+machine describe(
+    arena: @mutable |ico|::IntegerProofState,
+    fields: @[Field],
+    family: u32,
+    domains: @mutable [u32],
+    recursive: @mutable [|rules|::RecursiveField],
+    start: u64,
+    i: u64,
+    end: u64,
+    next: u64
+) -> u64
+    requires start <= i
+    requires i <= end
+    requires end <= fields.length
+    requires end <= domains.length
+    requires end <= (|ico|::U32_MAXIMUM as u64)
+    terminates by end - i {
+    transition {
+        i == end -> next,
+        _ ->
+            match fields[i] {
+                Field::Payload { ty } -> {
+                    domains[i] = ty;
+                    describe(arena, fields, family, domains, recursive, start, i + 1, end, next)
+                },
+                Field::Recursive -> {
+                    transition next < recursive.length {
+                        false -> {
+                            _ = invalid(arena);
+                            next
+                        },
+                        true -> {
+                            domains[i] = family;
+                            recursive[next] = |rules|::RecursiveField { field: (i - start) as u32, .. };
+                            describe(arena, fields, family, domains, recursive, start, i + 1, end, next + 1)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine bind(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    domains: @[u32],
+    body: u32
+) -> u32
+    terminates by domains.length {
+    transition domains.length == 0 {
+        true -> body,
+        false -> {
+            let i: u64 = domains.length - 1;
+            let ty: u32 = |ico|::term_pi(arena, terms, domains[i], body);
+            bind(arena, terms, @domains[..i], ty)
+        }
+    }
+}
