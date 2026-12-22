@@ -34,6 +34,65 @@ public machine events(
     }
 }
 
+// Resolve a block ID inside one function's slice. Functions after index 0
+// start at nonzero block IDs, so probe relative to `blocks[0].block_id`
+// before scanning non-contiguous layouts.
+machine find_block_slot(
+    blocks: @[|bound|::BoundBlockEntry],
+    id: u64
+) -> u64 {
+    transition {
+        id == 0u64 || blocks.length == 0u64 -> blocks.length,
+        _ -> {
+            let first_id: u64 = blocks[0u64].block_id;
+            transition id >= first_id {
+                true -> {
+                    let delta: u64 = id - first_id;
+                    transition delta < blocks.length && blocks[delta].block_id == id {
+                        true -> delta,
+                        false -> scan(blocks, id, 0u64)
+                    }
+                },
+                false -> scan(blocks, id, 0u64)
+            }
+        }
+    }
+
+    machine scan(
+        blocks: @[|bound|::BoundBlockEntry],
+        id: u64,
+        index: u64
+    ) -> u64
+        requires index <=
+        blocks.length
+        terminates by
+        blocks.length - index {
+        transition {
+            index == blocks.length -> blocks.length,
+            blocks[index].block_id == id -> index,
+            _ -> scan(blocks, id, index + 1u64)
+        }
+    }
+}
+
+machine first_event(
+    rows: @[|bound|::BoundInstructionEntry],
+    index: u64
+) -> u8
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length {
+        true -> |flags|::FLAG_EVENT_NONE,
+        false -> {
+            let effect: u8 = event(@rows[index]);
+            transition effect == |flags|::FLAG_EVENT_NONE {
+                true -> first_event(rows, index + 1),
+                false -> effect
+            }
+        }
+    }
+}
+
 public machine dead_after(
     program: @|bound|::BoundFramedMachineProgram,
     first: u64,
@@ -58,7 +117,7 @@ public machine dead_after(
                     term.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> false,
                     term.terminator_kind != |machine_forms|::TERM_JUMP -> true,
                     _ -> {
-                        let target: u64 = find(blocks, term.taken_target_block, 0);
+                        let target: u64 = find_block_slot(blocks, term.taken_target_block);
                         transition target < blocks.length {
                             false -> false,
                             true -> {
@@ -79,41 +138,6 @@ public machine dead_after(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    machine find(
-        blocks: @[|bound|::BoundBlockEntry],
-        id: u64,
-        index: u64
-    ) -> u64
-        requires index <=
-        blocks.length
-        terminates by
-        blocks.length - index {
-        transition {
-            id == 0 || index == blocks.length -> blocks.length,
-            id <= blocks.length && blocks[id - 1].block_id == id -> id - 1,
-            blocks[index].block_id == id -> index,
-            _ -> find(blocks, id, index + 1)
-        }
-    }
-
-    machine first_event(
-        rows: @[|bound|::BoundInstructionEntry],
-        index: u64
-    ) -> u8
-        requires index <= rows.length
-        terminates by rows.length - index {
-        transition index == rows.length {
-            true -> |flags|::FLAG_EVENT_NONE,
-            false -> {
-                let effect: u8 = event(@rows[index]);
-                transition effect == |flags|::FLAG_EVENT_NONE {
-                    true -> first_event(rows, index + 1),
-                    false -> effect
                 }
             }
         }
@@ -167,7 +191,7 @@ public machine dead_after_cached(
                             term.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> false,
                             term.terminator_kind != |machine_forms|::TERM_JUMP -> true,
                             _ -> {
-                                let target: u64 = find_cached(blocks, term.taken_target_block, 0);
+                                let target: u64 = find_block_slot(blocks, term.taken_target_block);
                                 transition target < blocks.length {
                                     false -> false,
                                     true -> {
@@ -178,7 +202,7 @@ public machine dead_after_cached(
                                             start > program.instruction_count || len > program.instruction_count - start -> false,
                                             start > program.instructions.length || len > program.instructions.length - start -> false,
                                             _ -> {
-                                                let effect: u8 = first_event_cached(@program.instructions[start..start + len], 0);
+                                                let effect: u8 = first_event(@program.instructions[start..start + len], 0);
                                                 transition {
                                                     effect == |flags|::FLAG_EVENT_NONE ->
                                                         walk_cached(program, blocks, first, first +| target, remaining - 1, cache),
@@ -220,7 +244,7 @@ public machine dead_after_cached(
                         transition term.terminator_kind == |machine_forms|::TERM_JUMP {
                             false -> {},
                             true -> {
-                                let target: u64 = find_cached(blocks, term.taken_target_block, 0);
+                                let target: u64 = find_block_slot(blocks, term.taken_target_block);
                                 transition target < blocks.length {
                                     false -> {},
                                     true -> fill_cached(program, blocks, first, first +| target, remaining - 1, code, cache)
@@ -228,41 +252,6 @@ public machine dead_after_cached(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    machine find_cached(
-        blocks: @[|bound|::BoundBlockEntry],
-        id: u64,
-        index: u64
-    ) -> u64
-        requires index <=
-        blocks.length
-        terminates by
-        blocks.length - index {
-        transition {
-            id == 0 || index == blocks.length -> blocks.length,
-            id <= blocks.length && blocks[id - 1].block_id == id -> id - 1,
-            blocks[index].block_id == id -> index,
-            _ -> find_cached(blocks, id, index + 1)
-        }
-    }
-
-    machine first_event_cached(
-        rows: @[|bound|::BoundInstructionEntry],
-        index: u64
-    ) -> u8
-        requires index <= rows.length
-        terminates by rows.length - index {
-        transition index == rows.length {
-            true -> |flags|::FLAG_EVENT_NONE,
-            false -> {
-                let effect: u8 = event(@rows[index]);
-                transition effect == |flags|::FLAG_EVENT_NONE {
-                    true -> first_event_cached(rows, index + 1),
-                    false -> effect
                 }
             }
         }
