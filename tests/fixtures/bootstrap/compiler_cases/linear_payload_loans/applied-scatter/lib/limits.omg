@@ -1,0 +1,12 @@
+use grant.omg;
+
+public data Permission {}
+public data Proof [linear, erased] {}
+public data Ticket [linear] { seal [erased]: Proof; }
+
+public data Outcome {
+    case Ready(mapping: |grant|::Grant<Permission, Permission, Permission, Ticket>);
+    case Failed(code: i32);
+}
+
+public machine test() -> u8 { 42 }

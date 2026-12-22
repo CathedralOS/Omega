@@ -10013,6 +10013,12 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
         _ -> 0
     }
     machine inspect_ref(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Applied -> self.applied_payload_extent(source, owner, type_reference)
+            _ -> ordinary(row)
+        }
+    }
+    machine ordinary(row: OmegaTypeReferenceSyntax) {
         transition self.parser.data_items[owner].multiplicity {
             OmegaDataMultiplicity::Unrestricted -> supplier_case(row)
             _ -> loan_field(row)
@@ -10716,6 +10722,139 @@ machine OmegaScalarCompiler::emit_case_value(@mutable self, expression: i32) -> 
         (self.emit_cell_address(0, address) == 1) {
         true -> 1
         _ -> 0
+    }
+}
+
+// Measure a supplier's closed linear payload without giving the application
+// an owned kind or overwriting its template's field offsets. The application
+// and declaration have independent syntax pages. Only a type parameter
+// stored at runtime needs its argument's loan extent.
+machine OmegaScalarCompiler::applied_payload_extent(
+    @mutable self, source: @[u8], owner: i32, application: i32
+) -> i32 {
+    transition (self.parser.data_items[owner].case_count > 0) &&
+        (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, owner)) == 0) {
+        true -> visible()
+        _ -> 0
+    }
+    machine visible() {
+        transition self.template_type(source, owner, -1, application, 0) {
+            OmegaTypeVisibility::Public -> head(self.parser.type_references[application], 0)
+            _ -> 0
+        }
+    }
+    machine head(ref: OmegaTypeReferenceSyntax, count: i32) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Applied -> head(self.parser.type_references[ref.payload0], count + 1)
+            OmegaTypeReferenceKind::Named -> target(
+                self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data), count)
+            _ -> 0
+        }
+    }
+    machine target(index: i32, count: i32) {
+        transition (index >= 0) && (self.demand.types[index] == 1) &&
+            (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) == 0) {
+            true -> record(index, count, self.parser.data_items[index])
+            _ -> 0
+        }
+    }
+    machine record(index: i32, count: i32, row: OmegaDataSyntax) {
+        transition (row.static_parameter_count == count) && (row.lifetime_count == 0) &&
+            (row.is_opaque == 0) && (row.is_erased == 0) && (row.case_count == 0) && (row.requirement_count == 0) {
+            true -> restore(self.linear_payload_fields(source, owner, application, index, row))
+            _ -> 0
+        }
+    }
+    machine restore(size: i32) {
+        transition self.select_construction_unit(source, self.construction.types[owner].unit) {
+            1 -> size
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::linear_payload_fields(
+    @mutable self, source: @[u8], owner: i32, application: i32, index: i32, row: OmegaDataSyntax
+) -> i32 {
+    transition row.multiplicity {
+        OmegaDataMultiplicity::Linear -> field(0, 0)
+        _ -> 0
+    }
+    machine field(offset: i32, size: i32) {
+        transition offset < row.field_count {
+            true -> select(offset, size)
+            _ -> size
+        }
+    }
+    machine select(offset: i32, size: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> member(offset, size, self.parser.data_fields[row.first_field + offset])
+            _ -> 0
+        }
+    }
+    machine member(offset: i32, size: i32, item: OmegaDataFieldSyntax) {
+        transition self.template_type(source, index, -1, item.type_reference, 0) {
+            OmegaTypeVisibility::Public -> storage(offset, size, item)
+            _ -> 0
+        }
+    }
+    machine storage(offset: i32, size: i32, item: OmegaDataFieldSyntax) {
+        transition item.is_erased {
+            1 -> field(offset + 1, size)
+            _ -> named(offset, size, self.parser.type_references[item.type_reference])
+        }
+    }
+    machine named(offset: i32, size: i32, ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> binder(offset, size, self.find_static_binder(
+                source, row.first_static_parameter, row.static_parameter_count, ref.payload0, ref.payload1))
+            _ -> 0
+        }
+    }
+    machine binder(offset: i32, size: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> caller(offset, size, row.first_static_parameter + row.static_parameter_count - 1 - slot)
+            _ -> measure(offset, size, self.parser.data_fields[row.first_field + offset].type_reference)
+        }
+    }
+    machine caller(offset: i32, size: i32, skip: i32) {
+        transition self.select_construction_unit(source, self.construction.types[owner].unit) {
+            1 -> argument(offset, size, skip, self.parser.type_references[application])
+            _ -> 0
+        }
+    }
+    machine argument(offset: i32, size: i32, skip: i32, ref: OmegaTypeReferenceSyntax) {
+        transition skip > 0 {
+            true -> argument(offset, size, skip - 1, self.parser.type_references[ref.payload0])
+            _ -> measure(offset, size, ref.payload1)
+        }
+    }
+    machine measure(offset: i32, size: i32, ref: i32) {
+        let value: i32 = self.stored_field_type(source, ref);
+        transition omega_plain_zero_scalar(value) {
+            1 -> add(offset, size, self.type_size(source, value))
+            _ -> child(offset, size, value - 1000000)
+        }
+    }
+    machine child(offset: i32, size: i32, nested: i32) {
+        transition (nested >= 0) && (nested < self.parser.data_count) && (self.layout_data(source, nested) == 1) {
+            true -> loan(offset, size, nested)
+            _ -> 0
+        }
+    }
+    // A completed all-witness ticket contributes zero bytes. A missing
+    // or incomplete layout is not evidence of a zero-sized loan.
+    machine loan(offset: i32, size: i32, nested: i32) {
+        transition self.data_layouts[nested] {
+            OmegaDataLayoutStatus::BorrowOnly -> add(offset, size, self.data_sizes[nested])
+            _ -> 0
+        }
+    }
+    machine add(offset: i32, size: i32, extent: i32) {
+        transition (extent >= 0) && (extent <= omega_layout_limit() - size) {
+            true -> field(offset + 1, size + extent)
+            _ -> 0
+        }
     }
 }
 

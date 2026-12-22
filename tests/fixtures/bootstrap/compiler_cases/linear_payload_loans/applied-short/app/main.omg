@@ -1,0 +1,7 @@
+use {lib}/limits.omg;
+
+data View {
+    case Item(value: |limits|::Outcome);
+}
+
+machine main() -> u8 { |limits|::test() }
