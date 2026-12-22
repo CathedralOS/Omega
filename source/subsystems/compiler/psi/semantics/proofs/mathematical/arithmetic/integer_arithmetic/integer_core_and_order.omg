@@ -297,6 +297,70 @@ public data IntegerFloorDivLaws [copy] {
     int_floor_div_upper: u32;
 }
 
+public data BinaryOps [copy] {
+    cmp3: u32;
+    cmp_lt: u32;
+    cmp_eq: u32;
+    cmp_gt: u32;
+    cmp3_rec: u32;
+    bin_pos: u32;
+    pos_one: u32;
+    pos_x0: u32;
+    pos_x1: u32;
+    pos_rec: u32;
+    bin_int: u32;
+    bin_zero: u32;
+    bin_pos_ctor: u32;
+    bin_neg_ctor: u32;
+    bin_int_rec: u32;
+    cmp3_flip: u32;
+    cmp3_is_lt: u32;
+    cmp3_is_eq: u32;
+    pos_cmp_acc: u32;
+    pos_eq: u32;
+    pos_lt: u32;
+    pos_le: u32;
+    bin_neg: u32;
+    bin_eq: u32;
+    bin_lt: u32;
+    bin_le: u32;
+}
+
+public data BinaryArithOps [copy] {
+    pos_succ: u32;
+    pos_pred_double: u32;
+    pos_pred_int: u32;
+    pos_add_pair: u32;
+    pos_add: u32;
+    pos_add_carry: u32;
+    pos_sub_pair: u32;
+    pos_sub_int: u32;
+    pos_sub_pos: u32;
+    pos_mul: u32;
+    bin_double: u32;
+    bin_odd: u32;
+    bin_succ: u32;
+    bin_pred: u32;
+    bin_add: u32;
+    bin_sub: u32;
+    bin_mul: u32;
+    pos_sub_add_cancel: u32;
+}
+
+public data BinaryOrderLaws [copy] {
+    bin_eq_sym: u32;
+    bin_eq_true_to_id: u32;
+    bin_eq_to_le: u32;
+    bin_lt_to_le: u32;
+    bin_eq_trans: u32;
+    bin_le_trans: u32;
+    bin_lt_trans: u32;
+    bin_lt_le_trans: u32;
+    bin_le_lt_trans: u32;
+    bin_pos_ne_zero: u32;
+    bin_neg_ne_zero: u32;
+}
+
 public data IntegerTheory [copy] {
     has_core: bool8;
     core: IntegerCore;
@@ -318,6 +382,12 @@ public data IntegerTheory [copy] {
     clamp_laws: IntegerClampLaws;
     has_mul_laws: bool8;
     mul_laws: IntegerMulLaws;
+    has_binary_ops: bool8;
+    binary_ops: BinaryOps;
+    has_binary_arith_ops: bool8;
+    binary_arith_ops: BinaryArithOps;
+    has_binary_order_laws: bool8;
+    binary_order_laws: BinaryOrderLaws;
     has_pow2_laws: bool8;
     pow2_laws: IntegerPow2Laws;
 }
@@ -387,6 +457,9 @@ public machine integer_theory_reset(
     theory.has_compare_laws = false;
     theory.has_clamp_laws = false;
     theory.has_mul_laws = false;
+    theory.has_binary_ops = false;
+    theory.has_binary_arith_ops = false;
+    theory.has_binary_order_laws = false;
     theory.has_pow2_laws = false;
 }
 
@@ -509,6 +582,22 @@ public machine term_apply(
     argument_term: u32
 ) -> u32 {
     arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_APPLY, payload: 0u32, c0: function_term, c1: argument_term, c2: 0u32, c3: 0u32 })
+}
+
+public machine term_apply_many(
+    arena: @mutable IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    head: u32,
+    arguments: @[u32]
+) -> u32
+    terminates by arguments.length {
+    transition {
+        arguments.length == 0 || arena.status != ARITH_STATUS_OK -> head,
+        _ -> {
+            let next: u32 = term_apply(arena, terms, head, arguments[0]);
+            term_apply_many(arena, terms, next, @arguments[1..])
+        }
+    }
 }
 
 public machine term_apply_four(
@@ -1095,6 +1184,21 @@ public machine wrap_lambdas(
 
 // --- Layer 1: IntegerCore (1:1 with `core.rs::emit_core`, 28 declarations) ---
 
+public machine valid_prefix(
+    arena: @mutable IntegerProofState,
+    terms: @[|tw|::TermNode],
+    decls: @[|tw|::Declaration]
+) -> bool8 {
+    transition {
+        arena.status != ARITH_STATUS_OK -> false,
+        arena.term_count <= terms.length && arena.declaration_count <= decls.length -> true,
+        _ -> {
+            arena.status = ARITH_STATUS_INVALID_HANDLE;
+            false
+        }
+    }
+}
+
 public machine ensure_integer_core(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
@@ -1103,14 +1207,7 @@ public machine ensure_integer_core(
     decls: @mutable [|tw|::Declaration],
     theory: @mutable IntegerTheory
 ) -> bool8 {
-    transition {
-        arena.status != ARITH_STATUS_OK -> false,
-        arena.term_count > terms.length || arena.declaration_count > decls.length -> {
-            arena.status = ARITH_STATUS_INVALID_HANDLE;
-            false
-        },
-        _ -> available(arena, terms, memo, work, decls, theory)
-    }
+    valid_prefix(arena, @terms[..], @decls[..]) && available(arena, terms, memo, work, decls, theory)
 }
 
 machine available(

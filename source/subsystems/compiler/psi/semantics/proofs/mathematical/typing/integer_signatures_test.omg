@@ -1,3 +1,4 @@
+use {psi_mathematical_integer_arithmetic}/binary/literals.omg;
 use {psi_mathematical_integer_arithmetic}/integer_theory.omg as theory;
 use proof_evidence/signature_and_proof_evidence.omg as spe;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as ints;
@@ -8,6 +9,11 @@ use typing/typing_and_conversion.omg as tc;
 use typing/inductive_blocks_test.omg as blocks;
 
 public trait IntegerSignatureTests {
+    machine run()
+        crashes? Trap;
+}
+
+public trait BinarySignatureTests {
     machine run()
         crashes? Trap;
 }
@@ -128,29 +134,19 @@ public machine test_verify_division_laws_and_signed_examples()
         equation(arena, terms, decls, integer, quotient, q);
         equation(arena, terms, decls, integer, remainder, r)
     }
+}
 
-    machine equation(
-        arena: @mutable |ints|::IntegerProofState,
-        terms: @mutable [|tw|::TermNode],
-        decls: @mutable [|tw|::Declaration],
-        integer: u32,
-        actual: u32,
-        expected: u32
-    ) {
-        let statement: u32 = |ints|::term_id(arena, terms, integer, actual, expected);
-        let proof: u32 = |ints|::term_refl(arena, terms, integer, expected);
-        _ = |ints|::arena_push_declaration(
-            arena,
-            decls,
-            |tw|::Declaration {
-                ty: statement,
-                has_body: true,
-                body: proof,
-                kind: |tw|::DeclarationKind::Ordinary,
-                ..
-            }
-        );
-    }
+machine equation(
+    arena: @mutable |ints|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    carrier: u32,
+    actual: u32,
+    expected: u32
+) {
+    let statement: u32 = |ints|::term_id(arena, terms, carrier, actual, expected);
+    let proof: u32 = |ints|::term_refl(arena, terms, carrier, expected);
+    _ = |ints|::arena_push_declaration(arena, decls, |tw|::Declaration { ty: statement, has_body: true, body: proof, kind: |tw|::DeclarationKind::Ordinary,.. });
 }
 
 public machine test_verify_integer_theory()
@@ -209,6 +205,135 @@ public machine test_verify_integer_theory()
                 @mutable checked_entries[..]
             );
             require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 28);
+        }
+    }
+}
+
+public machine test_verify_binary_order_and_arithmetic()
+    satisfies BinarySignatureTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 88];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_binary_order_laws(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(|theory|::ensure_binary_arith_ops(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(!theory.has_core && arena.declaration_count == 77);
+    let ops: |ints|::BinaryOps = theory.binary_ops;
+    let arith: |ints|::BinaryArithOps = theory.binary_arith_ops;
+    let positive: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.bin_pos);
+    let signed: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.bin_int);
+    // Use the same 53-bit operands as the Rust kernel tests.
+    let max53: u128 = (1u128 << 53u128) - 1;
+    let b53: u128 = (1u128 << 52u128) + 0x123456789abcu128;
+    let a: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, max53);
+    let b: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, b53);
+    let sum: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.pos_add, a, b);
+    let expected_sum: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, max53 + b53);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], positive, sum, expected_sum);
+    let difference: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.pos_sub_int, a, b);
+    let expected_diff: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, max53 - b53);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, difference, expected_diff);
+    let product: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.pos_mul, a, b);
+    let expected_product: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, max53 * b53);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], positive, product, expected_product);
+
+    // Exercise signed arithmetic, sign ordering and the unique zero.
+    let minus_three: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, true, 3);
+    let plus_two: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, 2);
+    let plus_three: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, 3);
+    let minus_six: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, true, 6);
+    let minus_five: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, true, 5);
+    let zero: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, true, 0);
+    let cancelled: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.bin_add, minus_three, plus_three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, cancelled, zero);
+    let negative: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.bin_sub, minus_three, plus_two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, negative, minus_five);
+    let mixed: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.bin_mul, minus_three, plus_two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, mixed, minus_six);
+    let less: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], ops.bin_lt, minus_three, plus_two);
+    let boolean: u32 = |ints|::term_two(@mutable arena, @mutable terms[..]);
+    let yes: u32 = |ints|::term_two_one(@mutable arena, @mutable terms[..]);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], boolean, less, yes);
+
+    // Carry out of 140 consecutive one bits. This result cannot be
+    // computed by reducing the operands to machine integers.
+    let one: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.pos_one);
+    let x0: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.pos_x0);
+    let x1: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.pos_x1);
+    let all_ones: u32 = repeat_bit(@mutable arena, @mutable terms[..], x1, one, 139);
+    let power: u32 = repeat_bit(@mutable arena, @mutable terms[..], x0, one, 140);
+    let carried: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], arith.pos_succ, all_ones);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], positive, carried, power);
+    let ordering: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.cmp3);
+    let lt: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.cmp_lt);
+    let eq: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.cmp_eq);
+    let gt: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.cmp_gt);
+    let flipped_lt: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.cmp3_flip, lt);
+    let flipped_eq: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.cmp3_flip, eq);
+    let flipped_gt: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.cmp3_flip, gt);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], ordering, flipped_lt, gt);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], ordering, flipped_eq, eq);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], ordering, flipped_gt, lt);
+    mutable levels: [|lv|::LevelNode; 1024];
+    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    levels[0] = initial[0];
+    levels[1] = initial[1];
+    levels[2] = initial[2];
+    mutable checked_entries: [|tw|::SignatureEntry; 88];
+    let n: u64 = arena.term_count;
+    transition n <= 131072 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let len: u32 = n as u32;
+            require_true(arena.declaration_count == 88);
+            let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                len,
+                @decls[..88],
+                0,
+                @mutable levels[..],
+                3,
+                @mutable checked_entries[..]
+            );
+            require_true(all.status == |tc|::TYPE_OK);
+        }
+    }
+
+    machine repeat_bit(
+        arena: @mutable |ints|::IntegerProofState,
+        terms: @mutable [|tw|::TermNode],
+        bit: u32,
+        head: u32,
+        count: u32
+    ) -> u32
+        terminates by count {
+        transition count == 0 {
+            true -> head,
+            false -> {
+                let value: u32 = |ints|::term_apply(arena, terms, bit, head);
+                repeat_bit(arena, terms, bit, value, count - 1)
+            }
         }
     }
 }

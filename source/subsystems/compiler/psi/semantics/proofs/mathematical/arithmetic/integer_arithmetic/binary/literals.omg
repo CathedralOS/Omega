@@ -1,0 +1,72 @@
+// Construct closed binary literals from the most significant bit down.
+// Each bit adds one application. The two constructor heads are shared.
+use integer_core_and_order.omg as ico;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+
+public machine bin_pos_literal(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    ops: |ico|::BinaryOps,
+    magnitude: u128
+) -> u32
+    requires magnitude > 0 {
+    let one: u32 = |ico|::term_constant_zero(state, terms, ops.pos_one);
+    transition magnitude == 1 {
+        true -> one,
+        false -> {
+            let x0: u32 = |ico|::term_constant_zero(state, terms, ops.pos_x0);
+            let x1: u32 = |ico|::term_constant_zero(state, terms, ops.pos_x1);
+            digits(state, terms, magnitude, x0, x1, one, 128, false)
+        }
+    }
+
+    machine digits(
+        state: @mutable |ico|::IntegerProofState,
+        terms: @mutable [|tw|::TermNode],
+        magnitude: u128,
+        x0: u32,
+        x1: u32,
+        head: u32,
+        count: u128,
+        started: bool8
+    ) -> u32
+        requires count <= 128
+        terminates by count {
+        transition {
+            count == 0 || state.status != |ico|::ARITH_STATUS_OK -> head,
+            _ -> {
+                let shift: u128 = count - 1;
+                let bit: bool8 = ((magnitude >> shift) & 1) != 0;
+                let ctor: u32 = match bit {
+                    true -> x1,
+                    false -> x0
+                };
+                let prefix: u32 = match started {
+                    true -> |ico|::term_apply(state, terms, ctor, head),
+                    false -> head
+                };
+                digits(state, terms, magnitude, x0, x1, prefix, shift, started || bit)
+            }
+        }
+    }
+}
+
+public machine bin_int_literal(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    ops: |ico|::BinaryOps,
+    negative: bool8,
+    magnitude: u128
+) -> u32 {
+    transition magnitude == 0 {
+        true -> |ico|::term_constant_zero(state, terms, ops.bin_zero),
+        false -> {
+            let pos: u32 = bin_pos_literal(state, terms, ops, magnitude);
+            let ctor: u32 = match negative {
+                true -> ops.bin_neg_ctor,
+                false -> ops.bin_pos_ctor
+            };
+            |ico|::term_apply1(state, terms, ctor, pos)
+        }
+    }
+}

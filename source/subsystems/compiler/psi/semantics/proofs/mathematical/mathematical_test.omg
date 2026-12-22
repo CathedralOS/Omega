@@ -15,7 +15,6 @@ use proof_evidence/postorder.omg;
 use typing/typing_and_conversion.omg as tc;
 use proof_evidence/signature_and_proof_evidence.omg as evidence;
 use typing/plain_and_indexed_data.omg as plain_idx;
-use {psi_mathematical_binary_arithmetic}/binary_numerals.omg as bin_num;
 use {psi_mathematical_term_arena}/handles.omg;
 use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as bin_bridge;
 use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as ieee_bit;
@@ -3577,11 +3576,6 @@ public machine test_arithmetic_and_term_operations()
     crashes? Trap {
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable normal_params: [|lv|::NormalParameter; 64];
-    // arithmetic/binary
-    require_true(|bin_num|::cmp3_flip(0u8) == 2u8);
-    require_true(|bin_num|::cmp3_flip(2u8) == 0u8);
-    require_true(|bin_num|::cmp3_flip(1u8) == 1u8);
-
     // arithmetic/bitwise_and_binary_bridge
     require_true(|bin_bridge|::eval_pos_to_int(42u64).ok);
     require_true(!|bin_bridge|::eval_pos_to_int(0u64).ok);
