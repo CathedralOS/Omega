@@ -1,5 +1,4 @@
 use binary_numerals.omg as bn;
-use binary_and_div_laws.omg as badl;
 
 public trait BinaryNumeralsTests {
     machine run()
@@ -87,12 +86,5 @@ public machine test_binary_numerals_msb_build_and_ordering()
     require_true(|bn|::bin_int_cmp(@nodes[..], pos6, neg42) == 2u8);
     require_true(|bn|::cmp3_is_lt(|bn|::cmp3_flip(2u8)));
     require_true(|bn|::cmp3_is_eq(|bn|::cmp3_flip(1u8)));
-}
-
-public machine test_signed_add_and_order_reversal()
-    satisfies BinaryNumeralsTests::run
-    crashes? Trap {
-    let sum: |badl|::OptionalSignedInt = |badl|::checked_add_signed(3i64, 4i64);
-    require_true(sum.present && sum.value == 7i64);
     require_true(|bn|::cmp3_flip(0u8) == 2u8);
 }

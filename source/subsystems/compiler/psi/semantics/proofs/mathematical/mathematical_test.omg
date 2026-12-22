@@ -12,7 +12,6 @@ use typing/plain_and_indexed_data.omg as plain_idx;
 use {psi_mathematical_binary_arithmetic}/binary_numerals.omg as bin_num;
 use {psi_mathematical_term_arena}/handles.omg;
 use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as bin_bridge;
-use {psi_mathematical_division_and_remainder}/division_and_remainder.omg as div_rem;
 use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as ieee_bit;
 use {psi_mathematical_ieee_and_bitwise_arithmetic}/division_and_square_root.omg as ieee_div;
 use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_meaning_order.omg as ieee_meaning;
@@ -3341,38 +3340,34 @@ public machine test_arithmetic_and_term_operations()
     crashes? Trap {
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable normal_params: [|lv|::NormalParameter; 64];
-    // 1. arithmetic/binary
+    // arithmetic/binary
     require_true(|bin_num|::cmp3_flip(0u8) == 2u8);
     require_true(|bin_num|::cmp3_flip(2u8) == 0u8);
     require_true(|bin_num|::cmp3_flip(1u8) == 1u8);
 
-    // 2. arithmetic/bitwise_and_binary_bridge
+    // arithmetic/bitwise_and_binary_bridge
     require_true(|bin_bridge|::eval_pos_to_int(42u64).ok);
     require_true(!|bin_bridge|::eval_pos_to_int(0u64).ok);
 
-    // 3. arithmetic/division_and_remainder
-    require_true(|div_rem|::checked_i64_neg(7i64).ok);
-    require_true(!|div_rem|::checked_i64_neg(9223372036854775807i64).ok);
-
-    // 4. arithmetic/ieee_and_bitwise_arithmetic
+    // arithmetic/ieee_and_bitwise_arithmetic
     require_true(|ieee_bit|::u64_bit_len(0u64) == 0u64);
     require_true(|ieee_bit|::u64_bit_len(8u64) == 4u64);
 
-    // 5. Square root consumes the shared IEEE representation.
+    // Square root consumes the shared IEEE representation.
     let four: |ieee_meaning|::IeeeMeaning = |ieee_bit|::ieee_meaning_from_f64_bits(0x4010000000000000u64);
     let two: |ieee_meaning|::IeeeMeaning = |ieee_div|::eval_ieee_sqrt(|ieee_bit|::IEEE_FMT_BINARY64, |ieee_bit|::IEEE_DIR_RNE, four);
     require_true(|ieee_bit|::ieee_meaning_to_f64_bits(two) == 0x4000000000000000u64);
 
-    // 6. arithmetic/integer_arithmetic
+    // arithmetic/integer_arithmetic
     let levels: [|lv|::LevelNode; 3] = |int_core|::universe_levels();
     require_true(levels[2].tag == |lv|::LEVEL_PARAMETER && levels[2].payload == 0);
     require_true(levels[0].tag == |lv|::LEVEL_CONSTANT && levels[0].payload == 0);
 
-    // 7. term/quotient_and_levels
+    // term/quotient_and_levels
     require_true(|quot_laws|::quotient_law_spec(0u32).valid);
     require_true(!|quot_laws|::quotient_law_spec(99u32).valid);
 
-    // 8. typing/plain_and_indexed_data
+    // typing/plain_and_indexed_data
     require_true(|plain_idx|::plain_field_is_recursive(|plain_idx|::PlainFieldSpec {
         kind: |plain_idx|::PLAIN_FIELD_RECURSIVE,
         member_or_param: 0u32,
@@ -3388,7 +3383,7 @@ public machine test_arithmetic_and_term_operations()
     let ic: |plain_idx|::PlainIndexResult = |plain_idx|::indexed_constructor_decl(10u32, 1u32, 2u32);
     require_true(ic.ok && ic.index == 12u32);
 
-    // 9. term_syntax_table and strict_and_conversion
+    // term_syntax_table and strict_and_conversion
     require_true(|tw|::bindings_preserved(|tw|::TermSummary { req_bind: 2u32,.. }, 3u32));
     require_true(!|tw|::bindings_preserved(|tw|::TermSummary { req_bind: 4u32,.. }, 3u32));
     let n_two: |tw|::TermNode = |tw|::TermNode {
@@ -3412,7 +3407,7 @@ public machine test_arithmetic_and_term_operations()
     require_true(|tw|::term_child_binders(|tw|::TERM_PI, 1u64) == 1u32);
     require_true(|tw|::term_child_binders(|tw|::TERM_PI, 0u64) == 0u32);
 
-    // 10. structural_equality & batch_and_abstraction & universe_levels_and_arity
+    // structural_equality & batch_and_abstraction & universe_levels_and_arity
     let empty_lv: [|lv|::LevelNode; 1] = [|lv|::level_node_empty()];
     mutable share_buf: [|tw|::TermNode; 4] = [n_two, n_zero, n_two, n_two];
     mutable visits: [|seq_eq|::PairVisit; 1];

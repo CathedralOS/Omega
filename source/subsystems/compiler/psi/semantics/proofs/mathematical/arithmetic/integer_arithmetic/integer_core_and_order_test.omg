@@ -13,7 +13,7 @@ use integer_theory.omg as theory;
 
 public data IntegerArithmeticTestBufs {
     arena: |ico|::IntegerProofState;
-    terms: [|tw|::TermNode; 32768];
+    terms: [|tw|::TermNode; 65536];
     memo: [|rm|::RemapSlot; 512];
     work: [|tw|::RemapFrame; 320];
     visits: [|seq|::PairVisit; 512];
@@ -23,7 +23,7 @@ public data IntegerArithmeticTestBufs {
     theory: |ico|::IntegerTheory;
     term_stack: [u32; 256];
     pending: [|prefix|::PendingTerm; 256];
-    visited_terms: [u64; 512];
+    visited_terms: [u64; 1024];
     visited_decls: [u64; 4];
     decl_stack: [u32; 256];
 }
@@ -190,6 +190,87 @@ machine require_true(
             crash Trap;
         }
     }
+}
+
+public machine test_division_laws_rollback_and_reuse(
+    buffers: @mutable IntegerArithmeticTestBufs
+)
+    satisfies IntegerCoreAndOrderTests::run
+    crashes? Trap {
+    |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
+    |ico|::integer_theory_reset(@mutable buffers.theory);
+
+    require_true(|theory|::ensure_integer_div_ops(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..47],
+        @mutable buffers.theory
+    ));
+    require_true(buffers.theory.has_div_ops && !buffers.theory.has_div_laws);
+    require_true(!buffers.theory.has_mul_laws && !buffers.theory.has_order_laws);
+    require_true(buffers.arena.declaration_count == 47);
+
+    // Keep prerequisites on failure, but publish no partial table of laws.
+    require_true(!|theory|::ensure_integer_div_laws(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..164],
+        @mutable buffers.theory
+    ));
+    require_true(buffers.arena.status == |ico|::ARITH_STATUS_DECL_FULL);
+    require_true(buffers.arena.declaration_count == 136 && buffers.theory.has_mul_laws);
+    require_true(!buffers.theory.has_div_laws);
+    buffers.arena.status = |ico|::ARITH_STATUS_OK;
+    require_true(|theory|::ensure_integer_wrap_laws(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..168],
+        @mutable buffers.theory
+    ));
+    require_true(buffers.theory.has_div_laws && buffers.theory.has_wrap_laws);
+    require_true(!buffers.theory.has_floor_div_laws);
+    let before: u64 = buffers.arena.term_count;
+    require_true(!|theory|::ensure_integer_floor_div_laws(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..171],
+        @mutable buffers.theory
+    ));
+    require_true(buffers.arena.status == |ico|::ARITH_STATUS_DECL_FULL);
+    require_true(buffers.arena.term_count == before && buffers.arena.declaration_count == 168);
+    require_true(!buffers.theory.has_floor_div_laws);
+    buffers.arena.status = |ico|::ARITH_STATUS_OK;
+    require_true(|theory|::ensure_integer_floor_div_laws(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..172],
+        @mutable buffers.theory
+    ));
+    let finished: u64 = buffers.arena.term_count;
+    require_true(|theory|::ensure_integer_wrap_laws(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..172],
+        @mutable buffers.theory
+    ));
+    require_true(buffers.theory.has_floor_div_laws && buffers.arena.declaration_count == 172);
+    require_true(buffers.arena.term_count == finished);
+    require_no_assumptions(@buffers.decls[..], buffers.arena.declaration_count);
+    |ico|::integer_theory_reset(@mutable buffers.theory);
+    require_true(!buffers.theory.has_div_ops && !buffers.theory.has_div_laws);
+    require_true(!buffers.theory.has_wrap_laws && !buffers.theory.has_floor_div_laws);
 }
 
 public machine test_lazy_compare_ops_layer_isolation(
