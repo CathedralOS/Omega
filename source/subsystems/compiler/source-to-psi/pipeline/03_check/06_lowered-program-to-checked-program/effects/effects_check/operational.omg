@@ -772,15 +772,31 @@ machine find_service_decl(
 ) -> u64
     requires decl_count <= decls.length
     requires idx <= decl_count
-    ensures result <= decl_count
-    terminates by decl_count - idx {
-    transition idx == decl_count {
-        true -> decl_count,
-        false ->
-            match decls[idx].service_id == target {
-                true -> idx,
-                false -> find_service_decl(decls, decl_count, target, idx + 1u64)
-            }
+    ensures result <= decl_count {
+    transition {
+        target > 0u64 && target <= decl_count && target -1u64 >= idx && decls[target -1u64].service_id == target -> target -1u64,
+        target < decl_count && target >= idx && decls[target].service_id == target -> target,
+        _ -> scan(decls, decl_count, target, idx)
+    }
+
+    machine scan(
+        decls: @[ServiceDeclRow],
+        decl_count: u64,
+        target: u64,
+        cursor: u64
+    ) -> u64
+        requires decl_count <= decls.length
+        requires cursor <= decl_count
+        ensures result <= decl_count
+        terminates by decl_count - cursor {
+        transition cursor == decl_count {
+            true -> decl_count,
+            false ->
+                match decls[cursor].service_id == target {
+                    true -> cursor,
+                    false -> scan(decls, decl_count, target, cursor + 1u64)
+                }
+        }
     }
 }
 
