@@ -1,3 +1,6 @@
+use {provider_choice_inputs}/provider_choice_inputs.omg as inputs;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {compiler_foundation}/declaration-identity/symbol.omg as symbols;
 use provider_choices.omg as choices_mod;
 
 public trait CompilerDriverProviderChoicesTests {
@@ -145,39 +148,41 @@ public machine test_slot_matching_and_candidate_receiver_conflict_detection()
     require_true(|choices_mod|::declaration_matches_slot(applied_slot, available[0u64..3u64], make_slot(1u64, true, 200u64)));
     require_true(!|choices_mod|::declaration_matches_slot(applied_slot, available[0u64..3u64], make_slot(1u64, true, 100u64)));
 
-    let candidates: [|choices_mod|::SourceCandidateRow; 3] = [
-        |choices_mod|::SourceCandidateRow {
+    let receivers: [u64; 2] = [700, 701];
+    let candidates: [|choices_mod|::SourceCandidate; 3] = [
+        |choices_mod|::SourceCandidate {
             slot: available[0u64],
             provider_key: make_provider(50u64, false, 0u64),
             target_id: 0u64,
             is_complete: true,
             has_calling_policy: false,
             receiver_count: 2u64,
-            boundary_receivers: [700u64, 701u64, 0u64, 0u64]
+            receiver_start: 0
         },
-        |choices_mod|::SourceCandidateRow {
+        |choices_mod|::SourceCandidate {
             slot: available[1u64],
             provider_key: make_provider(51u64, false, 0u64),
             target_id: 0u64,
             is_complete: true,
             has_calling_policy: false,
             receiver_count: 1u64,
-            boundary_receivers: [701u64, 0u64, 0u64, 0u64]
+            receiver_start: 1
         },
-        |choices_mod|::SourceCandidateRow {
+        |choices_mod|::SourceCandidate {
             slot: available[2u64],
             provider_key: make_provider(52u64, false, 0u64),
             target_id: 0u64,
             is_complete: true,
             has_calling_policy: true,
             receiver_count: 1u64,
-            boundary_receivers: [701u64, 0u64, 0u64, 0u64]
+            receiver_start: 1
         }
     ];
     let selected_none: [u64; 1] = [0u64];
     let first: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target(
         available[0u64..3u64],
         candidates[0u64..3u64],
+        @receivers[..],
         selected_none[0u64..0u64],
         available[0u64],
         make_provider(50u64, false, 0u64),
@@ -189,6 +194,7 @@ public machine test_slot_matching_and_candidate_receiver_conflict_detection()
     let conflicting: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target(
         available[0u64..3u64],
         candidates[0u64..3u64],
+        @receivers[..],
         selected_none[0u64..1u64],
         available[1u64],
         make_provider(51u64, false, 0u64),
@@ -200,6 +206,7 @@ public machine test_slot_matching_and_candidate_receiver_conflict_detection()
     let allowed_with_policy: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target(
         available[0u64..3u64],
         candidates[0u64..3u64],
+        @receivers[..],
         selected_none[0u64..1u64],
         available[2u64],
         make_provider(52u64, false, 0u64),
@@ -208,55 +215,7 @@ public machine test_slot_matching_and_candidate_receiver_conflict_detection()
     require_true(allowed_with_policy.status == |choices_mod|::CHOICE_OK && allowed_with_policy.candidate_index == 2u64);
 }
 
-machine insert_targets_loop(
-    seen: @mutable |choices_mod|::SeenTargetSet,
-    step: u64,
-    limit: u64
-)
-    requires step <= limit && limit <= 48u64
-    crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
-        true -> {},
-        false -> {
-            let target_id: u64 = 100u64 - step;
-            require_true(|choices_mod|::seen_target_set_insert(seen, target_id));
-            require_true(!|choices_mod|::seen_target_set_insert(seen, target_id));
-            insert_targets_loop(seen, step + 1u64, limit)
-        }
-    }
-}
-
-machine recheck_targets_loop(
-    seen: @mutable |choices_mod|::SeenTargetSet,
-    step: u64,
-    limit: u64
-)
-    requires step <= limit && limit <= 48u64
-    crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
-        true -> {},
-        false -> {
-            let target_id: u64 = 100u64 - step;
-            require_true(!|choices_mod|::seen_target_set_insert(seen, target_id));
-            recheck_targets_loop(seen, step + 1u64, limit)
-        }
-    }
-}
-
-public machine test_seen_target_set_rehash_and_dedup()
-    satisfies CompilerDriverProviderChoicesTests::run
-    crashes? Trap {
-    mutable seen: |choices_mod|::SeenTargetSet = |choices_mod|::seen_target_set_empty();
-    insert_targets_loop(@mutable seen, 0u64, 30u64);
-    require_true(seen.use_slots && seen.entry_count == 30u64);
-    recheck_targets_loop(@mutable seen, 0u64, 30u64);
-    require_true(|choices_mod|::seen_target_set_insert(@mutable seen, 999u64));
-    require_true(!|choices_mod|::seen_target_set_insert(@mutable seen, 999u64));
-}
-
-public machine test_select_unique_candidate_for_target_csr_above_four_receivers()
+public machine test_select_unique_candidate_for_target_above_four_receivers()
     satisfies CompilerDriverProviderChoicesTests::run
     crashes? Trap {
     let available: [|choices_mod|::SlotKey; 4] = [
@@ -266,7 +225,7 @@ public machine test_select_unique_candidate_for_target_csr_above_four_receivers(
         make_slot(3u64, true, 400u64)
     ];
     // Candidate 0: 6 receivers [700..705]
-    // Candidate 1: 6 receivers [710..714, 705] (shares 6th receiver 705 beyond legacy MAX_RECEIVERS = 4)
+    // Candidate 1: 6 receivers [710..714, 705] (shares the sixth receiver)
     // Candidate 2: 6 disjoint receivers [800..805]
     let receivers: [u64; 18] = [
         700u64,
@@ -288,8 +247,8 @@ public machine test_select_unique_candidate_for_target_csr_above_four_receivers(
         804u64,
         805u64
     ];
-    let candidates: [|choices_mod|::SourceCandidateHeader; 4] = [
-        |choices_mod|::SourceCandidateHeader {
+    let candidates: [|choices_mod|::SourceCandidate; 4] = [
+        |choices_mod|::SourceCandidate {
             slot: available[0u64],
             provider_key: make_provider(50u64, false, 0u64),
             target_id: 0u64,
@@ -298,7 +257,7 @@ public machine test_select_unique_candidate_for_target_csr_above_four_receivers(
             receiver_start: 0u64,
             receiver_count: 6u64
         },
-        |choices_mod|::SourceCandidateHeader {
+        |choices_mod|::SourceCandidate {
             slot: available[1u64],
             provider_key: make_provider(51u64, false, 0u64),
             target_id: 0u64,
@@ -307,7 +266,7 @@ public machine test_select_unique_candidate_for_target_csr_above_four_receivers(
             receiver_start: 6u64,
             receiver_count: 6u64
         },
-        |choices_mod|::SourceCandidateHeader {
+        |choices_mod|::SourceCandidate {
             slot: available[2u64],
             provider_key: make_provider(52u64, false, 0u64),
             target_id: 0u64,
@@ -316,7 +275,7 @@ public machine test_select_unique_candidate_for_target_csr_above_four_receivers(
             receiver_start: 12u64,
             receiver_count: 6u64
         },
-        |choices_mod|::SourceCandidateHeader {
+        |choices_mod|::SourceCandidate {
             slot: available[3u64],
             provider_key: make_provider(53u64, false, 0u64),
             target_id: 0u64,
@@ -328,7 +287,7 @@ public machine test_select_unique_candidate_for_target_csr_above_four_receivers(
     ];
     let selected: [u64; 1] = [0u64];
 
-    let first: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target_csr(
+    let first: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target(
         available[..],
         candidates[..],
         receivers[..],
@@ -340,7 +299,7 @@ public machine test_select_unique_candidate_for_target_csr_above_four_receivers(
     require_true(first.status == |choices_mod|::CHOICE_OK && first.candidate_index == 0u64);
 
     // Candidate 1 conflicts on its 6th receiver (705) -> refused.
-    let conflict: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target_csr(
+    let conflict: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target(
         available[..],
         candidates[..],
         receivers[..],
@@ -352,7 +311,7 @@ public machine test_select_unique_candidate_for_target_csr_above_four_receivers(
     require_true(conflict.status == |choices_mod|::CHOICE_CONFLICTING_RECEIVER);
 
     // Candidate 2 has 6 disjoint receivers -> allowed.
-    let disjoint: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target_csr(
+    let disjoint: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target(
         available[..],
         candidates[..],
         receivers[..],
@@ -364,7 +323,7 @@ public machine test_select_unique_candidate_for_target_csr_above_four_receivers(
     require_true(disjoint.status == |choices_mod|::CHOICE_OK && disjoint.candidate_index == 2u64);
 
     // Candidate 3 has an out-of-bounds CSR span -> fails closed.
-    let bad_span: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target_csr(
+    let bad_span: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target(
         available[..],
         candidates[..],
         receivers[..],
@@ -374,107 +333,6 @@ public machine test_select_unique_candidate_for_target_csr_above_four_receivers(
         1u64
     );
     require_true(bad_span.status == |choices_mod|::CHOICE_INVALID_RECEIVER_SPAN);
-}
-
-machine insert_scratch_targets_loop(
-    entries: @mutable [u64],
-    slots: @mutable [u32],
-    entry_count: u64,
-    use_slots: bool8,
-    step: u64,
-    limit: u64
-) -> |choices_mod|::SeenTargetInsertOutcome
-    requires entry_count <= entries.length
-    requires step <= limit && limit <= 1000u64
-    ensures result.entry_count <= entries.length
-    crashes? Trap
-    terminates by limit - step {
-    match step == limit {
-        true -> |choices_mod|::SeenTargetInsertOutcome {
-                status: |choices_mod|::SEEN_TARGET_INSERTED,
-                entry_count: entry_count,
-                use_slots: use_slots
-            },
-        false -> {
-            let target_id: u64 = 1000u64 + (step * 7u64);
-            let inserted: |choices_mod|::SeenTargetInsertOutcome = |choices_mod|::seen_target_set_insert_with_scratch(
-                entries,
-                entry_count,
-                use_slots,
-                slots,
-                target_id
-            );
-            require_true(inserted.status == |choices_mod|::SEEN_TARGET_INSERTED);
-            let dup: |choices_mod|::SeenTargetInsertOutcome = |choices_mod|::seen_target_set_insert_with_scratch(
-                entries,
-                inserted.entry_count,
-                inserted.use_slots,
-                slots,
-                target_id
-            );
-            require_true(dup.status == |choices_mod|::SEEN_TARGET_ALREADY_PRESENT && dup.entry_count == inserted.entry_count);
-            insert_scratch_targets_loop(entries, slots, inserted.entry_count, inserted.use_slots, step + 1u64, limit)
-        }
-    }
-}
-
-machine recheck_scratch_targets_loop(
-    entries: @mutable [u64],
-    slots: @mutable [u32],
-    entry_count: u64,
-    use_slots: bool8,
-    step: u64,
-    limit: u64
-)
-    requires entry_count <= entries.length
-    requires step <= limit && limit <= 1000u64
-    crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
-        true -> {},
-        false -> {
-            let target_id: u64 = 1000u64 + (step * 7u64);
-            let dup: |choices_mod|::SeenTargetInsertOutcome = |choices_mod|::seen_target_set_insert_with_scratch(
-                entries,
-                entry_count,
-                use_slots,
-                slots,
-                target_id
-            );
-            require_true(dup.status == |choices_mod|::SEEN_TARGET_ALREADY_PRESENT && dup.entry_count == entry_count);
-            recheck_scratch_targets_loop(entries, slots, entry_count, use_slots, step + 1u64, limit)
-        }
-    }
-}
-
-public machine test_seen_target_set_insert_with_scratch_above_64_and_fail_closed()
-    satisfies CompilerDriverProviderChoicesTests::run
-    crashes? Trap {
-    mutable entries: [u64; 100];
-    mutable slots: [u32; 256];
-    let after_80: |choices_mod|::SeenTargetInsertOutcome = insert_scratch_targets_loop(@mutable entries[..], @mutable slots[..], 0u64, false, 0u64, 80u64);
-    require_true(after_80.use_slots && after_80.entry_count == 80u64);
-    recheck_scratch_targets_loop(@mutable entries[..], @mutable slots[..], 80u64, true, 0u64, 80u64);
-
-    // Fail closed when entries slice is full.
-    let overflow: |choices_mod|::SeenTargetInsertOutcome = |choices_mod|::seen_target_set_insert_with_scratch(
-        @mutable entries[0u64..80u64],
-        80u64,
-        true,
-        @mutable slots[..],
-        99999u64
-    );
-    require_true(overflow.status == |choices_mod|::SEEN_TARGET_CAPACITY_EXCEEDED && overflow.entry_count == 80u64);
-
-    // Fail closed when slots slice is not a power of two.
-    let bad_table: |choices_mod|::SeenTargetInsertOutcome = |choices_mod|::seen_target_set_insert_with_scratch(
-        @mutable entries[..],
-        80u64,
-        true,
-        @mutable slots[0u64..200u64],
-        99999u64
-    );
-    require_true(bad_table.status == |choices_mod|::SEEN_TARGET_INVALID_TABLE && bad_table.entry_count == 80u64);
 }
 
 // #24143 & #24158: Live `provider_choices` driver checks for const-integer suffixes,
@@ -729,15 +587,101 @@ public machine test_package_review_evidence_service_identities_and_folded_helper
     require_true(|choices_mod|::should_retain_private_generic_helper_in_review(false, false, false, false));
 }
 
-public machine test_target_filtered_explicit_selection_shadows_default()
+machine selection(
+    id: u32
+) -> |inputs|::ProviderSelection
+    reaches none {
+    mutable row: |inputs|::ProviderSelection;
+    row.subject.identity.symbol.raw = 1;
+    row.provider_type.symbol.raw = id;
+    row
+}
+
+machine ready(
+    result: |choices_mod|::Preparation,
+    selections: u64,
+    roots: u64
+) -> bool8
+    reaches none {
+    match result {
+        |choices_mod|::Preparation::Ready { count, root_count } -> count == selections && root_count == roots,
+        _ -> false
+    }
+}
+
+public machine test_target_overrides_and_competing_defaults()
     satisfies CompilerDriverProviderChoicesTests::run
     crashes? Trap {
-    // Mirrors `#24455` `provider_choices.rs`: concrete target filter lets an
-    // applicable explicit choice shadow a target-qualified default for the same slot.
-    require_true(|choices_mod|::explicit_shadows_default_for_target(true, true, true, 2u64, 1u64));
-    require_true(!|choices_mod|::explicit_shadows_default_for_target(true, false, true, 1u64, 1u64));
-    // Without a concrete target filter, mismatched target qualifiers do not shadow.
-    require_true(!|choices_mod|::explicit_shadows_default_for_target(false, true, true, 2u64, 1u64));
-    require_true(|choices_mod|::explicit_shadows_default_for_target(false, true, false, 0u64, 1u64));
-    require_true(|choices_mod|::explicit_shadows_default_for_target(false, true, true, 1u64, 1u64));
+    mutable coordinates: [|inputs|::ProviderOperatorFamilyCoordinate; 0];
+    mutable selected: [|inputs|::ProviderSelection; 2];
+    mutable roots: [|symbols|::SymbolHandle; 3];
+    let linux: |choices_mod|::Target = |choices_mod|::Target::One { code: |catalog|::TARGET_LINUX_X86_64 };
+    let windows: |choices_mod|::Target = |choices_mod|::Target::One { code: |catalog|::TARGET_WINDOWS_X86_64 };
+    mutable explicit: [|inputs|::ProviderSelection; 1] = [selection(2)];
+    explicit[0].has_target = true;
+    explicit[0].target = |catalog|::TARGET_LINUX_X86_64;
+    mutable defaults: [|inputs|::ProviderSelection; 2] = [selection(3), selection(4)];
+    require_true(ready(|choices_mod|::prepare(@explicit[..], @defaults[..], linux, "", @coordinates[..], @mutable selected[..], @mutable roots[..]), 1, 2));
+    require_true(selected[0].provider_type.symbol.raw == 2 && roots[1].raw == 2);
+    require_true(|choices_mod|::prepare(@explicit[..], @defaults[..], windows, "", @coordinates[..], @mutable selected[..], @mutable roots[..]) in |choices_mod|::Preparation::Conflict);
+    require_true(ready(
+        |choices_mod|::prepare(@explicit[..], @defaults[..1], |choices_mod|::Target::All, "", @coordinates[..], @mutable selected[..], @mutable roots[..]),
+        2,
+        3
+    ));
+    require_true(roots[0].raw == 1 && roots[1].raw == 2 && roots[2].raw == 3);
+    defaults[0].has_target = true;
+    defaults[0].target = |catalog|::TARGET_LINUX_X86_64;
+    defaults[1].has_target = true;
+    defaults[1].target = |catalog|::TARGET_WINDOWS_X86_64;
+    require_true(ready(
+        |choices_mod|::prepare(@explicit[..], @defaults[..], |choices_mod|::Target::All, "", @coordinates[..], @mutable selected[..], @mutable roots[..]),
+        2,
+        3
+    ));
+    require_true(selected[1].provider_type.symbol.raw == 4 && roots[2].raw == 4);
+    defaults[1].target = |catalog|::TARGET_COUNT;
+    require_true(|choices_mod|::prepare(@explicit[..], @defaults[..], linux, "", @coordinates[..], @mutable selected[..], @mutable roots[..]) in |choices_mod|::Preparation::Invalid);
+}
+
+public machine test_applied_providers_and_subjects()
+    satisfies CompilerDriverProviderChoicesTests::run
+    crashes? Trap {
+    mutable coordinates: [|inputs|::ProviderOperatorFamilyCoordinate; 0];
+    mutable selected: [|inputs|::ProviderSelection; 2];
+    mutable roots: [|symbols|::SymbolHandle; 2];
+    let target: |choices_mod|::Target = |choices_mod|::Target::All;
+    mutable rows: [|inputs|::ProviderSelection; 2] = [selection(2), selection(2)];
+    rows[0].provider_type.applied = true;
+    rows[0].provider_type.application = |inputs|::provider_application_id_from_parts(1, 3);
+    rows[1] = rows[0];
+    require_true(ready(|choices_mod|::prepare(@rows[..], @rows[..0], target, "", @coordinates[..], @mutable selected[..1], @mutable roots[..]), 1, 2));
+    rows[1].provider_type.application.generation = 4;
+    require_true(|choices_mod|::prepare(@rows[..], @rows[..0], target, "", @coordinates[..], @mutable selected[..], @mutable roots[..]) in |choices_mod|::Preparation::Conflict);
+    rows[1].subject.identity.applied = true;
+    rows[1].subject.identity.application = |inputs|::provider_application_id_from_parts(1, 7);
+    require_true(ready(|choices_mod|::prepare(@rows[..], @rows[..], target, "", @coordinates[..], @mutable selected[..], @mutable roots[..]), 2, 2));
+    require_true(|choices_mod|::prepare(@rows[..], @rows[..0], target, "", @coordinates[..], @mutable selected[..1], @mutable roots[..]) in |choices_mod|::Preparation::NoSpace);
+    require_true(|choices_mod|::prepare(@rows[..], @rows[..0], target, "", @coordinates[..], @mutable selected[..], @mutable roots[..1]) in |choices_mod|::Preparation::NoSpace);
+}
+
+public machine test_operator_family_roots_come_from_coordinates()
+    satisfies CompilerDriverProviderChoicesTests::run
+    crashes? Trap {
+    mutable coordinates: [|inputs|::ProviderOperatorFamilyCoordinate; 3];
+    coordinates[1].symbol.raw = 7;
+    coordinates[2].symbol.raw = 9;
+    mutable selected: [|inputs|::ProviderSelection; 1];
+    mutable roots: [|symbols|::SymbolHandle; 3];
+    mutable rows: [|inputs|::ProviderSelection; 1] = [selection(3)];
+    rows[0].subject.kind = |inputs|::SUBJ_BOUNDARY_OPERATOR_FAMILY;
+    rows[0].subject.family.canonical_path.len = 1;
+    rows[0].subject.family.coord_start = 1;
+    rows[0].subject.family.coord_len = 2;
+    let target: |choices_mod|::Target = |choices_mod|::Target::All;
+    require_true(ready(|choices_mod|::prepare(@rows[..0], @rows[..], target, "+", @coordinates[..], @mutable selected[..], @mutable roots[..]), 1, 3));
+    require_true(roots[0].raw == 7 && roots[1].raw == 9 && roots[2].raw == 3);
+    require_true(|choices_mod|::prepare(@rows[..0], @rows[..], target, "+", @coordinates[..2], @mutable selected[..], @mutable roots[..]) in |choices_mod|::Preparation::Invalid);
+    coordinates[2].symbol = |symbols|::symbol_handle_invalid();
+    require_true(|choices_mod|::prepare(@rows[..0], @rows[..], target, "+", @coordinates[..], @mutable selected[..], @mutable roots[..]) in |choices_mod|::Preparation::Invalid);
 }

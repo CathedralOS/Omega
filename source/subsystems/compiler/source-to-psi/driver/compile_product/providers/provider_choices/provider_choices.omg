@@ -1,15 +1,242 @@
-/*
-source-to-psi/driver/provider_choices/provider_choices.omg:
-1:1 Omega port of source-normalized Build provider choice preparation from:
-- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_choices/provider_choices.rs`
+// Select evaluated Build overrides and retained package defaults for the
+// active target. Candidate checks below consume caller-owned receiver spans.
+use {provider_choice_inputs}/provider_choice_inputs.omg as inputs;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {compiler_foundation}/declaration-identity/symbol.omg as symbols;
 
-Covers operand-application metadata validation, direct supplier export
-preparation, binary-searched slot matching on sorted available slots,
-unique candidate matching with completeness checks, and inherited
-boundary-receiver conflict detection under default calling policies.
+public data Target [copy] {
+    case All;
+    case One(code: u8);
+}
 
-Zero `terminates?`: every traversal carries a proved `terminates by` bound.
-*/
+public data Preparation [copy] {
+    case Ready(count: u64, root_count: u64);
+    case Invalid;
+    case Conflict;
+    case NoSpace;
+}
+
+// Only Ready publishes the initialized prefixes of selections and roots.
+public machine prepare(
+    explicit: @[|inputs|::ProviderSelection],
+    defaults: @[|inputs|::ProviderSelection],
+    target: Target,
+    text: @[u8],
+    coordinates: @[|inputs|::ProviderOperatorFamilyCoordinate],
+    selected: @mutable [|inputs|::ProviderSelection],
+    roots: @mutable [|symbols|::SymbolHandle]
+) -> Preparation
+    reaches none {
+    let valid: bool8 = match target {
+        Target::All -> true,
+        Target::One { code } -> code < |catalog|::TARGET_COUNT
+    };
+    match valid {
+        false -> Preparation::Invalid,
+        true -> {
+            let first: Preparation = select_layer(explicit, target, text, coordinates, selected, roots, 0, 0, 0, 0);
+            match first {
+                Preparation::Ready { count, root_count } -> select_layer(defaults, target, text, coordinates, selected, roots, count, count, root_count, 0),
+                _ -> first
+            }
+        }
+    }
+}
+
+data Decision [copy] {
+    case Include;
+    case Skip;
+    case Conflict;
+}
+
+machine resolve(
+    row: @|inputs|::ProviderSelection,
+    prior: @[|inputs|::ProviderSelection],
+    start: u64,
+    target: Target,
+    text: @[u8],
+    index: u64,
+    covered: bool8
+) -> Decision
+    reaches none
+    requires index <= prior.length
+    terminates by prior.length - index {
+    transition {
+        index == prior.length && covered -> Decision::Skip,
+        index == prior.length -> Decision::Include,
+        _ -> {
+            let existing: |inputs|::ProviderSelection = prior[index];
+            let covers: bool8 = !existing.has_target || (row.has_target && existing.target == row.target);
+            transition {
+                !|inputs|::subject_same_declaration_as(existing.subject, row.subject, text) -> resolve(row, prior, start, target, text, index + 1, covered),
+                index < start && (target in Target::One || covers) -> Decision::Skip,
+                index < start || (existing.has_target && row.has_target && existing.target != row.target) ->
+                    resolve(row, prior, start, target, text, index + 1, covered),
+                !|inputs|::same_declaration(existing.provider_type, row.provider_type, text) -> Decision::Conflict,
+                _ -> resolve(row, prior, start, target, text, index + 1, covered || covers)
+            }
+        }
+    }
+}
+
+machine select_layer(
+    layer: @[|inputs|::ProviderSelection],
+    target: Target,
+    text: @[u8],
+    coordinates: @[|inputs|::ProviderOperatorFamilyCoordinate],
+    selected: @mutable [|inputs|::ProviderSelection],
+    roots: @mutable [|symbols|::SymbolHandle],
+    start: u64,
+    count: u64,
+    root_count: u64,
+    index: u64
+) -> Preparation
+    reaches none
+    requires index <= layer.length
+    terminates by layer.length - index {
+    transition {
+        count > selected.length || root_count > roots.length -> Preparation::NoSpace,
+        index == layer.length -> Preparation::Ready { count: count, root_count: root_count },
+        _ -> {
+            let row: |inputs|::ProviderSelection = layer[index];
+            let applies: bool8 = match target {
+                Target::All -> true,
+                Target::One { code } -> !row.has_target || row.target == code
+            };
+            transition {
+                row.has_target && row.target >= |catalog|::TARGET_COUNT -> Preparation::Invalid,
+                !applies -> select_layer(layer, target, text, coordinates, selected, roots, start, count, root_count, index + 1),
+                !|inputs|::identity_valid(row.provider_type, text) || !valid_subject(row.subject, coordinates, text) -> Preparation::Invalid,
+                _ -> {
+                    let decision: Decision = resolve(@row, @selected[..count], start, target, text, 0, false);
+                    match decision {
+                        Decision::Conflict -> Preparation::Conflict,
+                        Decision::Skip -> select_layer(layer, target, text, coordinates, selected, roots, start, count, root_count, index + 1),
+                        Decision::Include -> {
+                            transition count == selected.length {
+                                true -> Preparation::NoSpace,
+                                false -> {
+                                    selected[count] = row;
+                                    let added: Roots = add_subject(row.subject, coordinates, roots, root_count);
+                                    let complete: Roots = add_root(row.provider_type.symbol, roots, added);
+                                    match complete {
+                                        Roots::Invalid -> Preparation::Invalid,
+                                        Roots::NoSpace -> Preparation::NoSpace,
+                                        Roots::Used { total } ->
+                                            select_layer(layer, target, text, coordinates, selected, roots, start, count + 1, total, index + 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine valid_subject(
+    subject: |inputs|::ProviderSelectionSubject,
+    coordinates: @[|inputs|::ProviderOperatorFamilyCoordinate],
+    text: @[u8]
+) -> bool8
+    reaches none {
+    let family: |inputs|::ProviderOperatorFamilySelection = subject.family;
+    transition {
+        subject.kind == |inputs|::SUBJ_BOUNDARY_OPERATOR_FAMILY ->
+            family.canonical_path.len > 0 && family.canonical_path.start <= text.length && family.canonical_path.len <= text.length - family.canonical_path.start
+                && family.coord_len > 0 && family.coord_start <= coordinates.length && family.coord_len <= coordinates.length - family.coord_start,
+        _ ->
+            (subject.kind == |inputs|::SUBJ_BOUNDARY_TRAIT || subject.kind == |inputs|::SUBJ_BOUNDARY_REQUIREMENT) && |inputs|::identity_valid(
+                subject.identity,
+                text
+            )
+    }
+}
+
+data Roots [copy] {
+    case Invalid;
+    case NoSpace;
+    case Used(total: u64);
+}
+
+machine add_subject(
+    subject: |inputs|::ProviderSelectionSubject,
+    coordinates: @[|inputs|::ProviderOperatorFamilyCoordinate],
+    roots: @mutable [|symbols|::SymbolHandle],
+    count: u64
+) -> Roots
+    reaches none {
+    let family: |inputs|::ProviderOperatorFamilySelection = subject.family;
+    transition {
+        subject.kind != |inputs|::SUBJ_BOUNDARY_OPERATOR_FAMILY -> add_root(subject.identity.symbol, roots, Roots::Used { total: count }),
+        family.coord_start <= coordinates.length && family.coord_len <= coordinates.length - family.coord_start ->
+            collect(@coordinates[family.coord_start..family.coord_start + family.coord_len], roots, count, 0),
+        _ -> Roots::Invalid
+    }
+
+    machine collect(
+        coordinates: @[|inputs|::ProviderOperatorFamilyCoordinate],
+        roots: @mutable [|symbols|::SymbolHandle],
+        count: u64,
+        index: u64
+    ) -> Roots
+        reaches none
+        requires index <= coordinates.length
+        terminates by coordinates.length - index {
+        transition {
+            index == coordinates.length -> Roots::Used { total: count },
+            _ -> {
+                let next: Roots = add_root(coordinates[index].symbol, roots, Roots::Used { total: count });
+                match next {
+                    Roots::Used { total } -> collect(coordinates, roots, total, index + 1),
+                    _ -> next
+                }
+            }
+        }
+    }
+}
+
+machine add_root(
+    symbol: |symbols|::SymbolHandle,
+    roots: @mutable [|symbols|::SymbolHandle],
+    state: Roots
+) -> Roots
+    reaches none {
+    match state {
+        Roots::Used { total } -> {
+            transition {
+                !|symbols|::symbol_handle_is_valid(symbol) -> Roots::Invalid,
+                total > roots.length -> Roots::NoSpace,
+                has_root(@roots[..total], symbol, 0) -> state,
+                total == roots.length -> Roots::NoSpace,
+                _ -> {
+                    roots[total] = symbol;
+                    Roots::Used { total: total + 1 }
+                }
+            }
+        },
+        _ -> state
+    }
+
+    machine has_root(
+        prefix: @[|symbols|::SymbolHandle],
+        symbol: |symbols|::SymbolHandle,
+        index: u64
+    ) -> bool8
+        reaches none
+        requires index <= prefix.length
+        terminates by prefix.length - index {
+        transition index == prefix.length {
+            true -> false,
+            false ->
+                match prefix[index].raw == symbol.raw {
+                    true -> true,
+                    false -> has_root(prefix, symbol, index + 1)
+                }
+        }
+    }
+}
 
 public const CHOICE_OK: u8 = 0u8;
 public const CHOICE_LOST_APPLICATION: u8 = 1u8;
@@ -24,8 +251,6 @@ public const CHOICE_NON_UNIQUE_CANDIDATE: u8 = 9u8;
 public const CHOICE_INCOMPLETE_COVERAGE: u8 = 10u8;
 public const CHOICE_CONFLICTING_RECEIVER: u8 = 11u8;
 public const CHOICE_INVALID_RECEIVER_SPAN: u8 = 12u8;
-
-public const MAX_RECEIVERS: u64 = 4u64;
 
 public data ChoiceSymbolKey [copy] {
     arena_index: u64;
@@ -68,19 +293,7 @@ public data ExportChoiceCheck [copy] {
     scope_application_id: u64;
 }
 
-public data SourceCandidateRow [copy] {
-    slot: SlotKey;
-    provider_key: ProviderKey;
-    target_id: u64;
-    is_complete: bool8;
-    has_calling_policy: bool8;
-    receiver_count: u64;
-    boundary_receivers: [u64; 4];
-}
-
-// Unbounded CSR companion to `SourceCandidateRow`: indexes into a caller-supplied
-// flat `boundary_receivers: @[u64]` slice at `[receiver_start..receiver_start + receiver_count]`.
-public data SourceCandidateHeader [copy] {
+public data SourceCandidate [copy] {
     slot: SlotKey;
     provider_key: ProviderKey;
     target_id: u64;
@@ -352,21 +565,12 @@ public machine shares_source_receiver_slices(
     }
 }
 
-public machine shares_source_receiver(
-    left: SourceCandidateRow,
-    right: SourceCandidateRow
-) -> bool8
-    reaches none
-    requires left.receiver_count <= MAX_RECEIVERS && right.receiver_count <= MAX_RECEIVERS {
-    shares_source_receiver_slices(left.boundary_receivers[0u64..left.receiver_count], right.boundary_receivers[0u64..right.receiver_count])
-}
-
-// Unbounded CSR candidate lookup, completeness verification, and receiver conflict check
+// Candidate lookup, completeness verification, and receiver conflict check
 // against already-selected candidates on `target_id`. Fails closed with
-// `CHOICE_INVALID_RECEIVER_SPAN` if any inspected CSR span exceeds `boundary_receivers`.
-public machine select_unique_candidate_for_target_csr(
+// `CHOICE_INVALID_RECEIVER_SPAN` if any receiver span exceeds `boundary_receivers`.
+public machine select_unique_candidate_for_target(
     available: @[SlotKey],
-    candidates: @[SourceCandidateHeader],
+    candidates: @[SourceCandidate],
     boundary_receivers: @[u64],
     selected_indices: @[u64],
     slot: SlotKey,
@@ -377,14 +581,14 @@ public machine select_unique_candidate_for_target_csr(
     match !available_contains_slot(available, slot) {
         true -> CandidateSelectionResult { status: CHOICE_UNKNOWN_SLOT, candidate_index: 0u64 },
         false -> {
-            let match_result: CandidateSelectionResult = find_unique_csr(candidates, 0u64, slot, provider_key, target_id, false, 0u64);
+            let match_result: CandidateSelectionResult = find_unique(candidates, 0u64, slot, provider_key, target_id, false, 0u64);
             match match_result.status != CHOICE_OK {
                 true -> match_result,
                 false ->
                     match match_result.candidate_index >= candidates.length {
                         true -> CandidateSelectionResult { status: CHOICE_NON_UNIQUE_CANDIDATE, candidate_index: 0u64 },
                         false -> {
-                            let chosen: SourceCandidateHeader = candidates[match_result.candidate_index];
+                            let chosen: SourceCandidate = candidates[match_result.candidate_index];
                             match !chosen.is_complete {
                                 true -> CandidateSelectionResult { status: CHOICE_INCOMPLETE_COVERAGE, candidate_index: 0u64 },
                                 false ->
@@ -392,7 +596,7 @@ public machine select_unique_candidate_for_target_csr(
                                         false -> CandidateSelectionResult { status: CHOICE_INVALID_RECEIVER_SPAN, candidate_index: 0u64 },
                                         true -> {
                                             let chosen_end: u64 = chosen.receiver_start + chosen.receiver_count;
-                                            let conflict_status: u8 = check_receiver_conflict_csr(
+                                            let conflict_status: u8 = check_receiver_conflict(
                                                 candidates,
                                                 boundary_receivers,
                                                 selected_indices,
@@ -413,124 +617,8 @@ public machine select_unique_candidate_for_target_csr(
         }
     }
 
-    machine find_unique_csr(
-        candidates: @[SourceCandidateHeader],
-        candidate_index: u64,
-        slot: SlotKey,
-        provider_key: ProviderKey,
-        target_id: u64,
-        has_found: bool8,
-        found_index: u64
-    ) -> CandidateSelectionResult
-        reaches none
-        requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index {
-        match candidate_index == candidates.length {
-            true ->
-                match has_found {
-                    true -> CandidateSelectionResult { status: CHOICE_OK, candidate_index: found_index },
-                    false -> CandidateSelectionResult { status: CHOICE_NON_UNIQUE_CANDIDATE, candidate_index: 0u64 }
-                },
-            false -> {
-                let candidate: SourceCandidateHeader = candidates[candidate_index];
-                let matches_row: bool8 = slot_key_equals(candidate.slot, slot) && provider_key_equals(candidate.provider_key, provider_key) && (candidate.target_id == 0u64
-                    || candidate.target_id == target_id);
-                match matches_row {
-                    false -> find_unique_csr(candidates, candidate_index + 1u64, slot, provider_key, target_id, has_found, found_index),
-                    true ->
-                        match has_found {
-                            true -> CandidateSelectionResult { status: CHOICE_NON_UNIQUE_CANDIDATE, candidate_index: 0u64 },
-                            false -> find_unique_csr(candidates, candidate_index + 1u64, slot, provider_key, target_id, true, candidate_index)
-                        }
-                }
-            }
-        }
-    }
-
-    machine check_receiver_conflict_csr(
-        candidates: @[SourceCandidateHeader],
-        boundary_receivers: @[u64],
-        selected_indices: @[u64],
-        selected_pos: u64,
-        chosen: SourceCandidateHeader,
-        chosen_receivers: @[u64]
-    ) -> u8
-        reaches none
-        requires selected_pos <= selected_indices.length
-        terminates by selected_indices.length - selected_pos {
-        match selected_pos == selected_indices.length {
-            true -> CHOICE_OK,
-            false -> {
-                let previous_index: u64 = selected_indices[selected_pos];
-                match previous_index < candidates.length {
-                    false -> check_receiver_conflict_csr(candidates, boundary_receivers, selected_indices, selected_pos + 1u64, chosen, chosen_receivers),
-                    true -> {
-                        let previous: SourceCandidateHeader = candidates[previous_index];
-                        match previous.receiver_start <= boundary_receivers.length && previous.receiver_count <= boundary_receivers.length - previous.receiver_start {
-                            false -> CHOICE_INVALID_RECEIVER_SPAN,
-                            true -> {
-                                let previous_end: u64 = previous.receiver_start + previous.receiver_count;
-                                let conflicts: bool8 = !slot_key_equals(previous.slot, chosen.slot) && !previous.has_calling_policy && !chosen.has_calling_policy
-                                    && shares_source_receiver_slices(boundary_receivers[previous.receiver_start..previous_end], chosen_receivers);
-                                match conflicts {
-                                    true -> CHOICE_CONFLICTING_RECEIVER,
-                                    false ->
-                                        check_receiver_conflict_csr(
-                                            candidates,
-                                            boundary_receivers,
-                                            selected_indices,
-                                            selected_pos + 1u64,
-                                            chosen,
-                                            chosen_receivers
-                                        )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors candidate lookup, completeness verification, and receiver conflict check
-// against already-selected candidates on `target_id`.
-public machine select_unique_candidate_for_target(
-    available: @[SlotKey],
-    candidates: @[SourceCandidateRow],
-    selected_indices: @[u64],
-    slot: SlotKey,
-    provider_key: ProviderKey,
-    target_id: u64
-) -> CandidateSelectionResult
-    reaches none {
-    match !available_contains_slot(available, slot) {
-        true -> CandidateSelectionResult { status: CHOICE_UNKNOWN_SLOT, candidate_index: 0u64 },
-        false -> {
-            let match_result: CandidateSelectionResult = find_unique(candidates, 0u64, slot, provider_key, target_id, false, 0u64);
-            match match_result.status != CHOICE_OK {
-                true -> match_result,
-                false ->
-                    match match_result.candidate_index >= candidates.length {
-                        true -> CandidateSelectionResult { status: CHOICE_NON_UNIQUE_CANDIDATE, candidate_index: 0u64 },
-                        false -> {
-                            let chosen: SourceCandidateRow = candidates[match_result.candidate_index];
-                            match !chosen.is_complete {
-                                true -> CandidateSelectionResult { status: CHOICE_INCOMPLETE_COVERAGE, candidate_index: 0u64 },
-                                false ->
-                                    match chosen.receiver_count <= MAX_RECEIVERS && has_receiver_conflict(candidates, selected_indices, 0u64, chosen) {
-                                        true -> CandidateSelectionResult { status: CHOICE_CONFLICTING_RECEIVER, candidate_index: 0u64 },
-                                        false -> match_result
-                                    }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-
     machine find_unique(
-        candidates: @[SourceCandidateRow],
+        candidates: @[SourceCandidate],
         candidate_index: u64,
         slot: SlotKey,
         provider_key: ProviderKey,
@@ -548,7 +636,7 @@ public machine select_unique_candidate_for_target(
                     false -> CandidateSelectionResult { status: CHOICE_NON_UNIQUE_CANDIDATE, candidate_index: 0u64 }
                 },
             false -> {
-                let candidate: SourceCandidateRow = candidates[candidate_index];
+                let candidate: SourceCandidate = candidates[candidate_index];
                 let matches_row: bool8 = slot_key_equals(candidate.slot, slot) && provider_key_equals(candidate.provider_key, provider_key) && (candidate.target_id == 0u64
                     || candidate.target_id == target_id);
                 match matches_row {
@@ -563,453 +651,42 @@ public machine select_unique_candidate_for_target(
         }
     }
 
-    machine has_receiver_conflict(
-        candidates: @[SourceCandidateRow],
+    machine check_receiver_conflict(
+        candidates: @[SourceCandidate],
+        boundary_receivers: @[u64],
         selected_indices: @[u64],
         selected_pos: u64,
-        chosen: SourceCandidateRow
-    ) -> bool8
+        chosen: SourceCandidate,
+        chosen_receivers: @[u64]
+    ) -> u8
         reaches none
         requires selected_pos <= selected_indices.length
-        requires chosen.receiver_count <= MAX_RECEIVERS
         terminates by selected_indices.length - selected_pos {
         match selected_pos == selected_indices.length {
-            true -> false,
+            true -> CHOICE_OK,
             false -> {
                 let previous_index: u64 = selected_indices[selected_pos];
-                let conflicts: bool8 = match previous_index < candidates.length {
-                    false -> false,
+                match previous_index < candidates.length {
+                    false -> check_receiver_conflict(candidates, boundary_receivers, selected_indices, selected_pos + 1u64, chosen, chosen_receivers),
                     true -> {
-                        let previous: SourceCandidateRow = candidates[previous_index];
-                        previous.receiver_count <= MAX_RECEIVERS && !slot_key_equals(previous.slot, chosen.slot) && shares_source_receiver(previous, chosen)
-                            && !previous.has_calling_policy && !chosen.has_calling_policy
-                    }
-                };
-                match conflicts {
-                    true -> true,
-                    false -> has_receiver_conflict(candidates, selected_indices, selected_pos + 1u64, chosen)
-                }
-            }
-        }
-    }
-}
-
-// Inline-16-to-open-addressed seen-target set
-// (mirrors `driver/compile_product/providers/provider_choices/provider_choices.rs::SeenTargetSet`).
-public const SEEN_TARGET_INLINE_LIMIT: u64 = 16u64;
-public const SEEN_TARGET_MAX_ENTRIES: u64 = 64u64;
-public const SEEN_TARGET_SLOT_COUNT: u64 = 128u64;
-
-public const SEEN_TARGET_INSERTED: u8 = 0u8;
-public const SEEN_TARGET_ALREADY_PRESENT: u8 = 1u8;
-public const SEEN_TARGET_CAPACITY_EXCEEDED: u8 = 2u8;
-public const SEEN_TARGET_INVALID_TABLE: u8 = 3u8;
-
-public data SeenTargetInsertOutcome [copy] {
-    status: u8;
-    entry_count: u64;
-    use_slots: bool8;
-}
-
-public data SeenTargetSet [copy] {
-    entry_count: u64;
-    use_slots: bool8;
-    entries: [u64; 64];
-    slots: [u16; 128];
-}
-
-public machine seen_target_set_empty(
-) -> SeenTargetSet
-    reaches none {
-    zero_value::<SeenTargetSet>()
-}
-
-machine seen_target_hash_slot_for_count(
-    target_id: u64,
-    slot_count: u64
-) -> u64
-    requires slot_count > 0u64
-    ensures result < slot_count
-    reaches none {
-    let low_half: u64 = target_id & 4294967295u64;
-    let high_half: u64 = (target_id >> 32u64) & 4294967295u64;
-    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
-    let folded: u64 = mixed ^ (mixed >> 16u64);
-    let masked: u64 = folded & (slot_count - 1u64);
-    match masked < slot_count {
-        true -> masked,
-        false -> 0u64
-    }
-}
-
-machine seen_target_next_slot(
-    slot_position: u64,
-    slot_count: u64
-) -> u64
-    requires slot_position < slot_count
-    ensures result < slot_count
-    reaches none {
-    match slot_position + 1u64 < slot_count {
-        true -> slot_position + 1u64,
-        false -> 0u64
-    }
-}
-
-machine seen_target_linear_contains_slice(
-    entries: @[u64],
-    target_id: u64,
-    entry_index: u64
-) -> bool8
-    requires entry_index <= entries.length
-    reaches none
-    terminates by entries.length - entry_index {
-    match entry_index == entries.length {
-        true -> false,
-        false ->
-            match entries[entry_index] == target_id {
-                true -> true,
-                false -> seen_target_linear_contains_slice(entries, target_id, entry_index + 1u64)
-            }
-    }
-}
-
-machine seen_target_probe_contains_slice(
-    entries: @[u64],
-    slots: @[u32],
-    target_id: u64,
-    slot_position: u64,
-    probe_step: u64
-) -> bool8
-    requires slots.length > 0u64
-    requires slot_position < slots.length
-    requires probe_step <= slots.length
-    reaches none
-    terminates by slots.length - probe_step {
-    match probe_step == slots.length {
-        true -> false,
-        false -> {
-            let encoded: u64 = slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> false,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < entries.length && entries[entry_index] == target_id {
-                        true -> true,
-                        false ->
-                            seen_target_probe_contains_slice(entries, slots, target_id, seen_target_next_slot(slot_position, slots.length), probe_step + 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine seen_target_clear_slots_slice(
-    slots: @mutable [u32],
-    slot_index: u64
-)
-    requires slot_index <= slots.length
-    reaches none
-    terminates by slots.length - slot_index {
-    transition slot_index == slots.length {
-        true -> {},
-        false -> {
-            slots[slot_index] = 0u32;
-            seen_target_clear_slots_slice(slots, slot_index + 1u64)
-        }
-    }
-}
-
-machine seen_target_place_slot_slice(
-    slots: @mutable [u32],
-    entry_index: u64,
-    slot_position: u64,
-    probe_step: u64
-) -> bool8
-    requires entry_index < 4294967295u64
-    requires slots.length > 0u64
-    requires slot_position < slots.length
-    requires probe_step <= slots.length
-    reaches none
-    terminates by slots.length - probe_step {
-    match probe_step == slots.length {
-        true -> false,
-        false -> {
-            let encoded: u64 = slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> {
-                    slots[slot_position] = (entry_index + 1u64) as u32;
-                    true
-                },
-                true -> {
-                    let next_slot: u64 = seen_target_next_slot(slot_position, slots.length);
-                    seen_target_place_slot_slice(slots, entry_index, next_slot, probe_step + 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine seen_target_rebuild_slots_slice(
-    entries: @[u64],
-    slots: @mutable [u32],
-    entry_index: u64
-) -> bool8
-    requires slots.length > 0u64
-    requires entry_index <= entries.length
-    requires entries.length <= 4294967295u64
-    reaches none
-    terminates by entries.length - entry_index {
-    match entry_index == entries.length {
-        true -> true,
-        false -> {
-            let slot_position: u64 = seen_target_hash_slot_for_count(entries[entry_index], slots.length);
-            match seen_target_place_slot_slice(slots, entry_index, slot_position, 0u64) {
-                false -> false,
-                true -> seen_target_rebuild_slots_slice(entries, slots, entry_index + 1u64)
-            }
-        }
-    }
-}
-
-// Unbounded caller-backed `SeenTargetSet` insertion: scans inline up to `SEEN_TARGET_INLINE_LIMIT`
-// entries and promotes into the caller's power-of-two `slots: @mutable [u32]` open-addressed table
-// past that threshold. Fails closed with `SEEN_TARGET_CAPACITY_EXCEEDED` or `SEEN_TARGET_INVALID_TABLE`.
-public machine seen_target_set_insert_with_scratch(
-    entries: @mutable [u64],
-    entry_count: u64,
-    use_slots: bool8,
-    slots: @mutable [u32],
-    target_id: u64
-) -> SeenTargetInsertOutcome
-    requires entry_count <= entries.length
-    ensures result.entry_count <= entries.length
-    reaches none {
-    let table_is_power_of_two: bool8 = slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64;
-    match use_slots && !table_is_power_of_two {
-        true -> SeenTargetInsertOutcome {
-                status: SEEN_TARGET_INVALID_TABLE,
-                entry_count: entry_count,
-                use_slots: use_slots
-            },
-        false -> {
-            let present: bool8 = match use_slots {
-                false -> seen_target_linear_contains_slice(entries[0u64..entry_count], target_id, 0u64),
-                true ->
-                    seen_target_probe_contains_slice(
-                        entries[0u64..entry_count],
-                        slots[..],
-                        target_id,
-                        seen_target_hash_slot_for_count(target_id, slots.length),
-                        0u64
-                    )
-            };
-            match present {
-                true -> SeenTargetInsertOutcome {
-                        status: SEEN_TARGET_ALREADY_PRESENT,
-                        entry_count: entry_count,
-                        use_slots: use_slots
-                    },
-                false ->
-                    match entry_count == entries.length {
-                        true -> SeenTargetInsertOutcome {
-                                status: SEEN_TARGET_CAPACITY_EXCEEDED,
-                                entry_count: entry_count,
-                                use_slots: use_slots
-                            },
-                        false -> {
-                            let new_count: u64 = entry_count + 1u64;
-                            let needs_slots: bool8 = use_slots || new_count > SEEN_TARGET_INLINE_LIMIT;
-                            match needs_slots && !table_is_power_of_two {
-                                true -> SeenTargetInsertOutcome {
-                                        status: SEEN_TARGET_INVALID_TABLE,
-                                        entry_count: entry_count,
-                                        use_slots: use_slots
-                                    },
-                                false ->
-                                    match needs_slots && (new_count > slots.length || entry_count >= 4294967295u64) {
-                                        true ->
-                                            SeenTargetInsertOutcome {
-                                                status: SEEN_TARGET_CAPACITY_EXCEEDED,
-                                                entry_count: entry_count,
-                                                use_slots: use_slots
-                                            },
-                                        false -> {
-                                            entries[entry_count] = target_id;
-                                            match !needs_slots {
-                                                true -> SeenTargetInsertOutcome {
-                                                        status: SEEN_TARGET_INSERTED,
-                                                        entry_count: new_count,
-                                                        use_slots: false
-                                                    },
-                                                false ->
-                                                    match use_slots {
-                                                        true -> {
-                                                            let slot_position: u64 = seen_target_hash_slot_for_count(target_id, slots.length);
-                                                            match seen_target_place_slot_slice(slots, entry_count, slot_position, 0u64) {
-                                                                true ->
-                                                                    SeenTargetInsertOutcome {
-                                                                        status: SEEN_TARGET_INSERTED,
-                                                                        entry_count: new_count,
-                                                                        use_slots: true
-                                                                    },
-                                                                false ->
-                                                                    SeenTargetInsertOutcome {
-                                                                        status: SEEN_TARGET_CAPACITY_EXCEEDED,
-                                                                        entry_count: entry_count,
-                                                                        use_slots: use_slots
-                                                                    }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            seen_target_clear_slots_slice(slots, 0u64);
-                                                            match seen_target_rebuild_slots_slice(entries[0u64..new_count], slots, 0u64) {
-                                                                true ->
-                                                                    SeenTargetInsertOutcome {
-                                                                        status: SEEN_TARGET_INSERTED,
-                                                                        entry_count: new_count,
-                                                                        use_slots: true
-                                                                    },
-                                                                false ->
-                                                                    SeenTargetInsertOutcome {
-                                                                        status: SEEN_TARGET_CAPACITY_EXCEEDED,
-                                                                        entry_count: entry_count,
-                                                                        use_slots: use_slots
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
+                        let previous: SourceCandidate = candidates[previous_index];
+                        match previous.receiver_start <= boundary_receivers.length && previous.receiver_count <= boundary_receivers.length - previous.receiver_start {
+                            false -> CHOICE_INVALID_RECEIVER_SPAN,
+                            true -> {
+                                let previous_end: u64 = previous.receiver_start + previous.receiver_count;
+                                let conflicts: bool8 = !slot_key_equals(previous.slot, chosen.slot) && !previous.has_calling_policy && !chosen.has_calling_policy
+                                    && shares_source_receiver_slices(boundary_receivers[previous.receiver_start..previous_end], chosen_receivers);
+                                match conflicts {
+                                    true -> CHOICE_CONFLICTING_RECEIVER,
+                                    false ->
+                                        check_receiver_conflict(candidates, boundary_receivers, selected_indices, selected_pos + 1u64, chosen, chosen_receivers)
+                                }
                             }
                         }
                     }
-            }
-        }
-    }
-}
-
-machine seen_target_hash_slot(
-    target_id: u64
-) -> u64
-    ensures result < SEEN_TARGET_SLOT_COUNT
-    reaches none {
-    seen_target_hash_slot_for_count(target_id, SEEN_TARGET_SLOT_COUNT)
-}
-
-machine seen_target_probe_contains(
-    set: @SeenTargetSet,
-    target_id: u64,
-    slot_position: u64,
-    probe_step: u64
-) -> bool8
-    requires slot_position < SEEN_TARGET_SLOT_COUNT
-    requires probe_step <= SEEN_TARGET_SLOT_COUNT
-    reaches none
-    terminates by SEEN_TARGET_SLOT_COUNT - probe_step {
-    match probe_step < SEEN_TARGET_SLOT_COUNT {
-        false -> false,
-        true -> {
-            let encoded: u64 = set.slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> false,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < SEEN_TARGET_MAX_ENTRIES && set.entries[entry_index] == target_id {
-                        true -> true,
-                        false -> seen_target_probe_contains(set, target_id, (slot_position + 1u64) & (SEEN_TARGET_SLOT_COUNT - 1u64), probe_step + 1u64)
-                    }
                 }
             }
         }
-    }
-}
-
-machine seen_target_place_slot(
-    set: @mutable SeenTargetSet,
-    entry_index: u64,
-    slot_position: u64,
-    probe_step: u64
-)
-    requires entry_index < SEEN_TARGET_MAX_ENTRIES
-    requires slot_position < SEEN_TARGET_SLOT_COUNT
-    requires probe_step <= SEEN_TARGET_SLOT_COUNT
-    reaches none
-    terminates by SEEN_TARGET_SLOT_COUNT - probe_step {
-    transition probe_step < SEEN_TARGET_SLOT_COUNT {
-        false -> {},
-        true -> {
-            let encoded: u64 = set.slots[slot_position] as u64;
-            transition encoded > 0u64 {
-                false -> {
-                    set.slots[slot_position] = (entry_index + 1u64) as u16;
-                },
-                true -> seen_target_place_slot(set, entry_index, (slot_position + 1u64) & (SEEN_TARGET_SLOT_COUNT - 1u64), probe_step + 1u64)
-            }
-        }
-    }
-}
-
-machine seen_target_rebuild_slots(
-    set: @mutable SeenTargetSet,
-    entry_index: u64
-)
-    requires entry_index <= SEEN_TARGET_MAX_ENTRIES
-    reaches none
-    terminates by SEEN_TARGET_MAX_ENTRIES - entry_index {
-    transition entry_index < set.entry_count && entry_index < SEEN_TARGET_MAX_ENTRIES {
-        false -> {},
-        true -> {
-            let slot_position: u64 = seen_target_hash_slot(set.entries[entry_index]);
-            seen_target_place_slot(set, entry_index, slot_position, 0u64);
-            seen_target_rebuild_slots(set, entry_index + 1u64)
-        }
-    }
-}
-
-public machine seen_target_set_insert(
-    set: @mutable SeenTargetSet,
-    target_id: u64
-) -> bool8
-    reaches none {
-    let present: bool8 = match set.use_slots {
-        false -> {
-            let active_count: u64 = match set.entry_count <= SEEN_TARGET_MAX_ENTRIES {
-                true -> set.entry_count,
-                false -> SEEN_TARGET_MAX_ENTRIES
-            };
-            seen_target_linear_contains_slice(set.entries[0u64..active_count], target_id, 0u64)
-        },
-        true -> seen_target_probe_contains(set, target_id, seen_target_hash_slot(target_id), 0u64)
-    };
-    match present {
-        true -> false,
-        false ->
-            match set.entry_count < SEEN_TARGET_MAX_ENTRIES {
-                false -> false,
-                true -> {
-                    let entry_index: u64 = set.entry_count;
-                    set.entries[entry_index] = target_id;
-                    set.entry_count = entry_index + 1u64;
-                    match set.use_slots {
-                        true -> {
-                            let slot_position: u64 = seen_target_hash_slot(target_id);
-                            seen_target_place_slot(set, entry_index, slot_position, 0u64);
-                        },
-                        false -> {
-                            match set.entry_count > SEEN_TARGET_INLINE_LIMIT {
-                                false -> {},
-                                true -> {
-                                    set.use_slots = true;
-                                    seen_target_rebuild_slots(set, 0u64);
-                                }
-                            };
-                        }
-                    };
-                    true
-                }
-            }
     }
 }
 
@@ -1579,19 +1256,4 @@ public machine should_retain_private_generic_helper_in_review(
         true -> true,
         false -> has_runtime_instances || called_by_lowered_machine || referenced_as_initializer_callback
     }
-}
-
-// Mirrors `#24455` `provider_choices.rs::prepare_provider_choices_from_side_tables`:
-// when filtering for a concrete target, both explicit and default selections
-// are already filtered to applicable rows, so any explicit selection for the
-// same slot shadows the default regardless of its own target qualifier.
-public machine explicit_shadows_default_for_target(
-    has_concrete_target: bool8,
-    same_slot: bool8,
-    existing_has_target: bool8,
-    existing_target_id: u64,
-    default_target_id: u64
-) -> bool8
-    reaches none {
-    same_slot && (has_concrete_target || !existing_has_target || existing_target_id == default_target_id)
 }
