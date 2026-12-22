@@ -409,7 +409,7 @@ public machine infer_leaf_type(
                     match node.payload > 1u32 {
                         true -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
                         _ -> {
-                            let required: |levels_mod|::LevelArityResult = |levels_mod|::level_parameter_arity(@levels[..], level_len, node.c0, level_visits);
+                            let required: |levels_mod|::LevelGraph = |levels_mod|::index_level(@levels[..], level_len, node.c0, level_visits);
                             transition {
                                 required.status == |levels_mod|::LEVEL_ERR_STACK_OVERFLOW ->
                                     error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
@@ -583,7 +583,9 @@ machine enter_heads_once(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
-    remap_steps: u64
+    remap_steps: u64,
+    level_visits: @mutable [|levels_mod|::LevelVisit],
+    normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -596,7 +598,9 @@ machine enter_heads_once(
             right,
             |seq_eq|::Comparison::CheckedDag,
             visits,
-            |seq_eq|::visit_budget(visits.length)
+            |seq_eq|::visit_budget(visits.length),
+            level_visits,
+            normal_params
         ) {
         true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
         _ -> {
@@ -636,18 +640,29 @@ machine enter_heads_once(
                                                 },
                                                 level: right_node.c0
                                             };
-                                            step_value(
-                                                ValueState {
-                                                    kind: VAL_CONVERTED,
-                                                    term: 0u32,
-                                                    flag: |levels_mod|::sorts_equal(levels, level_len, left_sort, right_sort)
-                                                },
-                                                term_len,
+                                            let result: |levels_mod|::LevelCompareResult = |levels_mod|::compare_sorts(
+                                                levels,
                                                 level_len,
-                                                ctx_len,
-                                                frame_top,
-                                                budget
-                                            )
+                                                left_sort,
+                                                right_sort,
+                                                level_visits,
+                                                normal_params
+                                            );
+                                            transition {
+                                                result.status == |levels_mod|::LEVEL_ERR_STACK_OVERFLOW ->
+                                                    step_error(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, frame_top, budget),
+                                                result.status != |levels_mod|::LEVEL_OK ->
+                                                    step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
+                                                _ ->
+                                                    step_value(
+                                                        ValueState { kind: VAL_CONVERTED, term: 0, flag: result.holds },
+                                                        term_len,
+                                                        level_len,
+                                                        ctx_len,
+                                                        frame_top,
+                                                        budget
+                                                    )
+                                            }
                                         }
                                     },
                                 10u8 -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
@@ -1342,11 +1357,26 @@ machine start_non_strict_once(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
-    remap_steps: u64
+    remap_steps: u64,
+    level_visits: @mutable [|levels_mod|::LevelVisit],
+    normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
-    let delta_result: |delta|::Result = |delta|::compare(@terms[..], term_len, levels, level_len, decls, left, right, budget, applications, visits);
+    let delta_result: |delta|::Result = |delta|::compare(
+        @terms[..],
+        term_len,
+        levels,
+        level_len,
+        decls,
+        left,
+        right,
+        budget,
+        applications,
+        visits,
+        level_visits,
+        normal_params
+    );
     match {
         delta_result.outcome in |delta|::Outcome::Capacity -> step_error(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, frame_top, delta_result.budget),
         delta_result.outcome in |delta|::Outcome::Exhausted -> step_error(TYPE_ERR_STEP_CEILING, term_len, level_len, ctx_len, frame_top, delta_result.budget),
@@ -1397,7 +1427,9 @@ machine start_non_strict_once(
                                         visits,
                                         remap_slots,
                                         remap_frames,
-                                        remap_steps
+                                        remap_steps,
+                                        level_visits,
+                                        normal_params
                                     )
                             }
                         }
@@ -1427,7 +1459,8 @@ machine step_op_once(
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
     remap_steps: u64,
-    level_visits: @mutable [|levels_mod|::LevelVisit]
+    level_visits: @mutable [|levels_mod|::LevelVisit],
+    normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -1921,7 +1954,9 @@ machine step_op_once(
                     right,
                     |seq_eq|::Comparison::CheckedDag,
                     visits,
-                    |seq_eq|::visit_budget(visits.length)
+                    |seq_eq|::visit_budget(visits.length),
+                    level_visits,
+                    normal_params
                 ) {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
@@ -1947,7 +1982,9 @@ machine step_op_once(
                                 visits,
                                 remap_slots,
                                 remap_frames,
-                                remap_steps
+                                remap_steps,
+                                level_visits,
+                                normal_params
                             ),
                         _ ->
                             push_frame_and_next(
@@ -2686,7 +2723,9 @@ machine resume_conv_once(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
-    remap_steps: u64
+    remap_steps: u64,
+    level_visits: @mutable [|levels_mod|::LevelVisit],
+    normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -2762,7 +2801,9 @@ machine resume_conv_once(
                                 visits,
                                 remap_slots,
                                 remap_frames,
-                                remap_steps
+                                remap_steps,
+                                level_visits,
+                                normal_params
                             )
                     }
             }
@@ -2988,7 +3029,8 @@ public machine drive_judgment(
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
     remap_steps: u64,
-    level_visits: @mutable [|levels_mod|::LevelVisit]
+    level_visits: @mutable [|levels_mod|::LevelVisit],
+    normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> JudgmentResult {
     match init_ctx.length > ctx.length || ctx.length > 4294967295u64 {
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
@@ -3012,7 +3054,8 @@ public machine drive_judgment(
                 remap_slots,
                 remap_frames,
                 remap_steps,
-                level_visits
+                level_visits,
+                normal_params
             )
         }
     }
@@ -3051,7 +3094,8 @@ public machine drive_judgment(
         remap_slots: @mutable [|rm|::RemapSlot],
         remap_frames: @mutable [|terms_mod|::RemapFrame],
         remap_steps: u64,
-        level_visits: @mutable [|levels_mod|::LevelVisit]
+        level_visits: @mutable [|levels_mod|::LevelVisit],
+        normal_params: @mutable [|levels_mod|::NormalParameter]
     ) -> JudgmentResult
         requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
         terminates by remaining_steps {
@@ -3080,7 +3124,8 @@ public machine drive_judgment(
                             remap_slots,
                             remap_frames,
                             remap_steps,
-                            level_visits
+                            level_visits,
+                            normal_params
                         ),
                     Pending::Resume { value } ->
                         match frame_top > 0 {
@@ -3125,7 +3170,9 @@ public machine drive_judgment(
                                             visits,
                                             remap_slots,
                                             remap_frames,
-                                            remap_steps
+                                            remap_steps,
+                                            level_visits,
+                                            normal_params
                                         )
                                 }
                             }
@@ -3167,7 +3214,8 @@ public machine drive_judgment(
                                     remap_slots,
                                     remap_frames,
                                     remap_steps,
-                                    level_visits
+                                    level_visits,
+                                    normal_params
                                 )
                         }
                     }

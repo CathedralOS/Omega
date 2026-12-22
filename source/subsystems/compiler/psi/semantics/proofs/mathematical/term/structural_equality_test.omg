@@ -44,6 +44,8 @@ machine push_term(
 public machine test_shifted_correspondence_shared_scopes()
     satisfies StructuralEqualityTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 32];
+    mutable normal_params: [|lv|::NormalParameter; 64];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
 
@@ -144,7 +146,9 @@ public machine test_shifted_correspondence_shared_scopes()
         s0.handle,
         |seq|::Comparison::Shifted { inserted: 0u32 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -155,7 +159,9 @@ public machine test_shifted_correspondence_shared_scopes()
         s0.handle,
         |seq|::Comparison::Shifted { inserted: 1u32 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     let s1: |tw|::TermOpResult = |tw|::remap_term(
@@ -179,7 +185,9 @@ public machine test_shifted_correspondence_shared_scopes()
         s1.handle,
         |seq|::Comparison::Shifted { inserted: 1u32 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -190,7 +198,9 @@ public machine test_shifted_correspondence_shared_scopes()
         s1.handle,
         |seq|::Comparison::Shifted { inserted: 2u32 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     let s3: |tw|::TermOpResult = |tw|::remap_term(
@@ -214,7 +224,9 @@ public machine test_shifted_correspondence_shared_scopes()
         s3.handle,
         |seq|::Comparison::Shifted { inserted: 3u32 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -225,7 +237,9 @@ public machine test_shifted_correspondence_shared_scopes()
         s3.handle,
         |seq|::Comparison::Shifted { inserted: 4u32 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 }
 
@@ -233,6 +247,8 @@ public machine test_shifted_correspondence_shared_scopes()
 public machine test_binder_cycle_rejected_at_any_offset()
     satisfies StructuralEqualityTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 32];
+    mutable normal_params: [|lv|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
     let bufs: @mutable SeqTestBufs = @mutable storage;
     let r_two: |tw|::TermOpResult = push_term(
@@ -274,7 +290,9 @@ public machine test_binder_cycle_rejected_at_any_offset()
         r_cyc.handle,
         |seq|::Comparison::Shifted { inserted: 0u32 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -285,7 +303,9 @@ public machine test_binder_cycle_rejected_at_any_offset()
         r_cyc.handle,
         |seq|::Comparison::Shifted { inserted: 1u32 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -296,7 +316,9 @@ public machine test_binder_cycle_rejected_at_any_offset()
         r_cyc.handle,
         |seq|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 }
 
@@ -304,6 +326,8 @@ public machine test_binder_cycle_rejected_at_any_offset()
 public machine test_dummy_and_oob_fail_closed()
     satisfies StructuralEqualityTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 32];
+    mutable normal_params: [|lv|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
     let bufs: @mutable SeqTestBufs = @mutable storage;
     let r_d0: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], 0u32, |tw|::term_node_dummy());
@@ -387,7 +411,9 @@ public machine test_dummy_and_oob_fail_closed()
         r_d0.handle,
         |seq|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -398,7 +424,9 @@ public machine test_dummy_and_oob_fail_closed()
         r_d0.handle,
         |seq|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -409,7 +437,9 @@ public machine test_dummy_and_oob_fail_closed()
         r_d1.handle,
         |seq|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -420,7 +450,9 @@ public machine test_dummy_and_oob_fail_closed()
         99u32,
         |seq|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -431,7 +463,9 @@ public machine test_dummy_and_oob_fail_closed()
         99u32,
         |seq|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -442,7 +476,9 @@ public machine test_dummy_and_oob_fail_closed()
         r_bad_tag.handle,
         |seq|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -453,7 +489,9 @@ public machine test_dummy_and_oob_fail_closed()
         r_bad_sort.handle,
         |seq|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -464,7 +502,9 @@ public machine test_dummy_and_oob_fail_closed()
         r_pair_dummy_b.handle,
         |seq|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -475,7 +515,9 @@ public machine test_dummy_and_oob_fail_closed()
         r_pair_oob_b.handle,
         |seq|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     assert_check(!|seq|::structurally_equal(
@@ -487,7 +529,9 @@ public machine test_dummy_and_oob_fail_closed()
         r_bad_tag.handle,
         |seq|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
-        2
+        2,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -498,7 +542,9 @@ public machine test_dummy_and_oob_fail_closed()
         r_bad_sort.handle,
         |seq|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
-        2
+        2,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 }
 
@@ -506,6 +552,8 @@ public machine test_dummy_and_oob_fail_closed()
 public machine test_dag_memoization_and_sort_payloads()
     satisfies StructuralEqualityTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 32];
+    mutable normal_params: [|lv|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
     let bufs: @mutable SeqTestBufs = @mutable storage;
     let l0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable bufs.levels[..], 0u32, 0u32);
@@ -621,7 +669,9 @@ public machine test_dag_memoization_and_sort_payloads()
         r_p2b.handle,
         |seq|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(|seq|::structurally_equal(
         @bufs.terms[..],
@@ -632,7 +682,9 @@ public machine test_dag_memoization_and_sort_payloads()
         r_p2b.handle,
         |seq|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -643,7 +695,9 @@ public machine test_dag_memoization_and_sort_payloads()
         r_s1.handle,
         |seq|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @bufs.terms[..],
@@ -654,7 +708,9 @@ public machine test_dag_memoization_and_sort_payloads()
         r_strict0.handle,
         |seq|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 }
 
@@ -696,6 +752,8 @@ machine build_lambda_chain(
 public machine test_deep_comparisons_share_one_visit_table()
     satisfies StructuralEqualityTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 32];
+    mutable normal_params: [|lv|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
     let bufs: @mutable SeqTestBufs = @mutable storage;
     mutable terms: [|tw|::TermNode; 448];
@@ -801,7 +859,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_b_eq.handle,
         |seq|::Comparison::CheckedDag,
         @mutable visits[..],
-        1024u64
+        1024u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(|seq|::structurally_equal(
         @terms[..],
@@ -812,7 +872,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_b_eq.handle,
         |seq|::Comparison::Shifted { inserted: 0 },
         @mutable visits[..],
-        1024u64
+        1024u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(|seq|::structurally_equal(
         @terms[..],
@@ -823,7 +885,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_c_shift2.handle,
         |seq|::Comparison::Shifted { inserted: 2u32 },
         @mutable visits[..],
-        1024u64
+        1024u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     // Reject a wrong shift, an unshifted mismatch and insufficient visits.
@@ -836,7 +900,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_c_shift2.handle,
         |seq|::Comparison::Shifted { inserted: 1u32 },
         @mutable visits[..],
-        1024u64
+        1024u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @terms[..],
@@ -847,7 +913,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_c_shift2.handle,
         |seq|::Comparison::CheckedDag,
         @mutable visits[..],
-        1024u64
+        1024u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @terms[..],
@@ -858,7 +926,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_b_eq.handle,
         |seq|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
-        1024
+        1024,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     // Neither exhausted visit storage nor an exhausted budget establishes equality.
@@ -871,7 +941,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_b_eq.handle,
         |seq|::Comparison::CheckedDag,
         @mutable visits[..128u64],
-        1024u64
+        1024u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @terms[..],
@@ -882,7 +954,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_b_eq.handle,
         |seq|::Comparison::Shifted { inserted: 0 },
         @mutable visits[..64u64],
-        1024u64
+        1024u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @terms[..],
@@ -893,7 +967,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_b_eq.handle,
         |seq|::Comparison::CheckedDag,
         @mutable visits[..0u64],
-        1024u64
+        1024u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @terms[..],
@@ -904,7 +980,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_c_shift2.handle,
         |seq|::Comparison::Shifted { inserted: 2u32 },
         @mutable visits[..0u64],
-        1024u64
+        1024u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @terms[..],
@@ -915,7 +993,9 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_b_eq.handle,
         |seq|::Comparison::CheckedDag,
         @mutable visits[..],
-        100u64
+        100u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     assert_check(!|seq|::structurally_equal(
         @terms[..],
@@ -926,6 +1006,8 @@ public machine test_deep_comparisons_share_one_visit_table()
         chain_c_shift2.handle,
         |seq|::Comparison::Shifted { inserted: 2u32 },
         @mutable visits[..],
-        100u64
+        100u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 }

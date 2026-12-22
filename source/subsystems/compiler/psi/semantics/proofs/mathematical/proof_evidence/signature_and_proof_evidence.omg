@@ -93,7 +93,8 @@ public machine check_signature(
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|tw|::RemapFrame],
     remap_steps: u64,
-    level_visits: @mutable [|lv|::LevelVisit]
+    level_visits: @mutable [|lv|::LevelVisit],
+    normal_params: @mutable [|lv|::NormalParameter]
 ) -> SignatureCheckResult
     requires start_pos <= decls.length {
     walk(
@@ -111,7 +112,8 @@ public machine check_signature(
         remap_slots,
         remap_frames,
         remap_steps,
-        level_visits
+        level_visits,
+        normal_params
     )
 
     machine walk(
@@ -129,7 +131,8 @@ public machine check_signature(
         remap_slots: @mutable [|rm|::RemapSlot],
         remap_frames: @mutable [|tw|::RemapFrame],
         remap_steps: u64,
-        level_visits: @mutable [|lv|::LevelVisit]
+        level_visits: @mutable [|lv|::LevelVisit],
+        normal_params: @mutable [|lv|::NormalParameter]
     ) -> SignatureCheckResult
         requires pos <= decls.length
         terminates by decls.length - pos {
@@ -164,7 +167,8 @@ public machine check_signature(
                             remap_slots,
                             remap_frames,
                             remap_steps,
-                            level_visits
+                            level_visits,
+                            normal_params
                         );
                         match inf.status != |tc|::TYPE_OK {
                             true ->
@@ -213,7 +217,8 @@ public machine check_signature(
                                                     remap_slots,
                                                     remap_frames,
                                                     remap_steps,
-                                                    level_visits
+                                                    level_visits,
+                                                    normal_params
                                                 ),
                                             _ -> {
                                                 let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -233,7 +238,8 @@ public machine check_signature(
                                                     remap_slots,
                                                     remap_frames,
                                                     remap_steps,
-                                                    level_visits
+                                                    level_visits,
+                                                    normal_params
                                                 );
                                                 match chk.status != |tc|::TYPE_OK {
                                                     true ->
@@ -260,7 +266,8 @@ public machine check_signature(
                                                             remap_slots,
                                                             remap_frames,
                                                             remap_steps,
-                                                            level_visits
+                                                            level_visits,
+                                                            normal_params
                                                         )
                                                 }
                                             }
@@ -305,7 +312,8 @@ public machine verify_mathematical_proof_evidence(
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|tw|::RemapFrame],
     remap_steps: u64,
-    level_visits: @mutable [|lv|::LevelVisit]
+    level_visits: @mutable [|lv|::LevelVisit],
+    normal_params: @mutable [|lv|::NormalParameter]
 ) -> ProofEvidenceVerificationResult
     requires ind_meta.length == decls.length {
     let hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(cache, nodes, decls, ind_meta);
@@ -324,7 +332,8 @@ public machine verify_mathematical_proof_evidence(
         remap_slots,
         remap_frames,
         remap_steps,
-        level_visits
+        level_visits,
+        normal_params
     );
     let result: ProofEvidenceVerificationResult = match sig.status != PROOF_EVIDENCE_OK {
         true ->
@@ -356,7 +365,8 @@ public machine verify_mathematical_proof_evidence(
                 remap_slots,
                 remap_frames,
                 remap_steps,
-                level_visits
+                level_visits,
+                normal_params
             )
     };
     match result.status == PROOF_EVIDENCE_OK {
@@ -389,7 +399,8 @@ public machine verify_mathematical_proof_evidence(
         remap_slots: @mutable [|rm|::RemapSlot],
         remap_frames: @mutable [|tw|::RemapFrame],
         remap_steps: u64,
-        level_visits: @mutable [|lv|::LevelVisit]
+        level_visits: @mutable [|lv|::LevelVisit],
+        normal_params: @mutable [|lv|::NormalParameter]
     ) -> ProofEvidenceVerificationResult
         requires ctx_index <= ctx.length
         terminates by ctx.length - ctx_index {
@@ -412,7 +423,8 @@ public machine verify_mathematical_proof_evidence(
                     remap_slots,
                     remap_frames,
                     remap_steps,
-                    level_visits
+                    level_visits,
+                    normal_params
                 );
                 match inf.status != |tc|::TYPE_OK {
                     true ->
@@ -465,7 +477,8 @@ public machine verify_mathematical_proof_evidence(
                                     remap_slots,
                                     remap_frames,
                                     remap_steps,
-                                    level_visits
+                                    level_visits,
+                                    normal_params
                                 )
                         }
                     }
@@ -490,7 +503,8 @@ public machine verify_mathematical_proof_evidence(
                     remap_slots,
                     remap_frames,
                     remap_steps,
-                    level_visits
+                    level_visits,
+                    normal_params
                 );
                 match einf.status != |tc|::TYPE_OK {
                     true ->
@@ -541,7 +555,8 @@ public machine verify_mathematical_proof_evidence(
                                     remap_slots,
                                     remap_frames,
                                     remap_steps,
-                                    level_visits
+                                    level_visits,
+                                    normal_params
                                 );
                                 ProofEvidenceVerificationResult {
                                     status: chk.status,

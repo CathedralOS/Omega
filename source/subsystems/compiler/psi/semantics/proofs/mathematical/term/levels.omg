@@ -20,10 +20,6 @@ public const LEVEL_ERR_INVALID_HANDLE: u8 = 3u8;
 public const LEVEL_ERR_STACK_OVERFLOW: u8 = 4u8;
 public const LEVEL_ERR_UNBOUND_PARAMETER: u8 = 5u8;
 
-public const MAX_NORMAL_PARAMS: u64 = 16u64;
-public const MAX_WORK_STACK: u64 = 64u64;
-public const DEFAULT_LEVEL_STEPS: u64 = 65536u64;
-
 public data LevelNode [copy] {
     tag: u8;
     payload: u32;
@@ -43,30 +39,26 @@ public data LevelAllocResult [copy] {
     unbound_param: u32;
 }
 
-public data LevelArityResult [copy] {
+public data LevelGraph [copy] {
     status: u8;
     arity: u32;
 }
 
-public data NormalLevelHeader [copy] {
-    ok: bool8;
+public data NormalLevel [copy] {
+    status: u8;
     constant: u64;
     max_param_offset: u64;
     count: u64;
 }
 
 public data LevelCompareResult [copy] {
-    ok: bool8;
+    status: u8;
     holds: bool8;
 }
 
-public data NormalLevel [copy] {
-    ok: bool8;
-    constant: u64;
-    max_param_offset: u64;
-    count: u64;
-    params: [u32; 16];
-    offsets: [u64; 16];
+public data NormalParameter [copy] {
+    param: u32;
+    offset: u64;
 }
 
 public machine level_node_empty(
@@ -184,25 +176,28 @@ public machine level_maximum(
 // One row per input handle. An unfinished row with a dispatched child
 // is on the current path. A finished row can be shared by any parent.
 public data LevelVisit [copy] {
-    parent: u32;
+    // Parent during descent, then the next handle in topological order.
+    link: u32;
+    // A path in an acyclic arena is shorter than its u32 node count.
+    offset: u32;
     dispatched: u8;
     done: bool8;
 }
 
-public machine level_parameter_arity(
+public machine index_level(
     nodes: @[LevelNode],
     len: u32,
     root: u32,
     visits: @mutable [LevelVisit]
-) -> LevelArityResult {
+) -> LevelGraph {
     let count: u64 = len as u64;
     transition {
-        root >= len || count > nodes.length -> LevelArityResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
-        count > visits.length -> LevelArityResult { status: LEVEL_ERR_STACK_OVERFLOW, .. },
+        root >= len || count > nodes.length -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
+        count > visits.length -> LevelGraph { status: LEVEL_ERR_STACK_OVERFLOW, .. },
         _ -> {
             clear(@mutable visits[..count], 0);
             // Each node dispatches at most two children and finishes once.
-            walk(@nodes[..count], @mutable visits[..count], root, root, 0, count * 3)
+            walk(@nodes[..count], @mutable visits[..count], root, root, 0, U32_MAX, count * 3)
         }
     }
 
@@ -227,13 +222,14 @@ public machine level_parameter_arity(
         root: u32,
         current: u32,
         arity: u32,
+        head: u32,
         remaining: u64
-    ) -> LevelArityResult
+    ) -> LevelGraph
         requires nodes.length == visits.length
         terminates by remaining {
         let i: u64 = current as u64;
         transition {
-            remaining == 0 || i >= nodes.length -> LevelArityResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
+            remaining == 0 || i >= nodes.length -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
             _ -> {
                 let node: LevelNode = nodes[i];
                 let row: LevelVisit = visits[i];
@@ -246,7 +242,7 @@ public machine level_parameter_arity(
                         }
                 };
                 transition {
-                    node.tag > LEVEL_MAXIMUM -> LevelArityResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
+                    node.tag > LEVEL_MAXIMUM -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
                     row.dispatched < children -> {
                         let child: u32 = match row.dispatched == 0 {
                             true -> node.left,
@@ -255,12 +251,12 @@ public machine level_parameter_arity(
                         let index: u64 = child as u64;
                         visits[i].dispatched = row.dispatched + 1;
                         transition {
-                            index >= visits.length -> LevelArityResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
-                            visits[index].done -> walk(nodes, visits, root, current, arity, remaining - 1),
-                            visits[index].dispatched != 0 -> LevelArityResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
+                            index >= visits.length -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
+                            visits[index].done -> walk(nodes, visits, root, current, arity, head, remaining - 1),
+                            visits[index].dispatched != 0 -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
                             _ -> {
-                                visits[index].parent = current;
-                                walk(nodes, visits, root, child, arity, remaining - 1)
+                                visits[index].link = current;
+                                walk(nodes, visits, root, child, arity, head, remaining - 1)
                             }
                         }
                     },
@@ -270,9 +266,10 @@ public machine level_parameter_arity(
                             false -> arity
                         };
                         visits[i].done = true;
+                        visits[i].link = head;
                         transition current == root {
-                            true -> LevelArityResult { status: LEVEL_OK, arity: needed },
-                            false -> walk(nodes, visits, root, row.parent, needed, remaining - 1)
+                            true -> LevelGraph { status: LEVEL_OK, arity: needed },
+                            false -> walk(nodes, visits, root, row.link, needed, current, remaining - 1)
                         }
                     }
                 }
@@ -282,7 +279,7 @@ public machine level_parameter_arity(
 }
 
 machine normal_params_strictly_sorted(
-    params: @[u32],
+    params: @[NormalParameter],
     idx: u64,
     count: u64
 ) -> bool8
@@ -291,7 +288,7 @@ machine normal_params_strictly_sorted(
     transition idx < count {
         false -> true,
         true ->
-            match params[idx - 1u64] < params[idx] {
+            match params[idx - 1u64].param < params[idx].param {
                 false -> false,
                 true -> normal_params_strictly_sorted(params, idx + 1u64, count)
             }
@@ -299,12 +296,11 @@ machine normal_params_strictly_sorted(
 }
 
 machine normal_params_sift_down(
-    params: @mutable [u32],
-    offsets: @mutable [u64],
+    params: @mutable [NormalParameter],
     root: u64,
     heap_len: u64
 )
-    requires heap_len <= params.length && heap_len <= offsets.length && root < heap_len
+    requires heap_len <= params.length && root < heap_len
     terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
@@ -314,22 +310,19 @@ machine normal_params_sift_down(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (rem_after_left - 1u64);
-                    match params[left] < params[right] {
+                    match params[left].param < params[right].param {
                         true -> right,
                         false -> left
                     }
                 },
                 false -> left
             };
-            match best > root && heap_len - best < heap_len - root && params[root] < params[best] {
+            match best > root && heap_len - best < heap_len - root && params[root].param < params[best].param {
                 true -> {
-                    let tp: u32 = params[root];
-                    let to: u64 = offsets[root];
+                    let temp: NormalParameter = params[root];
                     params[root] = params[best];
-                    offsets[root] = offsets[best];
-                    params[best] = tp;
-                    offsets[best] = to;
-                    normal_params_sift_down(params, offsets, best, heap_len)
+                    params[best] = temp;
+                    normal_params_sift_down(params, best, heap_len)
                 },
                 false -> {}
             }
@@ -339,76 +332,70 @@ machine normal_params_sift_down(
 }
 
 machine normal_params_build_heap(
-    params: @mutable [u32],
-    offsets: @mutable [u64],
+    params: @mutable [NormalParameter],
     count: u64,
     next_root: u64
 )
-    requires count <= params.length && count <= offsets.length && next_root <= count
+    requires count <= params.length && next_root <= count
     terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
             let root: u64 = next_root - 1u64;
-            normal_params_sift_down(params, offsets, root, count);
-            normal_params_build_heap(params, offsets, count, root)
+            normal_params_sift_down(params, root, count);
+            normal_params_build_heap(params, count, root)
         }
     }
 }
 
 machine normal_params_drain_heap(
-    params: @mutable [u32],
-    offsets: @mutable [u64],
+    params: @mutable [NormalParameter],
     end: u64
 )
-    requires end <= params.length && end <= offsets.length
+    requires end <= params.length
     terminates by end {
     transition end > 1u64 {
         false -> {},
         true -> {
             let last: u64 = end - 1u64;
-            let tp: u32 = params[0u64];
-            let to: u64 = offsets[0u64];
+            let temp: NormalParameter = params[0u64];
             params[0u64] = params[last];
-            offsets[0u64] = offsets[last];
-            params[last] = tp;
-            offsets[last] = to;
-            normal_params_sift_down(params, offsets, 0u64, last);
-            normal_params_drain_heap(params, offsets, last)
+            params[last] = temp;
+            normal_params_sift_down(params, 0u64, last);
+            normal_params_drain_heap(params, last)
         }
     }
 }
 
 machine normal_params_dedup_max(
-    params: @mutable [u32],
-    offsets: @mutable [u64],
+    params: @mutable [NormalParameter],
     read_idx: u64,
     write_idx: u64,
     count: u64
 ) -> u64
-    requires count <= params.length && count <= offsets.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+    requires count <= params.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
     terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
-            let cur_p: u32 = params[read_idx];
-            let cur_o: u64 = offsets[read_idx];
+            let cur_p: u32 = params[read_idx].param;
+            let cur_o: u64 = params[read_idx].offset;
             let prev_idx: u64 = write_idx - 1u64;
-            match cur_p == params[prev_idx] {
+            match cur_p == params[prev_idx].param {
                 true -> {
-                    match cur_o > offsets[prev_idx] {
+                    match cur_o > params[prev_idx].offset {
                         true -> {
-                            offsets[prev_idx] = cur_o;
+                            params[prev_idx].offset = cur_o;
                         },
                         false -> {}
                     };
-                    normal_params_dedup_max(params, offsets, read_idx + 1u64, write_idx, count)
+                    normal_params_dedup_max(params, read_idx + 1u64, write_idx, count)
                 },
                 false -> {
-                    params[write_idx] = cur_p;
-                    offsets[write_idx] = cur_o;
-                    normal_params_dedup_max(params, offsets, read_idx + 1u64, write_idx + 1u64, count)
+                    params[write_idx].param = cur_p;
+                    params[write_idx].offset = cur_o;
+                    normal_params_dedup_max(params, read_idx + 1u64, write_idx + 1u64, count)
                 }
             }
         }
@@ -416,11 +403,10 @@ machine normal_params_dedup_max(
 }
 
 machine compact_normal_params(
-    params: @mutable [u32],
-    offsets: @mutable [u64],
+    params: @mutable [NormalParameter],
     count: u64
 ) -> u64
-    requires count <= params.length && count <= offsets.length
+    requires count <= params.length
     ensures result <= count {
     transition count <= 1u64 {
         true -> count,
@@ -428,16 +414,16 @@ machine compact_normal_params(
             match normal_params_strictly_sorted(@params[..], 1u64, count) {
                 true -> count,
                 false -> {
-                    normal_params_build_heap(params, offsets, count, count / 2u64);
-                    normal_params_drain_heap(params, offsets, count);
-                    normal_params_dedup_max(params, offsets, 1u64, 1u64, count)
+                    normal_params_build_heap(params, count, count / 2u64);
+                    normal_params_drain_heap(params, count);
+                    normal_params_dedup_max(params, 1u64, 1u64, count)
                 }
             }
     }
 }
 
 machine lower_bound_param(
-    params: @[u32],
+    params: @[NormalParameter],
     target: u32,
     start: u64,
     span: u64
@@ -454,7 +440,7 @@ machine lower_bound_param(
                 false -> start,
                 true -> {
                     let mid_index: u64 = start + half;
-                    match params[mid_index] < target {
+                    match params[mid_index].param < target {
                         true -> lower_bound_param(params, target, mid_index + 1u64, remaining - half),
                         _ -> lower_bound_param(params, target, start, half)
                     }
@@ -464,575 +450,242 @@ machine lower_bound_param(
     }
 }
 
-machine normal_record_param_slice(
-    hdr: @mutable NormalLevelHeader,
-    out_params: @mutable [u32],
-    out_offsets: @mutable [u64],
-    param_cap: u64,
+machine record_parameter(
+    form: @mutable NormalLevel,
+    params: @mutable [NormalParameter],
     param: u32,
     offset: u64
 )
-    requires param_cap <= out_params.length && param_cap <= out_offsets.length && hdr.count <= param_cap {
-    match offset > hdr.constant {
+    requires form.count <= params.length {
+    match offset > form.max_param_offset {
         true -> {
-            hdr.constant = offset;
+            form.max_param_offset = offset;
         },
-        _ -> {}
+        false -> {}
     };
-    match offset > hdr.max_param_offset {
+    // Compact on filling the last slot. If the buffer stays full, all
+    // subsequent duplicate parameters can be located by binary search.
+    let n: u64 = form.count;
+    transition n < params.length {
         true -> {
-            hdr.max_param_offset = offset;
+            params[n] = NormalParameter { param: param, offset: offset };
+            form.count = match n + 1 == params.length {
+                true -> compact_normal_params(params, n + 1),
+                false -> n + 1
+            };
         },
-        _ -> {}
-    };
-    let n: u64 = hdr.count;
-    match n > 0u64 && out_params[n - 1u64] == param {
-        true ->
-            match offset > out_offsets[n - 1u64] {
-                true -> {
-                    out_offsets[n - 1u64] = offset;
+        false -> {
+            let pos: u64 = lower_bound_param(@params[..], param, 0, n);
+            transition {
+                pos >= params.length || params[pos].param != param -> {
+                    form.status = LEVEL_ERR_STACK_OVERFLOW;
                 },
-                _ -> {}
-            },
-        false ->
-            match n < param_cap {
+                _ -> {
+                    let old: u64 = params[pos].offset;
+                    params[pos].offset = match offset > old {
+                        true -> offset,
+                        false -> old
+                    };
+                }
+            }
+        }
+    }
+}
+
+// A parent always precedes its children in the linked order. Propagate
+// the largest incoming successor offset before processing a shared node.
+machine propagate(
+    visits: @mutable [LevelVisit],
+    child: u32,
+    offset: u32
+) {
+    let i: u64 = child as u64;
+    match i < visits.length && offset > visits[i].offset {
+        true -> {
+            visits[i].offset = offset;
+        },
+        false -> {}
+    }
+}
+
+public machine normalize_level(
+    nodes: @[LevelNode],
+    len: u32,
+    root: u32,
+    visits: @mutable [LevelVisit],
+    params: @mutable [NormalParameter]
+) -> NormalLevel {
+    let graph: LevelGraph = index_level(nodes, len, root, visits);
+    mutable form: NormalLevel = NormalLevel { status: graph.status, .. };
+    match graph.status == LEVEL_OK {
+        false -> form,
+        true -> {
+            collect(nodes, visits, params, root, @mutable form, len as u64);
+            match form.status == LEVEL_OK && form.count <= params.length {
                 true -> {
-                    out_params[n] = param;
-                    out_offsets[n] = offset;
-                    hdr.count = n + 1u64;
-                },
-                false -> {
-                    let compacted: u64 = compact_normal_params(out_params, out_offsets, n);
-                    hdr.count = compacted;
-                    match compacted < param_cap {
+                    form.count = compact_normal_params(params, form.count);
+                    match form.max_param_offset >= form.constant {
                         true -> {
-                            out_params[compacted] = param;
-                            out_offsets[compacted] = offset;
-                            hdr.count = compacted + 1u64;
+                            form.constant = 0;
                         },
-                        false -> {
-                            let pos: u64 = lower_bound_param(@out_params[..compacted], param, 0u64, compacted);
-                            match pos < compacted && out_params[pos] == param {
-                                true ->
-                                    match offset > out_offsets[pos] {
-                                        true -> {
-                                            out_offsets[pos] = offset;
-                                        },
-                                        _ -> {}
-                                    },
-                                false -> {
-                                    hdr.ok = false;
-                                }
+                        false -> {}
+                    }
+                },
+                false -> {}
+            };
+            form
+        }
+    }
+
+    machine collect(
+        nodes: @[LevelNode],
+        visits: @mutable [LevelVisit],
+        params: @mutable [NormalParameter],
+        current: u32,
+        form: @mutable NormalLevel,
+        remaining: u64
+    )
+        terminates by remaining {
+        let i: u64 = current as u64;
+        transition {
+            current == U32_MAX || form.status != LEVEL_OK -> {},
+            remaining == 0 || i >= nodes.length || i >= visits.length || form.count > params.length -> {
+                form.status = LEVEL_ERR_INVALID_HANDLE;
+            },
+            _ -> {
+                let node: LevelNode = nodes[i];
+                let row: LevelVisit = visits[i];
+                match {
+                    node.tag == LEVEL_CONSTANT -> {
+                        let constant: u64 = (node.payload as u64) + (row.offset as u64);
+                        match constant > form.constant {
+                            true -> {
+                                form.constant = constant;
+                            },
+                            false -> {}
+                        }
+                    },
+                    node.tag == LEVEL_PARAMETER -> {
+                        record_parameter(form, params, node.payload, row.offset as u64);
+                    },
+                    node.tag == LEVEL_SUCCESSOR && row.offset < U32_MAX -> {
+                        propagate(visits, node.left, row.offset + 1);
+                    },
+                    node.tag == LEVEL_MAXIMUM -> {
+                        propagate(visits, node.left, row.offset);
+                        propagate(visits, node.right, row.offset);
+                    },
+                    _ -> {
+                        form.status = LEVEL_ERR_INVALID_HANDLE;
+                    }
+                };
+                collect(nodes, visits, params, row.link, form, remaining - 1)
+            }
+        }
+    }
+}
+
+public data Relation [copy] {
+    case Equal;
+    case AtMost;
+}
+
+// Equality requires the same ordered parameters. For <=, the right side
+// may also have parameters absent from the left.
+machine compare_parameters(
+    left: @[NormalParameter],
+    right: @[NormalParameter],
+    exact: bool8,
+    i: u64,
+    j: u64
+) -> bool8
+    requires i <= left.length && j <= right.length
+    terminates by right.length - j {
+    transition {
+        i == left.length -> !exact || j == right.length,
+        j == right.length -> false,
+        _ -> {
+            let a: NormalParameter = left[i];
+            let b: NormalParameter = right[j];
+            transition {
+                !exact && b.param < a.param -> compare_parameters(left, right, exact, i, j + 1),
+                a.param != b.param || a.offset > b.offset || (exact && a.offset != b.offset) -> false,
+                _ -> compare_parameters(left, right, exact, i + 1, j + 1)
+            }
+        }
+    }
+}
+
+machine floor(
+    form: NormalLevel
+) -> u64 {
+    match form.max_param_offset > form.constant {
+        true -> form.max_param_offset,
+        false -> form.constant
+    }
+}
+
+public machine compare_levels(
+    nodes: @[LevelNode],
+    len: u32,
+    left: u32,
+    right: u32,
+    relation: Relation,
+    visits: @mutable [LevelVisit],
+    params: @mutable [NormalParameter]
+) -> LevelCompareResult {
+    let li: u64 = left as u64;
+    let ri: u64 = right as u64;
+    let exact: bool8 = relation in Relation::Equal;
+    transition {
+        left >= len || right >= len || (len as u64) > nodes.length -> LevelCompareResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
+        _ -> {
+            let a: LevelNode = nodes[li];
+            let b: LevelNode = nodes[ri];
+            transition {
+                a.tag == LEVEL_CONSTANT && b.tag == LEVEL_CONSTANT ->
+                    LevelCompareResult {
+                        status: LEVEL_OK,
+                        holds: a.payload == b.payload || (!exact && a.payload < b.payload)
+                    },
+                a.tag == LEVEL_PARAMETER && b.tag == LEVEL_PARAMETER -> LevelCompareResult { status: LEVEL_OK, holds: a.payload == b.payload },
+                _ -> {
+                    let l: NormalLevel = normalize_level(nodes, len, left, visits, params);
+                    transition {
+                        l.status != LEVEL_OK -> LevelCompareResult { status: l.status, .. },
+                        l.count > params.length -> LevelCompareResult { status: LEVEL_ERR_STACK_OVERFLOW, .. },
+                        _ -> {
+                            let r: NormalLevel = normalize_level(nodes, len, right, visits, @mutable params[l.count..]);
+                            transition {
+                                r.status != LEVEL_OK -> LevelCompareResult { status: r.status, .. },
+                                r.count > params.length - l.count -> LevelCompareResult { status: LEVEL_ERR_STACK_OVERFLOW, .. },
+                                (exact && l.constant != r.constant) || floor(l) > floor(r) -> LevelCompareResult { status: LEVEL_OK, holds: false },
+                                _ ->
+                                    LevelCompareResult {
+                                        status: LEVEL_OK,
+                                        holds: compare_parameters(@params[..l.count], @params[l.count..l.count + r.count], exact, 0, 0)
+                                    }
                             }
                         }
                     }
                 }
             }
-    }
-}
-
-/// Caller-owned slice variant of `level_normalize` supporting unbounded distinct
-/// parameters and DFS work stacks. Fails closed (`ok == false`) if `pend_h`/`pend_off`
-/// are empty or overflow, `out_params`/`out_offsets` overflow, `step_budget` is
-/// exhausted, or any handle/tag is invalid.
-public machine level_normalize_into(
-    nodes: @[LevelNode],
-    len: u32,
-    root: u32,
-    out_params: @mutable [u32],
-    out_offsets: @mutable [u64],
-    pend_h: @mutable [u32],
-    pend_off: @mutable [u64],
-    step_budget: u64
-) -> NormalLevelHeader {
-    let param_cap: u64 = match out_params.length <= out_offsets.length {
-        true -> out_params.length,
-        _ -> out_offsets.length
-    };
-    let stack_cap: u64 = match pend_h.length <= pend_off.length {
-        true -> pend_h.length,
-        _ -> pend_off.length
-    };
-    match stack_cap == 0u64 {
-        true -> NormalLevelHeader {
-                ok: false,
-                constant: 0u64,
-                max_param_offset: 0u64,
-                count: 0u64
-            },
-        _ -> {
-            mutable hdr: NormalLevelHeader = NormalLevelHeader {
-                ok: true,
-                constant: 0u64,
-                max_param_offset: 0u64,
-                count: 0u64
-            };
-            pend_h[0u64] = root;
-            pend_off[0u64] = 0u64;
-            walk(nodes, len, out_params, out_offsets, param_cap, pend_h, pend_off, stack_cap, 1u64, @mutable hdr, step_budget);
-            match hdr.ok && hdr.count > 1u64 && hdr.count <= param_cap {
-                true -> {
-                    hdr.count = compact_normal_params(out_params, out_offsets, hdr.count);
-                },
-                _ -> {}
-            };
-            match hdr.ok && hdr.count > 0u64 && hdr.max_param_offset >= hdr.constant {
-                true -> {
-                    hdr.constant = 0u64;
-                },
-                _ -> {}
-            };
-            hdr
-        }
-    }
-
-    machine walk(
-        nodes: @[LevelNode],
-        len: u32,
-        out_params: @mutable [u32],
-        out_offsets: @mutable [u64],
-        param_cap: u64,
-        pend_h: @mutable [u32],
-        pend_off: @mutable [u64],
-        stack_cap: u64,
-        sp: u64,
-        hdr: @mutable NormalLevelHeader,
-        remaining_steps: u64
-    )
-        requires param_cap <= out_params.length
-            && param_cap <= out_offsets.length
-            && stack_cap <= pend_h.length
-            && stack_cap <= pend_off.length
-            && sp <= stack_cap
-        terminates by remaining_steps {
-        transition sp > 0u64 && hdr.ok {
-            true ->
-                match remaining_steps == 0u64 {
-                    true -> {
-                        hdr.ok = false;
-                    },
-                    _ -> {
-                        let next_sp: u64 = sp - 1u64;
-                        let cur: u32 = pend_h[next_sp];
-                        let off: u64 = pend_off[next_sp];
-                        let idx: u64 = cur as u64;
-                        match off <= 1000000u64 && cur < len && idx < nodes.length {
-                            true -> {
-                                let n: LevelNode = nodes[idx];
-                                match n.tag {
-                                    0u8 -> {
-                                        let v: u64 = (n.payload as u64) + off;
-                                        match v > hdr.constant {
-                                            true -> {
-                                                hdr.constant = v;
-                                            },
-                                            _ -> {}
-                                        };
-                                        walk(nodes, len, out_params, out_offsets, param_cap, pend_h, pend_off, stack_cap, next_sp, hdr, remaining_steps - 1u64)
-                                    },
-                                    1u8 ->
-                                        match hdr.count <= param_cap {
-                                            true -> {
-                                                normal_record_param_slice(hdr, out_params, out_offsets, param_cap, n.payload, off);
-                                                walk(
-                                                    nodes,
-                                                    len,
-                                                    out_params,
-                                                    out_offsets,
-                                                    param_cap,
-                                                    pend_h,
-                                                    pend_off,
-                                                    stack_cap,
-                                                    next_sp,
-                                                    hdr,
-                                                    remaining_steps - 1u64
-                                                )
-                                            },
-                                            _ -> {
-                                                hdr.ok = false;
-                                            }
-                                        },
-                                    2u8 ->
-                                        match off < 1000000u64 {
-                                            true -> {
-                                                pend_h[next_sp] = n.left;
-                                                pend_off[next_sp] = off + 1u64;
-                                                walk(
-                                                    nodes,
-                                                    len,
-                                                    out_params,
-                                                    out_offsets,
-                                                    param_cap,
-                                                    pend_h,
-                                                    pend_off,
-                                                    stack_cap,
-                                                    sp,
-                                                    hdr,
-                                                    remaining_steps - 1u64
-                                                )
-                                            },
-                                            _ -> {
-                                                hdr.ok = false;
-                                            }
-                                        },
-                                    3u8 ->
-                                        match sp < stack_cap {
-                                            true -> {
-                                                pend_h[next_sp] = n.right;
-                                                pend_off[next_sp] = off;
-                                                pend_h[sp] = n.left;
-                                                pend_off[sp] = off;
-                                                walk(
-                                                    nodes,
-                                                    len,
-                                                    out_params,
-                                                    out_offsets,
-                                                    param_cap,
-                                                    pend_h,
-                                                    pend_off,
-                                                    stack_cap,
-                                                    sp + 1u64,
-                                                    hdr,
-                                                    remaining_steps - 1u64
-                                                )
-                                            },
-                                            _ -> {
-                                                hdr.ok = false;
-                                            }
-                                        },
-                                    _ -> {
-                                        hdr.ok = false;
-                                    }
-                                }
-                            },
-                            _ -> {
-                                hdr.ok = false;
-                            }
-                        }
-                    }
-                },
-            _ -> {}
         }
     }
 }
 
-public machine level_normalize(
-    nodes: @[LevelNode],
-    len: u32,
-    root: u32
-) -> NormalLevel {
-    mutable form: NormalLevel = zero_value::<NormalLevel>();
-    mutable pend_h: [u32; 64] = zero_value::<[u32; 64]>();
-    mutable pend_off: [u64; 64] = zero_value::<[u64; 64]>();
-    let hdr: NormalLevelHeader = level_normalize_into(
-        nodes,
-        len,
-        root,
-        @mutable form.params[..],
-        @mutable form.offsets[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        DEFAULT_LEVEL_STEPS
-    );
-    form.ok = hdr.ok;
-    form.constant = hdr.constant;
-    form.max_param_offset = hdr.max_param_offset;
-    form.count = hdr.count;
-    form
-}
-
-/// Caller-owned slice variant of `levels_equal` supporting unbounded normal-form
-/// parameter tables and work stacks.
-public machine levels_equal_into(
-    nodes: @[LevelNode],
-    len: u32,
-    left: u32,
-    right: u32,
-    left_params: @mutable [u32],
-    left_offsets: @mutable [u64],
-    right_params: @mutable [u32],
-    right_offsets: @mutable [u64],
-    pend_h: @mutable [u32],
-    pend_off: @mutable [u64],
-    step_budget: u64
-) -> LevelCompareResult {
-    let li: u64 = left as u64;
-    let ri: u64 = right as u64;
-    match left < len && right < len && li < nodes.length && ri < nodes.length {
-        true -> {
-            let ln: LevelNode = nodes[li];
-            let rn: LevelNode = nodes[ri];
-            match ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_CONSTANT {
-                true -> LevelCompareResult { ok: true, holds: ln.payload == rn.payload },
-                _ ->
-                    match ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_PARAMETER {
-                        true -> LevelCompareResult { ok: true, holds: ln.payload == rn.payload },
-                        _ ->
-                            match (ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_PARAMETER) || (ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_CONSTANT) {
-                                true -> LevelCompareResult { ok: true, holds: false },
-                                _ -> {
-                                    let lf: NormalLevelHeader = level_normalize_into(nodes, len, left, left_params, left_offsets, pend_h, pend_off, step_budget);
-                                    let rf: NormalLevelHeader = level_normalize_into(
-                                        nodes,
-                                        len,
-                                        right,
-                                        right_params,
-                                        right_offsets,
-                                        pend_h,
-                                        pend_off,
-                                        step_budget
-                                    );
-                                    match lf.ok && rf.ok {
-                                        false -> LevelCompareResult { ok: false, holds: false },
-                                        true ->
-                                            match lf.constant == rf.constant && lf.count == rf.count && lf.count <= left_params.length && lf.count <= left_offsets.length
-                                                    && rf.count <= right_params.length && rf.count <= right_offsets.length {
-                                                true ->
-                                                    LevelCompareResult {
-                                                        ok: true,
-                                                        holds: eq_pairs(
-                                                            @left_params[..],
-                                                            @left_offsets[..],
-                                                            @right_params[..],
-                                                            @right_offsets[..],
-                                                            lf.count,
-                                                            0u64
-                                                        )
-                                                    },
-                                                _ -> LevelCompareResult { ok: true, holds: false }
-                                            }
-                                    }
-                                }
-                            }
-                    }
-            }
-        },
-        _ -> LevelCompareResult { ok: false, holds: false }
-    }
-
-    machine eq_pairs(
-        lp: @[u32],
-        lo: @[u64],
-        rp: @[u32],
-        ro: @[u64],
-        count: u64,
-        pair_index: u64
-    ) -> bool8
-        requires count <= lp.length && count <= lo.length && count <= rp.length && count <= ro.length && pair_index <= count
-        terminates by count - pair_index {
-        transition pair_index < count {
-            true ->
-                match lp[pair_index] == rp[pair_index] && lo[pair_index] == ro[pair_index] {
-                    true -> eq_pairs(lp, lo, rp, ro, count, pair_index + 1u64),
-                    _ -> false
-                },
-            _ -> true
-        }
-    }
-}
-
-public machine levels_equal(
-    nodes: @[LevelNode],
-    len: u32,
-    left: u32,
-    right: u32
-) -> bool8 {
-    mutable lp: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable lo: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable rp: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable ro: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable pend_h: [u32; 64] = zero_value::<[u32; 64]>();
-    mutable pend_off: [u64; 64] = zero_value::<[u64; 64]>();
-    let res: LevelCompareResult = levels_equal_into(
-        nodes,
-        len,
-        left,
-        right,
-        @mutable lp[..],
-        @mutable lo[..],
-        @mutable rp[..],
-        @mutable ro[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        DEFAULT_LEVEL_STEPS
-    );
-    res.ok && res.holds
-}
-
-/// Caller-owned slice variant of `level_leq` supporting unbounded normal-form
-/// parameter tables and work stacks.
-public machine level_leq_into(
-    nodes: @[LevelNode],
-    len: u32,
-    left: u32,
-    right: u32,
-    left_params: @mutable [u32],
-    left_offsets: @mutable [u64],
-    right_params: @mutable [u32],
-    right_offsets: @mutable [u64],
-    pend_h: @mutable [u32],
-    pend_off: @mutable [u64],
-    step_budget: u64
-) -> LevelCompareResult {
-    let li: u64 = left as u64;
-    let ri: u64 = right as u64;
-    match left < len && right < len && li < nodes.length && ri < nodes.length {
-        true -> {
-            let ln: LevelNode = nodes[li];
-            let rn: LevelNode = nodes[ri];
-            match ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_CONSTANT {
-                true -> LevelCompareResult { ok: true, holds: ln.payload <= rn.payload },
-                _ ->
-                    match ln.tag == LEVEL_CONSTANT && ln.payload == 0u32 && rn.tag == LEVEL_PARAMETER {
-                        true -> LevelCompareResult { ok: true, holds: true },
-                        _ ->
-                            match ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_PARAMETER {
-                                true -> LevelCompareResult { ok: true, holds: ln.payload == rn.payload },
-                                _ -> {
-                                    let lf: NormalLevelHeader = level_normalize_into(nodes, len, left, left_params, left_offsets, pend_h, pend_off, step_budget);
-                                    let rf: NormalLevelHeader = level_normalize_into(
-                                        nodes,
-                                        len,
-                                        right,
-                                        right_params,
-                                        right_offsets,
-                                        pend_h,
-                                        pend_off,
-                                        step_budget
-                                    );
-                                    match lf.ok && rf.ok && lf.count <= left_params.length && lf.count <= left_offsets.length && rf.count <= right_params.length
-                                            && rf.count <= right_offsets.length {
-                                        true -> {
-                                            let l_floor: u64 = match lf.constant >= lf.max_param_offset {
-                                                true -> lf.constant,
-                                                _ -> lf.max_param_offset
-                                            };
-                                            let r_floor: u64 = match rf.constant >= rf.max_param_offset {
-                                                true -> rf.constant,
-                                                _ -> rf.max_param_offset
-                                            };
-                                            match l_floor > r_floor {
-                                                true -> LevelCompareResult { ok: true, holds: false },
-                                                _ ->
-                                                    LevelCompareResult {
-                                                        ok: true,
-                                                        holds: merge_check(
-                                                            @left_params[..],
-                                                            @left_offsets[..],
-                                                            lf.count,
-                                                            @right_params[..],
-                                                            @right_offsets[..],
-                                                            rf.count,
-                                                            0u64,
-                                                            0u64
-                                                        )
-                                                    }
-                                            }
-                                        },
-                                        _ -> LevelCompareResult { ok: false, holds: false }
-                                    }
-                                }
-                            }
-                    }
-            }
-        },
-        _ -> LevelCompareResult { ok: false, holds: false }
-    }
-
-    machine merge_check(
-        l_params: @[u32],
-        l_offsets: @[u64],
-        l_count: u64,
-        r_params: @[u32],
-        r_offsets: @[u64],
-        r_count: u64,
-        left_index: u64,
-        right_index: u64
-    ) -> bool8
-        requires l_count <= l_params.length
-            && l_count <= l_offsets.length
-            && r_count <= r_params.length
-            && r_count <= r_offsets.length
-            && left_index <= l_count
-            && right_index <= r_count
-        terminates by r_count - right_index {
-        transition left_index < l_count {
-            true ->
-                match right_index < r_count {
-                    true -> {
-                        let lp: u32 = l_params[left_index];
-                        let rp: u32 = r_params[right_index];
-                        match rp < lp {
-                            true -> merge_check(l_params, l_offsets, l_count, r_params, r_offsets, r_count, left_index, right_index + 1u64),
-                            _ ->
-                                match rp == lp && l_offsets[left_index] <= r_offsets[right_index] {
-                                    true -> merge_check(l_params, l_offsets, l_count, r_params, r_offsets, r_count, left_index + 1u64, right_index + 1u64),
-                                    _ -> false
-                                }
-                        }
-                    },
-                    _ -> false
-                },
-            _ -> true
-        }
-    }
-}
-
-public machine level_leq(
-    nodes: @[LevelNode],
-    len: u32,
-    left: u32,
-    right: u32
-) -> bool8 {
-    mutable lp: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable lo: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable rp: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable ro: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable pend_h: [u32; 64] = zero_value::<[u32; 64]>();
-    mutable pend_off: [u64; 64] = zero_value::<[u64; 64]>();
-    let res: LevelCompareResult = level_leq_into(
-        nodes,
-        len,
-        left,
-        right,
-        @mutable lp[..],
-        @mutable lo[..],
-        @mutable rp[..],
-        @mutable ro[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        DEFAULT_LEVEL_STEPS
-    );
-    res.ok && res.holds
-}
-
-/// Caller-owned slice variant of `sorts_equal`.
-public machine sorts_equal_into(
+public machine compare_sorts(
     nodes: @[LevelNode],
     len: u32,
     left: Sort,
     right: Sort,
-    left_params: @mutable [u32],
-    left_offsets: @mutable [u64],
-    right_params: @mutable [u32],
-    right_offsets: @mutable [u64],
-    pend_h: @mutable [u32],
-    pend_off: @mutable [u64],
-    step_budget: u64
+    visits: @mutable [LevelVisit],
+    params: @mutable [NormalParameter]
 ) -> LevelCompareResult {
     match (left.kind == SORT_TYPE || left.kind == SORT_STRICT) && left.kind == right.kind {
-        false -> LevelCompareResult { ok: true, holds: false },
-        true -> levels_equal_into(nodes, len, left.level, right.level, left_params, left_offsets, right_params, right_offsets, pend_h, pend_off, step_budget)
+        false -> LevelCompareResult { status: LEVEL_OK, holds: false },
+        true -> compare_levels(nodes, len, left.level, right.level, Relation::Equal, visits, params)
     }
-}
-
-public machine sorts_equal(
-    nodes: @[LevelNode],
-    len: u32,
-    left: Sort,
-    right: Sort
-) -> bool8 {
-    (left.kind == SORT_TYPE || left.kind == SORT_STRICT) && left.kind == right.kind && levels_equal(nodes, len, left.level, right.level)
 }
 
 // One pending operation per ancestor. A maximum retains its right input

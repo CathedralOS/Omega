@@ -542,7 +542,6 @@
 3 source/subsystems/compiler/psi/semantics/proofs/bounded/kernel/kernel_decision_rules.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_order_div_sqrt_and_narrow/ieee_div_sqrt_and_bitlist_eval.omg
 8 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/signature_tables.omg
-2 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/levels.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/structural_equality.omg
 2 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inductive.omg
 1 source/subsystems/compiler/psi/semantics/proofs/membership_facts/promises/membership_promises.omg

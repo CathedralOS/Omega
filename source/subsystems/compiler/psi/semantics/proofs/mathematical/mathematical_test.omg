@@ -57,6 +57,8 @@ machine zero_nodes(
 public machine test_level_folding_arity_and_instantiation()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 64];
+    mutable normal_params: [|lv|::NormalParameter; 128];
     mutable arena: [|lv|::LevelNode; 64];
     zero_nodes(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -83,7 +85,7 @@ public machine test_level_folding_arity_and_instantiation()
     let m25: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, c3.handle, c5.handle);
     require_true(m25.status == |lv|::LEVEL_OK);
     len = m25.next_len;
-    require_true(|lv|::levels_equal(@arena[..], len, m25.handle, c5.handle));
+    require_true(|lv|::compare_levels(@arena[..], len, m25.handle, c5.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
 
     // Parameter arity & instantiation: max(succ(u0), u2) with [c2, c3, c5] -> max(3, 5) == 5.
     let p0: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], len, 0u32);
@@ -99,8 +101,7 @@ public machine test_level_folding_arity_and_instantiation()
     require_true(expr.status == |lv|::LEVEL_OK);
     len = expr.next_len;
 
-    mutable level_visits: [|lv|::LevelVisit; 64];
-    let arity: |lv|::LevelArityResult = |lv|::level_parameter_arity(@arena[..], len, expr.handle, @mutable level_visits[..]);
+    let arity: |lv|::LevelGraph = |lv|::index_level(@arena[..], len, expr.handle, @mutable level_visits[..]);
     require_true(arity.status == |lv|::LEVEL_OK && arity.arity == 3);
 
     let args: [u32; 3] = [c2.handle, c3.handle, c5.handle];
@@ -116,7 +117,7 @@ public machine test_level_folding_arity_and_instantiation()
     let inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @args[..], @mutable frames[..], 16);
     require_true(inst.status == |lv|::LEVEL_OK);
     len = inst.next_len;
-    require_true(|lv|::levels_equal(@arena[..], len, inst.handle, c5.handle));
+    require_true(|lv|::compare_levels(@arena[..], len, inst.handle, c5.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
 
     // Missing parameter 2 fails closed with unbound_param == 2.
     let short_args: [u32; 2] = [c2.handle, c3.handle];
@@ -124,12 +125,14 @@ public machine test_level_folding_arity_and_instantiation()
     require_true(bad.status == |lv|::LEVEL_ERR_UNBOUND_PARAMETER && bad.unbound_param == 2u32);
 
     // Out-of-bounds level handle fails closed with saturating U32_MAX arity.
-    require_true(|lv|::level_parameter_arity(@arena[..], len, 63u32, @mutable level_visits[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
+    require_true(|lv|::index_level(@arena[..], len, 63u32, @mutable level_visits[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
 }
 
 public machine test_normal_form_equality_inequality_and_sorts()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 64];
+    mutable normal_params: [|lv|::NormalParameter; 128];
     mutable arena: [|lv|::LevelNode; 64];
     zero_nodes(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -150,11 +153,19 @@ public machine test_normal_form_equality_inequality_and_sorts()
     // max(u0, 0) == u0 and max(u0, succ(u0)) == succ(u0).
     let m_u0_0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, c0.handle);
     len = m_u0_0.next_len;
-    require_true(|lv|::levels_equal(@arena[..], len, m_u0_0.handle, u0.handle));
+    require_true(|lv|::compare_levels(@arena[..], len, m_u0_0.handle, u0.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
 
     let m_u0_su0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, su0.handle);
     len = m_u0_su0.next_len;
-    require_true(|lv|::levels_equal(@arena[..], len, m_u0_su0.handle, su0.handle));
+    require_true(|lv|::compare_levels(
+        @arena[..],
+        len,
+        m_u0_su0.handle,
+        su0.handle,
+        |lv|::Relation::Equal,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ).holds);
 
     // succ(max(u0, u1)) == max(succ(u1), succ(u0)).
     let m_01: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, u1.handle);
@@ -163,24 +174,48 @@ public machine test_normal_form_equality_inequality_and_sorts()
     len = s_m01.next_len;
     let m_s1_s0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, su1.handle, su0.handle);
     len = m_s1_s0.next_len;
-    require_true(|lv|::levels_equal(@arena[..], len, s_m01.handle, m_s1_s0.handle));
+    require_true(|lv|::compare_levels(
+        @arena[..],
+        len,
+        s_m01.handle,
+        m_s1_s0.handle,
+        |lv|::Relation::Equal,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ).holds);
 
     // Inequality checks: 0 <= u0, u0 <= succ(u0), !(succ(u0) <= u0), !(u0 <= u1), max(u0, 1) <= succ(max(u0, u1)).
-    require_true(|lv|::level_leq(@arena[..], len, c0.handle, u0.handle));
-    require_true(|lv|::level_leq(@arena[..], len, u0.handle, su0.handle));
-    require_true(!|lv|::level_leq(@arena[..], len, su0.handle, u0.handle));
-    require_true(!|lv|::level_leq(@arena[..], len, u0.handle, u1.handle));
+    require_true(|lv|::compare_levels(@arena[..], len, c0.handle, u0.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    require_true(|lv|::compare_levels(@arena[..], len, u0.handle, su0.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    require_true(!|lv|::compare_levels(@arena[..], len, su0.handle, u0.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    require_true(!|lv|::compare_levels(@arena[..], len, u0.handle, u1.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
     let m_u0_1: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, c1.handle);
     len = m_u0_1.next_len;
-    require_true(|lv|::level_leq(@arena[..], len, m_u0_1.handle, s_m01.handle));
-    require_true(!|lv|::level_leq(@arena[..], len, s_m01.handle, m_u0_1.handle));
+    require_true(|lv|::compare_levels(
+        @arena[..],
+        len,
+        m_u0_1.handle,
+        s_m01.handle,
+        |lv|::Relation::AtMost,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ).holds);
+    require_true(!|lv|::compare_levels(
+        @arena[..],
+        len,
+        s_m01.handle,
+        m_u0_1.handle,
+        |lv|::Relation::AtMost,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ).holds);
 
     // Sorts distinguish Type vs Strict even on equal levels.
     let t_a: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_TYPE, level: s_m01.handle };
     let t_b: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_TYPE, level: m_s1_s0.handle };
     let s_b: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_STRICT, level: m_s1_s0.handle };
-    require_true(|lv|::sorts_equal(@arena[..], len, t_a, t_b));
-    require_true(!|lv|::sorts_equal(@arena[..], len, t_a, s_b));
+    require_true(|lv|::compare_sorts(@arena[..], len, t_a, t_b, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    require_true(!|lv|::compare_sorts(@arena[..], len, t_a, s_b, @mutable level_visits[..], @mutable normal_params[..]).holds);
 }
 
 machine zero_terms(
@@ -1240,6 +1275,7 @@ public machine test_batch_sharing_import_and_abstraction()
 public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable normal_params: [|lv|::NormalParameter; 128];
     mutable level_visits: [|lv|::LevelVisit; 64];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
@@ -1669,7 +1705,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(empty_budget.status == |tc|::TYPE_ERR_STEP_CEILING);
     let exact_budget: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -1689,7 +1726,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(exact_budget.status == |tc|::TYPE_OK && exact_budget.budget.remaining_steps == 0);
     require_true((exact_budget.term as u64) < terms.length && terms[exact_budget.term as u64].tag == |tw|::TERM_TWO);
@@ -1711,7 +1749,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(dummy_res.status == |tc|::TYPE_ERR_DUMMY);
 
@@ -1732,7 +1771,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(unbound_res.status == |tc|::TYPE_ERR_UNBOUND_VAR);
 
@@ -1753,7 +1793,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(pi_te_res.status == |tc|::TYPE_OK);
     tlen = pi_te_res.next_term_len;
@@ -1767,7 +1808,9 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         r_st0.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     let sg_ee_res: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -1787,7 +1830,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(sg_ee_res.status == |tc|::TYPE_OK);
     tlen = sg_ee_res.next_term_len;
@@ -1801,7 +1845,9 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         r_st0.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     let sg_te_res: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -1821,7 +1867,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(sg_te_res.status == |tc|::TYPE_OK);
     tlen = sg_te_res.next_term_len;
@@ -1835,7 +1882,9 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         r_ty0.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     // Layer polarity & strict identity refusal.
@@ -1856,7 +1905,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(sq_ok.status == |tc|::TYPE_OK);
     tlen = sq_ok.next_term_len;
@@ -1870,7 +1920,9 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         r_st0.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     let sq_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -1890,7 +1942,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(sq_bad.status == |tc|::TYPE_ERR_STRICT_SQUASH_DOMAIN);
 
@@ -1911,7 +1964,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(bx_ok.status == |tc|::TYPE_OK);
     tlen = bx_ok.next_term_len;
@@ -1925,7 +1979,9 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         r_ty0.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     let bx_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -1945,7 +2001,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(bx_bad.status == |tc|::TYPE_ERR_NON_STRICT_BOX_DOMAIN);
 
@@ -1966,7 +2023,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(id_bad.status == |tc|::TYPE_ERR_STRICT_ID_DOMAIN);
 
@@ -1988,7 +2046,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(lam_ty.status == |tc|::TYPE_OK);
     tlen = lam_ty.next_term_len;
@@ -2002,7 +2061,9 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         r_pi_tt.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     let bad_app_res: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -2022,7 +2083,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(bad_app_res.status == |tc|::TYPE_ERR_NOT_A_FUNCTION);
 
@@ -2048,7 +2110,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(beta_eq.status == |tc|::TYPE_OK && beta_eq.converted);
     tlen = beta_eq.next_term_len;
@@ -2075,7 +2138,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(z_neq.status == |tc|::TYPE_OK && !z_neq.converted);
     tlen = z_neq.next_term_len;
@@ -2103,7 +2167,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(strict_eq.status == |tc|::TYPE_OK && strict_eq.converted);
     tlen = strict_eq.next_term_len;
@@ -2146,7 +2211,9 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         r_f_base.handle,
         |tw|::budget_default(),
         @mutable applications[..],
-        @mutable visits[..]
+        @mutable visits[..],
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(delta_eq.outcome in |delta|::Outcome::Proven);
 
@@ -2198,7 +2265,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(eta_lam_eq.status == |tc|::TYPE_OK && eta_lam_eq.converted);
     tlen = eta_lam_eq.next_term_len;
@@ -2265,7 +2333,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(eta_pair_eq.status == |tc|::TYPE_OK && eta_pair_eq.converted);
 }
@@ -2273,6 +2342,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 public machine test_signature_proof_evidence_prefix_and_quotient_family()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable normal_params: [|lv|::NormalParameter; 128];
     mutable level_visits: [|lv|::LevelVisit; 64];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
@@ -2456,7 +2526,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(sig_ok.status == |evidence|::PROOF_EVIDENCE_OK);
     tlen = sig_ok.next_term_len;
@@ -2494,7 +2565,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(sig_bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && sig_bad.failed_decl == 1u64);
     tlen = sig_bad.next_term_len;
@@ -2517,7 +2589,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(sig_stray.status == |evidence|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE && sig_stray.failed_decl == 0u64);
 
@@ -2544,7 +2617,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(cv_ok.status == |evidence|::PROOF_EVIDENCE_OK && cv_ok.failed_stage == |evidence|::STAGE_NONE);
     tlen = cv_ok.next_term_len;
@@ -2571,7 +2645,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(cv_bad_term.status == |tc|::TYPE_ERR_TYPE_MISMATCH && cv_bad_term.failed_stage == |evidence|::STAGE_TERM);
     tlen = cv_bad_term.next_term_len;
@@ -2599,7 +2674,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(cv_bad_ctx.status == |tc|::TYPE_ERR_NOT_A_SORT && cv_bad_ctx.failed_stage == |evidence|::STAGE_CONTEXT && cv_bad_ctx.failed_index == 0u64);
     tlen = cv_bad_ctx.next_term_len;
@@ -2652,6 +2728,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
 public machine test_levels_structural_eq_and_conversion_fail_closed()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable normal_params: [|lv|::NormalParameter; 32];
     mutable level_visits: [|lv|::LevelVisit; 16];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
@@ -2681,11 +2758,11 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     let llen: u32 = l1.next_len +% 1u32;
 
     // 0 <= malformed compound level must fail closed rather than short-circuiting.
-    require_true(!|lv|::level_leq(@levels[..], llen, l0.handle, bad_level_h));
+    require_true(!|lv|::compare_levels(@levels[..], llen, l0.handle, bad_level_h, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
 
     // Unknown sort kind must fail closed even when both sorts carry the same invalid kind.
     let bad_sort_kind: |lv|::Sort = |lv|::Sort { kind: 99u8, level: l0.handle };
-    require_true(!|lv|::sorts_equal(@levels[..], llen, bad_sort_kind, bad_sort_kind));
+    require_true(!|lv|::compare_sorts(@levels[..], llen, bad_sort_kind, bad_sort_kind, @mutable level_visits[..], @mutable normal_params[..]).holds);
 
     mutable terms: [|tw|::TermNode; 32];
     zero_terms(@mutable terms[..], 0u64);
@@ -2776,7 +2853,19 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     mutable applications: [|delta|::Application; 96];
     mutable visits: [|seq_eq|::PairVisit; 96];
     mutable judgment_frames: [|tc|::JudgmentFrame; 48];
-    require_true(!|seq_eq|::structurally_equal(@terms[..], tlen, @levels[..], llen, 99u32, 99u32, |seq_eq|::Comparison::CheckedDag, @mutable visits[..], 512));
+    require_true(!|seq_eq|::structurally_equal(
+        @terms[..],
+        tlen,
+        @levels[..],
+        llen,
+        99u32,
+        99u32,
+        |seq_eq|::Comparison::CheckedDag,
+        @mutable visits[..],
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ));
     require_true(!|seq_eq|::structurally_equal(
         @terms[..],
         tlen,
@@ -2786,7 +2875,9 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         r_dummy.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     require_true(!|seq_eq|::structurally_equal(
         @terms[..],
@@ -2797,7 +2888,9 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         r_bad_sort.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     require_true(!|seq_eq|::structurally_equal(
         @terms[..],
@@ -2808,7 +2901,9 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         r_c0_l1.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     require_true(|seq_eq|::structurally_equal(
         @terms[..],
@@ -2819,7 +2914,9 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         r_c0_l0_dup.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     // A shared definition must not erase a disagreement in universe arguments.
@@ -2844,7 +2941,9 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         r_c0_l1.handle,
         |tw|::Budget { remaining_steps: 2 },
         @mutable applications[..],
-        @mutable visits[..]
+        @mutable visits[..],
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(mismatch.outcome in |delta|::Outcome::NoMatch && mismatch.budget.remaining_steps == 2);
 
@@ -2905,7 +3004,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(conv_dummy.status != |tc|::TYPE_OK || !conv_dummy.converted);
 
@@ -2926,7 +3026,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(conv_oob.status == |tc|::TYPE_ERR_INVALID_HANDLE);
 
@@ -2951,7 +3052,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(conv_const_diff.status == |tc|::TYPE_OK && !conv_const_diff.converted);
 
@@ -2976,7 +3078,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(conv_const_same.status == |tc|::TYPE_OK && conv_const_same.converted);
 
@@ -3001,7 +3104,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(conv_bad_sort.status == |tc|::TYPE_OK && !conv_bad_sort.converted);
 }
@@ -3290,6 +3394,8 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
 public machine test_arithmetic_and_term_operations()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 32];
+    mutable normal_params: [|lv|::NormalParameter; 64];
     // 1. arithmetic/binary_arithmetic_and_whnf
     require_true(|bin_num|::cmp3_flip(0u8) == 2u8);
     require_true(|bin_num|::cmp3_flip(2u8) == 0u8);
@@ -3376,8 +3482,32 @@ public machine test_arithmetic_and_term_operations()
     let empty_lv: [|lv|::LevelNode; 1] = [|lv|::level_node_empty()];
     mutable share_buf: [|tw|::TermNode; 4] = [n_two, n_zero, n_two, n_two];
     mutable visits: [|seq_eq|::PairVisit; 1];
-    require_true(|seq_eq|::structurally_equal(@share_buf[..], 3, @empty_lv[..], 0, 0, 2, |seq_eq|::Comparison::CheckedDag, @mutable visits[..], 2));
-    require_true(!|seq_eq|::structurally_equal(@share_buf[..], 3, @empty_lv[..], 0, 0, 1, |seq_eq|::Comparison::CheckedDag, @mutable visits[..], 2));
+    require_true(|seq_eq|::structurally_equal(
+        @share_buf[..],
+        3,
+        @empty_lv[..],
+        0,
+        0,
+        2,
+        |seq_eq|::Comparison::CheckedDag,
+        @mutable visits[..],
+        2,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ));
+    require_true(!|seq_eq|::structurally_equal(
+        @share_buf[..],
+        3,
+        @empty_lv[..],
+        0,
+        0,
+        1,
+        |seq_eq|::Comparison::CheckedDag,
+        @mutable visits[..],
+        2,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ));
     let sh_res: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable share_buf[..], 2u32, 0u32);
     require_true(sh_res.status == |ba|::ABS_OK && sh_res.handle == 0u32);
 }
@@ -4346,7 +4476,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
 public machine test_levels_unbounded_slices()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
-    // Build two 72-parameter universe level maxima (> 16 MAX_NORMAL_PARAMS and > 64 MAX_WORK_STACK):
+    // Build two 72-parameter universe level maxima:
     // - fwd_root: left-nested max of succ(u_0), succ(u_1), ..., succ(u_71)
     // - rev_root: left-nested max of succ(u_71), succ(u_70), ..., succ(u_0)
     // - sub_root: left-nested max of succ(u_0), ..., succ(u_70) (strictly <= fwd_root)
@@ -4358,7 +4488,7 @@ public machine test_levels_unbounded_slices()
     len = build_succ_params(@mutable nodes[..], len, @mutable leaves[..], 0u64);
     require_true(len == 144u32);
 
-    // Build left-nested max trees (deep left spine forces > 64 pending/work stack frames!).
+    // Build left-nested max trees.
     let sub_built: |lv|::LevelAllocResult = build_left_max_fwd(@mutable nodes[..], len, @leaves[..], leaves[0u64], 1u64, 71u64);
     require_true(sub_built.status == |lv|::LEVEL_OK);
     let sub_root: u32 = sub_built.handle;
@@ -4375,150 +4505,131 @@ public machine test_levels_unbounded_slices()
     len = rev_built.next_len;
 
     mutable level_visits: [|lv|::LevelVisit; 1024];
-    let a_ok: |lv|::LevelArityResult = |lv|::level_parameter_arity(@nodes[..], len, fwd_root, @mutable level_visits[..]);
+    let a_ok: |lv|::LevelGraph = |lv|::index_level(@nodes[..], len, fwd_root, @mutable level_visits[..]);
     require_true(a_ok.status == |lv|::LEVEL_OK && a_ok.arity == 72);
-    let a_oom: |lv|::LevelArityResult = |lv|::level_parameter_arity(@nodes[..], len, fwd_root, @mutable level_visits[..16]);
+    let a_oom: |lv|::LevelGraph = |lv|::index_level(@nodes[..], len, fwd_root, @mutable level_visits[..16]);
     require_true(a_oom.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 
-    // 2. level_normalize_into beyond 16 params and 64 stack frames:
-    let legacy_norm: |lv|::NormalLevel = |lv|::level_normalize(@nodes[..], len, fwd_root);
-    require_true(!legacy_norm.ok);
+    mutable normal_params: [|lv|::NormalParameter; 144];
+    let n_ok: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], len, rev_root, @mutable level_visits[..], @mutable normal_params[..72]);
+    require_true(n_ok.status == |lv|::LEVEL_OK && n_ok.count == 72 && n_ok.constant == 0 && n_ok.max_param_offset == 1);
+    require_true(normal_params[0].param == 0 && normal_params[0].offset == 1 && normal_params[71].param == 71 && normal_params[71].offset == 1);
+    let n_oom: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], len, rev_root, @mutable level_visits[..], @mutable normal_params[..71]);
+    require_true(n_oom.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 
-    mutable lp: [u32; 72] = zero_value::<[u32; 72]>();
-    mutable lo: [u64; 72] = zero_value::<[u64; 72]>();
-    mutable rp: [u32; 72] = zero_value::<[u32; 72]>();
-    mutable ro: [u64; 72] = zero_value::<[u64; 72]>();
-    mutable pend_h: [u32; 128] = zero_value::<[u32; 128]>();
-    mutable pend_off: [u64; 128] = zero_value::<[u64; 128]>();
-
-    let n_ok: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
-        @nodes[..],
-        len,
-        rev_root,
-        @mutable lp[..],
-        @mutable lo[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        4096u64
-    );
-    require_true(n_ok.ok && n_ok.count == 72u64 && n_ok.constant == 0u64 && n_ok.max_param_offset == 1u64);
-    require_true(lp[0u64] == 0u32 && lo[0u64] == 1u64 && lp[71u64] == 71u32 && lo[71u64] == 1u64);
-
-    // Fail-closed on undersized param slice (16 < 72):
-    mutable tiny_p: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable tiny_o: [u64; 16] = zero_value::<[u64; 16]>();
-    let n_oom: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
-        @nodes[..],
-        len,
-        rev_root,
-        @mutable tiny_p[..],
-        @mutable tiny_o[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        4096u64
-    );
-    require_true(!n_oom.ok);
-
-    // Mid-stream compaction + max-offset merge at exact 72-param capacity:
-    // dup_root = max(rev_root, succ(fwd_root)) visits 144 param leaves (72 reverse at +1, 72 forward at +2).
+    // Both paths reach the same leaves. The later path has the larger offset.
     let succ_fwd: |lv|::LevelAllocResult = |lv|::level_successor(@mutable nodes[..], len, fwd_root);
     require_true(succ_fwd.status == |lv|::LEVEL_OK);
     len = succ_fwd.next_len;
     let dup_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, rev_root, succ_fwd.handle);
     require_true(dup_built.status == |lv|::LEVEL_OK);
     len = dup_built.next_len;
-    let n_dup: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
-        @nodes[..],
-        len,
-        dup_built.handle,
-        @mutable lp[..],
-        @mutable lo[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        8192u64
-    );
-    require_true(n_dup.ok && n_dup.count == 72u64 && n_dup.constant == 0u64 && n_dup.max_param_offset == 2u64);
-    require_true(lp[0u64] == 0u32 && lo[0u64] == 2u64 && lp[35u64] == 35u32 && lo[35u64] == 2u64 && lp[71u64] == 71u32 && lo[71u64] == 2u64);
+    let n_dup: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], len, dup_built.handle, @mutable level_visits[..], @mutable normal_params[..72]);
+    require_true(n_dup.status == |lv|::LEVEL_OK && n_dup.count == 72 && n_dup.constant == 0 && n_dup.max_param_offset == 2);
+    require_true(normal_params[0].param == 0 && normal_params[0].offset == 2 && normal_params[35].param == 35 && normal_params[35].offset == 2
+        && normal_params[71].param == 71 && normal_params[71].offset == 2);
 
-    // Fail-closed twin: adding a 73rd distinct parameter overflows the 72-slot buffer cleanly.
     let p72: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable nodes[..], len, 72u32);
     require_true(p72.status == |lv|::LEVEL_OK);
     len = p72.next_len;
     let over_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, dup_built.handle, p72.handle);
     require_true(over_built.status == |lv|::LEVEL_OK);
     len = over_built.next_len;
-    let n_over: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
-        @nodes[..],
-        len,
-        over_built.handle,
-        @mutable lp[..],
-        @mutable lo[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        8192u64
-    );
-    require_true(!n_over.ok);
+    let n_over: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], len, over_built.handle, @mutable level_visits[..], @mutable normal_params[..72]);
+    require_true(n_over.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 
-    // 3. levels_equal_into, sorts_equal_into, and level_leq_into on 72-param levels:
-    let eq_res: |lv|::LevelCompareResult = |lv|::levels_equal_into(
+    let eq_res: |lv|::LevelCompareResult = |lv|::compare_levels(
         @nodes[..],
         len,
         fwd_root,
         rev_root,
-        @mutable lp[..],
-        @mutable lo[..],
-        @mutable rp[..],
-        @mutable ro[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        4096u64
+        |lv|::Relation::Equal,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
-    require_true(eq_res.ok && eq_res.holds);
-
-    let sort_eq: |lv|::LevelCompareResult = |lv|::sorts_equal_into(
-        @nodes[..],
+    require_true(eq_res.status == |lv|::LEVEL_OK && eq_res.holds);
+    let sort_a: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_TYPE, level: fwd_root };
+    let sort_b: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_TYPE, level: rev_root };
+    let sort_eq: |lv|::LevelCompareResult = |lv|::compare_sorts(@nodes[..], len, sort_a, sort_b, @mutable level_visits[..], @mutable normal_params[..]);
+    require_true(sort_eq.status == |lv|::LEVEL_OK && sort_eq.holds);
+    let short: |lv|::LevelCompareResult = |lv|::compare_sorts(@nodes[..], len, sort_a, sort_b, @mutable level_visits[..], @mutable normal_params[..143]);
+    require_true(short.status == |lv|::LEVEL_ERR_STACK_OVERFLOW && !short.holds);
+    // Conversion must reach the same comparison after the structural fast path misses.
+    mutable terms: [|tw|::TermNode; 3];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: fwd_root, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: rev_root, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: succ_fwd.handle, .. };
+    let decls: [|tw|::Declaration; 0] = [];
+    let ctx: [u32; 0] = [];
+    mutable scratch_ctx: [u32; 1];
+    mutable judgment_frames: [|tc|::JudgmentFrame; 4];
+    mutable applications: [|delta|::Application; 4];
+    mutable visits: [|seq_eq|::PairVisit; 4];
+    mutable slots: [|rm|::RemapSlot; 4];
+    mutable remap: [|tw|::RemapFrame; 4];
+    let conversion: |tc|::Judgment = |tc|::Judgment::Convert { left: 0, right: 1, shared_type: 2 };
+    let refused: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        3,
+        @mutable nodes[..],
         len,
-        |lv|::Sort { kind: |lv|::SORT_TYPE, level: fwd_root },
-        |lv|::Sort { kind: |lv|::SORT_TYPE, level: rev_root },
-        @mutable lp[..],
-        @mutable lo[..],
-        @mutable rp[..],
-        @mutable ro[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        4096u64
+        @decls[..],
+        @ctx[..],
+        72,
+        conversion,
+        |tw|::budget_default(),
+        @mutable scratch_ctx[..],
+        @mutable judgment_frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable slots[..],
+        @mutable remap[..],
+        32,
+        @mutable level_visits[..],
+        @mutable normal_params[..143]
     );
-    require_true(sort_eq.ok && sort_eq.holds);
-
-    let leq_yes: |lv|::LevelCompareResult = |lv|::level_leq_into(
+    require_true(refused.status == |tc|::TYPE_ERR_STACK_OVERFLOW && !refused.converted);
+    let accepted: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        3,
+        @mutable nodes[..],
+        len,
+        @decls[..],
+        @ctx[..],
+        72,
+        conversion,
+        |tw|::budget_default(),
+        @mutable scratch_ctx[..],
+        @mutable judgment_frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable slots[..],
+        @mutable remap[..],
+        32,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    );
+    require_true(accepted.status == |tc|::TYPE_OK && accepted.converted);
+    let leq_yes: |lv|::LevelCompareResult = |lv|::compare_levels(
         @nodes[..],
         len,
         sub_root,
         rev_root,
-        @mutable lp[..],
-        @mutable lo[..],
-        @mutable rp[..],
-        @mutable ro[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        4096u64
+        |lv|::Relation::AtMost,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
-    require_true(leq_yes.ok && leq_yes.holds);
-
-    let leq_no: |lv|::LevelCompareResult = |lv|::level_leq_into(
+    require_true(leq_yes.status == |lv|::LEVEL_OK && leq_yes.holds);
+    let leq_no: |lv|::LevelCompareResult = |lv|::compare_levels(
         @nodes[..],
         len,
         rev_root,
         sub_root,
-        @mutable lp[..],
-        @mutable lo[..],
-        @mutable rp[..],
-        @mutable ro[..],
-        @mutable pend_h[..],
-        @mutable pend_off[..],
-        4096u64
+        |lv|::Relation::AtMost,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
-    require_true(leq_no.ok && !leq_no.holds);
+    require_true(leq_no.status == |lv|::LEVEL_OK && !leq_no.holds);
 
     let c5: |lv|::LevelAllocResult = |lv|::level_constant(@mutable nodes[..], len, 5u32);
     require_true(c5.status == |lv|::LEVEL_OK);
@@ -4685,6 +4796,7 @@ public machine test_sort_check_through_deep_projections()
 public machine test_unbounded_typing_and_conversion_slices()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable normal_params: [|lv|::NormalParameter; 1024];
     mutable level_visits: [|lv|::LevelVisit; 512];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
@@ -4796,7 +4908,9 @@ public machine test_unbounded_typing_and_conversion_slices()
         rb.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     require_true(!|seq_eq|::structurally_equal(
         @arena[..],
@@ -4807,7 +4921,9 @@ public machine test_unbounded_typing_and_conversion_slices()
         rbad.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
     require_true(!|seq_eq|::structurally_equal(
         @arena[..],
@@ -4818,7 +4934,9 @@ public machine test_unbounded_typing_and_conversion_slices()
         rb.handle,
         |seq_eq|::Comparison::CheckedDag,
         @mutable visits[..64],
-        512
+        512,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     ));
 
     let dc: |delta|::Result = |delta|::compare(
@@ -4831,7 +4949,9 @@ public machine test_unbounded_typing_and_conversion_slices()
         ra.handle,
         |tw|::Budget { remaining_steps: 1 },
         @mutable applications[..],
-        @mutable visits[..]
+        @mutable visits[..],
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(dc.outcome in |delta|::Outcome::Proven && dc.budget.remaining_steps == 0);
     let dc_short: |delta|::Result = |delta|::compare(
@@ -4844,7 +4964,9 @@ public machine test_unbounded_typing_and_conversion_slices()
         ra.handle,
         |tw|::Budget { remaining_steps: 1 },
         @mutable applications[..64],
-        @mutable visits[..]
+        @mutable visits[..],
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(dc_short.outcome in |delta|::Outcome::Capacity);
     let exhausted: |delta|::Result = |delta|::compare(
@@ -4857,7 +4979,9 @@ public machine test_unbounded_typing_and_conversion_slices()
         ra.handle,
         |tw|::Budget { remaining_steps: 0 },
         @mutable applications[..],
-        @mutable visits[..]
+        @mutable visits[..],
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(exhausted.outcome in |delta|::Outcome::Exhausted);
 
@@ -4877,7 +5001,9 @@ public machine test_unbounded_typing_and_conversion_slices()
         1,
         |tw|::budget_default(),
         @mutable applications[..],
-        @mutable visits[..]
+        @mutable visits[..],
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(cyclic.outcome in |delta|::Outcome::NoMatch);
 
@@ -4920,7 +5046,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(deep.status == |tc|::TYPE_OK && deep.converted && deep.budget.remaining_steps == 0);
     let deep_short: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -4940,7 +5067,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(deep_short.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let deep_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -4960,7 +5088,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(deep_pi.status == |tc|::TYPE_OK);
     let res_idx: u64 = deep_pi.term as u64;
@@ -4984,7 +5113,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(short_ctx_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let short_frames_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -5004,7 +5134,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(short_frames_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let two_init_ctx: [u32; 2] = [0u32, 0u32];
@@ -5025,7 +5156,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(init_overflow_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
 
@@ -5580,6 +5712,16 @@ public machine test_shared_universe_arity_in_sort_inference()
         @mutable level_visits[..]
     );
     require_true(unbound.status == |tc|::TYPE_ERR_UNBOUND_LEVEL);
+    mutable params: [|lv|::NormalParameter; 1];
+    let normal: |lv|::NormalLevel = |lv|::normalize_level(@levels[..], 81, 80, @mutable level_visits[..], @mutable params[..]);
+    require_true(normal.status == |lv|::LEVEL_OK && normal.count == 1 && params[0].param == 4);
+    // Distinct nodes naming one parameter share a single output row.
+    levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 4, .. };
+    levels[2] = |lv|::LevelNode { tag: |lv|::LEVEL_SUCCESSOR, left: 1, .. };
+    levels[3] = |lv|::LevelNode { tag: |lv|::LEVEL_MAXIMUM, left: 2, right: 0, .. };
+    let duplicate: |lv|::NormalLevel = |lv|::normalize_level(@levels[..], 4, 3, @mutable level_visits[..], @mutable params[..]);
+    require_true(duplicate.status == |lv|::LEVEL_OK && duplicate.count == 1 && params[0].param == 4 && params[0].offset == 1);
+    build(@mutable levels[..], 1);
     levels[80].right = 80;
     let cycle: |tc|::JudgmentResult = |tc|::infer_leaf_type(
         @mutable terms[..],
@@ -5600,11 +5742,11 @@ public machine test_shared_universe_arity_in_sort_inference()
     require_true(cycle.status == |tc|::TYPE_ERR_INVALID_HANDLE && cycle.next_level_len == 81);
 
     levels[80].right = 81;
-    let stale: |lv|::LevelArityResult = |lv|::level_parameter_arity(@levels[..], 81, 80, @mutable level_visits[..]);
+    let stale: |lv|::LevelGraph = |lv|::index_level(@levels[..], 81, 80, @mutable level_visits[..]);
     require_true(stale.status == |lv|::LEVEL_ERR_INVALID_HANDLE);
     levels[80].right = 79;
     levels[0].payload = |lv|::U32_MAX;
-    let saturated: |lv|::LevelArityResult = |lv|::level_parameter_arity(@levels[..], 81, 80, @mutable level_visits[..]);
+    let saturated: |lv|::LevelGraph = |lv|::index_level(@levels[..], 81, 80, @mutable level_visits[..]);
     require_true(saturated.status == |lv|::LEVEL_OK && saturated.arity == |lv|::U32_MAX);
 
     machine build(

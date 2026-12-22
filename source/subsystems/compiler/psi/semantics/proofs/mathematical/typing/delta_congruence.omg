@@ -162,7 +162,9 @@ public machine compare(
     right: u32,
     budget: |terms|::Budget,
     rows: @mutable [Application],
-    visits: @mutable [|equality|::PairVisit]
+    visits: @mutable [|equality|::PairVisit],
+    level_visits: @mutable [|levels|::LevelVisit],
+    normal_params: @mutable [|levels|::NormalParameter]
 ) -> Result {
     let count: u64 = term_len as u64;
     let initial: Work = Work { pair: Pair { left: left, right: right }, top: 0, used: 0 };
@@ -171,7 +173,7 @@ public machine compare(
     let limit: u64 = (rows.length *| 2) +| (budget.remaining_steps as u64) +| 1;
     transition count <= arena.length {
         false -> Result { outcome: Outcome::NoMatch, budget: budget },
-        true -> walk(@arena[..count], term_len, universe, level_len, decls, rows, visits, initial, budget, limit)
+        true -> walk(@arena[..count], term_len, universe, level_len, decls, rows, visits, initial, budget, limit, level_visits, normal_params)
     }
 
     machine walk(
@@ -184,7 +186,9 @@ public machine compare(
         visits: @mutable [|equality|::PairVisit],
         current: Work,
         budget: |terms|::Budget,
-        remaining: u64
+        remaining: u64,
+        level_visits: @mutable [|levels|::LevelVisit],
+        normal_params: @mutable [|levels|::NormalParameter]
     ) -> Result
         terminates by remaining {
         let l: u64 = current.pair.left as u64;
@@ -217,7 +221,7 @@ public machine compare(
                             }
                         }
                     },
-                    |equality|::structurally_equal(arena, term_len, universe, level_len, current.pair.left, current.pair.right, |equality|::Comparison::CheckedDag, visits, |equality|::visit_budget(visits.length)) ->
+                    |equality|::structurally_equal(arena, term_len, universe, level_len, current.pair.left, current.pair.right, |equality|::Comparison::CheckedDag, visits, |equality|::visit_budget(visits.length), level_visits, normal_params) ->
                         resume(arena, rows, used, current.top),
 
                     _ -> {
@@ -234,7 +238,8 @@ public machine compare(
                 };
                 transition action {
                     Next::Finish { outcome } -> Result { outcome: outcome, budget: next_budget },
-                    Next::Compare { work } -> walk(arena, term_len, universe, level_len, decls, rows, visits, work, next_budget, remaining - 1)
+                    Next::Compare { work } ->
+                        walk(arena, term_len, universe, level_len, decls, rows, visits, work, next_budget, remaining - 1, level_visits, normal_params)
                 }
             }
         }
