@@ -9,6 +9,7 @@
 //    plus capacity overflow in `decode_machines_catalog`
 
 use codecs/sections/structure/module_catalog.omg as catalog;
+use codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use codecs/sections/structure/machine_body_catalog.omg as body;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use verification/operation_evidence.omg as evidence;
@@ -1051,4 +1052,96 @@ public machine test_machine_operations_resolve_only_live_callables()
             false -> require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && result.machine_count == 0 && result.next == 38)
         }
     }
+}
+
+machine put_module_with_scalar_invariants(
+    target: @mutable [u8],
+    first_owner: u64,
+    second_owner: u64,
+    second_header: u64
+) -> u64
+    crashes? Trap {
+    mutable empty_identities: [|prefix|::IdentitySlot; 1];
+    let prefix_write: |codec_bytes|::WriteResult = |prefix|::encode_semantic_prefix(target, |prefix|::CallableEntry::None, "", @empty_identities[0u64..0u64]);
+    require_true(prefix_write.ok);
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    writer.offset = prefix_write.next_pos;
+    put_empty_prelude(@mutable writer, target);
+    put_u32(@mutable writer, target, 0u32);
+    put_u32(@mutable writer, target, 0u32);
+    put_u32(@mutable writer, target, 0u32);
+    put_zero_u32_list(@mutable writer, target, 4u64);
+    put_zero_u32_list(@mutable writer, target, 8u64);
+    put_zero_u32_list(@mutable writer, target, 9u64);
+    put_zero_u32_list(@mutable writer, target, 5u64);
+    // Stage 10: sections 1..7 empty (13 u32 zeroes), section 8 has 2 scalar block invariants, section 9 empty
+    put_zero_u32_list(@mutable writer, target, 13u64);
+    put_u32(@mutable writer, target, 2u32);
+    put_id(@mutable writer, target, first_owner);
+    put_id(@mutable writer, target, 1u64);
+    put_u32(@mutable writer, target, 1u32);
+    put_u8(@mutable writer, target, 1u8);
+    put_u32(@mutable writer, target, 0u32);
+    put_id(@mutable writer, target, second_owner);
+    put_id(@mutable writer, target, second_header);
+    put_u32(@mutable writer, target, 1u32);
+    put_u8(@mutable writer, target, 1u8);
+    put_u32(@mutable writer, target, 0u32);
+    put_u32(@mutable writer, target, 0u32);
+    put_u32(@mutable writer, target, 0u32);
+    put_u32(@mutable writer, target, 0u32);
+    put_zero_u32_list(@mutable writer, target, 2u64);
+    put_zero_u32_list(@mutable writer, target, 9u64);
+    writer.offset
+}
+
+machine decode_encoded_slice(
+    buffers: @mutable ModuleCatalogTestBuffers,
+    length: u64
+) -> |catalog|::SemanticModuleResult
+    crashes? Trap {
+    match length <= buffers.encoded.length {
+        true -> |catalog|::decode_semantic_module(@buffers.encoded[..length], @mutable buffers.identity_slots[..], @mutable buffers.tables),
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_scalar_invariant_prefix_reuse_clears_only_touched_slots()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap {
+    mutable storage: ModuleCatalogTestBuffers;
+    let buffers: @mutable ModuleCatalogTestBuffers = @mutable storage;
+    let populated_len: u64 = put_module_with_scalar_invariants(@mutable buffers.encoded[..], 1u64, 2u64, 1u64);
+    let first_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, populated_len);
+    require_true(first_result.status == |codec|::CODEC_OK && first_result.counts.scalar_block_invariant_count == 2u64);
+    require_true(buffers.tables.dirty_scalar_invariant_limit == 2u64);
+    require_true(buffers.tables.scalar_invariants[0].start < buffers.tables.scalar_invariants[0].end);
+    require_true(buffers.tables.scalar_invariants[1].start < buffers.tables.scalar_invariants[1].end);
+
+    // Sentinel beyond the dirty prefix verifies reuse clears only 0..dirty_scalar_invariant_limit.
+    buffers.tables.scalar_invariants[5] = |proof_crash|::InvariantSpan { start: 77u64, end: 88u64 };
+
+    let empty_len: u64 = put_empty_full_module(@mutable buffers.encoded[..]);
+    let second_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, empty_len);
+    require_true(second_result.status == |codec|::CODEC_OK && second_result.counts.scalar_block_invariant_count == 0u64);
+    require_true(buffers.tables.dirty_scalar_invariant_limit == 0u64);
+    require_true(buffers.tables.scalar_invariants[0].start == 0u64 && buffers.tables.scalar_invariants[0].end == 0u64);
+    require_true(buffers.tables.scalar_invariants[1].start == 0u64 && buffers.tables.scalar_invariants[1].end == 0u64);
+    require_true(buffers.tables.scalar_invariants[5].start == 77u64 && buffers.tables.scalar_invariants[5].end == 88u64);
+
+    // Partial write followed by non-canonical order failure still records owner 3 so the next decode clears slot 2.
+    let bad_len: u64 = put_module_with_scalar_invariants(@mutable buffers.encoded[..], 3u64, 3u64, 1u64);
+    let failed_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, bad_len);
+    require_true(failed_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && failed_result.failed_section == |catalog|::SECTION_PROOF_AND_CRASH);
+    require_true(buffers.tables.dirty_scalar_invariant_limit == 3u64);
+    require_true(buffers.tables.scalar_invariants[2].start < buffers.tables.scalar_invariants[2].end);
+
+    let cleanup_len: u64 = put_empty_full_module(@mutable buffers.encoded[..]);
+    let third_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, cleanup_len);
+    require_true(third_result.status == |codec|::CODEC_OK && third_result.counts.scalar_block_invariant_count == 0u64);
+    require_true(buffers.tables.dirty_scalar_invariant_limit == 0u64);
+    require_true(buffers.tables.scalar_invariants[2].start == 0u64 && buffers.tables.scalar_invariants[2].end == 0u64);
+    require_true(buffers.tables.scalar_invariants[5].start == 77u64 && buffers.tables.scalar_invariants[5].end == 88u64);
 }
