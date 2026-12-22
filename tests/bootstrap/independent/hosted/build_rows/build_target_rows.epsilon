@@ -39,6 +39,10 @@ machine Main::check(@mutable self, source: @[u8], alpha: i32) {
     assert self.compiler.bound_entry_matches(source, 2, 1, requested) == 1;
     assert self.compiler.bound_entry_matches(source, 2, 0, requested) == 0;
     assert self.compiler.bound_entry_matches(source, 4, 1, requested) == 0;
+    // Device and simulator select different files. Both slots must clear on reuse.
+    assert self.compiler.bound_entry_matches(source, 17, 0, requested) == alpha;
+    assert self.compiler.bound_entry_matches(source, 18, 1, requested) == alpha;
+    assert self.compiler.bound_entry_matches(source, 19, 1, requested) == 0;
     assert self.compiler.bound_entry_matches(source, 13, 1, requested) == 0;
     assert self.compiler.bound_entry_matches(source, -1, 1, requested) == 0;
     assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 1;
@@ -89,7 +93,7 @@ machine Main::check(@mutable self, source: @[u8], alpha: i32) {
 
 machine Main::main(@mutable self) {
     // Both files declare entry_start. Linux selects b, Alpha selects a.
-    self.check("appa.omgb.omgbuild.omgpublic machine entry_start(){}public machine entry_start(){}use a.omg as one;use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);Optimizations::enable(@mutable builder.optimizations,Optimization::ControlFlowCleanup);Optimizations::enable(@mutable builder.optimizations,Optimization::SelectedRegionLookback);}", 1);
+    self.check("appa.omgb.omgbuild.omgpublic machine entry_start(){}public machine entry_start(){}use a.omg as one;use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);Build::bind(builder,ios_arm64::ProgramEntry,|one|::entry_start);Build::bind(builder,ios_arm64_simulator::ProgramEntry,|two|::entry_start);Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);Optimizations::enable(@mutable builder.optimizations,Optimization::ControlFlowCleanup);Optimizations::enable(@mutable builder.optimizations,Optimization::SelectedRegionLookback);}machine unused(builder:@mutable BuildPlan){Build::select_provider::<Service<u8,i32>,Provider>(builder,ios_arm64);}", 1);
     // Reusing the compiler must not supply a previous Alpha binding.
     self.check("appa.omgb.omgbuild.omgpublic machine entry_start(){}public machine entry_start(){}use a.omg as one;use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);}", 0);
     // The same first file now has invalid syntax and no incoming import.

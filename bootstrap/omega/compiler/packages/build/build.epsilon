@@ -44,6 +44,11 @@ data GroundGroupTags {
     used: i32;
 }
 
+data GroundBuildApplication {
+    case Invalid;
+    case Named(start: i32, end: i32, arity: i32);
+}
+
 // A group selection never supplies the enclosing Product or another group.
 data GroundGroupProvider {
     group_index: i32;
@@ -139,11 +144,11 @@ data ConstructionBuildResult {
     // Build helpers follow the retained Product signatures in machine_items.
     calls_active: [i32; 65536];
     process_choices: GroundProcessChoices;
-    selected_targets: [i32; 17];
-    selected_console_targets: [i32; 17];
+    selected_targets: [i32; 19];
+    selected_console_targets: [i32; 19];
     // The resolved Product declaration for each concrete ProgramEntry.
     // Empty spans denote unbound targets, including the three profiles.
-    bound_entries: [OmegaRelativeSpan; 17];
+    bound_entries: [OmegaRelativeSpan; 19];
     // Selections accumulate across request owners. Keep the same ordinal
     // domain as OmegaConstructionDirectory.provider_bindings during publication.
     selected_providers: [GroundProductProvider; 1024];
@@ -172,12 +177,12 @@ machine OmegaScalarCompiler::build_spelling(@mutable self, source: @[u8], span: 
 
 // Keep selection mask ordinals stable. Alpha occupies bit zero. The
 // cross-platform, unchecked and interpreter profiles have no ProgramEntry.
-machine omega_build_target_count() -> i32 { return 17; }
+machine omega_build_target_count() -> i32 { return 19; }
 machine omega_build_wasm_targets() -> i32 {
     return (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12);
 }
 machine omega_build_program_target(target: i32) -> i32 {
-    return ((target >= 0) && (target <= 12)) || (target == 16);
+    return ((target >= 0) && (target <= 12)) || ((target >= 16) && (target < omega_build_target_count()));
 }
 
 machine OmegaScalarCompiler::build_target(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
@@ -187,7 +192,9 @@ machine OmegaScalarCompiler::build_target(@mutable self, source: @[u8], name: Om
     machine linux_arm() { transition self.build_spelling(source, name, "linux_arm64") { 1 -> 3 _ -> linux_riscv() } }
     machine linux_riscv() { transition self.build_spelling(source, name, "linux_riscv64") { 1 -> 16 _ -> mac_arm() } }
     machine mac_arm() { transition self.build_spelling(source, name, "macos_arm64") { 1 -> 4 _ -> mac_x64() } }
-    machine mac_x64() { transition self.build_spelling(source, name, "macos_x86_64") { 1 -> 5 _ -> windows_arm() } }
+    machine mac_x64() { transition self.build_spelling(source, name, "macos_x86_64") { 1 -> 5 _ -> ios() } }
+    machine ios() { transition self.build_spelling(source, name, "ios_arm64") { 1 -> 17 _ -> simulator() } }
+    machine simulator() { transition self.build_spelling(source, name, "ios_arm64_simulator") { 1 -> 18 _ -> windows_arm() } }
     machine windows_arm() { transition self.build_spelling(source, name, "windows_arm64") { 1 -> 6 _ -> uefi_x64() } }
     machine uefi_x64() { transition self.build_spelling(source, name, "uefi_x86_64") { 1 -> 7 _ -> wasm32_wasi() } }
     machine wasm32_wasi() { transition self.build_spelling(source, name, "wasm32_wasi") { 1 -> 8 _ -> wasm32_freestanding() } }
@@ -557,7 +564,21 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         // helper. Only execution can write to the issued group.
         transition (execute == 1) || (call.argument_count == 3) {
             true -> issued_choice(target, slot, provider)
+            _ -> inactive_choice(slot, provider)
+        }
+    }
+    // An inactive Product selection checks only syntax. Keep the application
+    // on the argument so execution must still check the entire service.
+    machine inactive_choice(slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
+        transition slot.kind {
+            OmegaStaticMachineArgumentKind::Application{root} -> applied_service(root, provider)
             _ -> self.bare_provider_operand(slot) && self.bare_provider_operand(provider)
+        }
+    }
+    machine applied_service(root: i32, provider: OmegaStaticMachineArgumentSyntax) {
+        transition self.build_application(root) {
+            GroundBuildApplication::Named{start, end, arity} -> self.bare_provider_operand(provider)
+            GroundBuildApplication::Invalid -> 0
         }
     }
     machine issued_choice(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
@@ -1435,7 +1456,7 @@ machine OmegaScalarCompiler::native_locator(@mutable self, source: @[u8], target
         }
     }
     machine mach(inner: OmegaStructLiteralSyntax, tag: OmegaRelativeSpan) {
-        transition (target == 4) || (target == 5) {
+        transition (target == 4) || (target == 5) || (target == 17) || (target == 18) {
             true -> (self.build_spelling(source, tag, "MachODylibSymbol") == 1) &&
                 (self.import_fields(source, inner, "install_name", "symbol", "", 0, 0) == 1)
             _ -> ((omega_build_wasm_targets() & (1 << target)) != 0) && (self.build_spelling(source, tag, "WasmImport") == 1) &&
@@ -1699,23 +1720,38 @@ machine OmegaScalarCompiler::build_string(@mutable self, source: @[u8], row: Ome
     }
 }
 
-// A generic Build::bind_native slot such as Service::create_thread<Entry::run>
-// parses as an Applied type tree whose head spans Service::method. Split the
-// head at its final `::` and verify the service declares a generic requirement.
-machine OmegaScalarCompiler::native_applied_slot(@mutable self, source: @[u8],
-    handle: OmegaRelativeSpan, root: i32) -> i32 {
+// The type parser stores one argument per application node, with the
+// preceding application (or the named head) in the left child.
+machine OmegaScalarCompiler::build_application(@mutable self, root: i32) -> GroundBuildApplication {
     transition true { true -> walk(root, 0) }
     machine walk(index: i32, args: i32) {
         let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
         transition row.kind {
             OmegaTypeReferenceKind::Applied -> walk(row.payload0, args + 1)
             OmegaTypeReferenceKind::AppliedValue -> walk(row.payload0, args + 1)
-            OmegaTypeReferenceKind::Named -> split(row.payload0, row.payload1, args)
-            _ -> 0
+            OmegaTypeReferenceKind::Named -> named(row.payload0, row.payload1, args)
+            _ -> GroundBuildApplication::Invalid
         }
     }
+    machine named(start: i32, end: i32, args: i32) {
+        transition (args > 0) && (start >= 0) && (end > start) {
+            true -> GroundBuildApplication::Named(start, end, args)
+            _ -> GroundBuildApplication::Invalid
+        }
+    }
+}
+
+// A generic Build::bind_native slot such as Service::create_thread<Entry::run>
+// parses as an Applied type tree whose head spans Service::method. Split the
+// head at its final `::` and verify the service declares a generic requirement.
+machine OmegaScalarCompiler::native_applied_slot(@mutable self, source: @[u8],
+    handle: OmegaRelativeSpan, root: i32) -> i32 {
+    transition self.build_application(root) {
+        GroundBuildApplication::Named{start, end, arity} -> split(start, end, arity)
+        GroundBuildApplication::Invalid -> 0
+    }
     machine split(start: i32, end: i32, args: i32) {
-        transition (args > 0) && (start >= 0) && (end > start) && (end <= source.len) {
+        transition end <= source.len {
             true -> scan(start, end, args, start, -1, -1, -1, -1)
             _ -> 0
         }
