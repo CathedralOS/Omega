@@ -28,9 +28,9 @@
 mod write_frames;
 pub use write_frames::{
     DirectWriteFrameDependency, DirectWriteFrameRequest, ForwardedWriteFrameSite, WriteFrameError,
-    direct_write_frame_dependencies, inferred_published_write_frames, inferred_write_frames,
-    portable_write_frame, portable_write_frame_dependency, portable_write_path,
-    validate_write_frames,
+    direct_write_frame_dependencies, inferred_published_write_frames,
+    inferred_published_write_frames_in, inferred_write_frames, portable_write_frame,
+    portable_write_frame_dependency, portable_write_path, validate_write_frames,
 };
 
 use semantic_vocabulary::{BlockId, PlaceId, StructuralTypeId, ValueId};

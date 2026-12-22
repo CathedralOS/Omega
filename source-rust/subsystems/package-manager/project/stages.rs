@@ -368,55 +368,163 @@ impl SourceHost<'_, '_> {
             true
         };
 
-        while !wave.is_empty() {
-            let mut assembled_jobs = Vec::with_capacity(wave.len());
-            if wave.len() == 1 {
-                let (root_path, source_context, limits) = wave.pop().expect("wave has one entry");
-                if let Ok(child) =
-                    AcquiredBuildSource::capture_local(&root_path, limits, source_context)
-                {
-                    let _ = assemble_captured(self, child, &mut assembled_jobs);
-                }
-            } else if worker_budget::on_budget_worker() && worker_budget::current_workers() >= 4 {
-                // Overlap filesystem capture with sequential source-ID assembly
-                // and background Build checking while draining captured entries
-                // in exact deterministic wave index order.
-                let wave_batch = std::mem::take(&mut wave);
-                let wave_len = wave_batch.len();
-                let (sender, receiver) = std::sync::mpsc::channel();
-                for (wave_index, (root_path, source_context, limits)) in
-                    wave_batch.into_iter().enumerate()
-                {
-                    let sender = sender.clone();
-                    worker_budget::spawn(move || {
-                        let captured =
-                            AcquiredBuildSource::capture_local(&root_path, limits, source_context)
-                                .ok();
-                        let _ = sender.send((wave_index, captured));
-                    });
-                }
-                drop(sender);
-                let mut ready: Vec<Option<Option<AcquiredBuildSource>>> = vec![None; wave_len];
-                let mut next_index = 0usize;
-                let mut session_ok = true;
-                while let Ok((wave_index, captured)) = receiver.recv() {
-                    ready[wave_index] = Some(captured);
-                    while session_ok && next_index < wave_len && ready[next_index].is_some() {
-                        let entry = ready[next_index].take().flatten();
-                        next_index += 1;
-                        if let Some(child) = entry
-                            && !assemble_captured(self, child, &mut assembled_jobs)
-                        {
-                            session_ok = false;
+        let read_scope = build_consent::source_acquisition::capture::reads::current_scope();
+        let capture_in_worker = |root_path: PathBuf,
+                                 limits: LocalSourceLimits,
+                                 source_context: ExternalSourceContext,
+                                 scope: Option<
+            build_consent::source_acquisition::capture::reads::SourceReadScope,
+        >| {
+            let run =
+                || AcquiredBuildSource::capture_local(&root_path, limits, source_context).ok();
+            match scope {
+                Some(scope) => scope.enter(run),
+                None => run(),
+            }
+        };
+
+        let run_job = move |(child, assembled): (
+            AcquiredBuildSource,
+            project_build::AssembledPlanningStage,
+        )| {
+            let stage = project_build::finish_assembled_in_project(assembled).ok()?;
+            let stage =
+                project_build::interpret(stage, &mut PreExecuteServices { acquired: &child })
+                    .ok()?;
+            if stage.returned().successor_entry().is_some() {
+                return None;
+            }
+            if has_check_log && !stage.returned().captured_log().is_empty() {
+                return None;
+            }
+            let declared = child.declare_build(stage.returned()).ok()?;
+            if declared.require_dependency().is_err() {
+                return None;
+            }
+            // Warm the immutable tree's retained source metadata/hashes in
+            // parallel on worker threads so sequential `join_sources` hits
+            // the in-process binding in O(1).
+            let _ = declared.source_binding();
+            Some((child, declared, stage))
+        };
+
+        if worker_budget::on_budget_worker() && worker_budget::current_workers() >= 4 {
+            // Continuous event-driven pipeline: overlap filesystem capture,
+            // sequential source-ID assembly, Build execution, and transitive
+            // child discovery across all dependency depths without wave barriers.
+            enum WorkEvent {
+                Captured(Option<AcquiredBuildSource>),
+                Finished(
+                    Option<(
+                        AcquiredBuildSource,
+                        DeclaredBuildSource,
+                        project_build::ReturnedPlanningStage,
+                    )>,
+                ),
+            }
+
+            let (event_sender, event_receiver) = std::sync::mpsc::channel::<WorkEvent>();
+            let mut in_flight_captures = 0usize;
+            let mut in_flight_runs = 0usize;
+            let mut session_ok = true;
+            let mut assembled_slot = Vec::with_capacity(1);
+
+            let spawn_captures =
+                |batch: Vec<(PathBuf, ExternalSourceContext, LocalSourceLimits)>,
+                 in_flight: &mut usize| {
+                    for (root_path, source_context, limits) in batch {
+                        *in_flight += 1;
+                        let sender = event_sender.clone();
+                        let worker_scope = read_scope.clone();
+                        worker_budget::spawn(move || {
+                            let child =
+                                capture_in_worker(root_path, limits, source_context, worker_scope);
+                            let _ = sender.send(WorkEvent::Captured(child));
+                        });
+                    }
+                };
+
+            spawn_captures(std::mem::take(&mut wave), &mut in_flight_captures);
+
+            while in_flight_captures > 0 || in_flight_runs > 0 {
+                let Ok(event) = event_receiver.recv() else {
+                    break;
+                };
+                match event {
+                    WorkEvent::Captured(child) => {
+                        in_flight_captures -= 1;
+                        if session_ok && let Some(child) = child {
+                            assembled_slot.clear();
+                            if !assemble_captured(self, child, &mut assembled_slot) {
+                                session_ok = false;
+                            } else if let Some(job) = assembled_slot.pop() {
+                                in_flight_runs += 1;
+                                let sender = event_sender.clone();
+                                worker_budget::spawn(move || {
+                                    let _ = sender.send(WorkEvent::Finished(run_job(job)));
+                                });
+                            }
+                        }
+                    }
+                    WorkEvent::Finished(outcome) => {
+                        in_flight_runs -= 1;
+                        if let Some((child, declared, stage)) = outcome {
+                            if self
+                                .acquisitions
+                                .retain_pre_captured(child.clone())
+                                .is_err()
+                            {
+                                continue;
+                            }
+                            if session_ok {
+                                let mut newly_discovered = Vec::new();
+                                enqueue_requests(
+                                    &child,
+                                    &declared,
+                                    stage.returned(),
+                                    &mut seen_roots,
+                                    &mut newly_discovered,
+                                );
+                                if !newly_discovered.is_empty() {
+                                    spawn_captures(newly_discovered, &mut in_flight_captures);
+                                }
+                            }
+                            let executed = ExecutedBuild {
+                                receiving: child.clone(),
+                                stage,
+                                requests: Default::default(),
+                                preparations: Vec::new(),
+                                pre_executed: true,
+                            };
+                            self.pre_executed.push((child, executed));
                         }
                     }
                 }
+            }
+            return;
+        }
+
+        while !wave.is_empty() {
+            let results: Vec<_> = if wave.len() == 1 {
+                let mut assembled_jobs = Vec::with_capacity(1);
+                let (root_path, source_context, limits) = wave.pop().expect("wave has one entry");
+                if let Some(child) =
+                    capture_in_worker(root_path, limits, source_context, read_scope.clone())
+                {
+                    let _ = assemble_captured(self, child, &mut assembled_jobs);
+                }
+                if assembled_jobs.is_empty() {
+                    break;
+                }
+                let job = assembled_jobs.pop().expect("assembled_jobs has one entry");
+                vec![run_job(job)]
             } else {
+                let mut assembled_jobs = Vec::with_capacity(wave.len());
                 let captured: Vec<Option<AcquiredBuildSource>> = std::mem::take(&mut wave)
                     .into_par_iter()
                     .with_max_len(1)
                     .map(|(root_path, source_context, limits)| {
-                        AcquiredBuildSource::capture_local(&root_path, limits, source_context).ok()
+                        capture_in_worker(root_path, limits, source_context, read_scope.clone())
                     })
                     .collect();
                 for child in captured.into_iter().flatten() {
@@ -424,45 +532,19 @@ impl SourceHost<'_, '_> {
                         break;
                     }
                 }
-            }
-            if assembled_jobs.is_empty() {
-                break;
-            }
-
-            let run_job = |(child, assembled): (
-                AcquiredBuildSource,
-                project_build::AssembledPlanningStage,
-            )| {
-                let stage = project_build::finish_assembled_in_project(assembled).ok()?;
-                let stage =
-                    project_build::interpret(stage, &mut PreExecuteServices { acquired: &child })
-                        .ok()?;
-                if stage.returned().successor_entry().is_some() {
-                    return None;
+                if assembled_jobs.is_empty() {
+                    break;
                 }
-                if has_check_log && !stage.returned().captured_log().is_empty() {
-                    return None;
+                if assembled_jobs.len() == 1 {
+                    let job = assembled_jobs.pop().expect("assembled_jobs has one entry");
+                    vec![run_job(job)]
+                } else {
+                    assembled_jobs
+                        .into_par_iter()
+                        .with_max_len(1)
+                        .map(run_job)
+                        .collect()
                 }
-                let declared = child.declare_build(stage.returned()).ok()?;
-                if declared.require_dependency().is_err() {
-                    return None;
-                }
-                // Warm the immutable tree's retained source metadata/hashes in
-                // parallel on worker threads so sequential `join_sources` hits
-                // the in-process memo in O(1).
-                let _ = declared.source_binding();
-                Some((child, declared, stage))
-            };
-
-            let results: Vec<_> = if assembled_jobs.len() == 1 {
-                let job = assembled_jobs.pop().expect("assembled_jobs has one entry");
-                vec![run_job(job)]
-            } else {
-                assembled_jobs
-                    .into_par_iter()
-                    .with_max_len(1)
-                    .map(run_job)
-                    .collect()
             };
 
             let mut next_wave = Vec::new();

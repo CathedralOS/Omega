@@ -25,7 +25,7 @@ pub(crate) struct PermissionStates<'a> {
 #[derive(Default)]
 struct PermissionSlot {
     visits: AtomicU8,
-    prepared: OnceLock<Box<PreparedStates>>,
+    prepared: OnceLock<Arc<PreparedStates>>,
 }
 
 impl PermissionSlot {
@@ -330,20 +330,41 @@ impl<'a> DescriptorDataflow<'a> {
         let start = self
             .permission_states
             .and_then(|_| crate::publication_profile::clock());
+        let share_eligible = depth == 0
+            && self.requested_frame_starts.is_empty()
+            && !matches!(self.summaries.get(&identity), Some(None));
+        let shared_state_owner = self.shared.filter(|_| {
+            share_eligible
+                && self.slot_kind == DescriptorSlotKind::BorrowedStorage
+                && self.call_inputs.is_none()
+                && !self.follows_current_returns
+                && self.precomputed.is_none()
+        });
+        if let Some(owner) = shared_state_owner
+            && let Some(known) = owner.retained_states(identity)
+            && self.adopt_state_dependencies(&known.callees).is_some()
+        {
+            self.snapshots
+                .insert(identity, PreparedStateCache::Ready(Arc::clone(known)));
+            #[cfg(feature = "publication-profile")]
+            if let Some(start) = start {
+                crate::publication_profile::HISTORY_HIT.record(
+                    self.machine(identity).map_or(0, |row| row.flow.len()),
+                    start,
+                );
+            }
+            return Some(known.before.clone());
+        }
         let repeated = self
             .permission_states
-            .filter(|_| {
-                depth == 0
-                    && self.requested_frame_starts.is_empty()
-                    && !matches!(self.summaries.get(&identity), Some(None))
-            })
+            .filter(|_| share_eligible)
             .and_then(|table| Some((table, table.repeated(identity)?)));
         if let Some((_, slot)) = repeated
             && let Some(known) = slot.prepared.get()
             && self.adopt_state_dependencies(&known.callees).is_some()
         {
             self.snapshots
-                .insert(identity, PreparedStateCache::Ready((**known).clone()));
+                .insert(identity, PreparedStateCache::Ready(Arc::clone(known)));
             #[cfg(feature = "publication-profile")]
             if let Some(start) = start {
                 crate::publication_profile::HISTORY_HIT.record(
@@ -397,32 +418,37 @@ impl<'a> DescriptorDataflow<'a> {
         if prepared.is_none() {
             self.snapshots
                 .insert(identity, PreparedStateCache::Failed(failure));
-        } else if let Some((table, slot)) = repeated
-            && slot.prepared.get().is_none()
-            && let Some(ready) = self
-                .snapshots
-                .get(&identity)
-                .and_then(PreparedStateCache::ready)
+        } else if let Some(ready) = self
+            .snapshots
+            .get(&identity)
+            .and_then(PreparedStateCache::ready_arc)
             && ready
                 .callees
                 .iter()
                 .all(|callee| matches!(self.summaries.get(callee), Some(Some(_))))
             && let Some(machine) = self.machine(identity)
         {
-            // Bound retained flow positions independently of the number
-            // of workers. A competing publisher refunds the reservation.
             let count = machine.flow.len().max(1);
-            if table
-                .remaining
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                    slot.remaining_after(left, count)
-                })
-                .is_ok()
+            if let Some(owner) = shared_state_owner {
+                owner.publish_retained_states(identity, count, Arc::clone(ready));
+            }
+            if let Some((table, slot)) = repeated
+                && slot.prepared.get().is_none()
             {
-                #[cfg(feature = "publication-profile")]
-                let _save = crate::publication_profile::HISTORY_SAVED.start(count);
-                if slot.prepared.set(Box::new(ready.clone())).is_err() {
-                    table.remaining.fetch_add(count, Ordering::Relaxed);
+                // Bound retained flow positions independently of the number
+                // of workers. A competing publisher refunds the reservation.
+                if table
+                    .remaining
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                        slot.remaining_after(left, count)
+                    })
+                    .is_ok()
+                {
+                    #[cfg(feature = "publication-profile")]
+                    let _save = crate::publication_profile::HISTORY_SAVED.start(count);
+                    if slot.prepared.set(Arc::clone(ready)).is_err() {
+                        table.remaining.fetch_add(count, Ordering::Relaxed);
+                    }
                 }
             }
         }
@@ -881,7 +907,7 @@ impl<'a> DescriptorDataflow<'a> {
         };
         self.snapshots.insert(
             identity,
-            PreparedStateCache::Ready(PreparedStates {
+            PreparedStateCache::Ready(Arc::new(PreparedStates {
                 before: states.clone(),
                 pruned_before: Arc::new(pruned_before),
                 arrivals,
@@ -890,7 +916,7 @@ impl<'a> DescriptorDataflow<'a> {
                 callees,
                 #[cfg(test)]
                 visits,
-            }),
+            })),
         );
         Some(states)
     }

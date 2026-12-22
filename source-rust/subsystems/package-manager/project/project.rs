@@ -1084,6 +1084,28 @@ fn open_products_with(
     root_inputs: RootBuildInputs,
     purpose: OpenPurpose<'_>,
 ) -> Result<OpenedRoot, Vec<diagnostics::Diagnostic>> {
+    build_consent::source_acquisition::capture::reads::with_source_reads_or_current(|| {
+        open_products_with_scoped(
+            input,
+            profiles,
+            offline,
+            timings,
+            build_directory,
+            root_inputs,
+            purpose,
+        )
+    })
+}
+
+fn open_products_with_scoped(
+    input: ProjectInput<'_>,
+    profiles: &[TargetProfile],
+    offline: bool,
+    timings: bool,
+    build_directory: &Path,
+    root_inputs: RootBuildInputs,
+    purpose: OpenPurpose<'_>,
+) -> Result<OpenedRoot, Vec<diagnostics::Diagnostic>> {
     let snapshot = root_inputs.snapshot;
     let alongside = !matches!(purpose, OpenPurpose::Product);
     let batch = if let OpenPurpose::Check(_, Some(batch)) = purpose
