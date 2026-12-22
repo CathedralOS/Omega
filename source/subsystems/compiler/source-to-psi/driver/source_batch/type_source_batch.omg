@@ -1488,6 +1488,7 @@ machine type_imports(
             // A read restores one file's live syntax. Only the bindings and
             // typed pages survive the next file or constant propagation round.
             mutable scratch: |syntax|::ParsedText;
+            mutable scratch_page: TypedPage;
             seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, @mutable scratch, bindings.length +| 1);
             let phases: [Pass; 5] = [
                 Pass::Aliases,
@@ -1508,6 +1509,7 @@ machine type_imports(
                 typed,
                 output,
                 @mutable scratch,
+                @mutable scratch_page,
                 @phases[..],
                 0,
                 @mutable work,
@@ -1531,6 +1533,7 @@ machine type_imports(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         output: @mutable [TypedPage],
         restored: @mutable |syntax|::ParsedText,
+        scratch_page: @mutable TypedPage,
         phases: @[Pass],
         phase: u64,
         work: @mutable AliasWork,
@@ -1556,7 +1559,7 @@ machine type_imports(
                 transition first in ModuleResult::Complete {
                     false -> first,
                     true -> {
-                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, phases[phase], 0, 0, work);
+                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, scratch_page, phases[phase], 0, 0, work);
                         transition {
                             !(rest in ModuleResult::Complete) -> rest,
                             phases[phase] in Pass::Aliases && finish_alias_round(work, typed) ->
@@ -1571,6 +1574,7 @@ machine type_imports(
                                     typed,
                                     output,
                                     restored,
+                                    scratch_page,
                                     phases,
                                     phase,
                                     work,
@@ -1590,6 +1594,7 @@ machine type_imports(
                                     typed,
                                     output,
                                     restored,
+                                    scratch_page,
                                     phases,
                                     phase + 1,
                                     work,
@@ -1611,6 +1616,7 @@ machine type_imports(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         output: @mutable [TypedPage],
         restored: @mutable |syntax|::ParsedText,
+        scratch_page: @mutable TypedPage,
         phase: Pass,
         index: u64,
         offset: u64,
@@ -1633,7 +1639,7 @@ machine type_imports(
                                 ModuleResult::InvalidPage { source_id: bindings[index].source_id },
                             _ -> {
                                 let next: u64 = offset + length;
-                                walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, next, work)
+                                walk(bytes, additional, bindings, resolved, typed, output, restored, scratch_page, phase, index + 1, next, work)
                             }
                         }
                     }
@@ -1707,10 +1713,25 @@ machine type_imports(
                                     @mutable output[1..],
                                     index,
                                     offset,
-                                    work
+                                    work,
+                                    scratch_page
                                 );
                                 transition result in ModuleResult::Complete {
-                                    true -> walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, offset + count, work),
+                                    true ->
+                                        walk(
+                                            bytes,
+                                            additional,
+                                            bindings,
+                                            resolved,
+                                            typed,
+                                            output,
+                                            restored,
+                                            scratch_page,
+                                            phase,
+                                            index + 1,
+                                            offset + count,
+                                            work
+                                        ),
                                     false -> result
                                 }
                             }
@@ -1893,22 +1914,22 @@ machine visit_packed(
     blocks: @mutable [TypedPage],
     index: u64,
     start: u64,
-    work: @mutable AliasWork
+    work: @mutable AliasWork,
+    page: @mutable TypedPage
 ) -> ModuleResult {
     let count: u64 = roots.tables.expressions.count;
     let block: u64 = index / |batch|::RANGES_PER_BLOCK;
     let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
-    mutable page: TypedPage;
     transition {
         block >= blocks.length || slot >= blocks[block].ranges.length || count > page.expr_types.length || start > 18446744073709551615u64 - count ->
             ModuleResult::Capacity,
-        (!(phase in Pass::Aliases) || work.retry) && (!unpack(@blocks[..], index, start, count, @mutable page) || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope || page.headers_only != binding.headers_only || page.member_owner != binding.member_owner) ->
+        (!(phase in Pass::Aliases) || work.retry) && (!unpack(@blocks[..], index, start, count, page) || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope || page.headers_only != binding.headers_only || page.member_owner != binding.member_owner) ->
             ModuleResult::InvalidPage { source_id: binding.source_id },
         _ -> {
-            let result: ModuleResult = visit(source, roots, binding, phase, resolved, typed, @mutable page, work);
+            let result: ModuleResult = visit(source, roots, binding, phase, resolved, typed, page, work);
             transition {
                 !(result in ModuleResult::Complete) -> result,
-                !write_rows(blocks, @page, start, count, 0) -> ModuleResult::Capacity,
+                !write_rows(blocks, page, start, count, 0) -> ModuleResult::Capacity,
                 _ -> {
                     let storage: @mutable TypedPage = @mutable blocks[block];
                     storage.ranges[slot].start = start;
