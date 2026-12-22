@@ -7,8 +7,8 @@ use {omega_record_storage}/reader.omg as rr;
 use {omega_record_storage}/writer.omg as rw;
 use {omega_source_text}/source_text.omg as st;
 
-public const PROV_MAX_MACHINES: u64 = 256u64;
-public const PROV_MAX_CALLERS: u64 = 256u64;
+public const PROV_MAX_MACHINES: u64 = 512u64;
+public const PROV_MAX_CALLERS: u64 = PROV_MAX_MACHINES;
 public const PROV_MAX_STRINGS: u64 = 16384u64;
 public const PROV_MAX_EDGES: u64 = 512u64;
 
@@ -51,11 +51,11 @@ public data ProviderCandidateEdge [copy] {
 
 public data TerminalMachineProvenance {
     machine_count: u64;
-    machines: [MachineNameEntry; 256];
+    machines: [MachineNameEntry; PROV_MAX_MACHINES];
     caller_count: u64;
-    callers: [CallerEdge; 256];
+    callers: [CallerEdge; PROV_MAX_CALLERS];
     string_len: u64;
-    strings: [u8; 16384];
+    strings: [u8; PROV_MAX_STRINGS];
 }
 
 public data MachineNameLookup [copy] {
@@ -79,8 +79,8 @@ public data SourceSpanLookup [copy] {
 }
 
 public data ProvBfsScratch {
-    queue: [u64; 256];
-    visited: [u64; 256];
+    queue: [u64; PROV_MAX_MACHINES];
+    visited: [u64; PROV_MAX_MACHINES];
 }
 
 data BfsState [copy] {

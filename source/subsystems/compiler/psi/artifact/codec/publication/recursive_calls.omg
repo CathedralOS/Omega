@@ -2,8 +2,9 @@
 // member has one contiguous span of checked sites in body summary order.
 // IDs are module-relative and one-based. The call ordinal is zero-based.
 use {wire}/codec_bytes.omg as bytes;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as modules;
 
-public const MACHINE_LIMIT: u64 = 256;
+public const MACHINE_LIMIT: u64 = |modules|::MAX_MACHINES;
 public const CALL_LIMIT: u64 = 16384;
 
 public data Component [copy] {
