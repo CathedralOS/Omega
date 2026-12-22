@@ -815,9 +815,8 @@ machine visit(
                     page.source_id = id;
                     page.generation = binding.generation;
                     page.module_scope = binding.module_scope;
-                    let empty: PreparedPage = PreparedPage { .. };
-                    page.expr_const = empty.expr_const;
-                    page.calls = empty.calls;
+                    page.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
+                    page.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
                 },
                 _ -> {}
             };
@@ -852,8 +851,8 @@ machine finish(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> ModuleResult {
     |typing|::load_page(prior, typed);
-    let empty: PreparedPage = PreparedPage { .. };
-    load_page(@empty, prepared);
+    prepared.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
+    prepared.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
     transition result in ModuleResult::Complete {
         false -> result,
         true -> {

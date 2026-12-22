@@ -1273,6 +1273,25 @@ public machine save_page(
     page.expr_result_routes = typed.expr_result_routes;
 }
 
+public machine clear_typed_page(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+    typed.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
+    typed.expr_types = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    typed.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    typed.call_targets = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    typed.selection_ids = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    typed.inferred_calls = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    typed.default_trait_applications = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    typed.membership_domains = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    typed.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+    typed.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+    typed.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+    typed.expr_meaning_kinds = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+    typed.expr_result_routes = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+}
+
 public machine load_page(
     page: @TypedPage,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -1389,8 +1408,7 @@ machine visit(
                     match work.retry {
                         true -> load_page(page, typed),
                         false -> {
-                            let empty: TypedPage = TypedPage { .. };
-                            load_page(@empty, typed);
+                            clear_typed_page(typed);
                             _ = seed_alias_constants(roots, resolved, @binding.root_syms[..], count, typed, false);
                         }
                     };
@@ -1516,8 +1534,7 @@ machine type_imports(
                 |rside|::MAX_SYMBOLS + 5
             );
             restore_binding(@saved, resolved);
-            let empty: TypedPage = TypedPage { .. };
-            load_page(@empty, typed);
+            clear_typed_page(typed);
             result
         }
     }
