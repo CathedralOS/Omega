@@ -979,6 +979,6 @@ machine interval_edges(
     program: @|ir|::LoweredProgram,
     machine_slot: u64
 ) -> bool8 {
-    machine_slot < program.progress.length && program.progress[machine_slot].rank_local == 0 && (program.guard_count == 0 || (|ir|::guard_index_ready(program)
+    machine_slot < program.progress.length && program.progress[machine_slot].rank_count == 0 && (program.guard_count == 0 || (|ir|::guard_index_ready(program)
         && |ir|::first_guard_for_machine(program, (machine_slot + 1) as u32) == 0))
 }

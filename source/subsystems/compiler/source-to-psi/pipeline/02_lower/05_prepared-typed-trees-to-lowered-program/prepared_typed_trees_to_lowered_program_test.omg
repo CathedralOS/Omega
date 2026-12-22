@@ -133,7 +133,7 @@ public machine test_private_progress_follows_calls_and_public_contracts()
     let targets: [u32; 6] = [1, 2, 1, 4, 4, 6];
     let infer: |ir|::MachineProgress = |ir|::MachineProgress { derive_termination: true, .. };
     mutable rows: [|ir|::MachineProgress; 7] = [infer, infer, infer, infer, infer, infer, infer];
-    rows[4].rank_local = 1;
+    rows[4].rank_count = 1;
     rows[6].derive_termination = false;
     require_ok(|private_progress|::needed(@rows[..], 7u64));
     require_ok(|private_progress|::settle(@mutable rows[..], @offsets[..], @targets[..]));
@@ -157,16 +157,16 @@ public machine test_private_progress_recomputes_live_components_only()
     let targets: [u32; 7] = [0, 2, 1, 0, 0, 4, 3];
     let ranked: |ir|::MachineProgress = |ir|::MachineProgress {
         derive_termination: true,
-        rank_local: 1,
+        rank_count: 1,
         may_diverge: true,
         ..
     };
     mutable rows: [|ir|::MachineProgress; 6] = [ranked, ranked, ranked, ranked, ranked, ranked];
-    rows[0].rank_local = 0;
+    rows[0].rank_count = 0;
     require_ok(|private_progress|::settle(@mutable rows[..5], @offsets[..], @targets[..]));
     require_ok(rows[0].may_diverge && rows[1].may_diverge && rows[2].may_diverge);
     require_ok(!rows[3].may_diverge && !rows[4].may_diverge && rows[5].may_diverge);
-    rows[0].rank_local = 1;
+    rows[0].rank_count = 1;
     require_ok(|private_progress|::settle(@mutable rows[..5], @offsets[..], @targets[..]));
     require_ok(!rows[0].may_diverge && !rows[1].may_diverge && !rows[2].may_diverge);
     require_ok(!rows[3].may_diverge && !rows[4].may_diverge && rows[5].may_diverge);

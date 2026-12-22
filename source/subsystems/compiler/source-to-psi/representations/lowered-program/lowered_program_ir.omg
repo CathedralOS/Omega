@@ -171,11 +171,16 @@ public data LoweredMachine [copy] {
     local_count: u32;
 }
 
-// Default progress requires termination. A direct natural ranking names
-// the immutable parameter local of this particular specialization.
+// The ordered span belongs to this specialization. A view may combine
+// several authored subjects into one component (e.g. BoundedDistance).
 public data MachineProgress [copy] {
     may_diverge: bool8;
     derive_termination: bool8;
+    rank_start: u32;
+    rank_count: u32;
+}
+
+public data RankingComponent [copy] {
     rank_local: u32;
     rank_upper_local: u32;
     // A projected endpoint retains its declaration symbol. The guard's
@@ -844,6 +849,8 @@ public data LoweredProgram {
     residual_ensures: [bool8; MAX_LOWERED_MACHINES];
     residual_requires: [bool8; MAX_LOWERED_MACHINES];
     progress: [MachineProgress; MAX_LOWERED_MACHINES];
+    rank_components: [RankingComponent; MAX_LOWERED_LOCALS];
+    rank_component_count: u32;
     // The declaration page owns the default domain. Its field syntax
     // is no longer available when lowering a body from another file.
     record_candidates: [RecordCandidate; MAX_RECORD_CANDIDATES];
@@ -1350,6 +1357,7 @@ public machine init_lowered_program(
     program.crash_route_all_valid_causes = true;
     program.crash_route_all_unconditional = true;
     program.local_count = 0u32;
+    program.rank_component_count = 0u32;
     program.block_count = 0u32;
     program.inst_count = 0u32;
     program.arg_count = 0u32;

@@ -4,6 +4,7 @@ use proofs/bounds/projection_bounds.omg as projections;
 use bitmask_set.omg as bitmasks;
 use deadlock_graph.omg as deadlock;
 use call_progress.omg as progress;
+use check_workspace.omg;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -3231,7 +3232,7 @@ public machine test_call_edges_keep_the_worst_site_for_each_caller()
     mutable program: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
-    mutable graph: |progress|::CallGraph;
+    mutable graph: |check_workspace|::MachineCheckWorkspace;
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |cverdict|::init_checked_verdict(@mutable verdict);
     program.machine_count = 2;
@@ -3255,8 +3256,73 @@ public machine test_call_edges_keep_the_worst_site_for_each_caller()
     |progress|::record(@mutable graph, @program, @program.types, 1, 1, third, earlier, @mutable verdict);
     |progress|::record(@mutable graph, @program, @program.types, 1, 1, third, last, @mutable verdict);
     require_ok(verdict.calls.count == 2 && verdict.calls.edges[0].caller_slot == 0 && verdict.calls.edges[1].caller_slot == 1);
-    |progress|::check(@mutable graph, @program, @program.types, 2, false, @mutable verdict);
+    |progress|::check(@mutable graph.calls, @program, @program.types, 2, false, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE && verdict.refusal.machine_index == 1);
+}
+
+public machine test_call_progress_compares_ordered_ranks()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    |lpir|::init_lowered_program(@mutable program);
+    let ty: u32 = |lowered_types|::TYPE_U64;
+    let a: u32 = |lpir|::append_local(@mutable program, 1, ty, true, false);
+    let b: u32 = |lpir|::append_local(@mutable program, 2, ty, true, false);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let x: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, ty, a, 0, 0);
+    let y: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, ty, b, 0, 0);
+    let one: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, ty, 0, 0, 1);
+    let dx: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_SUB, ty, x, one, 0);
+    let dy: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_SUB, ty, y, one, 0);
+    require_ok(|lpir|::append_arg(@mutable program, x));
+    require_ok(|lpir|::append_arg(@mutable program, dy));
+    let call: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 1, 0, 2);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        param_count: 2,
+        local_count: 2,
+        return_type: |lowered_types|::TYPE_UNIT,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    program.progress[0] = |lpir|::MachineProgress { rank_start: 1, rank_count: 3, .. };
+    program.rank_component_count = 4;
+    program.rank_components[1].rank_local = a;
+    program.rank_components[2].rank_local = a;
+    program.rank_components[3].rank_local = b;
+    require_ok(dx == 4 && dy == 5 && descends(@program, call));
+    program.args[0] = one;
+    require_ok(!descends(@program, call));
+    program.args[0] = x;
+    program.args[1] = y;
+    require_ok(!descends(@program, call));
+    program.args[0] = dx;
+    program.args[1] = one;
+    require_ok(descends(@program, call));
+    program.rank_components[3].rank_local = 3;
+    require_ok(!descends(@program, call));
+    program.rank_components[3].rank_local = b;
+    program.rank_component_count = 3;
+    require_ok(!descends(@program, call));
+
+    machine descends(
+        program: @|lpir|::LoweredProgram,
+        call: u32
+    ) -> bool8 {
+        mutable graph: |check_workspace|::MachineCheckWorkspace;
+        mutable verdict: |cverdict|::CheckedProgramVerdict;
+        |cverdict|::init_checked_verdict(@mutable verdict);
+        verdict.exact_arithmetic_proved[3] = true;
+        verdict.exact_arithmetic_proved[4] = true;
+        |progress|::record(@mutable graph, program, @program.types, 1, 1, 1, call, @mutable verdict);
+        |progress|::check(@mutable graph.calls, program, @program.types, 1, false, @mutable verdict);
+        |cverdict|::is_ok(@verdict)
+    }
 }
 
 public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
@@ -3289,7 +3355,9 @@ public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
         ..
     };
     program.machine_count = 1;
-    program.progress[0].rank_local = rank;
+    program.progress[0].rank_count = 1;
+    program.rank_component_count = 1;
+    program.rank_components[0].rank_local = rank;
     require_ok(sub == 3 && descends(@program, call, true));
     require_ok(!descends(@program, call, false));
     program.locals[1].is_mutable = true;
@@ -3303,12 +3371,12 @@ public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
         call: u32,
         proved: bool8
     ) -> bool8 {
-        mutable graph: |progress|::CallGraph;
+        mutable graph: |check_workspace|::MachineCheckWorkspace;
         mutable verdict: |cverdict|::CheckedProgramVerdict;
         |cverdict|::init_checked_verdict(@mutable verdict);
         verdict.exact_arithmetic_proved[2] = proved;
         |progress|::record(@mutable graph, program, @program.types, 1, 1, 1, call, @mutable verdict);
-        |progress|::check(@mutable graph, program, @program.types, 1, false, @mutable verdict);
+        |progress|::check(@mutable graph.calls, program, @program.types, 1, false, @mutable verdict);
         |cverdict|::is_ok(@verdict)
     }
 }
