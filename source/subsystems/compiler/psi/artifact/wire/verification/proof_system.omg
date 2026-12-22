@@ -1,0 +1,8 @@
+// An envelope from a different proof system cannot attest the current rules.
+public const CURRENT: u16 = 12u16;
+
+public machine accepts(
+    marker: u16
+) -> bool8 {
+    marker == CURRENT
+}

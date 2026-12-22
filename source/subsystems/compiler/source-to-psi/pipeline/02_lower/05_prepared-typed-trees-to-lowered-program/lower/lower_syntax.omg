@@ -1248,22 +1248,29 @@ machine emit_literal(
         program: @mutable |lpir|::LoweredProgram
     ) -> u32
         requires slot < |rside|::MAX_SYMBOLS {
-        // Imported records have already been proven zero-defaultable on their
-        // defining page; their field AST does not live in the caller's tables.
-        transition !variant && |lpir|::can_zero_record(program, owner) && slot < typed.sym_types.length {
-            true -> zero_verified_field(typed, typed.sym_types[slot], block, program),
-            false -> {
+        // Payload handles belong to the declaring page, even when their
+        // indices and generation happen to match the caller's page.
+        transition {
+            slot >= typed.sym_types.length -> |lpir|::VALUE_NONE,
+            variant -> {
+                let ty: u32 = typed.sym_types[slot];
+                transition |record_storage|::can_default_payload(typed, program, owner, (slot + 1) as u32, ty) {
+                    true -> zero_verified_field(typed, ty, block, program),
+                    false -> |lpir|::VALUE_NONE
+                }
+            },
+            |lpir|::can_zero_record(program, owner) -> zero_verified_field(typed, typed.sym_types[slot], block, program),
+            _ -> {
                 let index: u64 = resolved.symbol_decl_index[slot] as u64;
                 let field: |decl|::DataField = match {
-                    variant && index < tables.payload_field_count && index < tables.payload_fields.length -> tables.payload_fields[index],
-                    !variant && index < tables.data_member_count && index < tables.data_members.length ->
+                    index < tables.data_member_count && index < tables.data_members.length ->
                         match tables.data_members[index] {
                             |decl|::DataMember::Field { value } -> value,
                             _ -> |decl|::DataField { .. }
                         },
                     _ -> |decl|::DataField { .. }
                 };
-                transition !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && slot < typed.sym_types.length {
+                transition !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation {
                     false -> |lpir|::VALUE_NONE,
                     true -> declared_zero(tables, resolved, typed, field.type_reference, typed.sym_types[slot], block, program)
                 }

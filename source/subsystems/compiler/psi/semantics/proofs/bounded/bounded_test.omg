@@ -45,12 +45,6 @@ public machine test_classicality_and_admission_routes()
     require_true(!|bd|::accepted_rule_cites_semantic_axioms(|bd|::RULE_ASSUMPTION));
     require_true(!|bd|::accepted_rule_cites_semantic_axioms(|bd|::RULE_INT_MATH_REMAINDER_ZERO));
 
-    // Proof system marker 12 has no compatibility ladder (rejects 11 and 13).
-    require_true(|bd|::PROOF_SYSTEM_MARKER_CURRENT == 12u16);
-    require_true(|bd|::proof_system_marker_is_current(12u16));
-    require_true(!|bd|::proof_system_marker_is_current(11u16));
-    require_true(!|bd|::proof_system_marker_is_current(13u16));
-
     let math_rem_rules: [u8; 2] = [|bd|::RULE_ASSUMPTION, |bd|::RULE_INT_MATH_REMAINDER_ZERO];
     require_true(|bd|::proof_evidence_worst_foundation(@math_rem_rules[..]) == |bd|::FOUNDATION_CONSTRUCTIVE_DECIDABLE);
 

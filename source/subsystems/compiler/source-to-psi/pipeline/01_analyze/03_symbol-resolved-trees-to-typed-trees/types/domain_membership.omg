@@ -84,7 +84,14 @@ machine late_membership_domain(
             true -> {
                 let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
                 let sym: u32 = item.symbol;
-                let applies: bool8 = item.leaf_name == leaf && |tside|::domain_arity_matches(typed, sym, arity) && |type_declarations|::get_sym_type(typed, sym) == subject;
+                let declared_carrier: u32 = |type_declarations|::get_sym_type(typed, sym);
+                let subject_carrier: u32 = |tside|::reference_carrier(@typed.pool, subject);
+                let carrier_ok: bool8 = declared_carrier == subject || declared_carrier == subject_carrier || |tside|::generic_carrier_matches(
+                    @typed.pool,
+                    declared_carrier,
+                    subject_carrier
+                );
+                let applies: bool8 = item.leaf_name == leaf && |tside|::domain_arity_matches(typed, sym, arity) && carrier_ok;
                 transition {
                     !applies -> by_carrier(resolved, leaf, subject, arity, span, remaining - 1, found, typed),
                     found == 0 -> by_carrier(resolved, leaf, subject, arity, span, remaining - 1, sym, typed),
@@ -106,8 +113,25 @@ machine const_parameter(
     transition symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
         false -> false,
         true -> {
+            let id: u64 = (symbol - 1) as u64;
+            let slot: u64 = resolved.symbol_decl_index[id] as u64;
+            let on_page: bool8 = slot < (page.type_count as u64) && slot < page.types.length && (page.types[slot].kind in |decl|::TypeParameterKind::Const
+                || page.types[slot].kind in |decl|::TypeParameterKind::Value);
+            on_page || (id < resolved.parameter_role.length && resolved.parameter_role[id] == |rside|::PARAMETER_VALUE)
+        }
+    }
+}
+
+machine value_parameter(
+    page: @|decl|::GenericParameterPage,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    transition symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
+        false -> false,
+        true -> {
             let slot: u64 = resolved.symbol_decl_index[(symbol - 1) as u64] as u64;
-            slot < (page.type_count as u64) && slot < page.types.length && page.types[slot].kind in |decl|::TypeParameterKind::Const
+            slot < (page.type_count as u64) && slot < page.types.length && page.types[slot].kind in |decl|::TypeParameterKind::Value
         }
     }
 }
@@ -142,6 +166,7 @@ machine check_domain_indices(
                         true -> {
                             let expected: u32 = |type_declarations|::get_sym_type(typed, binder);
                             let node: |types|::TypeReferenceNode = tables.type_references.nodes[argument - 1];
+                            let is_value_binder: bool8 = value_parameter(@tables.generics, resolved, binder);
                             let actual: u32 = match node {
                                 |types|::TypeReferenceNode::ConstExpression { expression } -> {
                                     binding = |tside|::DomainIndex { binder: binder, value: expression };
@@ -149,11 +174,10 @@ machine check_domain_indices(
                                 },
                                 |types|::TypeReferenceNode::Named { .. } -> {
                                     let target: u32 = resolved.type_syms[argument - 1];
-                                    match |type_declarations|::lookup_symbol_kind(resolved, target) == |rside|::KIND_CONSTANT || const_parameter(
-                                            @tables.generics,
-                                            resolved,
-                                            target
-                                        ) {
+                                    let target_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, target);
+                                    let value_binding: bool8 = is_value_binder && (target_kind == |rside|::KIND_LOCAL || target_kind == |rside|::KIND_PARAMETER
+                                        || target_kind == |rside|::KIND_FIELD);
+                                    match target_kind == |rside|::KIND_CONSTANT || const_parameter(@tables.generics, resolved, target) || value_binding {
                                         true -> |type_declarations|::get_sym_type(typed, target),
                                         false -> |tside|::TYPE_NONE
                                     }
@@ -190,6 +214,74 @@ machine check_domain_indices(
                         typed.domain_indices[slot] = binding;
                     }
                 }
+            }
+        }
+    }
+}
+
+machine substitute_domain_carrier(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    domain_symbol: u32,
+    required: u32,
+    arguments: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let span: |tside|::DomainIndexParamSpan = |tside|::find_domain_index_param_span(typed, domain_symbol);
+    let raw_count: u64 = match (span.count as u64) <= (arguments.count as u64) {
+        true -> span.count as u64,
+        false -> arguments.count as u64
+    };
+    let count: u64 = match raw_count <= 32u64 {
+        true -> raw_count,
+        false -> 32u64
+    };
+    transition span.domain_symbol == domain_symbol && count > 0u64 && arguments.start.arena_index > 0u32 {
+        false -> required,
+        true -> {
+            mutable param_syms: [u32; 32];
+            mutable arg_types: [u32; 32];
+            gather_bindings(tables, resolved, domain_symbol, arguments, 0u64, count, @mutable param_syms[..], @mutable arg_types[..], typed);
+            |tside|::substitute_param_bindings(@mutable typed.pool, required, @param_syms[..count], @arg_types[..count])
+        }
+    }
+
+    machine gather_bindings(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        domain_symbol: u32,
+        arguments: |rel|::PageHandleSpan,
+        offset: u64,
+        count: u64,
+        param_syms: @mutable [u32],
+        arg_types: @mutable [u32],
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && count <= 32u64 && count <= param_syms.length && count <= arg_types.length && arguments.start.arena_index > 0u32
+        terminates by count - offset {
+        transition offset < count && |tside|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let param_sym: u32 = |tside|::domain_index_param_symbol_at(typed, domain_symbol, offset as u32);
+                let is_type_param: bool8 = param_sym != 0u32 && !const_parameter(@tables.generics, resolved, param_sym);
+                let arg_idx: u64 = |type_declarations|::domain_argument(@tables.type_references, arguments, offset as u32);
+                let arg_ty: u32 = match is_type_param && arg_idx > 0u64 && arg_idx <= typed.type_ref_types.length {
+                    true ->
+                        match typed.type_ref_types[arg_idx - 1u64] != |tside|::TYPE_NONE {
+                            true -> typed.type_ref_types[arg_idx - 1u64],
+                            false -> {
+                                let slot: u64 = ((arguments.start.arena_index - 1u32) as u64) + offset;
+                                match slot < tables.type_references.argument_count && slot < tables.type_references.arguments.length {
+                                    true -> |type_declarations|::lower_type_reference(tables, resolved, tables.type_references.arguments[slot], typed),
+                                    false -> |tside|::TYPE_NONE
+                                }
+                            }
+                        },
+                    false -> |tside|::TYPE_NONE
+                };
+                param_syms[offset] = param_sym;
+                arg_types[offset] = arg_ty;
+                gather_bindings(tables, resolved, domain_symbol, arguments, offset + 1u64, count, param_syms, arg_types, typed)
             }
         }
     }
@@ -237,16 +329,26 @@ machine membership_target(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, span.start, span.end, required, arity);
             0u32
         },
-        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_PARAM && !|tside|::types_compatible(@typed.pool, expected, subject) -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span.start, span.end, expected, subject);
-            0u32
-        },
         _ -> {
-            let declared: |rel|::PageHandleSpan = typed.domain_predicates[(selected - 1) as u64].indices;
-            check_domain_indices(tables, resolved, declared, expression.domain_arguments, 0, span, typed);
-            match |tside|::is_ok(typed) {
-                true -> selected,
-                false -> 0u32
+            let required_carrier: u32 = substitute_domain_carrier(tables, resolved, selected, expected, expression.domain_arguments, typed);
+            let carrier_ok: bool8 = |tside|::type_kind(@typed.pool, required_carrier) == |tside|::TY_KIND_GENERIC_PARAM || |tside|::types_compatible(
+                @typed.pool,
+                required_carrier,
+                subject
+            ) || |tside|::generic_carrier_matches(@typed.pool, required_carrier, subject);
+            transition !carrier_ok {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span.start, span.end, required_carrier, subject);
+                    0u32
+                },
+                false -> {
+                    let declared: |rel|::PageHandleSpan = typed.domain_predicates[(selected - 1) as u64].indices;
+                    check_domain_indices(tables, resolved, declared, expression.domain_arguments, 0, span, typed);
+                    match |tside|::is_ok(typed) {
+                        true -> selected,
+                        false -> 0u32
+                    }
+                }
             }
         }
     }

@@ -827,10 +827,14 @@ machine stable_subject(
                     (projected || scalar_copy) && unmodified && |types|::type_data_b(@facts.pool, base.type_id) == |types|::REF_ACCESS_MUTABLE
                         && source > 0 && source <= program.locals.length && program.locals[source - 1].is_param && loaded_local(program, subject as u32) == base.arg_a,
                 base.op == |ir|::OP_FIELD_READ && base.imm_u64 == 0 && source < subject -> stable_subject(program, facts, source, unmodified, true, scalar_copy),
+                (base.op == |ir|::OP_CALL || base.op == |ir|::OP_BOUNDARY_CALL || base.op == |ir|::OP_INDIRECT_CALL || base.op == |ir|::OP_CASE_INIT || base.op == |ir|::OP_STRUCT_INIT || base.op == |ir|::OP_BLOCK_PARAM) && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) ->
+                    true,
                 base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> false,
                 source == 0 || source > program.locals.length -> false,
                 !program.locals[source - 1].is_mutable -> true,
-                _ -> !projected && unmodified && !program.locals[source - 1].is_param && base.op == |ir|::OP_LOAD_LOCAL && kind == |types|::TY_KIND_DATA
+                _ ->
+                    !projected && unmodified && !program.locals[source - 1].is_param && base.op == |ir|::OP_LOAD_LOCAL && (kind == |types|::TY_KIND_DATA
+                        || kind == |types|::TY_KIND_GENERIC_INSTANCE)
             }
         }
     }

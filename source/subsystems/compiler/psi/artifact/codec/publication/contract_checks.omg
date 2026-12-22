@@ -183,36 +183,29 @@ machine find_machine_index_by_id(
     }
 }
 
-machine block_directly_calls_machine(
+machine lookup_machine_index_fast(
     input: @|canon|::CanonicalPublishInput,
-    first_op: u64,
-    op_count: u64,
-    target_machine_id: u64,
-    offset: u64
-) -> bool8
-    requires offset <= op_count
-    terminates by op_count - offset {
-    let slot: u64 = first_op +| offset;
-    transition {
-        offset == op_count || slot >= input.op_count || slot >= input.ops.length -> false,
-        input.ops[slot].kind == |scalar|::SCALAR_CALL && input.ops[slot].callee == target_machine_id -> true,
-        _ -> block_directly_calls_machine(input, first_op, op_count, target_machine_id, offset + 1u64)
+    target_id: u64
+) -> u64 {
+    match target_id > 0u64 && target_id <= input.machine_count && target_id <= |canon|::CANONICAL_MAX_MACHINES && input.machines[target_id - 1u64].id == target_id {
+        true -> target_id - 1u64,
+        false -> find_machine_index_by_id(input, target_id, 0u64)
     }
 }
 
-machine machine_directly_calls(
-    input: @|canon|::CanonicalPublishInput,
-    caller: |canon|::PublishedMachineSpec,
-    target_machine_id: u64,
-    block_offset: u64
-) -> bool8
-    requires block_offset <= caller.block_count
-    terminates by caller.block_count - block_offset {
-    let bslot: u64 = caller.first_block +| block_offset;
-    transition {
-        block_offset == caller.block_count || bslot >= input.blocks.rows.length -> false,
-        block_directly_calls_machine(input, input.blocks.rows[bslot].first_op, input.blocks.rows[bslot].op_count, target_machine_id, 0u64) -> true,
-        _ -> machine_directly_calls(input, caller, target_machine_id, block_offset + 1u64)
+machine clear_bfs_visited_prefix(
+    visited: @mutable [bool8],
+    machine_index: u64,
+    machine_limit: u64
+)
+    requires machine_limit <= visited.length && machine_index <= machine_limit
+    terminates by machine_limit - machine_index {
+    transition machine_index < machine_limit {
+        false -> {},
+        true -> {
+            visited[machine_index] = false;
+            clear_bfs_visited_prefix(visited, machine_index + 1u64, machine_limit)
+        }
     }
 }
 
@@ -223,40 +216,96 @@ machine call_graph_reaches_machine(
     start_idx: u64,
     forbidden_idx: u64
 ) -> bool8 {
+    let machine_limit: u64 = match input.machine_count <= |canon|::CANONICAL_MAX_MACHINES {
+        true -> input.machine_count,
+        false -> |canon|::CANONICAL_MAX_MACHINES
+    };
     transition {
-        start_idx >= input.machine_count || start_idx >= |canon|::CANONICAL_MAX_MACHINES || forbidden_idx >= input.machine_count || forbidden_idx >= |canon|::CANONICAL_MAX_MACHINES ->
-            true,
+        start_idx >= machine_limit || forbidden_idx >= machine_limit -> true,
         start_idx == forbidden_idx -> true,
         _ -> {
-            scratch.bfs_visited = zero_value::<[bool8; |canon|::CANONICAL_MAX_MACHINES]>();
-            scratch.bfs_queue = zero_value::<[u64; |canon|::CANONICAL_MAX_MACHINES]>();
+            clear_bfs_visited_prefix(@mutable scratch.bfs_visited[..], 0u64, machine_limit);
             scratch.bfs_visited[start_idx] = true;
             scratch.bfs_queue[0] = start_idx;
-            bfs(input, forbidden_idx, @mutable scratch.bfs_visited, @mutable scratch.bfs_queue, 0u64, 1u64)
+            bfs(input, forbidden_idx, input.machines[forbidden_idx].id, @mutable scratch.bfs_visited, @mutable scratch.bfs_queue, 0u64, 1u64)
         }
     }
 
-    machine enqueue_callees_of(
+    machine enqueue_block_callees(
         input: @|canon|::CanonicalPublishInput,
-        caller: |canon|::PublishedMachineSpec,
+        first_op: u64,
+        op_count: u64,
+        op_offset: u64,
         forbidden_idx: u64,
+        forbidden_id: u64,
         visited: @mutable [bool8; |canon|::CANONICAL_MAX_MACHINES],
         queue: @mutable [u64; |canon|::CANONICAL_MAX_MACHINES],
-        tail: u64,
-        cand: u64
+        queue_tail: u64
     ) -> u64
-        requires tail <= |canon|::CANONICAL_MAX_MACHINES, cand <= |canon|::CANONICAL_MAX_MACHINES
-        terminates by |canon|::CANONICAL_MAX_MACHINES - cand {
+        requires op_offset <= op_count, queue_tail <= |canon|::CANONICAL_MAX_MACHINES
+        terminates by op_count - op_offset {
+        let op_slot: u64 = first_op +| op_offset;
         transition {
-            cand >= input.machine_count || cand >= |canon|::CANONICAL_MAX_MACHINES -> tail,
-            !machine_directly_calls(input, caller, input.machines[cand].id, 0u64) ->
-                enqueue_callees_of(input, caller, forbidden_idx, visited, queue, tail, cand + 1u64),
-            cand == forbidden_idx -> |canon|::CANONICAL_MAX_MACHINES + 1u64,
-            visited[cand] || tail >= |canon|::CANONICAL_MAX_MACHINES -> enqueue_callees_of(input, caller, forbidden_idx, visited, queue, tail, cand + 1u64),
+            op_offset == op_count || op_slot >= input.op_count || op_slot >= input.ops.length -> queue_tail,
+            input.ops[op_slot].kind != |scalar|::SCALAR_CALL ->
+                enqueue_block_callees(input, first_op, op_count, op_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, queue_tail),
             _ -> {
-                visited[cand] = true;
-                queue[tail] = cand;
-                enqueue_callees_of(input, caller, forbidden_idx, visited, queue, tail + 1u64, cand + 1u64)
+                let callee_id: u64 = input.ops[op_slot].callee;
+                transition callee_id == forbidden_id {
+                    true -> |canon|::CANONICAL_MAX_MACHINES + 1u64,
+                    false -> {
+                        let callee_index: u64 = lookup_machine_index_fast(input, callee_id);
+                        transition {
+                            callee_index >= input.machine_count || callee_index >= |canon|::CANONICAL_MAX_MACHINES ->
+                                enqueue_block_callees(input, first_op, op_count, op_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, queue_tail),
+                            callee_index == forbidden_idx -> |canon|::CANONICAL_MAX_MACHINES + 1u64,
+                            visited[callee_index] || queue_tail >= |canon|::CANONICAL_MAX_MACHINES ->
+                                enqueue_block_callees(input, first_op, op_count, op_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, queue_tail),
+                            _ -> {
+                                visited[callee_index] = true;
+                                queue[queue_tail] = callee_index;
+                                enqueue_block_callees(
+                                    input,
+                                    first_op,
+                                    op_count,
+                                    op_offset + 1u64,
+                                    forbidden_idx,
+                                    forbidden_id,
+                                    visited,
+                                    queue,
+                                    queue_tail + 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_caller_blocks(
+        input: @|canon|::CanonicalPublishInput,
+        first_block: u64,
+        block_count: u64,
+        block_offset: u64,
+        forbidden_idx: u64,
+        forbidden_id: u64,
+        visited: @mutable [bool8; |canon|::CANONICAL_MAX_MACHINES],
+        queue: @mutable [u64; |canon|::CANONICAL_MAX_MACHINES],
+        queue_tail: u64
+    ) -> u64
+        requires block_offset <= block_count, queue_tail <= |canon|::CANONICAL_MAX_MACHINES
+        terminates by block_count - block_offset {
+        let block_slot: u64 = first_block +| block_offset;
+        transition {
+            block_offset == block_count || block_slot >= input.blocks.count || block_slot >= input.blocks.rows.length -> queue_tail,
+            _ -> {
+                let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
+                let next_tail: u64 = enqueue_block_callees(input, row.first_op, row.op_count, 0u64, forbidden_idx, forbidden_id, visited, queue, queue_tail);
+                transition next_tail > |canon|::CANONICAL_MAX_MACHINES {
+                    true -> next_tail,
+                    false -> enqueue_caller_blocks(input, first_block, block_count, block_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, next_tail)
+                }
             }
         }
     }
@@ -264,25 +313,38 @@ machine call_graph_reaches_machine(
     machine bfs(
         input: @|canon|::CanonicalPublishInput,
         forbidden_idx: u64,
+        forbidden_id: u64,
         visited: @mutable [bool8; |canon|::CANONICAL_MAX_MACHINES],
         queue: @mutable [u64; |canon|::CANONICAL_MAX_MACHINES],
-        head: u64,
-        tail: u64
+        queue_head: u64,
+        queue_tail: u64
     ) -> bool8
-        requires head <= tail, tail <= |canon|::CANONICAL_MAX_MACHINES
-        terminates by |canon|::CANONICAL_MAX_MACHINES - head {
-        transition head == tail {
+        requires queue_head <= queue_tail, queue_tail <= |canon|::CANONICAL_MAX_MACHINES
+        terminates by |canon|::CANONICAL_MAX_MACHINES - queue_head {
+        transition queue_head == queue_tail {
             true -> false,
             false -> {
-                let cur: u64 = queue[head];
-                transition cur >= input.machine_count || cur >= |canon|::CANONICAL_MAX_MACHINES {
+                let current_index: u64 = queue[queue_head];
+                transition current_index >= input.machine_count || current_index >= |canon|::CANONICAL_MAX_MACHINES {
                     true -> true,
                     false -> {
-                        let next_tail: u64 = enqueue_callees_of(input, input.machines[cur], forbidden_idx, visited, queue, tail, 0u64);
+                        let caller_first_block: u64 = input.machines[current_index].first_block;
+                        let caller_block_count: u64 = input.machines[current_index].block_count;
+                        let next_tail: u64 = enqueue_caller_blocks(
+                            input,
+                            caller_first_block,
+                            caller_block_count,
+                            0u64,
+                            forbidden_idx,
+                            forbidden_id,
+                            visited,
+                            queue,
+                            queue_tail
+                        );
                         transition {
                             next_tail > |canon|::CANONICAL_MAX_MACHINES -> true,
-                            next_tail < tail -> true,
-                            _ -> bfs(input, forbidden_idx, visited, queue, head + 1u64, next_tail)
+                            next_tail < queue_tail -> true,
+                            _ -> bfs(input, forbidden_idx, forbidden_id, visited, queue, queue_head + 1u64, next_tail)
                         }
                     }
                 }

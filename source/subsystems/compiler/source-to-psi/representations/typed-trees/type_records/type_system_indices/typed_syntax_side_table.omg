@@ -8,6 +8,7 @@ use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {psi_default_integer_layouts}/default_integer_layouts.omg as integers;
+use {symbol_table}/boundary_primitives.omg as primitives;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -20,6 +21,9 @@ public const MAX_TYPES: u64 = 65535u64;
 public const MAX_TYPE_ARGS: u64 = 131072u64;
 public const MAX_BUILD_SELECTIONS: u64 = 4096u64;
 public const MAX_EMPTY_DATA: u64 = 256u64;
+public const MAX_ERASED_DATA: u64 = 1024u64;
+public const MAX_DOMAIN_INDEX_OWNERS: u64 = |symbols|::MAX_DOMAINS;
+public const MAX_DOMAIN_INDEX_PARAMS: u64 = 16384u64;
 // Stage 03 indexes these rows by the one-based symbol IDs issued by Stage 02.
 public const MAX_TYPED_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;
 public const MAX_TYPE_REF_TYPES: u64 = |types|::TYPE_NODE_CAPACITY;
@@ -429,6 +433,7 @@ machine clear_fixed_columns(
     typed.static_fields = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
     typed.type_ref_types = zero_value::<[u32; MAX_TYPE_REF_TYPES]>();
     typed.empty_data = zero_value::<[u32; MAX_EMPTY_DATA]>();
+    typed.erased_data = zero_value::<[u32; MAX_ERASED_DATA]>();
 }
 
 // A wholesale column clear stages its zero value in the frame of the machine
@@ -724,6 +729,19 @@ public const SEALED_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
 public const SEALED_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
 public const SEALED_RESIDENT_RETIRE_PLAIN: u8 = 13u8;
 
+public const PRIMITIVE_KIND_NONE: u8 = |primitives|::PRIMITIVE_KIND_NONE;
+public const PRIMITIVE_KIND_CORE_RESIDENT: u8 = |primitives|::PRIMITIVE_KIND_CORE_RESIDENT;
+public const PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = |primitives|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT;
+public const PRIMITIVE_KIND_CORE_EACH: u8 = |primitives|::PRIMITIVE_KIND_CORE_EACH;
+
+public const INTRINSIC_DECL_NONE: u8 = |primitives|::INTRINSIC_DECL_NONE;
+public const INTRINSIC_DECL_RESIDENT: u8 = |primitives|::INTRINSIC_DECL_RESIDENT;
+public const INTRINSIC_DECL_EACH_QUANTITY: u8 = |primitives|::INTRINSIC_DECL_EACH_QUANTITY;
+public const INTRINSIC_DECL_EACH: u8 = |primitives|::INTRINSIC_DECL_EACH;
+public const INTRINSIC_DECL_EACH_AT: u8 = |primitives|::INTRINSIC_DECL_EACH_AT;
+public const INTRINSIC_DECL_SPARSE_EACH: u8 = |primitives|::INTRINSIC_DECL_SPARSE_EACH;
+public const INTRINSIC_DECL_SPARSE_EACH_AT: u8 = |primitives|::INTRINSIC_DECL_SPARSE_EACH_AT;
+
 public data SealedRunBindings [copy] {
     resident_borrow_slice: u32;
     resident_borrow_slice_in: u32;
@@ -731,6 +749,12 @@ public data SealedRunBindings [copy] {
     resident_borrow_slice_mut_in: u32;
     resident_adopt_zeroed: u32;
     resident_retire_plain: u32;
+}
+
+public data DomainIndexParamSpan [copy] {
+    domain_symbol: u32;
+    start: u32;
+    count: u32;
 }
 
 public machine sealed_run_kind(
@@ -745,6 +769,65 @@ public machine sealed_run_kind(
         symbol == typed.sealed_run.resident_retire_plain -> SEALED_RESIDENT_RETIRE_PLAIN,
         _ -> SEALED_RUN_NONE
     }
+}
+
+public machine lookup_sealed_primitive(
+    typed: @TypedSyntaxSideTable,
+    symbol: u32
+) -> |primitives|::SealedPrimitiveMatch {
+    transition symbol == 0u32 {
+        true -> |primitives|::SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
+        false -> {
+            let limit: u64 = match typed.sealed_primitives.count <= typed.sealed_primitives.entries.length {
+                true -> typed.sealed_primitives.count,
+                false -> typed.sealed_primitives.entries.length
+            };
+            scan(@typed.sealed_primitives.entries[..], symbol, 0u64, limit)
+        }
+    }
+
+    machine scan(
+        entries: @[|primitives|::SealedPrimitiveEntry],
+        symbol: u32,
+        entry_index: u64,
+        limit: u64
+    ) -> |primitives|::SealedPrimitiveMatch
+        requires entry_index <= limit && limit <= entries.length
+        terminates by limit - entry_index {
+        transition entry_index < limit {
+            false -> |primitives|::SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
+            true -> {
+                let entry: |primitives|::SealedPrimitiveEntry = entries[entry_index];
+                transition entry.symbol == symbol {
+                    true -> |primitives|::SealedPrimitiveMatch { found: true, kind: entry.kind, op: entry.op },
+                    false -> scan(entries, symbol, entry_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_intrinsic_decl(
+    typed: @TypedSyntaxSideTable,
+    symbol: u32
+) -> u8 {
+    transition {
+        symbol == 0u32 -> INTRINSIC_DECL_NONE,
+        symbol == typed.intrinsic_decls.resident -> INTRINSIC_DECL_RESIDENT,
+        symbol == typed.intrinsic_decls.each_quantity -> INTRINSIC_DECL_EACH_QUANTITY,
+        symbol == typed.intrinsic_decls.each -> INTRINSIC_DECL_EACH,
+        symbol == typed.intrinsic_decls.each_at -> INTRINSIC_DECL_EACH_AT,
+        symbol == typed.intrinsic_decls.sparse_each -> INTRINSIC_DECL_SPARSE_EACH,
+        symbol == typed.intrinsic_decls.sparse_each_at -> INTRINSIC_DECL_SPARSE_EACH_AT,
+        _ -> INTRINSIC_DECL_NONE
+    }
+}
+
+public machine is_sealed_primitive(
+    typed: @TypedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    sealed_run_kind(typed, symbol) != SEALED_RUN_NONE || lookup_sealed_primitive(typed, symbol).found
 }
 
 public data TypedSyntaxSideTable {
@@ -798,8 +881,10 @@ public data TypedSyntaxSideTable {
     // Only ordinary, normally returning boundary signatures can use this lane.
     boundary_types: BoundaryTypes;
     boundary_owner: [u32; MAX_TYPED_SYMBOLS];
-    // Sealed compiler-builtin `Run::*` boundary machine symbols (no trait owner).
+    // Sealed compiler-builtin `Resident::*` / `Each::*` boundary machine symbols (no trait owner).
     sealed_run: SealedRunBindings;
+    sealed_primitives: |primitives|::SealedPrimitiveTable;
+    intrinsic_decls: |primitives|::CoreIntrinsicDecls;
     // Bitmask of BOUNDARY_CRASH_* flags for boundary trait requirements checked by Stage 06.
     boundary_crashes: [u8; MAX_TYPED_SYMBOLS];
     // A nonzero owner identifies a variant. Its payload symbols immediately
@@ -808,6 +893,11 @@ public data TypedSyntaxSideTable {
     variant_arity: [u32; MAX_TYPED_SYMBOLS];
     // Retain page coordinates so lowering can replay the checked facts without copying syntax.
     domain_predicates: [DomainPredicate; MAX_TYPED_SYMBOLS];
+    // Domain index argument parameter symbols (mirrors Rust `domain_index_param_symbols`).
+    domain_index_param_owners: [DomainIndexParamSpan; MAX_DOMAIN_INDEX_OWNERS];
+    domain_index_param_owner_count: u64;
+    domain_index_param_symbols: [u32; MAX_DOMAIN_INDEX_PARAMS];
+    domain_index_param_count: u64;
     access_policies: [AccessPolicySelection; MAX_TYPED_SYMBOLS];
     ranking_expression_custody: [RankingExpressionCustody; MAX_TYPED_SYMBOLS];
     domain_indices: [DomainIndex; |types|::TYPE_NODE_CAPACITY];
@@ -840,6 +930,9 @@ public data TypedSyntaxSideTable {
     // Mirrors source-rust Stage 03 `empty_data: Vec<TypeId>`.
     empty_data: [u32; MAX_EMPTY_DATA];
     empty_data_count: u64;
+    // Data declarations carrying `[erased]` (for example `core::memory::Region`).
+    erased_data: [u32; MAX_ERASED_DATA];
+    erased_data_count: u64;
     metrics: TypedMetrics;
     // Largest symbol prefix exposed during this use, including extensions.
     symbol_limit: u64;
@@ -1519,10 +1612,10 @@ public machine boundary_signature(
     symbol: u32
 ) -> u32 {
     let id: u64 = symbol as u64;
-    let is_sealed_run: bool8 = sealed_run_kind(typed, symbol) != SEALED_RUN_NONE;
+    let is_sealed: bool8 = is_sealed_primitive(typed, symbol);
     transition {
         id == 0 || id > MAX_TYPED_SYMBOLS -> TYPE_NONE,
-        !is_sealed_run && (typed.boundary_owner[id - 1] == 0 || (typed.boundary_owner[id - 1] as u64) > MAX_TYPED_SYMBOLS) -> TYPE_NONE,
+        !is_sealed && (typed.boundary_owner[id - 1] == 0 || (typed.boundary_owner[id - 1] as u64) > MAX_TYPED_SYMBOLS) -> TYPE_NONE,
         _ -> {
             let signature: u32 = typed.sym_types[id - 1];
             let output: u32 = type_data_c(@typed.pool, signature);
@@ -1783,8 +1876,10 @@ public machine applied_boundary_signature(
                         ) == row.symbol && type_kind(@typed.pool, row.signature) == TY_KIND_MACHINE && type_data_b(@typed.pool, row.signature) == type_data_b(
                             @typed.pool,
                             declared
-                        ) && ((sealed_run_kind(typed, row.symbol) != SEALED_RUN_NONE && type_data_c(@typed.pool, row.signature) != TYPE_NONE)
-                            || type_data_c(@typed.pool, row.signature) == type_data_c(@typed.pool, declared)) {
+                        ) && ((is_sealed_primitive(typed, row.symbol) && type_data_c(@typed.pool, row.signature) != TYPE_NONE) || type_data_c(
+                            @typed.pool,
+                            row.signature
+                        ) == type_data_c(@typed.pool, declared)) {
                         true -> row.signature,
                         false -> TYPE_NONE
                     },
@@ -1936,6 +2031,491 @@ public machine record_empty_data(
             true
         },
         _ -> false
+    }
+}
+
+public machine is_erased_data_symbol(
+    typed: @TypedSyntaxSideTable,
+    data_symbol: u32
+) -> bool8 {
+    transition data_symbol == 0u32 {
+        true -> false,
+        false -> {
+            let limit: u64 = match typed.erased_data_count <= typed.erased_data.length {
+                true -> typed.erased_data_count,
+                false -> typed.erased_data.length
+            };
+            scan(@typed.erased_data[..], data_symbol, 0u64, limit)
+        }
+    }
+
+    machine scan(
+        entries: @[u32],
+        data_symbol: u32,
+        entry_index: u64,
+        limit: u64
+    ) -> bool8
+        requires entry_index <= limit && limit <= entries.length
+        terminates by limit - entry_index {
+        transition entry_index < limit {
+            false -> false,
+            true -> {
+                transition entries[entry_index] == data_symbol {
+                    true -> true,
+                    false -> scan(entries, data_symbol, entry_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+public machine record_erased_data(
+    typed: @mutable TypedSyntaxSideTable,
+    data_symbol: u32
+) -> bool8 {
+    transition {
+        data_symbol == 0u32 -> false,
+        is_erased_data_symbol(typed, data_symbol) -> true,
+        typed.erased_data_count < MAX_ERASED_DATA && typed.erased_data_count < typed.erased_data.length -> {
+            let slot: u64 = typed.erased_data_count;
+            typed.erased_data[slot] = data_symbol;
+            typed.erased_data_count = slot + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine is_erased_data_type(
+    typed: @TypedSyntaxSideTable,
+    type_id: u32
+) -> bool8 {
+    let kind: u8 = type_kind(@typed.pool, type_id);
+    transition kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE {
+        true -> is_erased_data_symbol(typed, type_data_a(@typed.pool, type_id)),
+        false -> false
+    }
+}
+
+public machine reset_domain_index_param_symbols(
+    typed: @mutable TypedSyntaxSideTable
+) {
+    typed.domain_index_param_owner_count = 0u64;
+    typed.domain_index_param_count = 0u64;
+}
+
+public machine find_domain_index_param_span(
+    typed: @TypedSyntaxSideTable,
+    domain_symbol: u32
+) -> DomainIndexParamSpan {
+    transition domain_symbol == 0u32 {
+        true -> DomainIndexParamSpan { domain_symbol: 0u32, start: 0u32, count: 0u32 },
+        false -> {
+            let limit: u64 = match typed.domain_index_param_owner_count <= typed.domain_index_param_owners.length {
+                true -> typed.domain_index_param_owner_count,
+                false -> typed.domain_index_param_owners.length
+            };
+            scan(@typed.domain_index_param_owners[..], domain_symbol, 0u64, limit)
+        }
+    }
+
+    machine scan(
+        owners: @[DomainIndexParamSpan],
+        domain_symbol: u32,
+        owner_index: u64,
+        limit: u64
+    ) -> DomainIndexParamSpan
+        requires owner_index <= limit && limit <= owners.length
+        terminates by limit - owner_index {
+        transition owner_index < limit {
+            false -> DomainIndexParamSpan { domain_symbol: 0u32, start: 0u32, count: 0u32 },
+            true -> {
+                let row: DomainIndexParamSpan = owners[owner_index];
+                transition row.domain_symbol == domain_symbol {
+                    true -> row,
+                    false -> scan(owners, domain_symbol, owner_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+public machine domain_index_param_symbol_at(
+    typed: @TypedSyntaxSideTable,
+    domain_symbol: u32,
+    offset: u32
+) -> u32 {
+    let span: DomainIndexParamSpan = find_domain_index_param_span(typed, domain_symbol);
+    transition span.domain_symbol == domain_symbol && offset < span.count {
+        false -> 0u32,
+        true -> {
+            let slot: u64 = (span.start as u64) + (offset as u64);
+            transition slot < typed.domain_index_param_count && slot < typed.domain_index_param_symbols.length {
+                true -> typed.domain_index_param_symbols[slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine record_domain_index_param_symbols(
+    typed: @mutable TypedSyntaxSideTable,
+    domain_symbol: u32,
+    param_symbols: @[u32]
+) -> bool8 {
+    let param_count: u64 = param_symbols.length;
+    let start: u64 = typed.domain_index_param_count;
+    let owner_count: u64 = typed.domain_index_param_owner_count;
+    transition {
+        domain_symbol == 0u32 || param_count == 0u64 -> false,
+        start > typed.domain_index_param_symbols.length || param_count > typed.domain_index_param_symbols.length - start -> false,
+        owner_count > typed.domain_index_param_owners.length -> false,
+        _ -> {
+            let existing: u64 = find_owner(@typed.domain_index_param_owners[..], domain_symbol, 0u64, owner_count);
+            transition existing == owner_count && owner_count >= typed.domain_index_param_owners.length {
+                true -> false,
+                false -> {
+                    copy_params(@mutable typed.domain_index_param_symbols[..], param_symbols, start, 0u64);
+                    typed.domain_index_param_count = start + param_count;
+                    typed.domain_index_param_owners[existing] = DomainIndexParamSpan {
+                        domain_symbol: domain_symbol,
+                        start: start as u32,
+                        count: param_count as u32
+                    };
+                    match existing == owner_count {
+                        true -> {
+                            typed.domain_index_param_owner_count = owner_count + 1u64;
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+
+    machine find_owner(
+        owners: @[DomainIndexParamSpan],
+        domain_symbol: u32,
+        owner_index: u64,
+        limit: u64
+    ) -> u64
+        requires owner_index <= limit && limit <= owners.length
+        ensures result <= limit
+        terminates by limit - owner_index {
+        transition owner_index < limit {
+            false -> limit,
+            true -> {
+                transition owners[owner_index].domain_symbol == domain_symbol {
+                    true -> owner_index,
+                    false -> find_owner(owners, domain_symbol, owner_index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine copy_params(
+        destination: @mutable [u32],
+        source: @[u32],
+        base: u64,
+        offset: u64
+    )
+        requires base <= destination.length && source.length <= destination.length - base && offset <= source.length
+        terminates by source.length - offset {
+        transition offset < source.length {
+            false -> {},
+            true -> {
+                destination[base + offset] = source[offset];
+                copy_params(destination, source, base, offset + 1u64)
+            }
+        }
+    }
+}
+
+// Matches a generic domain's declared carrier (for example
+// `Region<AddressSpace, Access, Fill, base, length>`) against an applied carrier
+// (`Region<Virtual, ReadWrite, ZeroFilled, base, length>`), accepting only
+// `TY_KIND_GENERIC_PARAM` slots in `required` as wildcards while requiring all
+// concrete arguments and the nominal owner to match.
+public machine generic_carrier_matches(
+    pool: @TypePool,
+    required: u32,
+    actual: u32
+) -> bool8 {
+    mutable req_stack: [u32; 64];
+    mutable act_stack: [u32; 64];
+    req_stack[0u64] = required;
+    act_stack[0u64] = actual;
+    walk(pool, @mutable req_stack[..], @mutable act_stack[..], 1u64, 128u64)
+
+    machine walk(
+        pool: @TypePool,
+        req_stack: @mutable [u32],
+        act_stack: @mutable [u32],
+        top: u64,
+        fuel: u64
+    ) -> bool8
+        requires req_stack.length == 64u64 && act_stack.length == 64u64 && top <= 64u64
+        terminates by fuel {
+        transition {
+            top == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let next_top: u64 = top - 1u64;
+                let req_ty: u32 = req_stack[next_top];
+                let act_ty: u32 = act_stack[next_top];
+                transition type_kind(pool, req_ty) == TY_KIND_GENERIC_PARAM || types_compatible(pool, req_ty, act_ty) {
+                    true -> walk(pool, req_stack, act_stack, next_top, fuel - 1u64),
+                    false -> {
+                        let req_kind: u8 = type_kind(pool, req_ty);
+                        let act_kind: u8 = type_kind(pool, act_ty);
+                        let req_owner: u32 = type_data_a(pool, req_ty);
+                        let act_owner: u32 = type_data_a(pool, act_ty);
+                        let req_count: u64 = type_data_c(pool, req_ty) as u64;
+                        let act_count: u64 = type_data_c(pool, act_ty) as u64;
+                        transition req_kind == TY_KIND_GENERIC_INSTANCE && act_kind == TY_KIND_GENERIC_INSTANCE && req_owner == act_owner && req_count == act_count
+                                && req_count <= 64u64 - next_top {
+                            false -> false,
+                            true -> {
+                                let req_base: u64 = type_data_b(pool, req_ty) as u64;
+                                let act_base: u64 = type_data_b(pool, act_ty) as u64;
+                                transition push_args(pool, req_base, act_base, req_stack, act_stack, next_top, 0u64, req_count) {
+                                    true -> walk(pool, req_stack, act_stack, next_top + req_count, fuel - 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_args(
+        pool: @TypePool,
+        req_base: u64,
+        act_base: u64,
+        req_stack: @mutable [u32],
+        act_stack: @mutable [u32],
+        dest_base: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires req_stack.length == 64u64
+            && act_stack.length == 64u64
+            && dest_base <= 64u64
+            && count <= 64u64
+            && count <= 64u64 - dest_base
+            && offset <= count
+            && req_base <= 4294967295u64
+            && act_base <= 4294967295u64
+        terminates by count - offset {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let req_slot: u64 = req_base + offset;
+                let act_slot: u64 = act_base + offset;
+                let limit: u64 = pool.args_count as u64;
+                transition req_slot < limit && act_slot < limit && req_slot < pool.args.length && act_slot < pool.args.length {
+                    false -> false,
+                    true -> {
+                        req_stack[dest_base + offset] = pool.args[req_slot];
+                        act_stack[dest_base + offset] = pool.args[act_slot];
+                        push_args(pool, req_base, act_base, req_stack, act_stack, dest_base, offset + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Substitutes explicit `(param_symbol, replacement_type)` pairs into a domain carrier
+// type (`TY_KIND_GENERIC_PARAM`, `TY_KIND_REFERENCE`, `TY_KIND_SLICE`, or
+// `TY_KIND_GENERIC_INSTANCE`). Leaves unmatched generic parameters untouched.
+public machine substitute_param_bindings(
+    pool: @mutable TypePool,
+    root: u32,
+    param_symbols: @[u32],
+    replacements: @[u32]
+) -> u32 {
+    let pair_count: u64 = match param_symbols.length <= replacements.length {
+        true -> param_symbols.length,
+        false -> replacements.length
+    };
+    transition pair_count == 0u64 || root == TYPE_NONE {
+        true -> root,
+        false -> substitute_node(pool, root, param_symbols, replacements, pair_count)
+    }
+
+    machine lookup_binding(
+        param_symbols: @[u32],
+        replacements: @[u32],
+        target_symbol: u32,
+        cursor: u64,
+        limit: u64
+    ) -> u32
+        requires cursor <= limit && limit <= param_symbols.length && limit <= replacements.length
+        terminates by limit - cursor {
+        transition cursor < limit {
+            false -> TYPE_NONE,
+            true -> {
+                transition param_symbols[cursor] == target_symbol && target_symbol != 0u32 && replacements[cursor] != TYPE_NONE {
+                    true -> replacements[cursor],
+                    false -> lookup_binding(param_symbols, replacements, target_symbol, cursor + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine substitute_leaf(
+        pool: @mutable TypePool,
+        type_id: u32,
+        param_symbols: @[u32],
+        replacements: @[u32],
+        limit: u64
+    ) -> u32
+        requires limit <= param_symbols.length && limit <= replacements.length {
+        let kind: u8 = type_kind(pool, type_id);
+        transition {
+            kind == TY_KIND_GENERIC_PARAM -> {
+                let bound: u32 = lookup_binding(param_symbols, replacements, type_data_a(pool, type_id), 0u64, limit);
+                match bound != TYPE_NONE {
+                    true -> bound,
+                    false -> type_id
+                }
+            },
+            kind == TY_KIND_REFERENCE || kind == TY_KIND_SLICE -> {
+                let inner: u32 = type_data_a(pool, type_id);
+                let bound: u32 = match type_kind(pool, inner) == TY_KIND_GENERIC_PARAM {
+                    true -> lookup_binding(param_symbols, replacements, type_data_a(pool, inner), 0u64, limit),
+                    false -> TYPE_NONE
+                };
+                match bound != TYPE_NONE && bound != inner {
+                    true -> {
+                        let rebuilt: u32 = intern_type(pool, kind, bound, type_data_b(pool, type_id), type_data_c(pool, type_id));
+                        match rebuilt != TYPE_NONE {
+                            true -> rebuilt,
+                            false -> type_id
+                        }
+                    },
+                    false -> type_id
+                }
+            },
+            _ -> type_id
+        }
+    }
+
+    machine substitute_node(
+        pool: @mutable TypePool,
+        type_id: u32,
+        param_symbols: @[u32],
+        replacements: @[u32],
+        limit: u64
+    ) -> u32
+        requires limit <= param_symbols.length && limit <= replacements.length {
+        let kind: u8 = type_kind(pool, type_id);
+        transition kind == TY_KIND_GENERIC_INSTANCE {
+            false -> substitute_leaf(pool, type_id, param_symbols, replacements, limit),
+            true -> {
+                let owner: u32 = type_data_a(pool, type_id);
+                let base: u64 = type_data_b(pool, type_id) as u64;
+                let count: u64 = type_data_c(pool, type_id) as u64;
+                transition count == 0u64 || count > 32u64 || base >(pool.args_count as u64) || count >(pool.args_count as u64) - base {
+                    true -> type_id,
+                    false -> {
+                        mutable staged: [u32; 32];
+                        let changed: bool8 = stage_args(pool, base, count, param_symbols, replacements, limit, @mutable staged[..], 0u64, false);
+                        transition !changed {
+                            true -> type_id,
+                            false -> commit_instance(pool, type_id, owner, @staged[..count])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine stage_args(
+        pool: @mutable TypePool,
+        base: u64,
+        count: u64,
+        param_symbols: @[u32],
+        replacements: @[u32],
+        limit: u64,
+        staged: @mutable [u32],
+        offset: u64,
+        changed: bool8
+    ) -> bool8
+        requires count <= 32u64
+            && count <= staged.length
+            && offset <= count
+            && base <= 4294967295u64
+            && limit <= param_symbols.length
+            && limit <= replacements.length
+        terminates by count - offset {
+        transition offset == count {
+            true -> changed,
+            false -> {
+                let slot: u64 = base + offset;
+                transition slot < pool.args.length && slot < (pool.args_count as u64) {
+                    false -> false,
+                    true -> {
+                        let original: u32 = pool.args[slot];
+                        let replaced: u32 = substitute_leaf(pool, original, param_symbols, replacements, limit);
+                        staged[offset] = replaced;
+                        stage_args(pool, base, count, param_symbols, replacements, limit, staged, offset + 1u64, changed || replaced != original)
+                    }
+                }
+            }
+        }
+    }
+
+    machine commit_instance(
+        pool: @mutable TypePool,
+        original: u32,
+        owner: u32,
+        staged: @[u32]
+    ) -> u32
+        requires staged.length <= 32u64 {
+        let start: u32 = pool.args_count;
+        let before: u32 = pool.count;
+        transition append_staged(pool, staged, 0u64) {
+            false -> {
+                pool.args_count = start;
+                original
+            },
+            true -> {
+                let interned: u32 = intern_type(pool, TY_KIND_GENERIC_INSTANCE, owner, start, staged.length as u32);
+                match interned == TYPE_NONE || pool.count == before {
+                    true -> {
+                        pool.args_count = start;
+                    },
+                    false -> {}
+                };
+                match interned != TYPE_NONE {
+                    true -> interned,
+                    false -> original
+                }
+            }
+        }
+    }
+
+    machine append_staged(
+        pool: @mutable TypePool,
+        staged: @[u32],
+        offset: u64
+    ) -> bool8
+        requires offset <= staged.length
+        terminates by staged.length - offset {
+        transition offset == staged.length {
+            true -> true,
+            false -> {
+                transition append_type_arg(pool, staged[offset]) {
+                    false -> false,
+                    true -> append_staged(pool, staged, offset + 1u64)
+                }
+            }
+        }
     }
 }
 
@@ -2949,6 +3529,9 @@ public machine init_for_symbols(
     };
     typed.projection = ProjectionSymbols { .. };
     typed.sealed_run = SealedRunBindings { .. };
+    typed.sealed_primitives = |primitives|::SealedPrimitiveTable { .. };
+    typed.intrinsic_decls = |primitives|::CoreIntrinsicDecls { .. };
+    reset_domain_index_param_symbols(typed);
     typed.pool.count = 0u32;
     typed.pool.length_count = 0;
     bump_length_epoch(@mutable typed.pool);
@@ -2986,6 +3569,7 @@ public machine init_for_symbols(
         }
     };
     typed.empty_data_count = 0u64;
+    typed.erased_data_count = 0u64;
     typed.selection_count = 0;
     typed.selection_names.count = 0;
     typed.selection_names.byte_len = 0;

@@ -1,4 +1,4 @@
-use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as proof_catalog;
+use {psi_artifact_wire}/verification/proof_system.omg;
 use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use integer_evidence.omg as evidence;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
@@ -2148,7 +2148,7 @@ machine check_unowned_seal(
             // Truth goal, empty hypotheses and axioms, Primitive(Truth).
             require_ok(|bytes|::write_bytes(@mutable bufs.artifact[..], size + 16, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
             require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], size + 29, 3).ok);
-            require_ok(|bytes|::write_u16(@mutable bufs.artifact[..], size + 37, |proof_catalog|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+            require_ok(|bytes|::write_u16(@mutable bufs.artifact[..], size + 37, |proof_system|::CURRENT).ok);
             require_ok(|bytes|::write_bytes(@mutable bufs.artifact[..], size + 39, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
             mutable enc: |de|::DomainDigestEncoder;
             |de|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
@@ -9457,7 +9457,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     mutable payload: [u8; 34];
     payload[0] = 1;
     payload[13] = 17;
-    require_ok(|bytes|::write_u16(@mutable payload[..], 21, |proof_catalog|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_ok(|bytes|::write_u16(@mutable payload[..], 21, |proof_system|::CURRENT).ok);
     payload[23] = 1;
     payload[27] = 2;
     payload[29] = 1;

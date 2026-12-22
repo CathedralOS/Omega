@@ -548,6 +548,9 @@ public data SourceField [copy] {
     symbol: u32;
     type_id: u32;
     erased: bool8;
+    // The declaring page permits an omitted payload operand. Nested
+    // type availability is checked separately after records close.
+    permits_payload_default: bool8;
     explicit_identity: bool8;
     identity: u64;
 }

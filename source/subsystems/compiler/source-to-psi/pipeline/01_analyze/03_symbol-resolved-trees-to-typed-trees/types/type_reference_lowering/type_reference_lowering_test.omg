@@ -943,3 +943,52 @@ public machine test_const_argument_normalization_above_4096_and_dedup()
     assert_equal_bool(|trle|::trl_should_enter_const_arg_normalization_loop(@param_flags[..], 2u64), true);
     assert_equal_bool(|trle|::trl_should_enter_const_arg_normalization_loop(@param_flags[..], 0u64), false);
 }
+
+public machine test_value_param_named_binding_admission_and_alias_requests()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap {
+    let matching_value_binding: |const_arguments|::ConstArgumentEvidence = |const_arguments|::ConstArgumentEvidence {
+        parameter_kind: |const_arguments|::PARAM_KIND_VALUE,
+        argument_node_kind: |const_arguments|::ARG_NODE_NAMED_OTHER_VALID,
+        needs_admission: false,
+        named_carrier_matches: true,
+        named_has_evaluated_value: false,
+        carrier_kind: |const_arguments|::CARRIER_KIND_INTEGER,
+        carrier_fixed_integer_id: 64u32,
+        expr_kind: |const_arguments|::EXPR_KIND_OTHER,
+        literal_has_landing: false,
+        literal_landed_integer_id: 0u32,
+        literal_is_exact_domain: false,
+        literal_fits_carrier: false,
+        call_return_carrier_kind: |const_arguments|::CARRIER_KIND_NONE,
+        call_return_fixed_integer_id: 0u32
+    };
+    assert_equal_u32(|const_arguments|::classify_const_argument_admission(matching_value_binding), |const_arguments|::CONST_ARG_UNCHANGED);
+
+    // Negative twin: mismatched carrier for a named runtime value binding passed to a Value param.
+    mutable mismatched_value_binding: |const_arguments|::ConstArgumentEvidence = matching_value_binding;
+    mismatched_value_binding.named_carrier_matches = false;
+    assert_equal_u32(|const_arguments|::classify_const_argument_admission(mismatched_value_binding), |const_arguments|::CONST_ARG_TYPE_MISMATCH);
+
+    // Alias request twins: Value param accepts named runtime binding; Const param rejects it.
+    assert_equal_u32(
+        |const_arguments|::classify_alias_const_argument_request(
+            |const_arguments|::CONST_ARG_UNCHANGED,
+            |const_arguments|::PARAM_KIND_VALUE,
+            |const_arguments|::ARG_NODE_NAMED_OTHER_VALID,
+            false,
+            true
+        ),
+        |const_arguments|::ALIAS_REQUEST_NONE
+    );
+    assert_equal_u32(
+        |const_arguments|::classify_alias_const_argument_request(
+            |const_arguments|::CONST_ARG_UNCHANGED,
+            |const_arguments|::PARAM_KIND_CONST,
+            |const_arguments|::ARG_NODE_NAMED_OTHER_VALID,
+            false,
+            true
+        ),
+        |const_arguments|::ALIAS_REQUEST_INVALID_CONST_ARGUMENT
+    );
+}
