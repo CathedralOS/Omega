@@ -1,0 +1,86 @@
+use symbols.omg;
+use {compiled_bootstrap}/process.omg;
+use {compiler_cases}/buffer.omg as buf;
+use {compiler_cases}/sources.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/authority/process_authority.omg as proc;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console/stderr.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine empty() -> |buf|::ByteBuffer
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |buf|::BufferOpenOutcome::Failed -> { crash Trap; }
+    }
+}
+
+machine load(
+    index: u64
+) -> |sources|::ReadFileOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |proc|::ProcessArguments + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match |process|::read_argument_dynamic(index, empty()) {
+        |process|::DynamicArgumentOutcome::End { buffer } -> |sources|::ReadFileOutcome::Failed { buffer: move buffer },
+        |process|::DynamicArgumentOutcome::Error { buffer } -> |sources|::ReadFileOutcome::Failed { buffer: move buffer },
+        |process|::DynamicArgumentOutcome::Ok { buffer } -> {
+            let path: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@buffer.run);
+            transition buffer.length <= path.length {
+                true -> {
+                    let result: |sources|::ReadFileOutcome = blocks? |sources|::read_host_file(@path[0..buffer.length], empty());
+                    |buf|::buffer_close(move buffer);
+                    move result
+                },
+                false -> |sources|::ReadFileOutcome::Failed { buffer: move buffer }
+            }
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |proc|::ProcessArguments + |proc|::StandardOutput + |proc|::StandardError + |process_exit|::ProcessExit + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let ok: bool8 = match blocks? load(1u64) {
+        |sources|::ReadFileOutcome::Failed { buffer } -> {
+            |buf|::buffer_close(move buffer);
+            false
+        },
+        |sources|::ReadFileOutcome::Ok { buffer as source } -> {
+            let mapped: bool8 = match blocks? load(2u64) {
+                |sources|::ReadFileOutcome::Failed { buffer } -> {
+                    |buf|::buffer_close(move buffer);
+                    false
+                },
+                |sources|::ReadFileOutcome::Ok { buffer as image } -> {
+                    let gamma: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@source.run);
+                    let elf: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@image.run);
+                    let result: bool8 = match source.length <= gamma.length && image.length <= elf.length {
+                        true -> |symbols|::write_map(@gamma[0..source.length], @elf[0..image.length]),
+                        false -> false
+                    };
+                    |buf|::buffer_close(move image);
+                    result
+                }
+            };
+            |buf|::buffer_close(move source);
+            mapped
+        }
+    };
+    transition !ok {
+        true -> {
+            |stderr|::ErrorConsole::write_line("Expected matching deployment.gamma and Linux x86-64 subject.elf from one native route");
+            |process_exit|::ProcessExit::exit_process(1i32);
+        },
+        false -> {}
+    }
+}
