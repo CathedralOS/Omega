@@ -21,7 +21,7 @@ public data Phase3Outcome [copy] {
     complete: bool8;
     malformed_offset: u64;
     package_count: u64;
-    last_key: [u8; 32];
+    named_count: u64;
 }
 
 data DecodeU32Result [copy] {
@@ -590,7 +590,7 @@ machine fail_phase3(
         complete: false,
         malformed_offset: offset,
         package_count: total_count,
-        last_key: zero_digest32()
+        named_count: 0
     }
 }
 
@@ -1376,7 +1376,7 @@ machine read_package_row(
                         false -> {
                             let after_revision: u64 = build.next_offset + revision_bytes;
                             match owner.value == 2u64 {
-                                true -> finished_package_row(false, prev_key, skip_role_and_snapshots(request, after_revision, limit)),
+                                true -> finished_package_row(false, zero_digest32(), skip_role_and_snapshots(request, after_revision, limit)),
                                 false -> read_named_package(hasher, request, row_start, after_revision, limit, has_prev_key, prev_key)
                             }
                         }
@@ -1473,6 +1473,8 @@ machine read_package_row(
     }
 }
 
+// Only a complete outcome publishes the named prefix. The optional
+// anonymous root follows it and never inherits the previous named key.
 machine phase3_packages_loop(
     hasher: @mutable |blake3|::Hasher,
     request: @[u8],
@@ -1480,31 +1482,36 @@ machine phase3_packages_loop(
     limit: u64,
     index: u64,
     total_count: u64,
-    named_count: u64,
-    saw_anonymous: bool8,
-    prev_key: [u8; 32]
+    keys: @mutable [[u8; 32]],
+    anonymous: bool8
 ) -> Phase3Outcome
     requires cursor <= limit
     requires limit <= request.length
-    requires index <= total_count
-    requires named_count <= index
+    requires index <= total_count && total_count <= keys.length
     terminates by total_count - index {
-    transition index >= total_count {
-        true -> Phase3Outcome {
+    transition index == total_count {
+        true ->
+            Phase3Outcome {
                 complete: true,
-                malformed_offset: 0u64,
+                malformed_offset: 0,
                 package_count: total_count,
-                last_key: prev_key
+                named_count: match anonymous {
+                    true -> total_count -| 1,
+                    false -> total_count
+                }
             },
         false -> {
-            let row: PackageRow = read_package_row(hasher, request, cursor, limit, saw_anonymous, named_count > 0u64, prev_key);
-            match row.ok {
+            let prev: [u8; 32] = match index == 0 {
+                true -> zero_digest32(),
+                false -> keys[index - 1]
+            };
+            let row: PackageRow = read_package_row(hasher, request, cursor, limit, anonymous, index > 0, prev);
+            transition row.ok {
                 false -> fail_phase3(row.malformed_offset, total_count),
-                true ->
-                    match row.is_named {
-                        true -> phase3_packages_loop(hasher, request, row.next_offset, limit, index + 1u64, total_count, named_count + 1u64, false, row.key),
-                        false -> phase3_packages_loop(hasher, request, row.next_offset, limit, index + 1u64, total_count, named_count, true, prev_key)
-                    }
+                true -> {
+                    keys[index] = row.key;
+                    phase3_packages_loop(hasher, request, row.next_offset, limit, index + 1, total_count, keys, !row.is_named)
+                }
             }
         }
     }
@@ -1518,7 +1525,8 @@ public machine validate_ocreq_package_identities_phase3(
     hasher: @mutable |blake3|::Hasher,
     request: @[u8],
     subject_start: u64,
-    subject_end: u64
+    subject_end: u64,
+    keys: @mutable [[u8; 32]]
 ) -> Phase3Outcome
     requires subject_start <= subject_end
     requires subject_end <= request.length {
@@ -1526,9 +1534,9 @@ public machine validate_ocreq_package_identities_phase3(
     match !count_res.ok {
         true -> fail_phase3(count_res.error_offset, 0u64),
         false ->
-            match count_res.value == 0u64 {
+            match count_res.value == 0u64 || count_res.value > keys.length {
                 true -> fail_phase3(subject_start, 0u64),
-                false -> phase3_packages_loop(hasher, request, count_res.next_offset, subject_end, 0u64, count_res.value, 0u64, false, zero_digest32())
+                false -> phase3_packages_loop(hasher, request, count_res.next_offset, subject_end, 0u64, count_res.value, keys, false)
             }
     }
 }

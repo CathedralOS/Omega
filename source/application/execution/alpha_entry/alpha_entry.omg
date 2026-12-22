@@ -58,6 +58,7 @@ public data BuildRange [copy] {
     product: EdgeRange;
     build: EdgeRange;
     origin: |standalone|::PackageOrigin;
+    key: [u8; 32];
     first: u64;
     end: u64;
     entry: |member|::EntryPath;
@@ -392,6 +393,7 @@ machine collect_all_packages(
     limit: u64,
     catalog_files: @mutable [|compiler|::SourceFile],
     graph: @[OwnerDependencies],
+    keys: @[[u8; 32]],
     owners: @mutable [BuildRange],
     members: @mutable [|member|::Entry],
     current: SnapshotCollectResult
@@ -438,13 +440,14 @@ machine collect_all_packages(
                         collected.status != EXTRACT_OK -> collected,
                         (collected.entry in |member|::EntryPath::Build) != (header.build_kind == |standalone|::BUILD_LOCAL) ->
                             snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, header.build_offset),
-                        (package_index as u64) >= owners.length || (package_index as u64) >= graph.length ->
+                        (package_index as u64) >= owners.length || (package_index as u64) >= graph.length || (package_index as u64) >= keys.length ->
                             snapshot_failure(collected, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
                         _ -> {
                             owners[package_index as u64] = BuildRange {
                                 product: graph[package_index as u64].product,
                                 build: graph[package_index as u64].build,
                                 origin: header.origin,
+                                key: keys[package_index as u64],
                                 first: current.member_count,
                                 end: collected.member_count,
                                 entry: collected.entry
@@ -458,6 +461,7 @@ machine collect_all_packages(
                                 limit,
                                 catalog_files,
                                 graph,
+                                keys,
                                 owners,
                                 members,
                                 collected
@@ -736,6 +740,7 @@ machine collect_dependency_edges(
 machine extract_ocreq_subject(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
+    keys: @[[u8; 32]],
     catalog_files: @mutable [|compiler|::SourceFile],
     builds: @mutable BuildSources,
     activation_order: @mutable [u32]
@@ -788,6 +793,7 @@ machine extract_ocreq_subject(
                         structure.packages_end,
                         catalog_files,
                         @owners[..count],
+                        keys,
                         @mutable builds.owners[..],
                         @mutable builds.members[..],
                         SnapshotCollectResult {
@@ -1129,18 +1135,21 @@ public machine dispatch(
                 _ -> {
                     // Check canonical keys before interpreting any edge ordinal.
                     mutable hasher: |blake3|::Hasher;
+                    mutable identities: [[u8; 32]; ALPHA_MAX_OWNERS];
                     let keys: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
                         @mutable hasher,
                         request_bytes,
                         |standalone|::OCREQ_HEADER_BYTES,
-                        structure.subject_end
+                        structure.subject_end,
+                        @mutable identities[..]
                     );
-                    transition keys.complete {
+                    transition keys.complete && keys.package_count == structure.package_count as u64 {
                         false -> malformed_request(response_output, keys.malformed_offset),
                         true -> {
                             let extracted: SubjectExtraction = extract_ocreq_subject(
                                 request_bytes,
                                 structure,
+                                @identities[..],
                                 @mutable workspace.catalog_files[..],
                                 @mutable workspace.builds,
                                 @mutable workspace.activation_order[..]

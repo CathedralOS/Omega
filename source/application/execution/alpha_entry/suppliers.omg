@@ -2,8 +2,6 @@
 // The host resolves a Path against the issuing workspace first. This lookup
 // grants no services and never follows a path on the host filesystem.
 use alpha_entry.omg as entry;
-use {omega}/language/core/cryptography/blake3.omg;
-use {pm_dependency_declarations_edit}/identity.omg;
 use {standalone_request}/standalone_request.omg as request;
 use {compiler_alpha}/alpha.omg as compiler;
 
@@ -65,19 +63,11 @@ public machine acquire(
                 _ ->
                     match location {
                         |request|::PackageLocation::Directory { family, path, end,.. } -> {
-                            mutable hasher: |blake3|::Hasher;
-                            mutable key: [u8; 32];
-                            match path < end && end <= lineage_end && (family == |request|::LINEAGE_BUNDLED || family == |request|::LINEAGE_WORKSPACE)
-                                    && |identity|::package_key_identity_from_ocreq_lineage(
-                                    @mutable hasher,
-                                    @bytes[name..name_end],
-                                    @bytes[start..lineage_end],
-                                    @mutable key
-                                ) {
+                            match path < end && end <= lineage_end && (family == |request|::LINEAGE_BUNDLED || family == |request|::LINEAGE_WORKSPACE) {
                                 true -> Acquired::Directory {
                                         root: path,
                                         limit: end,
-                                        key: key,
+                                        key: owner.key,
                                         bundled: family == |request|::LINEAGE_BUNDLED
                                     },
                                 false -> Acquired::Unavailable
