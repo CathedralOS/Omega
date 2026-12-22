@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "if_convert" };
-    _ = builder.tests.group::<|test|::IfConvertTests::run, |test|::run_if_convert_test>();
+    _ = builder.tests.group::<|test|::IfConvertTests::run>();
 }

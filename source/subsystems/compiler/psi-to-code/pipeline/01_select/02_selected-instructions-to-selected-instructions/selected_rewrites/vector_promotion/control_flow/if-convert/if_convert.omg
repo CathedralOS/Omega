@@ -582,12 +582,12 @@ public machine find_trailing_flag_group_start(
 
 public const NO_SUBST_VREG: u32 = 4294967295u32;
 
-// 1:1 port of `if_convert.rs::resolve_subst_vreg`: follows up to 8 substitution hops.
+// A valid chain visits each register at most once. Bound cyclic inputs by the table length.
 public machine resolve_subst_vreg(
     subst_targets: @[u32],
     start_vreg: u32
 ) -> u32 {
-    step_chain(subst_targets, start_vreg, 8u64)
+    step_chain(subst_targets, start_vreg, subst_targets.length)
 
     machine step_chain(
         targets: @[u32],
@@ -614,38 +614,54 @@ public machine resolve_subst_vreg(
     }
 }
 
-// 1:1 port of `if_convert.rs::collect_resolved_subst_targets`: precomputes resolved
-// substitution target bitmask in O(|subst|) so scratch-origin checks are O(1).
-public machine collect_resolved_subst_targets_mask(
+// Returns `false` (fail closed) if any resolved target exceeds `out_is_target.length`.
+public machine collect_resolved_subst_targets(
     subst_targets: @[u32],
-    vreg_count: u64
-) -> u64
-    requires vreg_count <= subst_targets.length {
-    scan_subst(subst_targets, vreg_count, 0u64, 0u64)
+    out_is_target: @mutable [bool8]
+) -> bool8 {
+    clear_out(out_is_target, 0u64);
+    scan_subst(subst_targets, 0u64, out_is_target)
+
+    machine clear_out(
+        buf: @mutable [bool8],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i {
+        transition i < buf.length {
+            true -> {
+                buf[i] = false;
+                clear_out(buf, i + 1u64)
+            },
+            false -> {}
+        }
+    }
 
     machine scan_subst(
         targets: @[u32],
-        limit_count: u64,
         vreg_index: u64,
-        acc_mask: u64
-    ) -> u64
-        requires limit_count <= targets.length && vreg_index <= limit_count
-        terminates by limit_count - vreg_index {
-        transition vreg_index < limit_count {
-            false -> acc_mask,
+        out_flags: @mutable [bool8]
+    ) -> bool8
+        requires vreg_index <= targets.length
+        terminates by targets.length - vreg_index {
+        transition vreg_index < targets.length {
+            false -> true,
             true -> {
                 let raw_target: u32 = targets[vreg_index];
-                let next_mask: u64 = match raw_target != NO_SUBST_VREG {
-                    false -> acc_mask,
-                    true -> {
+                match raw_target == NO_SUBST_VREG {
+                    true -> scan_subst(targets, vreg_index + 1u64, out_flags),
+                    false -> {
                         let resolved: u32 = resolve_subst_vreg(targets, raw_target);
-                        match resolved < 64u32 {
-                            true -> acc_mask | (1u64 << (resolved as u64)),
-                            false -> 18446744073709551615u64
+                        let resolved_idx: u64 = resolved as u64;
+                        match resolved_idx < out_flags.length {
+                            false -> false,
+                            true -> {
+                                out_flags[resolved_idx] = true;
+                                scan_subst(targets, vreg_index + 1u64, out_flags)
+                            }
                         }
                     }
-                };
-                scan_subst(targets, limit_count, vreg_index + 1u64, next_mask)
+                }
             }
         }
     }
@@ -1079,63 +1095,5 @@ public machine direct_local_ranges_disjoint(
                     }
                 }
             }
-    }
-}
-
-// Unbounded slice variant of `collect_resolved_subst_targets_mask`: marks every
-// resolved chain endpoint in `out_is_target` without the 64-register bitmask ceiling.
-// Returns `false` (fail closed) if any resolved target exceeds `out_is_target.length`.
-public machine collect_resolved_subst_targets_slice(
-    subst_targets: @[u32],
-    vreg_count: u64,
-    out_is_target: @mutable [bool8]
-) -> bool8
-    requires vreg_count <= subst_targets.length {
-    clear_out(out_is_target, 0u64);
-    scan_subst(subst_targets, vreg_count, 0u64, out_is_target)
-
-    machine clear_out(
-        buf: @mutable [bool8],
-        i: u64
-    )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
-            true -> {
-                buf[i] = false;
-                clear_out(buf, i + 1u64)
-            },
-            false -> {}
-        }
-    }
-
-    machine scan_subst(
-        targets: @[u32],
-        limit_count: u64,
-        vreg_index: u64,
-        out_flags: @mutable [bool8]
-    ) -> bool8
-        requires limit_count <= targets.length && vreg_index <= limit_count
-        terminates by limit_count - vreg_index {
-        transition vreg_index < limit_count {
-            false -> true,
-            true -> {
-                let raw_target: u32 = targets[vreg_index];
-                match raw_target == NO_SUBST_VREG {
-                    true -> scan_subst(targets, limit_count, vreg_index + 1u64, out_flags),
-                    false -> {
-                        let resolved: u32 = resolve_subst_vreg(targets, raw_target);
-                        let resolved_idx: u64 = resolved as u64;
-                        match resolved_idx < out_flags.length {
-                            false -> false,
-                            true -> {
-                                out_flags[resolved_idx] = true;
-                                scan_subst(targets, limit_count, vreg_index + 1u64, out_flags)
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
