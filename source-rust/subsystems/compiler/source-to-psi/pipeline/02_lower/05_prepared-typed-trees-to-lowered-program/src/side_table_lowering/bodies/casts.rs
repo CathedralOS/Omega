@@ -1635,21 +1635,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 _ => (None, operand),
             };
-            let Some(declaration) = meaning.and_then(|intrinsic| {
-                terminal_semantics::numeric_primitives::float_declaration(intrinsic).ok()
-            }) else {
+            let Some(intrinsic) = meaning else {
                 return Err(crate::reject(
                     self.machine_id,
                     source,
                     "unsupported carrier for an exact floating-point cast",
                 ));
             };
-            // An exact cast needs the conversion even without a named Core call.
-            // Keep the representation proof on the operand of the intrinsic.
+            let declaration = terminal_semantics::numeric_primitives::float_declaration(intrinsic)
+                .map_err(|detail| crate::reject(self.machine_id, source, detail))?;
+            // Call obligations are minted before publication fills in the
+            // canonical contract. Keep the stronger exactness proof on the
+            // operand and give the call its finite and range requirements.
+            let requires = terminal_semantics::numeric_primitives::requires(intrinsic)
+                .map_err(|detail| crate::reject(self.machine_id, source, detail))?;
             let boundary = self.context.intern_float_operator_boundary(
                 declaration,
                 vec![ValueType::plain(from_scalar)],
                 ValueType::plain(to_scalar),
+                requires,
             );
             (
                 ExpressionKind::Call {

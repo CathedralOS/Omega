@@ -438,7 +438,7 @@ impl<'a> SideTableContext<'a> {
         format: IeeeFloatFormat,
     ) -> BoundaryMachineId {
         let float_ty = ValueType::plain(ScalarType::IeeeFloat(format));
-        self.intern_float_operator_boundary(operation, vec![float_ty], float_ty)
+        self.intern_float_operator_boundary(operation, vec![float_ty], float_ty, Vec::new())
     }
 
     pub(crate) fn intern_float_binary_boundary(
@@ -453,7 +453,12 @@ impl<'a> SideTableContext<'a> {
         } else {
             float_ty
         };
-        self.intern_float_operator_boundary(operation, vec![float_ty, float_ty], result_ty)
+        self.intern_float_operator_boundary(
+            operation,
+            vec![float_ty, float_ty],
+            result_ty,
+            Vec::new(),
+        )
     }
 
     pub(in super::super) fn intern_float_operator_boundary(
@@ -461,6 +466,7 @@ impl<'a> SideTableContext<'a> {
         operation: language_core::float_operations::FloatDeclaration,
         parameters: Vec<ValueType>,
         result_ty: ValueType,
+        requires: Vec<semantic_vocabulary::Proposition>,
     ) -> BoundaryMachineId {
         let name = operation.name;
         if let Some(&(existing, _)) = self.numeric_boundaries.iter().find(|(id, candidate)| {
@@ -488,7 +494,7 @@ impl<'a> SideTableContext<'a> {
             membership_ensures: Vec::new(),
             termination_premises: Vec::new(),
             content_ensures: Vec::new(),
-            requires: Vec::new(),
+            requires,
             ensures: Vec::new(),
             crashes: CrashCeiling::DeclaredNone,
             reaches: Ceiling::Authored(Vec::new()),
