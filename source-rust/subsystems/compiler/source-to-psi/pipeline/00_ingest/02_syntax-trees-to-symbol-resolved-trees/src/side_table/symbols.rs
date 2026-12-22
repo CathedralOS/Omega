@@ -1258,11 +1258,6 @@ impl SideTableSymbolIndex {
                     _ => continue,
                 },
                 SideTableSymbolKind::Data
-                    if module == Some(BundledFile::CoreRun) && name == "Run" =>
-                {
-                    Intrinsic::Run
-                }
-                SideTableSymbolKind::Data
                     if module == Some(BundledFile::CoreResident) && name == "Resident" =>
                 {
                     Intrinsic::Resident
@@ -1283,36 +1278,6 @@ impl SideTableSymbolIndex {
                         }
                         _ => continue,
                     }
-                }
-                SideTableSymbolKind::Domain
-                    if (name == "Granted" || name == "Extent::Granted")
-                        && (module == Some(BundledFile::CoreExtent)
-                            || record
-                                .parent
-                                .and_then(|parent| self.record(parent))
-                                .and_then(|owner| owner.parent)
-                                .is_some_and(|grandparent| {
-                                    self.builtin_modules.iter().any(|&(m, f)| {
-                                        m == grandparent && f == BundledFile::CoreExtent
-                                    })
-                                })) =>
-                {
-                    Intrinsic::ExtentGranted
-                }
-                SideTableSymbolKind::Domain
-                    if (name == "Resident" || name == "Extent::Resident")
-                        && (module == Some(BundledFile::CoreExtent)
-                            || record
-                                .parent
-                                .and_then(|parent| self.record(parent))
-                                .and_then(|owner| owner.parent)
-                                .is_some_and(|grandparent| {
-                                    self.builtin_modules.iter().any(|&(m, f)| {
-                                        m == grandparent && f == BundledFile::CoreExtent
-                                    })
-                                })) =>
-                {
-                    Intrinsic::ExtentResident
                 }
                 SideTableSymbolKind::Variant
                     if record

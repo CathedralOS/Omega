@@ -114,13 +114,12 @@ fn verify_fixed_image_member(
     owner: &terminal_psi::ExternalProviderOwner,
     operation: FixedImageOperation,
 ) -> Result<(), String> {
-    use crate::program_storage_entry::surface_parameter;
     let (source_file, revision) = match operation {
         FixedImageOperation::ProgramImageRetainedSuffixStart => {
             (BundledFile::CoreProgramImage, core_revision::PROGRAM_IMAGE)
         }
         FixedImageOperation::ProgramStorageEntry => {
-            (BundledFile::CoreExtent, core_revision::EXTENT)
+            return Err("legacy ProgramStorageEntry fixed-image operation is retired".into());
         }
     };
     let catalog_path = |intrinsic| {
@@ -190,7 +189,7 @@ fn verify_fixed_image_member(
     let parameters = match operation {
         FixedImageOperation::ProgramImageRetainedSuffixStart => String::new(),
         FixedImageOperation::ProgramStorageEntry => {
-            [surface_parameter(), surface_parameter()].join(",")
+            return Err("legacy ProgramStorageEntry fixed-image operation is retired".into());
         }
     };
     let exact = |path| {
@@ -264,7 +263,7 @@ fn verify_fixed_image_member(
                     == BoundaryMachineResult::Scalar(ScalarType::Integer(address).into())
                 && text(module, declared.result_type)? == compiler_type_identity("address")
         }
-        FixedImageOperation::ProgramStorageEntry => storage_transport(module, boundary, declared)?,
+        FixedImageOperation::ProgramStorageEntry => false,
     };
     if !matches {
         return Err(
@@ -293,47 +292,6 @@ fn no_additional_obligations(boundary: &terminal_psi::BoundaryMachineDeclaration
         && boundary.published_service_ceiling.is_empty()
         && boundary.published_synchronous_entries.is_empty()
         && !boundary.service_reach_is_installation_bound
-}
-
-// `ProgramStorageEntry` transfers between two distinct structural places
-// (image and storage) that both satisfy `ProgramStorageGrant` with no-wrap
-// preconditions and unconditional Trap/Abort crash routes.
-fn storage_transport(
-    module: &TerminalModule,
-    boundary: &terminal_psi::BoundaryMachineDeclaration,
-    declared: &terminal_psi::CheckedMachineDeclaration,
-) -> Result<bool, String> {
-    use terminal_psi::{
-        BoundaryParameterKind, CrashCause, CrashRouteGuard, StructuralDomainRequirement,
-    };
-    let grant =
-        crate::program_storage_entry::ProgramStorageGrant::from_module(module, boundary.identity)?;
-    let [image, storage] = boundary.structural_parameters.as_slice() else {
-        return Ok(false);
-    };
-    let crashes = [CrashCause::Trap, CrashCause::Abort].iter().all(|cause| {
-        boundary
-            .crash_routes
-            .iter()
-            .any(|route| route.cause == *cause && route.alternatives == [CrashRouteGuard::Truth])
-    });
-    Ok(image.place != storage.place
-        && grant.accepts(0, image)
-        && grant.accepts(1, storage)
-        && declared.parameter_types == [grant.declared_type; 2]
-        && boundary.parameter_order == [BoundaryParameterKind::Structural; 2]
-        && boundary.scalar_requires == [grant.no_wrap(image.place), grant.no_wrap(storage.place)]
-        && boundary
-            .requires
-            .iter()
-            .cloned()
-            .eq(StructuralDomainRequirement::declared_roots(
-                &boundary.structural_parameters,
-            ))
-        && boundary.crash_routes.len() == 2
-        && crashes
-        && boundary.result == BoundaryMachineResult::Unit
-        && text(module, declared.result_type)? == "unit")
 }
 
 // Same revision-pinned Core catalog check as `verify_fixed_image_member`,

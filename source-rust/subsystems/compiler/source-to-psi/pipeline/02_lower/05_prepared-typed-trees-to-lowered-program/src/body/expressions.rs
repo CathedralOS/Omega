@@ -193,8 +193,8 @@ pub struct CollectionContract {
     pub extent: Option<semantic_vocabulary::ScalarTerm>,
 }
 
-/// Resident extent metadata from `view_resident_mut` kept until lowering
-/// resolves the `Granted` and `Resident<P, Source>` domain IDs.
+/// Legacy resident reference metadata retained until PR 6D-2 removes the
+/// corresponding `terminal_psi::OperationKind::EstablishAccessReference` field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadResidentReference {
     pub extent_carrier: StructuralTypeId,
@@ -481,8 +481,7 @@ pub enum ExpressionKind {
         /// captures `place`; the formed reference starts at `start`.
         window: Option<BorrowWindow>,
     },
-    /// Borrows RAM or a resident extent into an `AccessView` without copying
-    /// (`view`, `view_mut`, `view_resident_mut`).
+    /// Borrows RAM into an `AccessView` without copying (`view`, `view_mut`).
     EstablishAccessReference {
         access: language_core::ReferenceAccess,
         place: Box<Expression>,

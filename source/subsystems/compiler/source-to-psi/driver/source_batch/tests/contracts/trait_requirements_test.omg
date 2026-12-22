@@ -200,7 +200,7 @@ public machine test_boundary_requirement_preconditions_discharge_and_fail_closed
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
 
-    // Like ExtentRootProvider in the installed prelude, this declaration
+    // Like core backing-acquisition boundary contracts, this declaration
     // has a domain guarantee without a scalar expression to prepare.
     expect_check(
         "data Token { id: u64; } domain Token::Granted; boundary trait Issue { machine grant(root: Token) -> Token reaches none ensures result in Token::Granted; } machine main() {}",
@@ -208,7 +208,7 @@ public machine test_boundary_requirement_preconditions_discharge_and_fail_closed
         @mutable workspace
     );
 
-    // OsPageExtentProvider also promises field equalities in the same
+    // Backing providers can also promise field equalities in the same
     // clause. The domain fact defers scalar checking for the whole group.
     expect_check(
         "data Token { id: u64; } domain Token::Granted; boundary trait Issue { machine grant(root: Token) -> Token reaches none ensures result in Token::Granted, result.id == root.id; } machine main() {}",

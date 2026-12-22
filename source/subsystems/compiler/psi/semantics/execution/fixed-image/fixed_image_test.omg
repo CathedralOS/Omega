@@ -211,71 +211,22 @@ public machine fixed_image_obligations_and_operations_test()
         scalar_requires_empty: true,
         crash_route_count: 0u64,
         result_is_addr64_scalar: true,
-        result_type_is_address: true,
-        image_place: 0u64,
-        storage_place: 0u64,
-        grant_accepts_image: false,
-        grant_accepts_storage: false,
-        declared_params_match_grant: false,
-        param_order_both_structural: false,
-        scalar_requires_no_wrap: false,
-        requires_declared_roots: false,
-        has_trap_truth_route: false,
-        has_abort_truth_route: false,
-        result_is_unit: false,
-        result_type_is_unit: false
+        result_type_is_address: true
     };
     assert_true(|fi|::fixed_image_operation_matches(|fi|::OP_RETAINED_SUFFIX_START, suffix_shape));
-    assert_true(!|fi|::fixed_image_operation_matches(|fi|::OP_PROGRAM_STORAGE_ENTRY, suffix_shape));
+    assert_true(!|fi|::fixed_image_operation_matches(1u8, suffix_shape));
 
-    // ProgramStorageEntry requires distinct places, Trap+Abort routes, and unit result.
-    let storage_ok: |fi|::FixedImageOpShape = |fi|::FixedImageOpShape {
-        declared_param_count: 2u64,
-        param_order_count: 2u64,
-        structural_param_count: 2u64,
-        requires_empty: false,
-        scalar_requires_empty: false,
-        crash_route_count: 2u64,
-        result_is_addr64_scalar: false,
-        result_type_is_address: false,
-        image_place: 1u64,
-        storage_place: 2u64,
-        grant_accepts_image: true,
-        grant_accepts_storage: true,
-        declared_params_match_grant: true,
-        param_order_both_structural: true,
-        scalar_requires_no_wrap: true,
-        requires_declared_roots: true,
-        has_trap_truth_route: true,
-        has_abort_truth_route: true,
-        result_is_unit: true,
-        result_type_is_unit: true
+    let bad_suffix_shape: |fi|::FixedImageOpShape = |fi|::FixedImageOpShape {
+        declared_param_count: 1u64,
+        param_order_count: 1u64,
+        structural_param_count: 0u64,
+        requires_empty: true,
+        scalar_requires_empty: true,
+        crash_route_count: 0u64,
+        result_is_addr64_scalar: true,
+        result_type_is_address: true
     };
-    assert_true(|fi|::fixed_image_operation_matches(|fi|::OP_PROGRAM_STORAGE_ENTRY, storage_ok));
-
-    let storage_aliased: |fi|::FixedImageOpShape = |fi|::FixedImageOpShape {
-        declared_param_count: 2u64,
-        param_order_count: 2u64,
-        structural_param_count: 2u64,
-        requires_empty: false,
-        scalar_requires_empty: false,
-        crash_route_count: 2u64,
-        result_is_addr64_scalar: false,
-        result_type_is_address: false,
-        image_place: 1u64,
-        storage_place: 1u64,
-        grant_accepts_image: true,
-        grant_accepts_storage: true,
-        declared_params_match_grant: true,
-        param_order_both_structural: true,
-        scalar_requires_no_wrap: true,
-        requires_declared_roots: true,
-        has_trap_truth_route: true,
-        has_abort_truth_route: true,
-        result_is_unit: true,
-        result_type_is_unit: true
-    };
-    assert_true(!|fi|::fixed_image_operation_matches(|fi|::OP_PROGRAM_STORAGE_ENTRY, storage_aliased));
+    assert_true(!|fi|::fixed_image_operation_matches(|fi|::OP_RETAINED_SUFFIX_START, bad_suffix_shape));
 }
 
 public machine linear_memory_signatures_test()

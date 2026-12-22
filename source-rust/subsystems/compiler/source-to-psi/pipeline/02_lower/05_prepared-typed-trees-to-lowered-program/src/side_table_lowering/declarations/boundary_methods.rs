@@ -1854,20 +1854,16 @@ fn ensure_native_callback_inbound_boundaries(
 
 pub(super) fn checked_boundary_execution_from_intrinsic(
     intrinsic: symbol_resolved_trees::side_table::SealedBoundaryIntrinsic,
-    zeroed_element: Option<semantic_vocabulary::StructuralTypeId>,
     pinned_field: Option<(
         semantic_vocabulary::StructuralTypeId,
         semantic_vocabulary::StructuralFieldId,
     )>,
 ) -> Option<terminal_psi::CheckedBoundaryExecution> {
-    use language_core::sealed_intrinsics::{
-        ByteRunOperation, CoreResidentOperation, RunPartitionOperation, RunSliceOperation,
-    };
+    use language_core::sealed_intrinsics::CoreResidentOperation;
     use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic as Intrinsic;
     use terminal_psi::CheckedBoundaryExecution;
 
     Some(match intrinsic {
-        Intrinsic::EmptyRunRelease => CheckedBoundaryExecution::EmptyRunRelease,
         Intrinsic::ActivationPrepare => CheckedBoundaryExecution::OwnedActivation(
             language_core::sealed_intrinsics::ActivationOperation::Prepare,
         ),
@@ -1907,28 +1903,6 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
         Intrinsic::ActivationResumeLease => CheckedBoundaryExecution::OwnedActivation(
             language_core::sealed_intrinsics::ActivationOperation::ResumeLease,
         ),
-        Intrinsic::RunPartitionSplit => {
-            CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Split)
-        }
-        Intrinsic::RunPartitionMerge => {
-            CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Merge)
-        }
-        Intrinsic::RunSliceShared => CheckedBoundaryExecution::RunSlice(RunSliceOperation::Shared),
-        Intrinsic::RunSliceMutable => {
-            CheckedBoundaryExecution::RunSlice(RunSliceOperation::Mutable)
-        }
-        Intrinsic::ByteRunInitializeZeroedBytes => {
-            CheckedBoundaryExecution::ByteRun(ByteRunOperation::InitializeZeroedBytes)
-        }
-        Intrinsic::ByteRunRetireByteRun => {
-            CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetireByteRun)
-        }
-        Intrinsic::ByteRunRetirePlainRun => {
-            CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetirePlainRun)
-        }
-        Intrinsic::ZeroedRun => CheckedBoundaryExecution::ZeroedRun {
-            element: zeroed_element?,
-        },
         Intrinsic::CoreResidentInitialize => {
             CheckedBoundaryExecution::CoreResident(CoreResidentOperation::Initialize)
         }
@@ -1994,9 +1968,6 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
         Intrinsic::StaticInterruptArrivalFrame => {
             CheckedBoundaryExecution::StaticInterruptArrivalFrame
         }
-        Intrinsic::AccessInitialize => CheckedBoundaryExecution::AccessInitialize,
-        Intrinsic::AccessMoveOut => CheckedBoundaryExecution::AccessMoveOut,
-        Intrinsic::AccessRelocate => CheckedBoundaryExecution::AccessRelocate,
         Intrinsic::AccessView => CheckedBoundaryExecution::AccessView,
         Intrinsic::AlphaConsoleReadByte => CheckedBoundaryExecution::AlphaConsoleReadByte,
         Intrinsic::AlphaConsoleWriteByte => CheckedBoundaryExecution::AlphaConsoleWriteByte,
@@ -2013,8 +1984,8 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
 }
 
 // Recursively checks whether a record (or any nested field/variant/array element)
-// is linear or owns a cleanup machine, so `Run::initialize_zeroed` and
-// `Run::retire_plain` fail closed on types requiring explicit disposal.
+// is linear or owns a cleanup machine, so core resident retirement and zeroed
+// adoption fail closed on types requiring explicit disposal.
 pub(super) fn record_requires_explicit_disposal(
     context: &SideTableContext<'_>,
     record_id: semantic_vocabulary::StructuralTypeId,

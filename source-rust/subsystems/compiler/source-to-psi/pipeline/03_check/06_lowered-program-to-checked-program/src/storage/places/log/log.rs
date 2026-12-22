@@ -1675,11 +1675,7 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
-    fn is_borrowed_descriptor_root(
-        &self,
-        root: semantic_vocabulary::PlaceId,
-        allow_run: bool,
-    ) -> bool {
+    fn is_borrowed_descriptor_root(&self, root: semantic_vocabulary::PlaceId) -> bool {
         let Some(mut ty) = self.lowered.structural_place_type(root) else {
             return false;
         };
@@ -1692,8 +1688,7 @@ impl<'a> Storage<'a> {
                 continue;
             }
             let ident = self.module.identities.text(decl.declaration_identity);
-            return matches!(ident, Some("toolchain::Extent" | "toolchain::BackedRange"))
-                || (allow_run && ident == Some("toolchain::Run"));
+            return ident == Some("toolchain::BackedRange");
         }
         false
     }
@@ -1706,11 +1701,11 @@ impl<'a> Storage<'a> {
         let OperationKind::BoundaryCall { boundary, .. } = &operation.kind else {
             return false;
         };
-        let (preserves_extent_descriptor, is_run_slice, is_core_resident_view) = self
+        let (preserves_extent_descriptor, is_core_resident_view) = self
             .module
             .boundary_machine(*boundary)
             .and_then(|decl| decl.declaration.as_ref())
-            .map_or((false, false, false), |decl| {
+            .map_or((false, false), |decl| {
                 let core_resident_view = matches!(
                     decl.execution,
                     terminal_psi::CheckedBoundaryExecution::CoreResident(
@@ -1732,12 +1727,7 @@ impl<'a> Storage<'a> {
                     matches!(
                         decl.execution,
                         terminal_psi::CheckedBoundaryExecution::AccessView
-                            | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
                     ) || core_resident_view,
-                    matches!(
-                        decl.execution,
-                        terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                    ),
                     core_resident_view,
                 )
             });
@@ -1748,13 +1738,13 @@ impl<'a> Storage<'a> {
             return true;
         }
         let mut roots = roots;
-        roots.all(|root| self.is_borrowed_descriptor_root(root, is_run_slice))
+        roots.all(|root| self.is_borrowed_descriptor_root(root))
     }
 
     /// A returned value whose only mutable borrows are `AccessView` references
-    /// (such as `view_extent_mut`'s `AccessOutcome<@mutable View,
+    /// (such as `view_backing_mut_from_profile`'s `AccessOutcome<@mutable View,
     /// AccessBorrowReturn, ...>`) writes only the external backing memory
-    /// described by an `Extent`, never the `Extent` descriptor's own `base` or
+    /// described by a `BackedRange`, never the descriptor's own `base` or
     /// `length` fields after the call returns.
     fn result_preserves_borrowed_extent_descriptor(
         &self,
@@ -1768,7 +1758,7 @@ impl<'a> Storage<'a> {
             return false;
         };
         let mut roots = roots;
-        if !roots.all(|root| self.is_borrowed_descriptor_root(root, false)) {
+        if !roots.all(|root| self.is_borrowed_descriptor_root(root)) {
             return false;
         }
         let mut visited = Vec::new();

@@ -3057,7 +3057,7 @@ mod external_provider_target_tests {
         let fixed_image_row = row(
             None,
             Some(terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(
-                language_core::sealed_intrinsics::FixedImageOperation::ProgramStorageEntry,
+                language_core::sealed_intrinsics::FixedImageOperation::ProgramImageRetainedSuffixStart,
             )),
         );
         assert!(external_provider_applies_to_target(

@@ -325,10 +325,12 @@ machine build(plan: @mutable BuildPlan) {
                 "main.omg",
                 r#"use {relocated_probe}/value.omg as probe;
 use {allocation}/bump/bump.omg;
-use {omega}/language/core/memory/extent.omg as range;
+use {allocation}/main.omg as backing;
+use {omega}/language/core/memory/region.omg as memory_region;
 
 public machine probe_answer() -> u32 { |probe|::answer() }
-public machine open_bump(whole: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant) -> |bump|::Bump {
+public machine open_bump(whole: |backing|::VacantStorage) -> |bump|::Bump
+requires |memory_region|::no_wrap(whole.base, whole.length) {
     |bump|::open(whole)
 }"#,
             ),

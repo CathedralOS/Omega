@@ -45,7 +45,7 @@ public data Region<AddressSpace, Access, Fill, base: address, length: u64> [line
 // Proof predicate ensuring `base + length` does not wrap past `address::Bound`.
 public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound;
 
-public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Backed requires no_wrap(base, length) access |layout|::IssuedByAny<14, [
+public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Backed requires no_wrap(base, length) access |layout|::IssuedByAny<13, [
     |reflect|::callable(|backing|::BackingAcquisition::acquire),
     |reflect|::callable(|backing|::InitialBackingEntry::enter),
     |reflect|::callable(|backing|::VirtualMapping::activate),
@@ -58,8 +58,7 @@ public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<Add
     |reflect|::callable(|resident|::stack_backing_open),
     |reflect|::callable(|resident|::retire_plain),
     |reflect|::callable(|resident|::relocate),
-    |reflect|::callable(|resident|::relocate_in),
-    |reflect|::callable(OsPageZeroedRegionProvider::grant)
+    |reflect|::callable(|resident|::relocate_in)
 ]>;
 
 public machine Backed::measure<AddressSpace, Access, Fill, base: address, length: u64>(
@@ -71,7 +70,7 @@ public machine Backed::measure<AddressSpace, Access, Fill, base: address, length
     }
 }
 
-public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Vacant access |layout|::IssuedByAny<13, [
+public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Vacant access |layout|::IssuedByAny<12, [
     |reflect|::callable(|backing|::BackingAcquisition::acquire),
     |reflect|::callable(|backing|::InitialBackingEntry::enter),
     |reflect|::callable(attenuate_read_only),
@@ -83,22 +82,8 @@ public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<Add
     |reflect|::callable(|resident|::stack_backing_open),
     |reflect|::callable(|resident|::retire_plain),
     |reflect|::callable(|resident|::relocate),
-    |reflect|::callable(|resident|::relocate_in),
-    |reflect|::callable(OsPageZeroedRegionProvider::grant)
+    |reflect|::callable(|resident|::relocate_in)
 ]>;
-
-// Provider trait for freshly allocated, OS-guaranteed zero-filled anonymous
-// virtual memory mappings. Selected only by the platform virtual-memory
-// bindings so callers cannot fabricate `ZeroFilled` over reused or dirty memory.
-public boundary trait OsPageZeroedRegionProvider {
-    machine grant<base: address, length: u64>(
-        runtime_base: address,
-        runtime_length: u64
-    ) -> Region<ActiveVirtual, ReadWrite, ZeroFilled, base, length>
-        reaches none
-        requires runtime_base == base, runtime_length == length, base != 0, no_wrap(base, length)
-        ensures no_wrap(base, length), result in Backed, result in Vacant;
-}
 
 public machine Vacant::measure<AddressSpace, Access, Fill, base: address, length: u64>(
     region: @Region<AddressSpace, Access, Fill, base, length>

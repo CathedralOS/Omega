@@ -4900,17 +4900,9 @@ fn lower_from_side_tables_internal(
             if declaration.source.specialization.is_some()
                 || !matches!(
                     declaration.execution,
-                    CheckedBoundaryExecution::EmptyRunRelease
-                        | CheckedBoundaryExecution::RunPartition(_)
-                        | CheckedBoundaryExecution::RunSlice(_)
-                        | CheckedBoundaryExecution::ByteRun(_)
-                        | CheckedBoundaryExecution::ZeroedRun { .. }
-                        | CheckedBoundaryExecution::CoreResident(_)
+                    CheckedBoundaryExecution::CoreResident(_)
                         | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                         | CheckedBoundaryExecution::CoreEach(_)
-                        | CheckedBoundaryExecution::AccessInitialize
-                        | CheckedBoundaryExecution::AccessMoveOut
-                        | CheckedBoundaryExecution::AccessRelocate
                         | CheckedBoundaryExecution::AccessView
                 )
             {

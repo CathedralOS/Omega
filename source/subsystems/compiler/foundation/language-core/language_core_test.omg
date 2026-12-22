@@ -412,7 +412,7 @@ public machine test_build_ops_and_bundled_files()
         crashes? Trap
         terminates by |bfiles|::BUNDLED_FILE_COUNT - file_index {
         transition file_index >= |bfiles|::BUNDLED_FILE_COUNT {
-            true -> require_true(pinned_cnt == 22u64),
+            true -> require_true(pinned_cnt == 21u64),
             _ -> {
                 let f8: u8 = file_index as u8;
                 let rel: @[u8] = |bfiles|::bundled_file_core_relative_path(f8);

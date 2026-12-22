@@ -83,11 +83,6 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             core_revision::EACH,
         ),
         (
-            BundledFile::CoreExtent,
-            &["memory", "extent.omg"][..],
-            core_revision::EXTENT,
-        ),
-        (
             BundledFile::CoreRegion,
             &["memory", "region.omg"][..],
             core_revision::REGION,
@@ -231,7 +226,6 @@ fn foundation_import_digests_match_the_authenticated_library() {
         ("BF_CORE_NAT", BundledFile::CoreNat),
         ("BF_CORE_INTEGER", BundledFile::CoreInteger),
         ("BF_CORE_NUMERIC_POLICY", BundledFile::CoreNumericPolicy),
-        ("BF_CORE_RUN", BundledFile::CoreRun),
         ("BF_CORE_RESIDENT", BundledFile::CoreResident),
     ] {
         let marker = format!("|core_files|::{variant} -> {{");
@@ -304,7 +298,7 @@ fn installed_library_core_sources_match_the_authenticated_library() {
 fn installed_memory_core_sources_match_the_authenticated_library() {
     let installed_lib = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed/installed_library.omg"
+        "/../../../../../../../source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed/installed_core.omg"
     ));
     let installed_mem = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

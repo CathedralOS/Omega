@@ -1,5 +1,5 @@
 // Static helpers for building `AccessPlan` values and opening checked views
-// over memory and extents (machines.md, "Static declarations and explicit
+// over memory and backed ranges (machines.md, "Static declarations and explicit
 // state"). All inputs are passed as explicit parameters.
 
 use memory/backing.omg;

@@ -230,15 +230,16 @@ provides operations. Selecting a provider does not construct or capture a mutabl
 runtime allocator. Its state, backing, access and lifecycle must still be
 established. Explicit arena/pool instances remain ordinary library choices.
 
-For bounded storage, own an array and lend a slice of its live prefix. For dynamically supplied backing, a [typed run](core/memory/run.omg)
+For bounded storage, own an array and lend a slice of its live prefix. For dynamically supplied backing, a [typed run](allocation/run.omg)
+built over core [regions](core/memory/region.omg), [residency](core/memory/resident.omg), and [indexed custody](core/memory/each.omg)
 owns its established elements. Transfer or retire each obligation before
 returning the backing. Keep any unused tail so the original allocation can be
 reassembled exactly.
 
-The selected `Allocator` service and qualified `Allocation` carrier live in
-[core](core/memory/allocator.omg). For a caller-owned bump allocator, import
-`{allocation}/bump/bump.omg` and call `|bump|::open(backing)` on an extent
-carrying the `Granted` and `Vacant` domains. See [collection design](../../wiki/development/collections.md#dense-and-sparse-collections-over-allocated-backing).
+The `Allocator` trait and `Allocation` carrier live in
+[`omega::allocation`](allocation/allocator.omg). For a caller-owned bump allocator, import
+`{allocation}/bump/bump.omg` and call `|bump|::open(backing)` on a vacant
+extent. See [collection design](../../wiki/development/collections.md#dense-and-sparse-collections-over-allocated-backing).
 
 ## Core indexing
 

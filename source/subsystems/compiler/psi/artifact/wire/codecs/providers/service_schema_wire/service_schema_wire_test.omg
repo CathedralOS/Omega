@@ -292,26 +292,26 @@ public machine service_surface_header()
 public machine service_method_signature()
     satisfies ServiceSchemaWireTests::run
     crashes? Trap {
-    // ProgramStorageEntry::enter from Rust codegen_heavy --emit-psi.
-    let fixture: [u8; 86] = "\0\x05\0\0\0enter\x13\0\0\0ProgramStorageEntry\0\x01\0\0\0\x02\0\0\0\x02\0\0\0\x02\0\0\0\x02\0\0\0\xF7\xAE\x18_\xEA\xA5\xD3\xB1\xB8\x99\xEAx\x1D\x85\x8B\xF8\x8F\x19\xED\x81\xB1\xDB\xCB5\xA6[\xE6]\xBFJ\x1F/";
+    // HostedProgramEntry::enter header wire layout roundtrip.
+    let fixture: [u8; 85] = "\0\x05\0\0\0enter\x12\0\0\0HostedProgramEntry\0\x01\0\0\0\x02\0\0\0\x02\0\0\0\x02\0\0\0\x02\0\0\0\xF7\xAE\x18_\xEA\xA5\xD3\xB1\xB8\x99\xEAx\x1D\x85\x8B\xF8\x8F\x19\xED\x81\xB1\xDB\xCB5\xA6[\xE6]\xBFJ\x1F/";
     let read: |method|::DecodedHeader = |method|::decode_header(@fixture[..], 0);
-    assert_true(read.code == |ssw|::OK && read.offset == 86 && read.value.completion == |method|::COMPLETION_NORMAL_RETURN);
-    assert_true(read.name.start == 5 && read.name.len == 5 && read.requirement_owner.start == 14 && read.requirement_owner.len == 19);
+    assert_true(read.code == |ssw|::OK && read.offset == 85 && read.value.completion == |method|::COMPLETION_NORMAL_RETURN);
+    assert_true(read.name.start == 5 && read.name.len == 5 && read.requirement_owner.start == 14 && read.requirement_owner.len == 18);
     assert_true(!read.value.has_owner_package && read.value.requirement_identity == 1 && read.value.parameter_count == 2);
-    assert_true(read.parameter_types.start == 46 && read.parameter_types.count == 2);
+    assert_true(read.parameter_types.start == 45 && read.parameter_types.count == 2);
     assert_true(read.value.declared_type_signature[0] == 247 && read.value.declared_type_signature[31] == 47);
     let ids: [u32; 2] = [2, 2];
-    mutable buf: [u8; 90];
-    let written: |ssw|::WireCursor = |method|::encode_header(@mutable buf[..], 4, @read.value, "enter", "ProgramStorageEntry", @ids[..]);
-    assert_true(written.code == |ssw|::OK && written.offset == 90 && same_bytes(@buf[4..90], @fixture[..], 0));
-    assert_true(|method|::decode_header(@buf[..89], 4).code == |ssw|::ERR_UNEXPECTED_END);
+    mutable buf: [u8; 89];
+    let written: |ssw|::WireCursor = |method|::encode_header(@mutable buf[..], 4, @read.value, "enter", "HostedProgramEntry", @ids[..]);
+    assert_true(written.code == |ssw|::OK && written.offset == 89 && same_bytes(@buf[4..89], @fixture[..], 0));
+    assert_true(|method|::decode_header(@buf[..88], 4).code == |ssw|::ERR_UNEXPECTED_END);
     assert_true(|method|::decode_header(@buf[..], 18446744073709551615u64).code == |ssw|::ERR_UNEXPECTED_END);
     buf[4] = 255;
     assert_true(|method|::decode_header(@buf[..], 4).code == |ssw|::ERR_INVALID_TAG);
-    let short: |ssw|::WireCursor = |method|::encode_header(@mutable buf[..89], 4, @read.value, "enter", "ProgramStorageEntry", @ids[..]);
+    let short: |ssw|::WireCursor = |method|::encode_header(@mutable buf[..88], 4, @read.value, "enter", "HostedProgramEntry", @ids[..]);
     assert_true(short.code == |ssw|::ERR_BUFFER_TOO_SMALL && short.offset == 4 && buf[4] == 255);
     buf[4] = |method|::COMPLETION_PROCESS_EXIT;
-    buf[37] = 3;
+    buf[36] = 3;
     assert_true(|method|::decode_header(@buf[..], 4).code == |ssw|::ERR_INVALID_BOOLEAN);
     buf[18] = 255;
     assert_true(|method|::decode_header(@buf[..], 4).code == |ssw|::ERR_INVALID_UTF8);

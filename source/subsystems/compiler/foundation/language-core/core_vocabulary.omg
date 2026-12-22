@@ -56,10 +56,6 @@ public const CV_REFLECTION: u8 = 47u8;
 public const CV_ACCESS_POLICY: u8 = 48u8;
 public const CV_ACCESS_POLICY_PLAN: u8 = 49u8;
 public const CV_ACCESS_PLAN: u8 = 50u8;
-public const CV_EXTENT: u8 = 51u8;
-public const CV_EXTENT_DOMAIN: u8 = 52u8;
-public const CV_PROGRAM_STORAGE_ENTRY: u8 = 53u8;
-public const CV_RUN: u8 = 54u8;
 public const CV_ASSEMBLY_EFFECT: u8 = 56u8;
 public const CV_EXTERNAL_BINDING: u8 = 57u8;
 public const CV_INTEGER_CARRIER: u8 = 58u8;
@@ -113,10 +109,6 @@ public const EXT_BIND_FOREIGN: u8 = 1u8;
 public const EXT_BIND_DLL_IMPORT: u8 = 2u8;
 public const EXT_BIND_FOREIGN_EXPORT: u8 = 3u8;
 
-public const EXTENT_DOM_VACANT: u8 = 0u8;
-public const EXTENT_DOM_RESIDENT: u8 = 1u8;
-public const EXTENT_DOM_GRANTED: u8 = 2u8;
-
 public const REFL_SCHEMA: u8 = 0u8;
 public const REFL_FIELDS: u8 = 1u8;
 public const REFL_FIELD_COLLECTION: u8 = 2u8;
@@ -157,7 +149,6 @@ public const CS_FLOAT_OPERATIONS: u8 = 4u8;
 public const CS_FLOAT_FORMAT: u8 = 5u8;
 public const CS_FLOAT_MEANING: u8 = 6u8;
 public const CS_LAYOUT: u8 = 7u8;
-public const CS_RUN: u8 = 8u8;
 public const CS_CODE_LAYOUT: u8 = 9u8;
 public const CS_FOUNDATION: u8 = 10u8;
 
@@ -237,29 +228,6 @@ public machine core_vocabulary_is_natural_fuel_lemma(
 ) -> bool8
     reaches none {
     v.tag >= CV_NATURAL_FUEL_BOUND && v.tag <= CV_NATURAL_FUEL_INDUCTION_STEP
-}
-
-public machine extent_domain_name(
-    dom: u8
-) -> @[u8]
-    reaches none {
-    match dom {
-        0u8 -> "Vacant",
-        1u8 -> "Resident",
-        2u8 -> "Granted",
-        _ -> ""
-    }
-}
-
-public machine core_vocabulary_is_extent_domain_named(
-    v: CoreVocabulary,
-    name: @[u8]
-) -> bool8
-    reaches none {
-    match v.tag == CV_EXTENT_DOMAIN {
-        true -> v.sub <= EXTENT_DOM_GRANTED && bytes_eq(extent_domain_name(v.sub), name),
-        _ -> false
-    }
 }
 
 public machine reflection_is_declaration_query(
@@ -394,7 +362,6 @@ public machine core_source_file(
         5u8 -> "float/float_format.omg",
         6u8 -> "float/float_meaning.omg",
         7u8 -> "memory/layout.omg",
-        8u8 -> "memory/run.omg",
         9u8 -> "hardware/code_layout.omg",
         10u8 -> "proof/foundation.omg",
         _ -> ""
@@ -415,7 +382,6 @@ public machine core_source_from_file(
         bytes_eq(file, "float/float_meaning.omg") -> CoreSourceResult { found: true, source: CS_FLOAT_MEANING },
         bytes_eq(file, "proof/foundation.omg") -> CoreSourceResult { found: true, source: CS_FOUNDATION },
         bytes_eq(file, "memory/layout.omg") -> CoreSourceResult { found: true, source: CS_LAYOUT },
-        bytes_eq(file, "memory/run.omg") -> CoreSourceResult { found: true, source: CS_RUN },
         bytes_eq(file, "hardware/code_layout.omg") -> CoreSourceResult { found: true, source: CS_CODE_LAYOUT },
         _ -> CoreSourceResult { found: false, source: 0u8 }
     }
@@ -426,17 +392,16 @@ public machine core_source_bundled(
 ) -> CoreSourceResult
     reaches none {
     match bundled_file {
-        1u8 -> CoreSourceResult { found: true, source: CS_ACTIVATION },
-        5u8 -> CoreSourceResult { found: true, source: CS_ATOMIC },
-        9u8 -> CoreSourceResult { found: true, source: CS_MEASURE },
-        36u8 -> CoreSourceResult { found: true, source: CS_RELATION },
-        18u8 -> CoreSourceResult { found: true, source: CS_FLOAT_OPERATIONS },
-        16u8 -> CoreSourceResult { found: true, source: CS_FLOAT_FORMAT },
-        17u8 -> CoreSourceResult { found: true, source: CS_FLOAT_MEANING },
-        19u8 -> CoreSourceResult { found: true, source: CS_FOUNDATION },
-        23u8 -> CoreSourceResult { found: true, source: CS_LAYOUT },
-        39u8 -> CoreSourceResult { found: true, source: CS_RUN },
-        7u8 -> CoreSourceResult { found: true, source: CS_CODE_LAYOUT },
+        |bf|::BF_CORE_ACTIVATION -> CoreSourceResult { found: true, source: CS_ACTIVATION },
+        |bf|::BF_CORE_ATOMIC -> CoreSourceResult { found: true, source: CS_ATOMIC },
+        |bf|::BF_CORE_MEASURE -> CoreSourceResult { found: true, source: CS_MEASURE },
+        |bf|::BF_CORE_RELATION -> CoreSourceResult { found: true, source: CS_RELATION },
+        |bf|::BF_CORE_FLOAT_OPERATIONS -> CoreSourceResult { found: true, source: CS_FLOAT_OPERATIONS },
+        |bf|::BF_CORE_FLOAT_FORMAT -> CoreSourceResult { found: true, source: CS_FLOAT_FORMAT },
+        |bf|::BF_CORE_FLOAT_MEANING -> CoreSourceResult { found: true, source: CS_FLOAT_MEANING },
+        |bf|::BF_CORE_FOUNDATION -> CoreSourceResult { found: true, source: CS_FOUNDATION },
+        |bf|::BF_CORE_LAYOUT -> CoreSourceResult { found: true, source: CS_LAYOUT },
+        |bf|::BF_CORE_CODE_LAYOUT -> CoreSourceResult { found: true, source: CS_CODE_LAYOUT },
         _ -> CoreSourceResult { found: false, source: 0u8 }
     }
 }
@@ -463,8 +428,7 @@ public machine core_vocabulary_classify_bundled(
 ) -> CoreVocabularyResult
     reaches none {
     transition bundled_file {
-        // BF_CORE_ASSEMBLY (2)
-        2u8 -> {
+        |bf|::BF_CORE_ASSEMBLY -> {
             transition {
                 bytes_eq(declaration, "InterruptControl") -> found_cv(CV_INTERRUPT_CONTROL_SERVICE, 0u8),
                 bytes_eq(declaration, "RootMemoryAccess") -> found_cv(CV_ROOT_MEMORY_ACCESS_SERVICE, 0u8),
@@ -473,8 +437,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_ASSEMBLY_MODEL (3)
-        3u8 -> {
+        |bf|::BF_CORE_ASSEMBLY_MODEL -> {
             transition {
                 bytes_eq(declaration, "port_written") -> found_cv(CV_ASSEMBLY_EFFECT, ASM_EFF_PORT_WRITTEN),
                 bytes_eq(declaration, "model_specific_written") -> found_cv(CV_ASSEMBLY_EFFECT, ASM_EFF_MODEL_SPECIFIC_WRITTEN),
@@ -482,16 +445,14 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_CODE_SEGMENT (8)
-        8u8 -> {
+        |bf|::BF_CORE_CODE_SEGMENT -> {
             transition {
                 bytes_eq(declaration, "reload_code_segment") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_RELOAD_CODE),
                 bytes_eq(declaration, "read_code_selector") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_READ_CODE),
                 _ -> none_cv()
             }
         },
-        // BF_CORE_MEASURE (9)
-        9u8 -> {
+        |bf|::BF_CORE_MEASURE -> {
             transition {
                 bytes_eq(declaration, "Measure") -> found_cv(CV_MEASURE, 0u8),
                 bytes_eq(declaration, "IntervalSet") -> found_cv(CV_INTERVAL_SET, 0u8),
@@ -499,8 +460,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_DATA_SEGMENT (10)
-        10u8 -> {
+        |bf|::BF_CORE_DATA_SEGMENT -> {
             transition {
                 bytes_eq(declaration, "reload_data_segments") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_RELOAD_DATA),
                 bytes_eq(declaration, "read_data_selector") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_READ_DATA),
@@ -511,19 +471,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_EXTENT (12)
-        12u8 -> {
-            transition {
-                bytes_eq(declaration, "Extent") -> found_cv(CV_EXTENT, 0u8),
-                bytes_eq(declaration, "Extent::Vacant") -> found_cv(CV_EXTENT_DOMAIN, EXTENT_DOM_VACANT),
-                bytes_eq(declaration, "Extent::Resident") -> found_cv(CV_EXTENT_DOMAIN, EXTENT_DOM_RESIDENT),
-                bytes_eq(declaration, "Extent::Granted") -> found_cv(CV_EXTENT_DOMAIN, EXTENT_DOM_GRANTED),
-                bytes_eq(declaration, "ProgramStorageEntry") -> found_cv(CV_PROGRAM_STORAGE_ENTRY, 0u8),
-                _ -> none_cv()
-            }
-        },
-        // BF_CORE_EXTERNAL_BINDING (13)
-        13u8 -> {
+        |bf|::BF_CORE_EXTERNAL_BINDING -> {
             transition {
                 bytes_eq(declaration, "FunctionFieldBinding") -> found_cv(CV_EXTERNAL_BINDING, EXT_BIND_FUNCTION_FIELD),
                 bytes_eq(declaration, "ForeignBinding") -> found_cv(CV_EXTERNAL_BINDING, EXT_BIND_FOREIGN),
@@ -532,8 +480,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_FILESYSTEM_AUTHORITY (14)
-        14u8 -> {
+        |bf|::BF_CORE_FILESYSTEM_AUTHORITY -> {
             transition {
                 bytes_eq(declaration, "FilesystemContentRead") -> found_cv(CV_FILESYSTEM_SERVICE, FS_SVC_CONTENT_READ),
                 bytes_eq(declaration, "FilesystemContentWrite") -> found_cv(CV_FILESYSTEM_SERVICE, FS_SVC_CONTENT_WRITE),
@@ -544,8 +491,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_FLOAT_FORMAT (16)
-        16u8 -> {
+        |bf|::BF_CORE_FLOAT_FORMAT -> {
             transition {
                 bytes_eq(declaration, "FloatFormat") -> found_cv(CV_FLOAT_FORMAT, 0u8),
                 bytes_eq(declaration, "FloatFormat::BINARY32") -> found_cv(CV_FLOAT_BINARY32, 0u8),
@@ -553,22 +499,19 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_FLOAT_MEANING (17)
-        17u8 -> {
+        |bf|::BF_CORE_FLOAT_MEANING -> {
             transition {
                 bytes_eq(declaration, "FloatMeaning") -> found_cv(CV_FLOAT_MEANING, 0u8),
                 _ -> none_cv()
             }
         },
-        // BF_CORE_FLOAT_OPERATIONS (18)
-        18u8 -> {
+        |bf|::BF_CORE_FLOAT_OPERATIONS -> {
             transition {
                 bytes_eq(declaration, "FloatClass") -> found_cv(CV_FLOAT_CLASS, 0u8),
                 _ -> none_cv()
             }
         },
-        // BF_CORE_INTEGER (21)
-        21u8 -> {
+        |bf|::BF_CORE_INTEGER -> {
             transition {
                 bytes_eq(declaration, "carrier") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_QUERY),
                 bytes_eq(declaration, "Carrier") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_CARRIER),
@@ -583,8 +526,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_INTERRUPT (22)
-        22u8 -> {
+        |bf|::BF_CORE_INTERRUPT -> {
             transition {
                 bytes_eq(declaration, "InterruptEntry") -> found_cv(CV_INTERRUPT_ENTRY_SERVICE, 0u8),
                 bytes_eq(declaration, "InterruptAcknowledgement") -> found_cv(CV_INTERRUPT_ACK, 0u8),
@@ -594,8 +536,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_LAYOUT (23)
-        23u8 -> {
+        |bf|::BF_CORE_LAYOUT -> {
             transition {
                 bytes_eq(declaration, "PrivateCallbackSlot") -> found_cv(CV_PRIVATE_CALLBACK_SLOT, 0u8),
                 bytes_eq(declaration, "AccessCustody") -> found_cv(CV_ACCESS_CUSTODY, 0u8),
@@ -606,8 +547,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_NAT (24)
-        24u8 -> {
+        |bf|::BF_CORE_NAT -> {
             transition {
                 bytes_eq(declaration, "Nat") -> found_cv(CV_PROOF_NATURAL, 0u8),
                 bytes_eq(declaration, "succ_of_sub_between") -> found_cv(CV_NATURAL_FUEL_BOUND, 0u8),
@@ -620,15 +560,13 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_NATIVE_EXECUTION_AUTHORITY (25)
-        25u8 -> {
+        |bf|::BF_CORE_NATIVE_EXECUTION_AUTHORITY -> {
             transition {
                 bytes_eq(declaration, "NativeImageLoad") -> found_cv(CV_NATIVE_IMAGE_LOAD_SERVICE, 0u8),
                 _ -> none_cv()
             }
         },
-        // BF_CORE_NETWORK_AUTHORITY (26)
-        26u8 -> {
+        |bf|::BF_CORE_NETWORK_AUTHORITY -> {
             transition {
                 bytes_eq(declaration, "Network") -> found_cv(CV_NETWORK_SERVICE, NET_SVC_NETWORK),
                 bytes_eq(declaration, "NetworkResolveName") -> found_cv(CV_NETWORK_SERVICE, NET_SVC_RESOLVE_NAME),
@@ -639,15 +577,13 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_NEVER (27)
-        27u8 -> {
+        |bf|::BF_CORE_NEVER -> {
             transition {
                 bytes_eq(declaration, "Never") -> found_cv(CV_NEVER, 0u8),
                 _ -> none_cv()
             }
         },
-        // BF_CORE_NUMERIC_POLICY (28)
-        28u8 -> {
+        |bf|::BF_CORE_NUMERIC_POLICY -> {
             transition {
                 bytes_eq(declaration, "Wrapping") -> found_cv(CV_WRAPPING_POLICY, 0u8),
                 bytes_eq(declaration, "Saturating") -> found_cv(CV_SATURATING_POLICY, 0u8),
@@ -655,8 +591,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_PROCESS_AUTHORITY (29)
-        29u8 -> {
+        |bf|::BF_CORE_PROCESS_AUTHORITY -> {
             transition {
                 bytes_eq(declaration, "StandardInput") -> found_cv(CV_STANDARD_INPUT_SERVICE, 0u8),
                 bytes_eq(declaration, "StandardOutput") -> found_cv(CV_STANDARD_OUTPUT_SERVICE, 0u8),
@@ -665,15 +600,13 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_PROCESS_EXIT (30)
-        30u8 -> {
+        |bf|::BF_CORE_PROCESS_EXIT -> {
             transition {
                 bytes_eq(declaration, "ProcessExit") -> found_cv(CV_PROCESS_EXIT_SERVICE, 0u8),
                 _ -> none_cv()
             }
         },
-        // BF_CORE_REFLECT (35)
-        35u8 -> {
+        |bf|::BF_CORE_REFLECT -> {
             transition {
                 bytes_eq(declaration, "schema") -> found_cv(CV_REFLECTION, REFL_SCHEMA),
                 bytes_eq(declaration, "fields") -> found_cv(CV_REFLECTION, REFL_FIELDS),
@@ -695,37 +628,26 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_REPRESENTATION (38)
-        38u8 -> {
+        |bf|::BF_CORE_REPRESENTATION -> {
             transition {
                 bytes_eq(declaration, "OpaqueRepresentation") -> found_cv(CV_OPAQUE_REPRESENTATION, 0u8),
                 _ -> none_cv()
             }
         },
-        // BF_CORE_RUN (39)
-        39u8 -> {
-            transition {
-                bytes_eq(declaration, "Run") -> found_cv(CV_RUN, 0u8),
-                _ -> none_cv()
-            }
-        },
-        // BF_CORE_STATIC_INTERRUPT (40)
-        40u8 -> {
+        |bf|::BF_CORE_STATIC_INTERRUPT -> {
             transition {
                 bytes_eq(declaration, "StaticInterruptCompletionPermit") -> found_cv(CV_STATIC_INTERRUPT_COMPLETION_PERMIT, 0u8),
                 _ -> none_cv()
             }
         },
-        // BF_CORE_TASK_REGISTER (42)
-        42u8 -> {
+        |bf|::BF_CORE_TASK_REGISTER -> {
             transition {
                 bytes_eq(declaration, "activate_task_register") -> found_cv(CV_TASK_REGISTER, TASK_REG_ACTIVATE),
                 bytes_eq(declaration, "read_task_register") -> found_cv(CV_TASK_REGISTER, TASK_REG_READ),
                 _ -> none_cv()
             }
         },
-        // BF_CORE_UNSAFE (44)
-        44u8 -> {
+        |bf|::BF_CORE_UNSAFE -> {
             transition {
                 bytes_eq(declaration, "Unsafe") -> found_cv(CV_UNSAFE_SERVICE, 0u8),
                 bytes_eq(declaration, "RawMemoryRead") -> found_cv(CV_UNSAFE_ATOM, UNSAFE_RAW_MEMORY_READ),
@@ -735,8 +657,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_WAIT_WAKE (45)
-        45u8 -> {
+        |bf|::BF_CORE_WAIT_WAKE -> {
             transition {
                 bytes_eq(declaration, "WaitWake") -> found_cv(CV_WAIT_WAKE_SERVICE, 0u8),
                 _ -> none_cv()
@@ -837,14 +758,6 @@ public machine core_vocabulary_bundled_file(
         48u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
         49u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
         50u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
-        51u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_EXTENT },
-        52u8 ->
-            match vocab.sub <= EXTENT_DOM_GRANTED {
-                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_EXTENT },
-                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
-            },
-        53u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_EXTENT },
-        54u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_RUN },
         56u8 ->
             match vocab.sub <= ASM_EFF_ATOMIC_RELEASE_WRITTEN {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY_MODEL },
@@ -980,16 +893,6 @@ public machine core_vocabulary_declaration_name(
         48u8 -> "AccessPolicy",
         49u8 -> "AccessPolicy::plan",
         50u8 -> "AccessPlan",
-        51u8 -> "Extent",
-        52u8 ->
-            match vocab.sub {
-                0u8 -> "Extent::Vacant",
-                1u8 -> "Extent::Resident",
-                2u8 -> "Extent::Granted",
-                _ -> ""
-            },
-        53u8 -> "ProgramStorageEntry",
-        54u8 -> "Run",
         56u8 ->
             match vocab.sub {
                 0u8 -> "port_written",

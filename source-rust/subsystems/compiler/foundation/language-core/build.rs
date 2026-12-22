@@ -20,7 +20,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("ALPHA_PRIMITIVES", &["alpha_primitives.omg"]),
         ("BACKING", &["memory", "backing.omg"]),
         ("EACH", &["memory", "each.omg"]),
-        ("EXTENT", &["memory", "extent.omg"]),
         (
             "FILESYSTEM_AUTHORITY",
             &["authority", "filesystem_authority.omg"],

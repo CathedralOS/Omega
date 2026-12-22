@@ -6,7 +6,7 @@ use {wire}/hashes/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/image/entry_contract.omg as ec;
 
-// ProgramStorageEntryRootRole tags (1..=5, matching v4 identity wire tags).
+// Entry root role tags (1..=5, matching v4 identity wire tags).
 public const ROLE_IMAGE: u8 = 1;
 public const ROLE_INITIAL_STORAGE: u8 = 2;
 public const ROLE_EFI_BOOT_SESSION: u8 = 3;

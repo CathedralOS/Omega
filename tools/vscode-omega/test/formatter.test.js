@@ -43,13 +43,13 @@ test('indents nested blocks and normalizes operator spacing', () => {
 
 test('preserves use paths, import aliases, lifetimes, borrows and generics', () => {
   const input = [
-    'use   {omega}/language/core/memory/extent.omg   as   range;',
+    'use   {omega}/language/core/memory/region.omg   as   range;',
     'use   main.omg   as   backing;',
     '',
     'public data   ActivationClaim   [linear];',
     'public data   VecCell   {value:u32;}',
     'public data   Empty   {}',
-    'public machine with_alias<\'storage>(desc:@mutable   Dependency<\'storage>,alias:@\'storage   [u8])->@|range|::Extent{',
+    'public machine with_alias<\'storage>(desc:@mutable   Dependency<\'storage>,alias:@\'storage   [u8])->@|range|::Region{',
     'let   v:u64=|integer|::max::<u64>();',
     'let   s:@[u8]=items[1..];',
     'let   neg:i64=-1i64;',
@@ -61,13 +61,13 @@ test('preserves use paths, import aliases, lifetimes, borrows and generics', () 
   ].join('\n');
 
   const expected = [
-    'use {omega}/language/core/memory/extent.omg as range;',
+    'use {omega}/language/core/memory/region.omg as range;',
     'use main.omg as backing;',
     '',
     'public data ActivationClaim [linear];',
     'public data VecCell { value: u32; }',
     'public data Empty {}',
-    'public machine with_alias<\'storage>(desc: @mutable Dependency<\'storage>, alias: @\'storage [u8]) -> @|range|::Extent {',
+    'public machine with_alias<\'storage>(desc: @mutable Dependency<\'storage>, alias: @\'storage [u8]) -> @|range|::Region {',
     '    let v: u64 = |integer|::max::<u64>();',
     '    let s: @[u8] = items[1..];',
     '    let neg: i64 = -1i64;',

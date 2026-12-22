@@ -224,10 +224,8 @@ pub(super) fn index_scoped_aliases(
                 | BundledFile::CoreMeasure
                 | BundledFile::CoreInteger
                 | BundledFile::CoreNumericPolicy
-                | BundledFile::CoreRun
                 | BundledFile::CoreResident
                 | BundledFile::CoreEach
-                | BundledFile::CoreExtent
                 | BundledFile::CoreUnsafe
                 | BundledFile::CoreRelation
                 | BundledFile::CoreAccess),
@@ -1073,8 +1071,8 @@ fn sealed_boundary_intrinsic(
     name: &str,
 ) -> Option<symbol_resolved_trees::side_table::SealedBoundaryIntrinsic> {
     use language_core::sealed_intrinsics::{
-        AlphaOperation, ByteRunOperation, CompilerPrimitive, PlacementContent, PlacementOperation,
-        RunPartitionOperation, RunSliceOperation, SealedIntrinsic, SealedIntrinsicCatalog,
+        AlphaOperation, CompilerPrimitive, PlacementContent, PlacementOperation, SealedIntrinsic,
+        SealedIntrinsicCatalog,
     };
     use language_core::static_interrupts::StaticInterruptOperation;
     use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic;
@@ -1083,7 +1081,6 @@ fn sealed_boundary_intrinsic(
     // Catalog filter: non-boundary intrinsics fail closed to `None`.
     #[allow(clippy::wildcard_enum_match_arm)]
     Some(match classified {
-        SealedIntrinsic::EmptyRunRelease => SealedBoundaryIntrinsic::EmptyRunRelease,
         SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleReadByte) => {
             SealedBoundaryIntrinsic::AlphaConsoleReadByte
         }
@@ -1107,30 +1104,6 @@ fn sealed_boundary_intrinsic(
                 Op::LeaseGetMutable => SealedBoundaryIntrinsic::ActivationLeaseGetMutable,
                 Op::ResumeLease => SealedBoundaryIntrinsic::ActivationResumeLease,
             }
-        }
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
-            RunPartitionOperation::Split,
-        )) => SealedBoundaryIntrinsic::RunPartitionSplit,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
-            RunPartitionOperation::Merge,
-        )) => SealedBoundaryIntrinsic::RunPartitionMerge,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunSlice(
-            RunSliceOperation::Shared,
-        )) => SealedBoundaryIntrinsic::RunSliceShared,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunSlice(
-            RunSliceOperation::Mutable,
-        )) => SealedBoundaryIntrinsic::RunSliceMutable,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
-            ByteRunOperation::InitializeZeroedBytes,
-        )) => SealedBoundaryIntrinsic::ByteRunInitializeZeroedBytes,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
-            ByteRunOperation::RetireByteRun,
-        )) => SealedBoundaryIntrinsic::ByteRunRetireByteRun,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
-            ByteRunOperation::RetirePlainRun,
-        )) => SealedBoundaryIntrinsic::ByteRunRetirePlainRun,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ZeroedRun) => {
-            SealedBoundaryIntrinsic::ZeroedRun
         }
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(operation)) => {
             use language_core::sealed_intrinsics::CoreResidentOperation as Op;
@@ -1177,14 +1150,9 @@ fn sealed_boundary_intrinsic(
             SealedBoundaryIntrinsic::StaticInterruptArrivalFrame
         }
         SealedIntrinsic::PlacementLifecycle {
-            operation,
-            content: PlacementContent::Resident | PlacementContent::Run,
-        } => match operation {
-            PlacementOperation::Initialize => SealedBoundaryIntrinsic::AccessInitialize,
-            PlacementOperation::MoveOut => SealedBoundaryIntrinsic::AccessMoveOut,
-            PlacementOperation::Relocate => SealedBoundaryIntrinsic::AccessRelocate,
-            PlacementOperation::View => SealedBoundaryIntrinsic::AccessView,
-        },
+            operation: PlacementOperation::View,
+            content: PlacementContent::Resident,
+        } => SealedBoundaryIntrinsic::AccessView,
         SealedIntrinsic::ActivationClaim(operation) => {
             use language_core::sealed_intrinsics::ActivationClaimOperation as ClaimOp;
             match operation {
@@ -1266,28 +1234,6 @@ fn index_item(
                 ) == Some(SealedIntrinsic::LayoutStorageData)
             {
                 sink.side_table.layout_storage_symbols.push(data_symbol);
-            }
-            if data.name.as_str(ast) == "Extent"
-                && symbols.builtin_modules.iter().any(|&(module_sym, file)| {
-                    module_sym == parent_scope && file == BundledFile::CoreExtent
-                })
-            {
-                let mut base_ordinal = None;
-                let mut length_ordinal = None;
-                let mut field_ordinal = 0u32;
-                for member in ast.items.data_members(data.members) {
-                    if let syntax_trees::item::DataMember::Field(field) = member {
-                        match field.name.as_str(ast) {
-                            "base" => base_ordinal = Some(field_ordinal),
-                            "length" => length_ordinal = Some(field_ordinal),
-                            _ => {}
-                        }
-                        field_ordinal += 1;
-                    }
-                }
-                if let (Some(base), Some(length)) = (base_ordinal, length_ordinal) {
-                    sink.side_table.extent_field_ordinals = Some((base, length));
-                }
             }
             index_type_parameters(
                 ast,

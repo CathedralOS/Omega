@@ -357,7 +357,7 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
                     mnemonic
                 );
                 let wrong_file: |packed_intrinsics|::PackedSealedClassification = |packed_intrinsics|::packed_integer_classify_bundled(
-                    |bundled_files|::BF_CORE_RUN,
+                    |bundled_files|::BF_CORE_RESIDENT,
                     mnemonic
                 );
                 let requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(primitive_id);

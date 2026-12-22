@@ -18,7 +18,6 @@ public const SI_LAYOUT_TARGET_FACTS: u8 = 6u8;
 public const SI_OWNED_ACTIVATION: u8 = 7u8;
 public const SI_ACTIVATION_CLAIM: u8 = 8u8;
 public const SI_ACTIVATION_CLAIM_DATA: u8 = 9u8;
-public const SI_EMPTY_RUN_RELEASE: u8 = 10u8;
 public const SI_PRIVATE_LAYOUT_PLACEMENT: u8 = 11u8;
 public const SI_PLACED_PRIMITIVE: u8 = 12u8;
 public const SI_PLACEMENT_LIFECYCLE: u8 = 13u8;
@@ -45,10 +44,6 @@ public const CP_FLOAT_PROJECTION: u8 = 3u8;
 public const CP_FLOAT_SEMANTICS: u8 = 4u8;
 public const CP_NATURAL_RANKING: u8 = 5u8;
 public const CP_COLLECTION: u8 = 6u8;
-public const CP_RUN_PARTITION: u8 = 7u8;
-public const CP_RUN_SLICE: u8 = 8u8;
-public const CP_BYTE_RUN: u8 = 9u8;
-public const CP_ZEROED_RUN: u8 = 10u8;
 public const CP_NATIVE_BORROW: u8 = 11u8;
 public const CP_SCALAR_BIT: u8 = 12u8;
 public const CP_BYTE_WORD_ACCESS: u8 = 13u8;
@@ -118,16 +113,6 @@ public const COLL_BORROW_ARRAY: u8 = 9u8;
 public const COLL_BORROW_ARRAY_MUT: u8 = 10u8;
 public const COLL_WRITE_ARRAY: u8 = 11u8;
 
-public const RUN_PART_SPLIT: u8 = 0u8;
-public const RUN_PART_MERGE: u8 = 1u8;
-
-public const RUN_SLICE_SHARED: u8 = 0u8;
-public const RUN_SLICE_MUTABLE: u8 = 1u8;
-
-public const BYTE_RUN_INIT_ZEROED: u8 = 0u8;
-public const BYTE_RUN_RETIRE_BYTE: u8 = 1u8;
-public const BYTE_RUN_RETIRE_PLAIN: u8 = 2u8;
-
 public const PLACED_PRIM_READ: u8 = 0u8;
 public const PLACED_PRIM_WRITE: u8 = 1u8;
 public const PLACED_PRIM_TAKE: u8 = 2u8;
@@ -139,13 +124,11 @@ public const PLACEMENT_OP_VIEW: u8 = 2u8;
 public const PLACEMENT_OP_RELOCATE: u8 = 3u8;
 
 public const PLACEMENT_CONTENT_RESIDENT: u8 = 0u8;
-public const PLACEMENT_CONTENT_RUN: u8 = 1u8;
 
 public const HOSTED_OP_CONSOLE_WRITE_BYTE: u8 = 0u8;
 public const HOSTED_OP_CONSOLE_READ_BYTE: u8 = 1u8;
 public const HOSTED_OP_PROCESS_EXIT: u8 = 2u8;
 
-public const FIXED_IMG_PROGRAM_STORAGE_ENTRY: u8 = 0u8;
 public const FIXED_IMG_RETAINED_SUFFIX_START: u8 = 1u8;
 
 public const WASM_OP_MEMORY_GROW: u8 = 0u8;
@@ -237,8 +220,7 @@ public machine sealed_intrinsic_specializes_bodyless_header(
     si: SealedIntrinsic
 ) -> bool8
     reaches none {
-    si.tag == SI_OWNED_ACTIVATION || si.tag == SI_EMPTY_RUN_RELEASE || si.tag == SI_STATIC_INTERRUPT || (si.tag == SI_COMPILER_PRIMITIVE && (si.sub == CP_RUN_PARTITION
-        || si.sub == CP_RUN_SLICE || si.sub == CP_BYTE_RUN || si.sub == CP_ZEROED_RUN || si.sub == CP_CORE_RESIDENT || si.sub == CP_COLLECTION))
+    si.tag == SI_OWNED_ACTIVATION || si.tag == SI_STATIC_INTERRUPT || (si.tag == SI_COMPILER_PRIMITIVE && (si.sub == CP_CORE_RESIDENT || si.sub == CP_COLLECTION))
 }
 
 public machine alpha_is_target(
@@ -324,9 +306,6 @@ public machine sealed_intrinsic_classify_bundled(
             transition {
                 bytes_eq(declaration, "view") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
                 bytes_eq(declaration, "view_mut") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
-                bytes_eq(declaration, "view_resident_mut") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
-                bytes_eq(declaration, "initialize_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_INITIALIZE, PLACEMENT_CONTENT_RESIDENT),
-                bytes_eq(declaration, "extract_resident") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_MOVE_OUT, PLACEMENT_CONTENT_RESIDENT),
                 bytes_eq(declaration, "view_backing_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
                 bytes_eq(declaration, "view_backing_mut_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
                 _ -> none_si()
@@ -378,14 +357,6 @@ public machine sealed_intrinsic_classify_bundled(
                 bytes_eq(declaration, "Equatable") -> found_si(SI_EQUALITY_PROTOCOL, 0u8, 0u8),
                 bytes_eq(declaration, "EqualImpliesIdentity") -> found_si(SI_EQUALITY_EVIDENCE, 0u8, 0u8),
                 bytes_eq(declaration, "IdentityImpliesEqual") -> found_si(SI_EQUALITY_EVIDENCE, 0u8, 0u8),
-                _ -> none_si()
-            }
-        },
-        |files|::BF_CORE_EXTENT -> {
-            transition {
-                bytes_eq(declaration, "ProgramStorageEntry::enter") -> found_si(SI_FIXED_IMAGE_REQUIREMENT, FIXED_IMG_PROGRAM_STORAGE_ENTRY, 0u8),
-                bytes_eq(declaration, "ProgramStorageEntryNativeProvider::ProgramStorageEntry::enter") ->
-                    found_si(SI_FIXED_IMAGE_REALIZATION, FIXED_IMG_PROGRAM_STORAGE_ENTRY, 0u8),
                 _ -> none_si()
             }
         },
@@ -493,23 +464,6 @@ public machine sealed_intrinsic_classify_bundled(
                 bytes_eq(declaration, "borrow_slice_mut_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE_MUT),
                 bytes_eq(declaration, "adopt_zeroed") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_ADOPT_ZEROED),
                 bytes_eq(declaration, "retire_plain") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_RETIRE_PLAIN),
-                _ -> none_si()
-            }
-        },
-        |files|::BF_CORE_RUN -> {
-            transition {
-                bytes_eq(declaration, "retire_empty") -> found_si(SI_EMPTY_RUN_RELEASE, 0u8, 0u8),
-                bytes_eq(declaration, "split") -> found_si(SI_COMPILER_PRIMITIVE, CP_RUN_PARTITION, RUN_PART_SPLIT),
-                bytes_eq(declaration, "merge") -> found_si(SI_COMPILER_PRIMITIVE, CP_RUN_PARTITION, RUN_PART_MERGE),
-                bytes_eq(declaration, "Run::as_slice") -> found_si(SI_COMPILER_PRIMITIVE, CP_RUN_SLICE, RUN_SLICE_SHARED),
-                bytes_eq(declaration, "Run::as_mut_slice") -> found_si(SI_COMPILER_PRIMITIVE, CP_RUN_SLICE, RUN_SLICE_MUTABLE),
-                bytes_eq(declaration, "Run::initialize_zeroed_bytes") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_RUN, BYTE_RUN_INIT_ZEROED),
-                bytes_eq(declaration, "Run::initialize_zeroed") -> found_si(SI_COMPILER_PRIMITIVE, CP_ZEROED_RUN, 0u8),
-                bytes_eq(declaration, "Run::retire_byte_run") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_RUN, BYTE_RUN_RETIRE_BYTE),
-                bytes_eq(declaration, "Run::retire_plain") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_RUN, BYTE_RUN_RETIRE_PLAIN),
-                bytes_eq(declaration, "Run::initialize_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_INITIALIZE, PLACEMENT_CONTENT_RUN),
-                bytes_eq(declaration, "Run::extract_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_MOVE_OUT, PLACEMENT_CONTENT_RUN),
-                bytes_eq(declaration, "Run::relocate_from_profiles") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_RELOCATE, PLACEMENT_CONTENT_RUN),
                 _ -> none_si()
             }
         },

@@ -92,8 +92,6 @@ under `wiki/drafts/measurements/`.
   three-layer SIMD plan (checked ISA `asm`, safe per-architecture libraries, and `std::simd`-parity portable SIMD) with a Rust-parity win condition; delete once implemented and legacy pseudo-mnemonics are retired.
 - [Codebase remediation and architecture plan](designs/codebase_remediation_plan.md):
   five-pillar plan covering `Psi 04`/Stage 05 `read/` and Rust additive side-table `Ast` rewrite, `place_transport`/`psi/semantics` compaction, `Native 07` spill scaling and Squalr codegen, `source/` monolith splits, and six-host ratchets; delete once exit criteria close.
-- [Indexed erased linear custody and OS-decoupled core memory](designs/indexed_linear_custody_and_core_memory.md):
-  architecture and migration plan for domain-parameterized `Each<Domain, Obligation>` over cancellative `Measure` algebras (`Quantity<Unit>`, `IntervalSet<Space>`), canonical protected `Region<AddressSpace, Access, Fill, base, length> in Backed` and `Resident<AddressSpace, Access, Value, addr>` with `ActiveAddressSpace`, generic `split_vacant` preservation, and pinned `initialize_in_place`/`borrow_pinned_mut`/`destroy_in_place`, single-seam acquisition/entry trust boundaries, moving library containers out of `omega::core`, and $O(1)$ interpreter windowed splits; delete once implementation and migration close.
 
 Unresolved source choices belong in [OWNER_QUESTIONS.md](../../OWNER_QUESTIONS.md).
 Missing implementation of a settled rule does not. A link from an active task

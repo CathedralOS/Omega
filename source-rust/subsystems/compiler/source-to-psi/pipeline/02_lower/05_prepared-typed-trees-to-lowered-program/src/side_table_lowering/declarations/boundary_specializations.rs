@@ -1027,9 +1027,15 @@ pub(super) fn register_specialized_generic_boundary_machines(
     }
 
     let mut application_counts = vec![0usize; generic_machines.len()];
-    // Run's lowered carrier erases the placement domain. Keep the resolved
-    // placement alongside its arguments until the signature is registered.
-    let mut run_placements = Vec::new();
+    // Lowered carriers erase domain qualifications on generic type arguments.
+    // Canonicalize repeated syntax for the same `(carrier, domain)` pair so
+    // matching call sites reuse one boundary specialization while distinct
+    // domains on the same carrier remain distinct.
+    let mut constrained_arg_refs: Vec<(
+        u32,
+        symbol_resolved_trees::SymbolId,
+        syntax_trees::types::TypeReferenceHandle,
+    )> = Vec::new();
     let mut registered_specializations: Vec<(
         u32,
         Vec<u32>,
@@ -1486,44 +1492,35 @@ pub(super) fn register_specialized_generic_boundary_machines(
             let call_source =
                 crate::SourceOrigin::of(context.syntax.expressions.source_span(call_handle));
 
-            use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic as Intrinsic;
-            if matches!(
-                intrinsic,
-                Some(
-                    Intrinsic::ZeroedRun
-                        | Intrinsic::RunSliceShared
-                        | Intrinsic::RunSliceMutable
-                        | Intrinsic::ByteRunRetirePlainRun
-                        | Intrinsic::ByteRunInitializeZeroedBytes
-                        | Intrinsic::ByteRunRetireByteRun
-                )
-            ) && let Some(reference) = type_arg_refs.first_mut()
-                && reference.is_valid()
-                && let syntax_trees::types::TypeReferenceNode::Constrained {
-                    base_type,
-                    constraints,
-                } = context.syntax.type_references.type_reference(*reference)
-                && !context.type_reference_has_constrained_descendant(*base_type)
-                && let [constraint] = context.syntax.type_references.constraints(*constraints)
-                && constraint.arguments.is_empty()
-                && let Some(domain) =
-                    context
-                        .resolved
-                        .constraint_domain(context.dense_index, *reference, 0)
-            {
-                // Canonicalize repeated syntax for one placement. Two domains
-                // on the same carrier still need distinct boundary signatures.
-                if let Some((_, _, canonical)) =
-                    run_placements.iter().find(|(arguments, placement, _)| {
-                        arguments == &type_args && *placement == domain
-                    })
+            for (&carrier, reference) in type_args.iter().zip(type_arg_refs.iter_mut()) {
+                if reference.is_valid()
+                    && let syntax_trees::types::TypeReferenceNode::Constrained {
+                        base_type,
+                        constraints,
+                    } = context.syntax.type_references.type_reference(*reference)
+                    && !context.type_reference_has_constrained_descendant(*base_type)
+                    && let [constraint] = context.syntax.type_references.constraints(*constraints)
+                    && constraint.arguments.is_empty()
+                    && let Some(domain) =
+                        context
+                            .resolved
+                            .constraint_domain(context.dense_index, *reference, 0)
                 {
-                    *reference = *canonical;
-                } else {
-                    run_placements.push((type_args.clone(), domain, *reference));
+                    if let Some(&(_, _, canonical)) =
+                        constrained_arg_refs
+                            .iter()
+                            .find(|&&(cached_carrier, cached_domain, _)| {
+                                cached_carrier == carrier && cached_domain == domain
+                            })
+                    {
+                        *reference = canonical;
+                    } else {
+                        constrained_arg_refs.push((carrier, domain, *reference));
+                    }
                 }
             }
 
+            use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic as Intrinsic;
             let pinned_field = if matches!(intrinsic, Some(Intrinsic::CoreResidentPinnedFieldMut)) {
                 Some(resolve_pinned_field_mut_field(
                     context,
@@ -1570,8 +1567,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 ) {
                 existing
             } else {
-                // Validate compiler-owned Run and CoreResident custody soundness before publishing.
-                let mut zeroed_element: Option<semantic_vocabulary::StructuralTypeId> = None;
+                // Validate compiler-owned CoreResident custody soundness before publishing.
                 if let Some(intrinsic_kind) = intrinsic {
                     match intrinsic_kind {
                         Intrinsic::CoreResidentBorrowShared
@@ -1648,108 +1644,6 @@ pub(super) fn register_specialized_generic_boundary_machines(
                                 &machine_decl,
                                 &type_args,
                             )?;
-                        }
-                        Intrinsic::ZeroedRun => {
-                            let Some(element_type_id) =
-                                type_args.get(1).copied().and_then(TypeId::new)
-                            else {
-                                return Err(crate::reject(
-                                    bootstrap_machine,
-                                    call_source,
-                                    "Run::initialize_zeroed requires a closed element type",
-                                ));
-                            };
-                            let lowered_element = context.lower_type(
-                                bootstrap_machine,
-                                element_type_id,
-                                &type_args,
-                            )?;
-                            let Some(crate::body::ValueType::Record(element_id, element_qual, _)) =
-                                lowered_element
-                            else {
-                                return Err(crate::reject(
-                                    bootstrap_machine,
-                                    call_source,
-                                    "Run::initialize_zeroed requires a structural record, array, or sum element type",
-                                ));
-                            };
-                            if !element_qual.domains.is_empty() {
-                                return Err(crate::reject(
-                                    bootstrap_machine,
-                                    call_source,
-                                    "Run::initialize_zeroed cannot fabricate domain membership on element type",
-                                ));
-                            }
-                            if record_requires_explicit_disposal(
-                                context,
-                                element_id,
-                                &mut Vec::new(),
-                            ) {
-                                return Err(crate::reject(
-                                    bootstrap_machine,
-                                    call_source,
-                                    "Run::initialize_zeroed requires a plain non-linear element type without cleanup",
-                                ));
-                            }
-                            if let Some(record) = context.records.get(element_id)
-                                && (record.has_erased_lifetimes || !record.requires.is_empty())
-                            {
-                                return Err(crate::reject(
-                                    bootstrap_machine,
-                                    call_source,
-                                    "Run::initialize_zeroed requires an unrestricted element type without erased lifetimes or requires clauses",
-                                ));
-                            }
-                            zeroed_element = Some(element_id);
-                        }
-                        Intrinsic::ByteRunRetirePlainRun => {
-                            if let Some(element_type_id) =
-                                type_args.get(1).copied().and_then(TypeId::new)
-                                && let Some(crate::body::ValueType::Record(element_id, _, _)) =
-                                    context.lower_type(
-                                        bootstrap_machine,
-                                        element_type_id,
-                                        &type_args,
-                                    )?
-                                && record_requires_explicit_disposal(
-                                    context,
-                                    element_id,
-                                    &mut Vec::new(),
-                                )
-                            {
-                                return Err(crate::reject(
-                                    bootstrap_machine,
-                                    call_source,
-                                    "Run::retire_plain cannot retire a linear or cleanup-bearing element type without extraction",
-                                ));
-                            }
-                        }
-                        Intrinsic::ByteRunInitializeZeroedBytes
-                        | Intrinsic::ByteRunRetireByteRun => {
-                            if let Some(placement_type_id) =
-                                type_args.first().copied().and_then(TypeId::new)
-                            {
-                                let lowered_placement = context.lower_type(
-                                    bootstrap_machine,
-                                    placement_type_id,
-                                    &type_args,
-                                )?;
-                                let is_u8 = matches!(
-                                    lowered_placement.map(crate::body::ValueType::erased),
-                                    Some(crate::body::ValueType::Scalar(
-                                        semantic_vocabulary::ScalarType::Integer(int),
-                                        _,
-                                    )) if int.sign() == semantic_vocabulary::IntegerSign::Unsigned
-                                        && int.bits() == Some(8)
-                                );
-                                if !is_u8 {
-                                    return Err(crate::reject(
-                                        bootstrap_machine,
-                                        call_source,
-                                        "byte run custody requires placement index to qualify `u8`",
-                                    ));
-                                }
-                            }
                         }
                         _ => {}
                     }
@@ -1860,21 +1754,8 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     Some(Intrinsic::AccessView) => {
                         Some(terminal_psi::TerminalAccessLifecycleOperation::View)
                     }
-                    Some(Intrinsic::AccessInitialize) => {
-                        Some(terminal_psi::TerminalAccessLifecycleOperation::Initialize)
-                    }
-                    Some(Intrinsic::AccessMoveOut) => {
-                        Some(terminal_psi::TerminalAccessLifecycleOperation::MoveOut)
-                    }
-                    Some(Intrinsic::AccessRelocate) => {
-                        Some(terminal_psi::TerminalAccessLifecycleOperation::Relocate)
-                    }
                     _ => None,
                 };
-                let is_core_run_lifecycle =
-                    context.sources.and_then(|sources| {
-                        sources.bundled_core_file(machine_decl.name.source_span().source_id)
-                    }) == Some(language_core::bundled_files::BundledFile::CoreRun);
                 let lifecycle_carriers = if let Some(operation) = lifecycle_op
                     && let Some(crate::body::ValueType::Record(profile_carrier, ..)) =
                         signature.parameters.last().copied()
@@ -1886,137 +1767,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                             }
                             _ => profile_carrier,
                         };
-                    if is_core_run_lifecycle {
-                        let role_types = match operation {
-                            terminal_psi::TerminalAccessLifecycleOperation::Initialize
-                            | terminal_psi::TerminalAccessLifecycleOperation::MoveOut
-                                if type_args.len() == 3 =>
-                            {
-                                Some(vec![type_args[2]])
-                            }
-                            terminal_psi::TerminalAccessLifecycleOperation::Relocate
-                                if type_args.len() == 4 =>
-                            {
-                                Some(vec![type_args[2], type_args[3]])
-                            }
-                            _ => None,
-                        };
-                        if let Some(role_types) = role_types
-                            && let Some(schema_ty_id) =
-                                typed_trees::side_table::TypeId::new(type_args[1])
-                            && let Some(crate::body::ValueType::Record(schema, ..)) =
-                                context.lower_type(bootstrap_machine, schema_ty_id, &[])?
-                        {
-                            let placement_label = context
-                                .records
-                                .get(schema)
-                                .map(|row| row.identity.as_str())
-                                .unwrap_or("run");
-                            let schema_identity = format!("run-schema:{placement_label}");
-                            let mut p_domain_symbols: Vec<u32> = Vec::new();
-                            let mut current_p_ref =
-                                type_arg_refs.first().copied().unwrap_or_default();
-                            for _ in 0..8 {
-                                if !current_p_ref.is_valid() {
-                                    break;
-                                }
-                                match *context.syntax.type_references.type_reference(current_p_ref)
-                                {
-                                    syntax_trees::types::TypeReferenceNode::Constrained {
-                                        base_type,
-                                        constraints,
-                                    } => {
-                                        let count = context
-                                            .syntax
-                                            .type_references
-                                            .constraints(constraints)
-                                            .len();
-                                        for ordinal in 0..count {
-                                            if let Some(domain_sym) =
-                                                context.resolved.constraint_domain(
-                                                    context.dense_index,
-                                                    current_p_ref,
-                                                    ordinal,
-                                                )
-                                            {
-                                                p_domain_symbols.push(domain_sym.raw());
-                                            }
-                                        }
-                                        current_p_ref = base_type;
-                                    }
-                                    syntax_trees::types::TypeReferenceNode::Named(_)
-                                    | syntax_trees::types::TypeReferenceNode::Generic { .. } => {
-                                        if let Some(sym) = context
-                                            .resolved
-                                            .type_symbol(context.dense_index, current_p_ref)
-                                            && let Some(item_handle) =
-                                                context.item_for_symbol(sym.raw())
-                                            && let syntax_trees::item::Item::TypeAlias(alias) =
-                                                context.syntax.items.item(item_handle)
-                                        {
-                                            current_p_ref = if alias.expansion.is_valid() {
-                                                alias.expansion
-                                            } else {
-                                                alias.authored_expansion
-                                            };
-                                            continue;
-                                        }
-                                        break;
-                                    }
-                                    syntax_trees::types::TypeReferenceNode::Reference {
-                                        ..
-                                    }
-                                    | syntax_trees::types::TypeReferenceNode::Slice { .. }
-                                    | syntax_trees::types::TypeReferenceNode::FixedArray {
-                                        ..
-                                    }
-                                    | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
-                                    | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(
-                                        _,
-                                    )
-                                    | syntax_trees::types::TypeReferenceNode::Callable { .. }
-                                    | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
-                                    | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
-                                    | syntax_trees::types::TypeReferenceNode::Unit => break,
-                                }
-                            }
-                            let p_domains = if !p_domain_symbols.is_empty() {
-                                p_domain_symbols.sort_unstable();
-                                p_domain_symbols.dedup();
-                                let domains = p_domain_symbols
-                                    .iter()
-                                    .map(|sym| format!("domain@{sym}"))
-                                    .collect::<Vec<_>>()
-                                    .join("&");
-                                format!("{placement_label}[{domains}]")
-                            } else {
-                                type_arg_refs
-                                    .first()
-                                    .copied()
-                                    .filter(|reference| reference.is_valid())
-                                    .map(|reference| {
-                                        context.format_schema_type_reference(reference)
-                                    })
-                                    .unwrap_or_else(|| format!("type:{}", type_args[0]))
-                            };
-                            let policy_identity = format!("run-placement:{p_domains}");
-                            let policy_plan_machine_identity =
-                                format!("run-placement-plan:{p_domains}");
-                            Some((
-                                operation,
-                                crate::read::access_views::ReadAccessLifecycleTarget::Run {
-                                    schema,
-                                    schema_identity,
-                                    policy_identity,
-                                    policy_plan_machine_identity,
-                                },
-                                profile_carrier,
-                                role_types,
-                            ))
-                        } else {
-                            None
-                        }
-                    } else if let Some(crate::body::ValueType::Record(extent_carrier, ..)) =
+                    if let Some(crate::body::ValueType::Record(extent_carrier, ..)) =
                         signature.parameters.first().copied()
                     {
                         let extent_carrier =
@@ -2027,8 +1778,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                                 _ => extent_carrier,
                             };
                         let view_ref = type_arg_refs.first().copied().unwrap_or_default();
-                        if operation == terminal_psi::TerminalAccessLifecycleOperation::View
-                            && type_args.len() == 2
+                        if type_args.len() == 2
                             && let Some(view_ty_id) =
                                 typed_trees::side_table::TypeId::new(type_args[0])
                             && let Some(crate::body::ValueType::Record(view_carrier, ..)) = context
@@ -2047,21 +1797,6 @@ pub(super) fn register_specialized_generic_boundary_machines(
                                 },
                                 profile_carrier,
                                 vec![type_args[1]],
-                            ))
-                        } else if type_args.len() == 4
-                            && let Some(schema_ty_id) =
-                                typed_trees::side_table::TypeId::new(type_args[1])
-                            && let Some(crate::body::ValueType::Record(schema, ..)) =
-                                context.lower_type(bootstrap_machine, schema_ty_id, &[])?
-                        {
-                            Some((
-                                operation,
-                                crate::read::access_views::ReadAccessLifecycleTarget::Resident {
-                                    extent_carrier,
-                                    schema,
-                                },
-                                profile_carrier,
-                                vec![type_args[3]],
                             ))
                         } else {
                             None
@@ -2108,11 +1843,8 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     }
                 }
                 if let Some(intrinsic_kind) = intrinsic
-                    && let Some(execution) = checked_boundary_execution_from_intrinsic(
-                        intrinsic_kind,
-                        zeroed_element,
-                        pinned_field,
-                    )
+                    && let Some(execution) =
+                        checked_boundary_execution_from_intrinsic(intrinsic_kind, pinned_field)
                     && (has_lifecycle_plan || execution.placement_operation().is_none())
                     && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
                 {

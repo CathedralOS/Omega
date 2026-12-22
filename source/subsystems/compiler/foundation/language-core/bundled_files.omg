@@ -1,7 +1,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/bundled_files.rs`.
-// Package-relative identities of the 56 bundled core library files and 5 Build companion files.
+// Package-relative identities of the 55 bundled core library files and 5 Build companion files.
 
-public const BUNDLED_FILE_COUNT: u64 = 57u64;
+public const BUNDLED_FILE_COUNT: u64 = 55u64;
 
 public const BF_CORE_ACCESS: u8 = 0u8;
 public const BF_CORE_ACTIVATION: u8 = 1u8;
@@ -15,54 +15,52 @@ public const BF_CORE_CODE_SEGMENT: u8 = 8u8;
 public const BF_CORE_MEASURE: u8 = 9u8;
 public const BF_CORE_DATA_SEGMENT: u8 = 10u8;
 public const BF_CORE_EQUALITY: u8 = 11u8;
-public const BF_CORE_EXTENT: u8 = 12u8;
-public const BF_CORE_EXTERNAL_BINDING: u8 = 13u8;
-public const BF_CORE_FILESYSTEM_AUTHORITY: u8 = 14u8;
-public const BF_CORE_ALPHA_PRIMITIVES: u8 = 15u8;
-public const BF_CORE_FLOAT_FORMAT: u8 = 16u8;
-public const BF_CORE_FLOAT_MEANING: u8 = 17u8;
-public const BF_CORE_FLOAT_OPERATIONS: u8 = 18u8;
-public const BF_CORE_FOUNDATION: u8 = 19u8;
-public const BF_CORE_INDEXING: u8 = 20u8;
-public const BF_CORE_INTEGER: u8 = 21u8;
-public const BF_CORE_INTERRUPT: u8 = 22u8;
-public const BF_CORE_LAYOUT: u8 = 23u8;
-public const BF_CORE_NAT: u8 = 24u8;
-public const BF_CORE_NATIVE_EXECUTION_AUTHORITY: u8 = 25u8;
-public const BF_CORE_NETWORK_AUTHORITY: u8 = 26u8;
-public const BF_CORE_NEVER: u8 = 27u8;
-public const BF_CORE_NUMERIC_POLICY: u8 = 28u8;
-public const BF_CORE_PROCESS_AUTHORITY: u8 = 29u8;
-public const BF_CORE_PROCESS_EXIT: u8 = 30u8;
-public const BF_CORE_PROCESS_EXIT_NATIVE: u8 = 31u8;
-public const BF_CORE_PROGRAM_IMAGE: u8 = 32u8;
-public const BF_CORE_PROGRAM_LAUNCH: u8 = 33u8;
-public const BF_CORE_PROVIDER: u8 = 34u8;
-public const BF_CORE_REFLECT: u8 = 35u8;
-public const BF_CORE_RELATION: u8 = 36u8;
-public const BF_CORE_REPLY: u8 = 37u8;
-public const BF_CORE_REPRESENTATION: u8 = 38u8;
-public const BF_CORE_RUN: u8 = 39u8;
-public const BF_CORE_STATIC_INTERRUPT: u8 = 40u8;
-public const BF_CORE_TASK: u8 = 41u8;
-public const BF_CORE_TASK_REGISTER: u8 = 42u8;
-public const BF_CORE_UEFI_HANDOFF_TERMINATION: u8 = 43u8;
-public const BF_CORE_UNSAFE: u8 = 44u8;
-public const BF_CORE_WAIT_WAKE: u8 = 45u8;
-public const BF_CORE_WASM_PRIMITIVES: u8 = 46u8;
-public const BF_CORE_AARCH64: u8 = 47u8;
-public const BF_CORE_CACHE_MEMORY: u8 = 48u8;
-public const BF_CORE_X86_64: u8 = 49u8;
-public const BF_CORE_NATURAL_PROJECTION: u8 = 50u8;
-public const BF_CORE_PRESENTATION_AUTHORITY: u8 = 51u8;
-public const BF_CORE_TIME_AUTHORITY: u8 = 52u8;
-public const BF_CORE_REGION: u8 = 53u8;
-public const BF_CORE_BACKING: u8 = 54u8;
-public const BF_CORE_RESIDENT: u8 = 55u8;
-public const BF_CORE_EACH: u8 = 56u8;
+public const BF_CORE_EXTERNAL_BINDING: u8 = 12u8;
+public const BF_CORE_FILESYSTEM_AUTHORITY: u8 = 13u8;
+public const BF_CORE_ALPHA_PRIMITIVES: u8 = 14u8;
+public const BF_CORE_FLOAT_FORMAT: u8 = 15u8;
+public const BF_CORE_FLOAT_MEANING: u8 = 16u8;
+public const BF_CORE_FLOAT_OPERATIONS: u8 = 17u8;
+public const BF_CORE_FOUNDATION: u8 = 18u8;
+public const BF_CORE_INDEXING: u8 = 19u8;
+public const BF_CORE_INTEGER: u8 = 20u8;
+public const BF_CORE_INTERRUPT: u8 = 21u8;
+public const BF_CORE_LAYOUT: u8 = 22u8;
+public const BF_CORE_NAT: u8 = 23u8;
+public const BF_CORE_NATIVE_EXECUTION_AUTHORITY: u8 = 24u8;
+public const BF_CORE_NETWORK_AUTHORITY: u8 = 25u8;
+public const BF_CORE_NEVER: u8 = 26u8;
+public const BF_CORE_NUMERIC_POLICY: u8 = 27u8;
+public const BF_CORE_PROCESS_AUTHORITY: u8 = 28u8;
+public const BF_CORE_PROCESS_EXIT: u8 = 29u8;
+public const BF_CORE_PROCESS_EXIT_NATIVE: u8 = 30u8;
+public const BF_CORE_PROGRAM_IMAGE: u8 = 31u8;
+public const BF_CORE_PROGRAM_LAUNCH: u8 = 32u8;
+public const BF_CORE_PROVIDER: u8 = 33u8;
+public const BF_CORE_REFLECT: u8 = 34u8;
+public const BF_CORE_RELATION: u8 = 35u8;
+public const BF_CORE_REPLY: u8 = 36u8;
+public const BF_CORE_REPRESENTATION: u8 = 37u8;
+public const BF_CORE_STATIC_INTERRUPT: u8 = 38u8;
+public const BF_CORE_TASK: u8 = 39u8;
+public const BF_CORE_TASK_REGISTER: u8 = 40u8;
+public const BF_CORE_UEFI_HANDOFF_TERMINATION: u8 = 41u8;
+public const BF_CORE_UNSAFE: u8 = 42u8;
+public const BF_CORE_WAIT_WAKE: u8 = 43u8;
+public const BF_CORE_WASM_PRIMITIVES: u8 = 44u8;
+public const BF_CORE_AARCH64: u8 = 45u8;
+public const BF_CORE_CACHE_MEMORY: u8 = 46u8;
+public const BF_CORE_X86_64: u8 = 47u8;
+public const BF_CORE_NATURAL_PROJECTION: u8 = 48u8;
+public const BF_CORE_PRESENTATION_AUTHORITY: u8 = 49u8;
+public const BF_CORE_TIME_AUTHORITY: u8 = 50u8;
+public const BF_CORE_REGION: u8 = 51u8;
+public const BF_CORE_BACKING: u8 = 52u8;
+public const BF_CORE_RESIDENT: u8 = 53u8;
+public const BF_CORE_EACH: u8 = 54u8;
 
 // Mask of bundled core files with pinned toolchain source revisions.
-const PINNED_REVISION_MASK: u64 = 0x1e07823f484d002u64;
+const PINNED_REVISION_MASK: u64 = 0x781e11fa426002u64;
 
 public data BundledFileResult [copy] {
     found: bool8;
@@ -123,51 +121,49 @@ public machine bundled_file_core_relative_path(
         9u8 -> "memory/measure.omg",
         10u8 -> "hardware/data_segment.omg",
         11u8 -> "proof/equality.omg",
-        12u8 -> "memory/extent.omg",
-        13u8 -> "process/external_binding.omg",
-        14u8 -> "authority/filesystem_authority.omg",
-        15u8 -> "alpha_primitives.omg",
-        16u8 -> "float/float_format.omg",
-        17u8 -> "float/float_meaning.omg",
-        18u8 -> "float/float_operations.omg",
-        19u8 -> "proof/foundation.omg",
-        20u8 -> "collections/indexing.omg",
-        21u8 -> "numeric/integer.omg",
-        22u8 -> "hardware/interrupt.omg",
-        23u8 -> "memory/layout.omg",
-        24u8 -> "math/nat.omg",
-        25u8 -> "authority/native_execution_authority.omg",
-        26u8 -> "authority/network_authority.omg",
-        27u8 -> "types/never.omg",
-        28u8 -> "numeric/numeric_policy.omg",
-        29u8 -> "authority/process_authority.omg",
-        30u8 -> "process/process_exit.omg",
-        31u8 -> "process/process_exit_native.omg",
-        32u8 -> "process/program_image.omg",
-        33u8 -> "process/program_launch.omg",
-        34u8 -> "types/provider.omg",
-        35u8 -> "types/reflect.omg",
-        36u8 -> "proof/relation.omg",
-        37u8 -> "concurrency/reply.omg",
-        38u8 -> "memory/representation.omg",
-        39u8 -> "memory/run.omg",
-        40u8 -> "hardware/static_interrupt.omg",
-        41u8 -> "concurrency/task.omg",
-        42u8 -> "hardware/task_register.omg",
-        43u8 -> "process/uefi_handoff_termination.omg",
-        44u8 -> "memory/unsafe.omg",
-        45u8 -> "concurrency/wait_wake.omg",
-        46u8 -> "wasm_primitives.omg",
-        47u8 -> "hardware/aarch64.omg",
-        48u8 -> "hardware/cache_memory.omg",
-        49u8 -> "hardware/x86_64.omg",
-        50u8 -> "math/natural_projection.omg",
-        51u8 -> "authority/presentation_authority.omg",
-        52u8 -> "authority/time_authority.omg",
-        53u8 -> "memory/region.omg",
-        54u8 -> "memory/backing.omg",
-        55u8 -> "memory/resident.omg",
-        56u8 -> "memory/each.omg",
+        12u8 -> "process/external_binding.omg",
+        13u8 -> "authority/filesystem_authority.omg",
+        14u8 -> "alpha_primitives.omg",
+        15u8 -> "float/float_format.omg",
+        16u8 -> "float/float_meaning.omg",
+        17u8 -> "float/float_operations.omg",
+        18u8 -> "proof/foundation.omg",
+        19u8 -> "collections/indexing.omg",
+        20u8 -> "numeric/integer.omg",
+        21u8 -> "hardware/interrupt.omg",
+        22u8 -> "memory/layout.omg",
+        23u8 -> "math/nat.omg",
+        24u8 -> "authority/native_execution_authority.omg",
+        25u8 -> "authority/network_authority.omg",
+        26u8 -> "types/never.omg",
+        27u8 -> "numeric/numeric_policy.omg",
+        28u8 -> "authority/process_authority.omg",
+        29u8 -> "process/process_exit.omg",
+        30u8 -> "process/process_exit_native.omg",
+        31u8 -> "process/program_image.omg",
+        32u8 -> "process/program_launch.omg",
+        33u8 -> "types/provider.omg",
+        34u8 -> "types/reflect.omg",
+        35u8 -> "proof/relation.omg",
+        36u8 -> "concurrency/reply.omg",
+        37u8 -> "memory/representation.omg",
+        38u8 -> "hardware/static_interrupt.omg",
+        39u8 -> "concurrency/task.omg",
+        40u8 -> "hardware/task_register.omg",
+        41u8 -> "process/uefi_handoff_termination.omg",
+        42u8 -> "memory/unsafe.omg",
+        43u8 -> "concurrency/wait_wake.omg",
+        44u8 -> "wasm_primitives.omg",
+        45u8 -> "hardware/aarch64.omg",
+        46u8 -> "hardware/cache_memory.omg",
+        47u8 -> "hardware/x86_64.omg",
+        48u8 -> "math/natural_projection.omg",
+        49u8 -> "authority/presentation_authority.omg",
+        50u8 -> "authority/time_authority.omg",
+        51u8 -> "memory/region.omg",
+        52u8 -> "memory/backing.omg",
+        53u8 -> "memory/resident.omg",
+        54u8 -> "memory/each.omg",
         _ -> ""
     }
 }
@@ -251,12 +247,10 @@ public machine bundled_file_from_core_relative_path(
             109u8 ->
                 match path.length {
                     12u64 -> match_bundled(path, BF_CORE_NAT),
-                    14u64 -> match_bundled(path, BF_CORE_RUN),
                     15u64 -> match_bundled(path, BF_CORE_EACH),
                     17u64 -> {
                         transition {
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_ACCESS)) -> BundledFileResult { found: true, file: BF_CORE_ACCESS },
-                            bytes_eq(path, bundled_file_core_relative_path(BF_CORE_EXTENT)) -> BundledFileResult { found: true, file: BF_CORE_EXTENT },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_LAYOUT)) -> BundledFileResult { found: true, file: BF_CORE_LAYOUT },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_REGION)) -> BundledFileResult { found: true, file: BF_CORE_REGION },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_UNSAFE)) -> BundledFileResult { found: true, file: BF_CORE_UNSAFE },

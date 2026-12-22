@@ -8122,23 +8122,36 @@ fn generic_slice_return_specializations_do_not_alias_element_types() {
         result
     };
 
-    // Positive twin: two distinct `Run::as_mut_slice` specializations must each
-    // lower their own concrete element type and projected field domains rather
-    // than reusing the first specialization's `TypeId`-cached slice record.
+    // Positive twin: two distinct `resident::borrow_slice_mut` specializations
+    // must each lower their own concrete element type and projected field
+    // domains rather than reusing the first specialization's `TypeId`-cached
+    // slice record.
     let valid_source = r#"
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/memory/each.omg;
+use {omega}/language/core/memory/region.omg;
+use {omega}/language/core/memory/resident.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-data First {
+public data First {
     value: u64;
 }
 
-data Second {
+public data Second {
     words: [u32 in |numeric_policy|::Wrapping; 8];
 }
 
-domain<T> T::Mem;
+public data SlotBuffer<Value> [linear]
+    requires embed(self.stride) == embed(size_of::<Value>()), embed(self.base) % embed(align_of::<Value>()) == 0 {
+    base: address;
+    count: u64;
+    stride: u64;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
+}
+
+public data SlotPair [linear] {
+    first: SlotBuffer<First>;
+    second: SlotBuffer<Second>;
+}
 
 machine consume_first(slots: @mutable [First]) -> u64
 reaches none {
@@ -8151,26 +8164,42 @@ reaches none {
 }
 
 public machine exercise(
-    extent: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    first_storage: SlotBuffer<First>,
+    second_storage: SlotBuffer<Second>
+) -> SlotPair
 reaches none {
-    mutable first_run: |run|::Run<First in Mem, First> in |run|::Run::Live<First in Mem, First> =
-        |run|::Run::initialize_zeroed::<First in Mem, First>(move extent);
-    let _c1: u64 = consume_first(
-        |run|::Run::as_mut_slice::<First in Mem, First>(@mutable first_run)
+    mutable first_buffer: SlotBuffer<First> = move first_storage;
+    let first_base: address = first_buffer.base;
+    let first_count: u64 = first_buffer.count;
+    let first_stride: u64 = first_buffer.stride;
+    let _first_len: u64 = consume_first(
+        |resident|::borrow_slice_mut::<First, first_base, first_stride, first_count>(
+            first_base,
+            first_count,
+            @mutable first_buffer.live
+        )
     );
-    let returned: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |run|::Run::retire_plain::<First in Mem, First>(move first_run);
-    mutable second_run: |run|::Run<Second in Mem, Second> in |run|::Run::Live<Second in Mem, Second> =
-        |run|::Run::initialize_zeroed::<Second in Mem, Second>(move returned);
-    let _c2: u64 = consume_second(
-        |run|::Run::as_mut_slice::<Second in Mem, Second>(@mutable second_run)
+    mutable second_buffer: SlotBuffer<Second> = move second_storage;
+    let second_base: address = second_buffer.base;
+    let second_count: u64 = second_buffer.count;
+    let second_stride: u64 = second_buffer.stride;
+    let _second_len: u64 = consume_second(
+        |resident|::borrow_slice_mut::<Second, second_base, second_stride, second_count>(
+            second_base,
+            second_count,
+            @mutable second_buffer.live
+        )
     );
-    |run|::Run::retire_plain::<Second in Mem, Second>(move second_run)
+    SlotPair {
+        first: move first_buffer,
+        second: move second_buffer
+    }
 }
 "#;
     let artifact = compile_with_library("positive", valid_source)
-        .unwrap_or_else(|errors| panic!("distinct Run specializations must publish: {errors:?}"))
+        .unwrap_or_else(|errors| {
+            panic!("distinct resident slice specializations must publish: {errors:?}")
+        })
         .into_portable_publication()
         .expect("portable publication");
     let module = artifact.view().module();
@@ -8196,9 +8225,10 @@ reaches none {
     // Negative twin: passing `@mutable [Second]` where `@mutable [First]` is
     // required must fail closed.
     let invalid_source = valid_source.replace(
-        "consume_second(\n        |run|::Run::as_mut_slice::<Second in Mem, Second>(@mutable second_run)\n    )",
-        "consume_first(\n        |run|::Run::as_mut_slice::<Second in Mem, Second>(@mutable second_run)\n    )",
+        "let _second_len: u64 = consume_second(",
+        "let _second_len: u64 = consume_first(",
     );
+    assert_ne!(invalid_source, valid_source);
     assert!(
         compile_with_library("negative", &invalid_source).is_err(),
         "passing a Second slice to consume_first must fail closed"
@@ -8208,26 +8238,62 @@ reaches none {
 #[test]
 fn generic_body_cast_keeps_the_placement_of_an_empty_run() {
     let source = r#"
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/region.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data Slot [copy] { index: u32; }
 
 domain<T> T::Inbox;
 domain<T> T::Outbox;
 
-public machine main(
-    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+public data Backing [linear] {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+data Run<P, T> [linear] {
+    storage: Backing;
+}
+
+RunLiveAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+        reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+
+domain<P, T> Run<P, T>::Live<P, T> access RunLiveAccess;
+
+machine empty<P, T>(
+    backing: Backing
+) -> Run<P, T> in Run::Live<P, T>
     reaches none
 {
-    let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(move storage, 0);
-    let { taken, rest } = move parts;
-    let empty_run: |run|::Run<Element in Inbox, Element> in |run|::Run::Live<Element in Inbox, Element> =
-        |run|::empty::<Element in Inbox, Element>(move taken);
-    let returned: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |run|::release_empty::<Element in Inbox, Element>(move empty_run);
-    |extent|::merge_vacant_extents(move returned, move rest)
+    let raw: Run<P, T> = Run::<P, T> { storage: move backing };
+    raw as + Run::Live<P, T>
+}
+
+machine release_empty<P, T>(
+    run: Run<P, T> in Run::Live<P, T>
+) -> Backing
+    reaches none
+{
+    let plain: Run<P, T> = run as - Run::Live<P, T>;
+    let { storage } = move plain;
+    move storage
+}
+
+public machine main(
+    storage: Backing
+) -> Backing
+    reaches none
+{
+    let empty_run: Run<Element in Inbox, Element> in Run::Live<Element in Inbox, Element> =
+        empty::<Element in Inbox, Element>(move storage);
+    release_empty::<Element in Inbox, Element>(move empty_run)
 }
 "#;
     for element in ["u8", "Slot"] {
@@ -8365,38 +8431,73 @@ fn inferred_boundary_arguments_preserve_each_pattern_binding_domain() {
 #[test]
 fn byte_run_specializations_distinguish_domains_on_the_same_carrier() {
     let source = r#"
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Backing [linear] {
+    base: address;
+    length: u64;
+}
+
+public data Run<P, T> [linear] {
+    count: u64;
+}
+
+public RunLiveAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+        reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
+    }
+}
+
+public domain<P, T> Run<P, T>::Live<P, T> access RunLiveAccess;
+
+public boundary machine ByteRun::as_slice<'backing, P, T>(
+    run: @'backing Run<P, T> in Run::Live<P, T>
+) -> @'backing [T]
+    reaches none
+    ensures result.length == run.count;
+
+public boundary machine ByteRun::initialize_zeroed_bytes<P>(
+    backing: Backing
+) -> Run<P, u8> in Run::Live<P, u8>
+    reaches none;
+
+public boundary machine ByteRun::retire_byte_run<P>(
+    run: Run<P, u8> in Run::Live<P, u8>
+) -> Backing
+    reaches none;
 
 public domain<T> T::Inbox;
 public domain<T> T::Outbox;
 
-public data InboxBytes = |run|::Run<u8 in Inbox, u8> in |run|::Run::Live<u8 in Inbox, u8>;
+public data InboxBytes = Run<u8 in Inbox, u8> in Run::Live<u8 in Inbox, u8>;
 
 public data Mailbox {
-    outgoing: |run|::Run<u8 in Outbox, u8> in |run|::Run::Live<u8 in Outbox, u8>;
+    outgoing: Run<u8 in Outbox, u8> in Run::Live<u8 in Outbox, u8>;
 }
 
 public machine main(
     incoming: @InboxBytes,
     mailbox: @Mailbox,
-    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    storage: Backing
+) -> Backing
     reaches none
 {
-    let _received: u64 = |run|::Run::as_slice(incoming).length;
-    let _sent: u64 = |run|::Run::as_slice(@mailbox.outgoing).length;
-    let first: |run|::Run<u8 in Inbox, u8> in |run|::Run::Live<u8 in Inbox, u8> =
-        |run|::Run::initialize_zeroed_bytes::<u8 in Inbox>(move storage);
-    let next: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |run|::Run::retire_byte_run::<u8 in Inbox>(move first);
-    let second: |run|::Run<u8 in Outbox, u8> in |run|::Run::Live<u8 in Outbox, u8> =
-        |run|::Run::initialize_zeroed_bytes::<u8 in Outbox>(move next);
-    let last: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |run|::Run::retire_byte_run::<u8 in Outbox>(move second);
-    let again: |run|::Run<u8 in Inbox, u8> in |run|::Run::Live<u8 in Inbox, u8> =
-        |run|::Run::initialize_zeroed_bytes::<u8 in Inbox>(move last);
-    |run|::Run::retire_byte_run::<u8 in Inbox>(move again)
+    let _received: u64 = ByteRun::as_slice(incoming).length;
+    let _sent: u64 = ByteRun::as_slice(@mailbox.outgoing).length;
+    let first: Run<u8 in Inbox, u8> in Run::Live<u8 in Inbox, u8> =
+        ByteRun::initialize_zeroed_bytes::<u8 in Inbox>(move storage);
+    let next: Backing =
+        ByteRun::retire_byte_run::<u8 in Inbox>(move first);
+    let second: Run<u8 in Outbox, u8> in Run::Live<u8 in Outbox, u8> =
+        ByteRun::initialize_zeroed_bytes::<u8 in Outbox>(move next);
+    let last: Backing =
+        ByteRun::retire_byte_run::<u8 in Outbox>(move second);
+    let again: Run<u8 in Inbox, u8> in Run::Live<u8 in Inbox, u8> =
+        ByteRun::initialize_zeroed_bytes::<u8 in Inbox>(move last);
+    ByteRun::retire_byte_run::<u8 in Inbox>(move again)
 }
 "#;
     let inferred = source.replace("retire_byte_run::<u8 in Inbox>", "retire_byte_run");
@@ -8453,18 +8554,18 @@ public machine main(
 }
 
 #[test]
-fn run_mut_slice_element_borrow_supports_atomic_records_and_refuses_unsound_twins() {
+fn resident_mut_slice_element_borrow_supports_atomic_records_and_refuses_unsound_twins() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = manifest_dir
         .ancestors()
-        .find(|dir| dir.join("source/library/core/memory/run.omg").exists())
+        .find(|dir| dir.join("source/library/core/memory/resident.omg").exists())
         .expect("workspace root with source/library");
     let library_root = root.join("source/library");
     let import_roots = super::SideTableImportRoots::with_library_root(&library_root);
 
     let compile_with_library = |name: &str, entry: &str, source: &str| {
         let dir = std::env::temp_dir().join(format!(
-            "omega_run_mut_slice_atomic_{}_{}",
+            "omega_resident_mut_slice_atomic_{}_{}",
             std::process::id(),
             name
         ));
@@ -8486,13 +8587,21 @@ fn run_mut_slice_element_borrow_supports_atomic_records_and_refuses_unsound_twin
     };
 
     let valid_source = r#"
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
+use {omega}/language/core/memory/each.omg as each;
+use {omega}/language/core/memory/region.omg as region;
+use {omega}/language/core/memory/resident.omg as resident;
 
-domain PoolState::Storage;
-data PoolState {
+public data PoolState {
     counter: AtomicU64;
     value: u64;
+}
+
+public data PoolBuffer [linear]
+    requires embed(self.stride) == embed(size_of::<PoolState>()), embed(self.base) % embed(align_of::<PoolState>()) == 0 {
+    base: address;
+    count: u64;
+    stride: u64;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, PoolState, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
 }
 
 machine bump(pool: @mutable PoolState) -> u64
@@ -8509,12 +8618,15 @@ reaches none {
 }
 
 public machine exercise_direct(
-    backing: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    backing: PoolBuffer
+) -> PoolBuffer
 reaches none {
-    mutable pool_run: |run|::Run<PoolState in PoolState::Storage, PoolState> in |run|::Run::Live<PoolState in PoolState::Storage, PoolState> =
-        |run|::Run::initialize_zeroed::<PoolState in PoolState::Storage, PoolState>(move backing);
-    let pool_slice: @mutable [PoolState] = |run|::Run::as_mut_slice(@mutable pool_run);
+    mutable pool_buffer: PoolBuffer = move backing;
+    let base: address = pool_buffer.base;
+    let count: u64 = pool_buffer.count;
+    let stride: u64 = pool_buffer.stride;
+    let pool_slice: @mutable [PoolState] =
+        |resident|::borrow_slice_mut::<PoolState, base, stride, count>(base, count, @mutable pool_buffer.live);
     let _direct: u64 = match pool_slice.length >= 1u64 {
         true -> bump(@mutable pool_slice[0u64]),
         false -> 0u64
@@ -8523,33 +8635,32 @@ reaches none {
         true -> bump_from_slice(pool_slice),
         false -> 0u64
     };
-    |run|::Run::retire_plain(move pool_run)
+    move pool_buffer
 }
 "#;
     let _ = compile_with_library("positive", "exercise_direct", valid_source).unwrap_or_else(
-        |errors| panic!("mutable element borrow of Run<PoolState> slice must publish: {errors:?}"),
+        |errors| {
+            panic!("mutable element borrow of resident PoolState slice must publish: {errors:?}")
+        },
     );
 
-    let unqualified = valid_source.replace("PoolState in PoolState::Storage", "PoolState");
-    let Err(errors) = compile_with_library("unqualified", "exercise_direct", &unqualified) else {
-        panic!("a bare record must not be accepted as a placement index");
-    };
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("placement index `PoolState` must name a domain-qualified type")),
-        "{errors:?}"
-    );
-
-    // Negative twin 1: taking `@mutable` from a shared `Run::as_slice` must fail closed.
+    // Negative twin 1: taking `@mutable` from a shared `resident::borrow_slice` must fail closed.
     let shared_slice_source = r#"
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
+use {omega}/language/core/memory/each.omg as each;
+use {omega}/language/core/memory/region.omg as region;
+use {omega}/language/core/memory/resident.omg as resident;
 
-domain PoolState::Storage;
-data PoolState {
+public data PoolState {
     counter: AtomicU64;
     value: u64;
+}
+
+public data PoolBuffer [linear]
+    requires embed(self.stride) == embed(size_of::<PoolState>()), embed(self.base) % embed(align_of::<PoolState>()) == 0 {
+    base: address;
+    count: u64;
+    stride: u64;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, PoolState, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
 }
 
 machine bump(pool: @mutable PoolState) -> u64
@@ -8560,17 +8671,20 @@ reaches none {
 }
 
 public machine exercise_shared_refused(
-    backing: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    backing: PoolBuffer
+) -> PoolBuffer
 reaches none {
-    let pool_run: |run|::Run<PoolState in PoolState::Storage, PoolState> in |run|::Run::Live<PoolState in PoolState::Storage, PoolState> =
-        |run|::Run::initialize_zeroed::<PoolState in PoolState::Storage, PoolState>(move backing);
-    let pool_slice: @[PoolState] = |run|::Run::as_slice(@pool_run);
+    let pool_buffer: PoolBuffer = move backing;
+    let base: address = pool_buffer.base;
+    let count: u64 = pool_buffer.count;
+    let stride: u64 = pool_buffer.stride;
+    let pool_slice: @[PoolState] =
+        |resident|::borrow_slice::<|region|::ReadWrite, |resident|::Movable, PoolState, base, stride, count>(base, count, @pool_buffer.live);
     let _direct: u64 = match pool_slice.length >= 1u64 {
         true -> bump(@mutable pool_slice[0u64]),
         false -> 0u64
     };
-    |run|::Run::retire_plain(move pool_run)
+    move pool_buffer
 }
 "#;
     assert!(
@@ -8580,18 +8694,26 @@ reaches none {
             shared_slice_source
         )
         .is_err(),
-        "mutably borrowing an element of a shared Run::as_slice must fail closed"
+        "mutably borrowing an element of a shared resident::borrow_slice must fail closed"
     );
 
-    // Negative twin 2: aliasing two `@mutable` borrows of the same Run slice element must fail closed.
+    // Negative twin 2: aliasing two `@mutable` borrows of the same resident slice element must fail closed.
     let aliased_source = r#"
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
+use {omega}/language/core/memory/each.omg as each;
+use {omega}/language/core/memory/region.omg as region;
+use {omega}/language/core/memory/resident.omg as resident;
 
-domain PoolState::Storage;
-data PoolState {
+public data PoolState {
     counter: AtomicU64;
     value: u64;
+}
+
+public data PoolBuffer [linear]
+    requires embed(self.stride) == embed(size_of::<PoolState>()), embed(self.base) % embed(align_of::<PoolState>()) == 0 {
+    base: address;
+    count: u64;
+    stride: u64;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, PoolState, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
 }
 
 machine bump_two(first: @mutable PoolState, second: @mutable PoolState) -> u64
@@ -8602,22 +8724,25 @@ reaches none {
 }
 
 public machine exercise_alias_refused(
-    backing: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    backing: PoolBuffer
+) -> PoolBuffer
 reaches none {
-    mutable pool_run: |run|::Run<PoolState in PoolState::Storage, PoolState> in |run|::Run::Live<PoolState in PoolState::Storage, PoolState> =
-        |run|::Run::initialize_zeroed::<PoolState in PoolState::Storage, PoolState>(move backing);
-    let pool_slice: @mutable [PoolState] = |run|::Run::as_mut_slice(@mutable pool_run);
+    mutable pool_buffer: PoolBuffer = move backing;
+    let base: address = pool_buffer.base;
+    let count: u64 = pool_buffer.count;
+    let stride: u64 = pool_buffer.stride;
+    let pool_slice: @mutable [PoolState] =
+        |resident|::borrow_slice_mut::<PoolState, base, stride, count>(base, count, @mutable pool_buffer.live);
     let _aliased: u64 = match pool_slice.length >= 1u64 {
         true -> bump_two(@mutable pool_slice[0u64], @mutable pool_slice[0u64]),
         false -> 0u64
     };
-    |run|::Run::retire_plain(move pool_run)
+    move pool_buffer
 }
 "#;
     assert!(
         compile_with_library("negative_alias", "exercise_alias_refused", aliased_source).is_err(),
-        "two simultaneous mutable borrows of the same Run slice element must fail closed"
+        "two simultaneous mutable borrows of the same resident slice element must fail closed"
     );
 }
 
