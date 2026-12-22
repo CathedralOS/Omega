@@ -47,11 +47,16 @@ use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
 /// family. That table serves only rows the family shares: the bundle adapted
 /// them from the module it borrows, which nothing can edit while the bundle
 /// exists.
+const RETAINED_STATE_POSITIONS_BUDGET: usize = 65_536;
+const RETAINED_STATE_MACHINE_LIMIT: usize = 2_048;
+
 struct SummaryTables {
     published: Vec<OnceLock<PublishedSummary>>,
     validated_graphs: Vec<OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>>,
     precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
     prepared_flows: Vec<OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>>,
+    retained_states: Vec<OnceLock<(usize, Arc<super::engine::PreparedStates>)>>,
+    remaining_state_positions: std::sync::atomic::AtomicUsize,
 }
 
 impl Drop for SummaryTables {
@@ -62,6 +67,7 @@ impl Drop for SummaryTables {
             let validated_graphs = std::mem::take(&mut self.validated_graphs);
             let precise_write_frames = std::mem::take(&mut self.precise_write_frames);
             let prepared_flows = std::mem::take(&mut self.prepared_flows);
+            let retained_states = std::mem::take(&mut self.retained_states);
             worker_budget::join(
                 || {
                     worker_budget::join(
@@ -72,7 +78,10 @@ impl Drop for SummaryTables {
                 || {
                     worker_budget::join(
                         || precise_write_frames.into_par_iter().for_each(drop),
-                        || prepared_flows.into_par_iter().for_each(drop),
+                        || {
+                            prepared_flows.into_par_iter().for_each(drop);
+                            retained_states.into_par_iter().for_each(drop);
+                        },
                     );
                 },
             );
@@ -150,6 +159,18 @@ impl<'m> ModuleSummaries<'m> {
         let validated_graphs = machines.iter().map(|_| OnceLock::new()).collect();
         let precise_write_frames = machines.iter().map(|_| OnceLock::new()).collect();
         let prepared_flows = machines.iter().map(|_| OnceLock::new()).collect();
+        let retained_states = if machines.len() <= RETAINED_STATE_MACHINE_LIMIT {
+            machines.iter().map(|_| OnceLock::new()).collect()
+        } else {
+            Vec::new()
+        };
+        let remaining_state_positions = std::sync::atomic::AtomicUsize::new(
+            if machines.len() <= RETAINED_STATE_MACHINE_LIMIT {
+                RETAINED_STATE_POSITIONS_BUDGET
+            } else {
+                0
+            },
+        );
         Self {
             types,
             nominal_calls,
@@ -161,6 +182,8 @@ impl<'m> ModuleSummaries<'m> {
                 validated_graphs,
                 precise_write_frames,
                 prepared_flows,
+                retained_states,
+                remaining_state_positions,
             },
         }
     }
@@ -221,11 +244,40 @@ impl<'m> ModuleSummaries<'m> {
                         }
                     }
                 }
+                for (caller_rank, slot) in carried.tables.retained_states.iter().enumerate() {
+                    if invalidated[caller_rank] {
+                        continue;
+                    }
+                    if let Some((_, entry)) = slot.get() {
+                        for &callee in entry.callees.iter() {
+                            if let Some(callee_rank) = machine_rank(&carried.machines, callee) {
+                                reverse_edges.push((callee_rank, caller_rank));
+                            }
+                        }
+                    }
+                }
                 propagate_invalidated_callers_bfs(
                     carried.machines.len(),
                     &reverse_edges,
                     &mut invalidated,
                 );
+                if !carried.tables.retained_states.is_empty() {
+                    let mut reclaimed_positions = 0usize;
+                    for (rank, slot) in carried.tables.retained_states.iter_mut().enumerate() {
+                        if invalidated[rank]
+                            && let Some((positions, _)) =
+                                std::mem::replace(slot, OnceLock::new()).into_inner()
+                        {
+                            reclaimed_positions = reclaimed_positions.saturating_add(positions);
+                        }
+                    }
+                    if reclaimed_positions > 0 {
+                        let current = *carried.tables.remaining_state_positions.get_mut();
+                        *carried.tables.remaining_state_positions.get_mut() = current
+                            .saturating_add(reclaimed_positions)
+                            .min(RETAINED_STATE_POSITIONS_BUDGET);
+                    }
+                }
                 if worker_budget::current_workers() > 1 && carried.machines.len() >= 256 {
                     use worker_budget::prelude::*;
                     let mut evicted_published = Vec::new();
@@ -386,6 +438,62 @@ impl<'m> ModuleSummaries<'m> {
     /// Returns a shared prepared flow for `machine` when this table serves a
     /// `ModuleAnalyses` row family (where every analysis shares identical
     /// package-site bindings).
+    pub(crate) fn retained_states(
+        &self,
+        machine: MachineId,
+    ) -> Option<&Arc<super::engine::PreparedStates>> {
+        self.family?;
+        if self.tables.retained_states.is_empty()
+            || (!self.dynamic.is_empty() && self.dynamic.binary_search(&machine).is_ok())
+        {
+            return None;
+        }
+        self.tables
+            .retained_states
+            .get(self.rank(machine)?)?
+            .get()
+            .map(|(_, states)| states)
+    }
+
+    pub(crate) fn publish_retained_states(
+        &self,
+        machine: MachineId,
+        positions: usize,
+        states: Arc<super::engine::PreparedStates>,
+    ) {
+        if self.family.is_none()
+            || self.tables.retained_states.is_empty()
+            || (!self.dynamic.is_empty() && self.dynamic.binary_search(&machine).is_ok())
+        {
+            return;
+        }
+        let Some(slot) = self
+            .rank(machine)
+            .and_then(|rank| self.tables.retained_states.get(rank))
+        else {
+            return;
+        };
+        if slot.get().is_some() {
+            return;
+        }
+        let count = positions.max(1);
+        if self
+            .tables
+            .remaining_state_positions
+            .try_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |remaining| remaining.checked_sub(count),
+            )
+            .is_ok()
+            && slot.set((count, states)).is_err()
+        {
+            self.tables
+                .remaining_state_positions
+                .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     pub(crate) fn prepared_flow(
         &self,
         machine: MachineId,

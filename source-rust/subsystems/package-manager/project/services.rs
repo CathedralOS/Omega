@@ -1405,6 +1405,18 @@ impl HandoffSources<'_> {
                 }
             }
 
+            // `nodes` is in topological post-order (every dependency has a smaller
+            // index than its dependents), so a single reverse pass computes exact
+            // critical-path depth to the root for priority scheduling.
+            let mut critical_depth = vec![1u32; node_count];
+            for node_index in (0..node_count).rev() {
+                let mut deepest_dependent = 0u32;
+                for &dependent in &dependents[node_index] {
+                    deepest_dependent = deepest_dependent.max(critical_depth[dependent]);
+                }
+                critical_depth[node_index] = deepest_dependent.saturating_add(1);
+            }
+
             struct DagState<'batch> {
                 ready: Vec<usize>,
                 active: usize,
@@ -1432,7 +1444,24 @@ impl HandoffSources<'_> {
                             if guard.closed {
                                 return;
                             }
-                            if let Some(node_index) = guard.ready.pop() {
+                            if !guard.ready.is_empty() {
+                                let last_slot = guard.ready.len() - 1;
+                                let mut best_slot = last_slot;
+                                let mut best_key = (
+                                    critical_depth[guard.ready[last_slot]],
+                                    dependents[guard.ready[last_slot]].len(),
+                                );
+                                for (slot, &candidate) in
+                                    guard.ready.iter().enumerate().take(last_slot)
+                                {
+                                    let key =
+                                        (critical_depth[candidate], dependents[candidate].len());
+                                    if key > best_key {
+                                        best_key = key;
+                                        best_slot = slot;
+                                    }
+                                }
+                                let node_index = guard.ready.swap_remove(best_slot);
                                 guard.active += 1;
                                 let node = &nodes[node_index];
                                 let mut bundles = Vec::with_capacity(node.required_instances.len());

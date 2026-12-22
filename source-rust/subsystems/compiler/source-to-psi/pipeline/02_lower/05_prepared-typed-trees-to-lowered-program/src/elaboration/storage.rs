@@ -298,42 +298,51 @@ fn finish_storage_inner(
         &dirty,
         parallel,
     )?;
-    // Overlap releasing the large `ReusableModuleAnalyses` cache on a scoped
-    // thread while write-frame inference, suspension crossings, and behavior
-    // inventory run on the main/rayon threads.
-    let mut finish_publications = || -> Checked<()> {
-        lower::publish_write_frames(
-            module,
-            tables,
-            &elaboration.static_reach_parameters,
-            &mut elaboration.generic_callable_declarations,
-        )?;
-        lower::suspension::publish_crossings(module).map_err(|detail| Refusal {
-            reason: RefusalReason::Unsupported,
-            site: terminal_check_tables::RefusalSite::Machine(diagnostic, Construct::Machine),
-            source_span: None,
-            detail: detail.to_owned(),
-            obligation: None,
-        })?;
-        let capture = terminal_psi::UnoptimizedMachineBehavior::capture;
-        module.execution.unoptimized_behavior = if parallel && module.machines.len() >= 32 {
-            use worker_budget::prelude::*;
-            module.machines.par_iter().map(capture).collect()
-        } else {
-            module.machines.iter().map(capture).collect()
-        };
-        Ok(())
+    // Reuse prebuilt indices for write-frame inference on small modules; on
+    // large parallel modules overlap dropping `ReusableModuleAnalyses` with
+    // write-frame inference, suspension crossings, and behavior inventory.
+    let (write_frame_carried, background_drop) = if parallel && module.machines.len() >= 32 {
+        (None, carried)
+    } else {
+        (carried, None)
     };
-    if parallel && carried.is_some() {
+    let mut finish_publications =
+        |write_frame_carried: Option<terminal_semantics::ReusableModuleAnalyses>| -> Checked<()> {
+            let retained_analyses = lower::publish_write_frames(
+                module,
+                tables,
+                &elaboration.static_reach_parameters,
+                &mut elaboration.generic_callable_declarations,
+                write_frame_carried,
+                &dirty,
+            )?;
+            drop(retained_analyses);
+            lower::suspension::publish_crossings(module).map_err(|detail| Refusal {
+                reason: RefusalReason::Unsupported,
+                site: terminal_check_tables::RefusalSite::Machine(diagnostic, Construct::Machine),
+                source_span: None,
+                detail: detail.to_owned(),
+                obligation: None,
+            })?;
+            let capture = terminal_psi::UnoptimizedMachineBehavior::capture;
+            module.execution.unoptimized_behavior = if parallel && module.machines.len() >= 32 {
+                use worker_budget::prelude::*;
+                module.machines.par_iter().map(capture).collect()
+            } else {
+                module.machines.iter().map(capture).collect()
+            };
+            Ok(())
+        };
+    if parallel && background_drop.is_some() {
         std::thread::scope(|scope| -> Checked<()> {
-            if let Some(reusable) = carried {
+            if let Some(reusable) = background_drop {
                 scope.spawn(move || drop(reusable));
             }
-            finish_publications()
+            finish_publications(write_frame_carried)
         })?;
     } else {
-        drop(carried);
-        finish_publications()?;
+        drop(background_drop);
+        finish_publications(write_frame_carried)?;
     }
     Ok(())
 }

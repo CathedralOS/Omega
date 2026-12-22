@@ -78,7 +78,7 @@ pub(crate) type SharedInstalledCapture = Arc<
 pub(crate) struct SharedLogicalInventoryUnit {
     pub(crate) path: PathBuf,
     pub(crate) declares_operator_family: bool,
-    pub(crate) syntax: Arc<source_compiler::RetainedSourceParse>,
+    pub(crate) syntax: Option<Arc<source_compiler::RetainedSourceParse>>,
 }
 
 pub(crate) struct SharedLogicalInventoryRecord {

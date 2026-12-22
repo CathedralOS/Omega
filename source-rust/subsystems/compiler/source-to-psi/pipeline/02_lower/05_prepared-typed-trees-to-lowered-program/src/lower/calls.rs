@@ -30,10 +30,12 @@ pub(crate) fn publish_write_frames(
     tables: &terminal_check_tables::CheckTables,
     static_reach_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     generic_callable_declarations: &mut [terminal_check_tables::contracts::GenericCallableDeclaration],
-) -> Checked<()> {
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
+    dirty: &[usize],
+) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     use terminal_semantics::borrowed_storage::{
         DirectWriteFrameRequest, direct_write_frame_dependencies, inferred_published_write_frames,
-        portable_write_frame, portable_write_frame_dependency,
+        inferred_published_write_frames_in, portable_write_frame, portable_write_frame_dependency,
     };
     let selected = tables.machines.iter().flat_map(|(_, machine)| {
         machine
@@ -41,7 +43,16 @@ pub(crate) fn publish_write_frames(
             .iter()
             .map(|operation| operation.callee)
     });
-    let mut frames = inferred_published_write_frames(module, selected).map_err(|error| {
+    let (frames, retained_analyses) = match carried.and_then(|reusable| {
+        terminal_semantics::ModuleAnalyses::from_reusable(module, reusable, dirty).ok()
+    }) {
+        Some(analyses) => {
+            let inferred = inferred_published_write_frames_in(&analyses, selected);
+            (inferred, Some(analyses.into_reusable()))
+        }
+        None => (inferred_published_write_frames(module, selected), None),
+    };
+    let mut frames = frames.map_err(|error| {
         Refusal::at(
             RefusalReason::ForeignIdentity,
             error
@@ -356,7 +367,7 @@ pub(crate) fn publish_write_frames(
                 })?;
         }
     }
-    Ok(())
+    Ok(retained_analyses)
 }
 
 // One loan a call forms: `formation` is the access written by the caller (recorded

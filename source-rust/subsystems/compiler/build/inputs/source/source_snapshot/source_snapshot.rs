@@ -112,10 +112,26 @@ pub(crate) fn retained_source_input_cached(
     Ok(input)
 }
 
+const PARALLEL_SNAPSHOT_DIGEST_THRESHOLD: usize = 32;
+
 pub(crate) fn retained_source_input(
     tree: &build_consent::source_acquisition::capture::CapturedSourceTree,
 ) -> Result<CapturedBuildSourceInput, String> {
-    let entries = tree.entries().map(|(path, node)| {
+    let raw_entries = tree.entries_slice();
+    let parallel_digests = if raw_entries.len() >= PARALLEL_SNAPSHOT_DIGEST_THRESHOLD
+        && worker_budget::current_workers() > 1
+    {
+        use worker_budget::prelude::*;
+        Some(
+            (0..raw_entries.len())
+                .into_par_iter()
+                .map(|index| tree.content_digest_at(index))
+                .collect_vec(),
+        )
+    } else {
+        None
+    };
+    let entries = raw_entries.iter().enumerate().map(|(index, (path, node))| {
         let relative_path = capture_relative_path_bytes(path)?;
         let entry = match node {
             build_consent::source_acquisition::capture::CapturedSourceNode::Directory => {
@@ -124,7 +140,14 @@ pub(crate) fn retained_source_input(
             build_consent::source_acquisition::capture::CapturedSourceNode::File {
                 bytes,
                 executable,
-            } => CapturedSourceEntry::file(Arc::clone(bytes), *executable),
+            } => {
+                let digest = parallel_digests
+                    .as_ref()
+                    .and_then(|digests| digests[index])
+                    .or_else(|| tree.content_digest_at(index))
+                    .expect("file entry produces a verified content digest");
+                CapturedSourceEntry::file_verified(Arc::clone(bytes), digest, *executable)
+            }
             build_consent::source_acquisition::capture::CapturedSourceNode::Symlink { target } => {
                 CapturedSourceEntry::symlink(os_str_bytes(target.as_os_str())?)
             }
