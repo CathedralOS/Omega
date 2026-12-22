@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use integer_core_and_order.omg as ico;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -7,7 +8,7 @@ public machine emit_clamp(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     laws: @mutable |ico|::IntegerClampLaws
@@ -36,7 +37,7 @@ machine prove_int_clamp_nonneg(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -52,14 +53,14 @@ machine prove_int_clamp_nonneg(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, constant_zero);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 1, |ico|::CONCLUSION_VALUE_TYPE)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 // int_clamp_nonneg_nonneg : Π(x : Int). int_le int_zero (int_clamp_nonneg x)
 machine prove_int_clamp_nonneg_nonneg(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerClampLaws
@@ -84,7 +85,7 @@ machine prove_int_clamp_nonneg_nonneg(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, apply1);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 1, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_clamp_nonneg_of_nonneg : Π(x : Int). int_le int_zero x -> Id Int (int_clamp_nonneg x) x
@@ -93,7 +94,7 @@ machine prove_int_clamp_nonneg_of_nonneg(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerClampLaws
@@ -154,14 +155,14 @@ machine prove_int_clamp_nonneg_of_nonneg(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_3);
     let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, irec0, motive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_le_clamp_nonneg : Π(x : Int). int_le x (int_clamp_nonneg x)
 machine prove_int_le_clamp_nonneg(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerClampLaws
@@ -188,7 +189,7 @@ machine prove_int_le_clamp_nonneg(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, ascribe);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 1, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_clamp_nonneg_le_of_le : Π(a y : Int). int_le a y -> int_le int_zero y -> int_le (int_clamp_nonneg a) y
@@ -197,7 +198,7 @@ machine prove_int_clamp_nonneg_le_of_le(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerClampLaws
 ) -> u32 {
@@ -238,7 +239,7 @@ machine prove_int_clamp_nonneg_le_of_le(
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_1);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 4, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_clamp_nonneg_lt_of_lt : Π(a y : Int). int_lt a y -> int_lt int_zero y -> int_lt (int_clamp_nonneg a) y
@@ -247,7 +248,7 @@ machine prove_int_clamp_nonneg_lt_of_lt(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerClampLaws
 ) -> u32 {
@@ -288,7 +289,7 @@ machine prove_int_clamp_nonneg_lt_of_lt(
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_1);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 4, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_sub_lt_monotone_antitone_left :
@@ -297,7 +298,7 @@ machine prove_int_sub_lt_monotone_antitone_left(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws
 ) -> u32 {
@@ -375,7 +376,7 @@ machine prove_int_sub_lt_monotone_antitone_left(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 6, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_sub_lt_monotone_antitone_right :
@@ -384,7 +385,7 @@ machine prove_int_sub_lt_monotone_antitone_right(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws
 ) -> u32 {
@@ -433,7 +434,7 @@ machine prove_int_sub_lt_monotone_antitone_right(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 6, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt_to_sub_pos : Π(b m : Int). int_lt b m -> int_lt int_zero (m - b)
@@ -442,7 +443,7 @@ machine prove_int_lt_to_sub_pos(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerClampLaws
@@ -479,7 +480,7 @@ machine prove_int_lt_to_sub_pos(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_10);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 3, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_clamp_nonneg_of_le_zero : Π(x : Int). int_le x int_zero -> Id Int (int_clamp_nonneg x) int_zero
@@ -488,7 +489,7 @@ machine prove_int_clamp_nonneg_of_le_zero(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerClampLaws
@@ -512,7 +513,7 @@ machine prove_int_clamp_nonneg_of_le_zero(
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, constant_zero_2, cx_2, z, cx_le_z, z_le_cx);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_clamp_nonneg_mono : Π(x y : Int). int_le x y -> int_le (int_clamp_nonneg x) (int_clamp_nonneg y)
@@ -521,7 +522,7 @@ machine prove_int_clamp_nonneg_mono(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerClampLaws
@@ -551,7 +552,7 @@ machine prove_int_clamp_nonneg_mono(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2, apply_four);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 3, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_clamp_range : Int -> Int -> Int -> Int
@@ -560,7 +561,7 @@ machine prove_int_clamp_range(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerClampLaws
 ) -> u32 {
@@ -581,14 +582,14 @@ machine prove_int_clamp_range(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply2);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 3, |ico|::CONCLUSION_VALUE_TYPE)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Value)
 }
 
 // int_clamp_range_def_eq
 machine prove_int_clamp_range_def_eq(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerClampLaws
 ) -> u32 {
@@ -615,7 +616,7 @@ machine prove_int_clamp_range_def_eq(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, refl);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 3, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_clamp_range_mono : Π(lo hi x y : Int). int_le x y -> int_le (int_clamp_range lo hi x) (int_clamp_range lo hi y)
@@ -624,7 +625,7 @@ machine prove_int_clamp_range_mono(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerClampLaws
@@ -696,14 +697,14 @@ machine prove_int_clamp_range_mono(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 5, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_sub_def_eq : Π(a b : Int). Id Int (int_sub a b) (int_add a (int_neg b))
 machine prove_int_sub_def_eq(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -719,7 +720,7 @@ machine prove_int_sub_def_eq(
     let refl: u32 = |ico|::term_refl(arena, terms, integer, lhs);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, refl);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_clamp_range_id : Π(lo hi x : Int). int_le lo x -> int_le x hi -> Id Int (int_clamp_range lo hi x) x
@@ -728,7 +729,7 @@ machine prove_int_clamp_range_id(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerClampLaws
@@ -866,5 +867,5 @@ machine prove_int_clamp_range_id(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_CLAMP_LAWS, 5, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Identity { declaration: core.int_type })
 }

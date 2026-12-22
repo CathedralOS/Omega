@@ -16,7 +16,7 @@ public machine ensure_integer_order_laws(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     theory: @mutable |ico|::IntegerTheory
 ) -> bool8 {
     match |ico|::ensure_integer_core(arena, terms, memo, work, decls, theory) {
@@ -50,7 +50,7 @@ public machine ensure_integer_compare_ops(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     theory: @mutable |ico|::IntegerTheory
 ) -> bool8 {
     match |ico|::ensure_integer_core(arena, terms, memo, work, decls, theory) {
@@ -80,7 +80,7 @@ public machine ensure_integer_compare_laws(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     theory: @mutable |ico|::IntegerTheory
 ) -> bool8 {
     match ensure_integer_compare_ops(arena, terms, memo, work, decls, theory) {
@@ -116,7 +116,7 @@ public machine ensure_integer_clamp_laws(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     theory: @mutable |ico|::IntegerTheory
 ) -> bool8 {
     match ensure_integer_order_laws(arena, terms, memo, work, decls, theory) {
@@ -146,7 +146,7 @@ public machine ensure_integer_mul_laws(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     theory: @mutable |ico|::IntegerTheory
 ) -> bool8 {
     match ensure_integer_order_laws(arena, terms, memo, work, decls, theory) {
@@ -176,7 +176,7 @@ public machine ensure_integer_pow2_laws(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     theory: @mutable |ico|::IntegerTheory
 ) -> bool8 {
     match ensure_integer_mul_laws(arena, terms, memo, work, decls, theory) {
@@ -208,7 +208,7 @@ public machine ensure_standard_integer_theory(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     theory: @mutable |ico|::IntegerTheory
 ) -> bool8 {
     match ensure_integer_pow2_laws(arena, terms, memo, work, decls, theory) {

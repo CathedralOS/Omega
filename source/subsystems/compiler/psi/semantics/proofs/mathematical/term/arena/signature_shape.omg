@@ -16,6 +16,9 @@ public data State [copy] {
 public data Conclusion [copy] {
     case Value;
     case TwoIdentity;
+    case Empty;
+    case TaggedSum;
+    case Motive;
     case Identity(declaration: u32);
     case Relation(declaration: u32);
 }
@@ -101,6 +104,17 @@ public machine matches_conclusion(
             let first: u64 = node.c0 as u64;
             match expected {
                 Conclusion::Value -> node.tag == |tw|::TERM_SORT || node.tag == |tw|::TERM_TWO || node.tag == |tw|::TERM_CONSTANT,
+                Conclusion::Empty -> node.tag == |tw|::TERM_EMPTY,
+                Conclusion::TaggedSum ->
+                    match first < terms.length {
+                        true -> node.tag == |tw|::TERM_SIGMA && terms[first].tag == |tw|::TERM_TWO,
+                        false -> false
+                    },
+                Conclusion::Motive ->
+                    match first < terms.length {
+                        true -> node.tag == |tw|::TERM_APPLY && terms[first].tag == |tw|::TERM_VARIABLE,
+                        false -> false
+                    },
                 Conclusion::TwoIdentity ->
                     match first < terms.length {
                         true -> node.tag == |tw|::TERM_ID && terms[first].tag == |tw|::TERM_TWO,

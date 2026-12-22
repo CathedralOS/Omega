@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use integer_core_and_order.omg as ico;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -7,7 +8,7 @@ public machine emit_mul(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     laws: @mutable |ico|::IntegerMulLaws
@@ -43,7 +44,7 @@ public machine emit_mul(
 machine prove_int_mul_zero_right(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -55,7 +56,7 @@ machine prove_int_mul_zero_right(
 
     let refl: u32 = |ico|::term_refl(arena, terms, integer, z);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, refl);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 1, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_succ_right : Π(a y : Int). Id Int (int_mul a (int_succ y)) (int_add (int_mul a y) a)
@@ -64,7 +65,7 @@ machine prove_int_mul_succ_right(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws
 ) -> u32 {
@@ -139,7 +140,7 @@ machine prove_int_mul_succ_right(
     let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, irec, imotive, nonneg, negsucc, bound_0);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_pred_right : Π(a y : Int). Id Int (int_mul a (int_pred y)) (int_sub (int_mul a y) a)
@@ -148,7 +149,7 @@ machine prove_int_mul_pred_right(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -179,7 +180,7 @@ machine prove_int_mul_pred_right(
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, constant_zero, lhs, bound_1, ay, sum_eq);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_zero_left : Π(y : Int). Id Int (int_mul int_zero y) int_zero
@@ -188,7 +189,7 @@ machine prove_int_mul_zero_left(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -224,14 +225,14 @@ machine prove_int_mul_zero_left(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, identity, trans_4);
     let hp: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_apply_four(arena, terms, ind, motive, h0, hs, hp);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 1, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_one_right : Π(a : Int). Id Int (int_mul a int_one) a
 machine prove_int_mul_one_right(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws
 ) -> u32 {
@@ -244,7 +245,7 @@ machine prove_int_mul_one_right(
 
     let apply1: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply1);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 1, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_one_left : Π(y : Int). Id Int (int_mul int_one y) y
@@ -253,7 +254,7 @@ machine prove_int_mul_one_left(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -292,7 +293,7 @@ machine prove_int_mul_one_left(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, identity, trans_2);
     let hp: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_apply_four(arena, terms, ind, motive, h0, hs, hp);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 1, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_distrib_add : Π(a y z : Int). Id Int (a * (y + z)) ((a * y) + (a * z))
@@ -301,7 +302,7 @@ machine prove_int_mul_distrib_add(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -398,7 +399,7 @@ machine prove_int_mul_distrib_add(
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, ind, motive, h0, hs, hp);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 3, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_neg_right : Π(a y : Int). Id Int (int_mul a (int_neg y)) (int_neg (int_mul a y))
@@ -407,7 +408,7 @@ machine prove_int_mul_neg_right(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -448,7 +449,7 @@ machine prove_int_mul_neg_right(
     let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, z_sub_ay, rhs, inv, e4);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, trans_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_succ_left : Π(a y : Int). Id Int (int_mul (int_succ a) y) (int_add (int_mul a y) y)
@@ -457,7 +458,7 @@ machine prove_int_mul_succ_left(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -593,7 +594,7 @@ machine prove_int_mul_succ_left(
     let hp: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, ind, motive, h0, hs, hp);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_pred_left : Π(a y : Int). Id Int (int_mul (int_pred a) y) (int_sub (int_mul a y) y)
@@ -602,7 +603,7 @@ machine prove_int_mul_pred_left(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -632,7 +633,7 @@ machine prove_int_mul_pred_left(
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, constant_zero, lhs, bound_0, ay, sum_eq);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_comm : Π(a y : Int). Id Int (int_mul a y) (int_mul y a)
@@ -641,7 +642,7 @@ machine prove_int_mul_comm(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -697,7 +698,7 @@ machine prove_int_mul_comm(
     let hp: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, ind, motive, h0, hs, hp);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_distrib_add_right : Π(a y z : Int). Id Int ((a + y) * z) ((a * z) + (y * z))
@@ -706,7 +707,7 @@ machine prove_int_mul_distrib_add_right(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerMulLaws
 ) -> u32 {
@@ -751,7 +752,7 @@ machine prove_int_mul_distrib_add_right(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, trans_3);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 3, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_double_mul : Π(a y : Int). Id Int (int_mul (int_double a) y) (int_double (int_mul a y))
@@ -760,7 +761,7 @@ machine prove_int_double_mul(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -793,7 +794,7 @@ machine prove_int_double_mul(
     let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, m2, rhs, trans, e3);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, trans_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_nonneg_nat : Π(k m : Nat). Id Int (int_mul (NonNeg k) (NonNeg m)) (NonNeg (nat_mul k m))
@@ -802,7 +803,7 @@ machine prove_int_mul_nonneg_nat(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -852,7 +853,7 @@ machine prove_int_mul_nonneg_nat(
     let s_case: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z_case, s_case, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_le_mono_right : Π(a y z : Int). int_le int_zero z -> int_le a y -> int_le (a * z) (y * z)
@@ -861,7 +862,7 @@ machine prove_int_mul_le_mono_right(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -934,7 +935,7 @@ machine prove_int_mul_le_mono_right(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 5, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_mul_le_mono_left : Π(z a y : Int). int_le int_zero z -> int_le a y -> int_le (z * a) (z * y)
@@ -943,7 +944,7 @@ machine prove_int_mul_le_mono_left(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -996,7 +997,7 @@ machine prove_int_mul_le_mono_left(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 5, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_mul_monotone_pos : Π(a y z : Int). a <= y -> 1 <= z -> (a * z) <= (y * z)
@@ -1005,7 +1006,7 @@ machine prove_int_mul_monotone_pos(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -1053,7 +1054,7 @@ machine prove_int_mul_monotone_pos(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 5, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_mul_antitone_neg : Π(a y z : Int). a <= y -> z <= -1 -> (y * z) <= (a * z)
@@ -1062,7 +1063,7 @@ machine prove_int_mul_antitone_neg(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -1162,7 +1163,7 @@ machine prove_int_mul_antitone_neg(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 5, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_mul_neg_left : Π(a y : Int). Id Int (int_mul (int_neg a) y) (int_neg (int_mul a y))
@@ -1171,7 +1172,7 @@ machine prove_int_mul_neg_left(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerMulLaws
 ) -> u32 {
@@ -1198,7 +1199,7 @@ machine prove_int_mul_neg_left(
     let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply2, s2, apply1_2, trans, e3);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, trans_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_assoc : Π(a y z : Int). Id Int (int_mul (int_mul a y) z) (int_mul a (int_mul y z))
@@ -1207,7 +1208,7 @@ machine prove_int_mul_assoc(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -1326,7 +1327,7 @@ machine prove_int_mul_assoc(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, applied_9);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 3, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_interval_lower :
@@ -1335,7 +1336,7 @@ machine prove_int_mul_interval_lower(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -1495,7 +1496,7 @@ machine prove_int_mul_interval_lower(
     let abstraction_13: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_12);
     let abstraction_14: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_13);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_14);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 15, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 15, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_mul_interval_upper :
@@ -1504,7 +1505,7 @@ machine prove_int_mul_interval_upper(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -1666,7 +1667,7 @@ machine prove_int_mul_interval_upper(
     let abstraction_13: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_12);
     let abstraction_14: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_13);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_14);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 15, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 15, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_mul_step_double :
@@ -1675,7 +1676,7 @@ machine prove_int_mul_step_double(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerMulLaws
 ) -> u32 {
@@ -1733,7 +1734,7 @@ machine prove_int_mul_step_double(
     let abstraction_7: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_6);
     let abstraction_8: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_7);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_8);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 8, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 8, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_step_odd :
@@ -1742,7 +1743,7 @@ machine prove_int_mul_step_odd(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerMulLaws
@@ -1846,7 +1847,7 @@ machine prove_int_mul_step_odd(
     let abstraction_12: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_11);
     let abstraction_13: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_12);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_13);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 10, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 10, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // Id Int (int_mul a b) r -> Id Int (int_mul (int_double a) b) (int_double r)
@@ -1855,7 +1856,7 @@ machine prove_int_double_mul_step(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerMulLaws
 ) -> u32 {
@@ -1888,7 +1889,7 @@ machine prove_int_double_mul_step(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_MUL_LAWS, 4, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 machine lt_to_le_sub_one(
