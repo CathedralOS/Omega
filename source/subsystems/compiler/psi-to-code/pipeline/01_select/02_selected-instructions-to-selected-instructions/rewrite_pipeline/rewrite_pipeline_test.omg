@@ -1335,6 +1335,25 @@ public machine test_reaching_compares_require_agreement_on_every_path(
     require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, equivalent) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.instruction_count == 3 && bufs.selected_program.published_flag_units == 1);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_CMP_RR && bufs.selected_program.instructions[2].reads_flags);
+
+    // A zero register and CMP_ZERO are equivalent only when the second
+    // instruction has no independent effect or incoming flag dependency.
+    bufs.selected_program.instruction_count = 4;
+    bufs.selected_program.blocks[0].instructions_len = 4;
+    bufs.selected_program.instructions[0].immediate_value = 0;
+    bufs.selected_program.instructions[2] = cmp;
+    bufs.selected_program.instructions[2].reads_flags = true;
+    bufs.selected_program.instructions[3] = read;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, equivalent) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 4 && bufs.selected_program.instructions[2].reads_flags);
+    bufs.selected_program.instructions[2].reads_flags = false;
+    bufs.selected_program.instructions[2].trapping.psi_operation = 17;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, equivalent) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 4 && bufs.selected_program.instructions[2].trapping.psi_operation == 17);
+    bufs.selected_program.instructions[2].trapping.psi_operation = 0;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, equivalent) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 3 && bufs.selected_program.published_flag_units == 1);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_CMP_RR && bufs.selected_program.instructions[2].reads_flags);
 }
 
 // Exercise the selected graph beyond one bitmap word. Block 76 branches
