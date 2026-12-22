@@ -942,4 +942,20 @@ public machine test_sealed_run_primitive_bindings_and_refusals(
     require_true(|primitives|::run_kind(@bindings, 17) == |primitives|::SEALED_RUN_RETIRE_EMPTY);
     require_true(|primitives|::run_kind(@bindings, 18) == |primitives|::SEALED_RUN_SPLIT);
     require_true(|primitives|::run_kind(@bindings, 19) == |primitives|::SEALED_RUN_MERGE);
+
+    // CoreResident sealed builtins (BF_CORE_RESIDENT) and negative twin.
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RUN, "adopt_zeroed", 97);
+    require_true(|primitives|::run_kind(@bindings, 97) == |primitives|::SEALED_RUN_NONE);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice", 20);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice_in", 21);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice_mut", 22);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice_mut_in", 23);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "adopt_zeroed", 24);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "retire_plain", 25);
+    require_true(|primitives|::run_kind(@bindings, 20) == |primitives|::SEALED_RESIDENT_BORROW_SLICE);
+    require_true(|primitives|::run_kind(@bindings, 21) == |primitives|::SEALED_RESIDENT_BORROW_SLICE);
+    require_true(|primitives|::run_kind(@bindings, 22) == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT);
+    require_true(|primitives|::run_kind(@bindings, 23) == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT);
+    require_true(|primitives|::run_kind(@bindings, 24) == |primitives|::SEALED_RESIDENT_ADOPT_ZEROED);
+    require_true(|primitives|::run_kind(@bindings, 25) == |primitives|::SEALED_RESIDENT_RETIRE_PLAIN);
 }
