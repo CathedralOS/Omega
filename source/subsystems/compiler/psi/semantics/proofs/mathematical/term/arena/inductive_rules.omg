@@ -22,3 +22,18 @@ public data RecursiveField [copy] {
     arguments: Span;
     indices: Span;
 }
+
+// The branch is an open term over the recursor prefix and payload fields.
+// Only kernel admission produces these entries.
+public data Branch [copy] {
+    owner: u32;
+    params: u32;
+    fields: u32;
+    term: u32;
+}
+
+public data Eliminator [copy] {
+    owner: u32;
+    prefix: u32;
+    indices: u32;
+}

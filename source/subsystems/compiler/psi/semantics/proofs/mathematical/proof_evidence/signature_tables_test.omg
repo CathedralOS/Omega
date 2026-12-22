@@ -554,6 +554,8 @@ machine fill_fst_chain_300(
 public machine test_evidence_context_and_signature_prefix_storage()
     satisfies SignatureTablesTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable normal_params: [|lv|::NormalParameter; 256];
     mutable level_visits: [|lv|::LevelVisit; 128];
     mutable remap_slots: [|rm|::RemapSlot; 96];
@@ -635,6 +637,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -669,6 +672,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -703,6 +707,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]

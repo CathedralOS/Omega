@@ -111,14 +111,14 @@ machine value_body(
         node.c1 != 0 || decls[index].level_arity != 0 -> none,
         _ ->
             match decls[index].rule {
-                |terms|::Rule::Opaque -> none,
                 |terms|::Rule::Definition { value } -> {
                     let body: u64 = value as u64;
                     match body < arena.length && (arena[body].tag == |terms|::TERM_CONSTANT || arena[body].tag == |terms|::TERM_APPLY) {
                         true -> ValueBody { available: true, handle: value, tag: arena[body].tag },
                         false -> none
                     }
-                }
+                },
+                _ -> none
             }
     }
 }

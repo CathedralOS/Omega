@@ -558,6 +558,8 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
 
     machine test_deep_whnf_focus_stack()
         crashes? Trap {
+        mutable reduction_args: [u32; 0];
+
         mutable nodes: [|tw|::TermNode; 200];
         nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
         nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
@@ -594,6 +596,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             |tw|::budget_default(),
             @mutable memo_slots[..],
             @mutable subst_work[..],
+            @mutable reduction_args[..],
             65536u64
         );
         assert_true(whnf.status == |tw|::KERNEL_OK && whnf.handle == 0u32);
@@ -610,6 +613,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             |tw|::budget_default(),
             @mutable memo_slots[..],
             @mutable subst_work[..32],
+            @mutable reduction_args[..],
             65536u64
         );
         assert_true(bad_whnf.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
@@ -1219,6 +1223,8 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
 public machine beta_preserves_waiting_projection()
     satisfies TermRemapTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable nodes: [|tw|::TermNode; 9];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
     nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
@@ -1243,6 +1249,7 @@ public machine beta_preserves_waiting_projection()
         |tw|::budget_default(),
         @mutable slots[..],
         @mutable work[..2],
+        @mutable reduction_args[..],
         100
     );
     require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
@@ -1257,6 +1264,7 @@ public machine beta_preserves_waiting_projection()
         |tw|::budget_default(),
         @mutable slots[..],
         @mutable work[..],
+        @mutable reduction_args[..],
         100
     );
     require_true(result.status == |tw|::KERNEL_OK && result.handle == 1);
