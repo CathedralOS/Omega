@@ -42,35 +42,35 @@ public machine test_remap_memo_stamp_wrap_generation_and_overflow()
     let r2: |it|::GenHandle = |it|::GenHandle { index: 12u32, generation: 1u32 };
 
     // First scope lands in dense slot 4; second scope on the same handle spills to overflow.
-    assert_check(|remap|::rm_put(@mutable bufs.memo, h_a, 0u32, r0, 16u64) == |remap|::RM_OK);
-    assert_check(|remap|::rm_put(@mutable bufs.memo, h_a, 3u32, r1, 16u64) == |remap|::RM_OK);
+    assert_check(|remap|::rm_put(@mutable bufs.memo, h_a, |remap|::Scope { depth: 0u32, lift: 0 }, r0, 16u64) == |remap|::RM_OK);
+    assert_check(|remap|::rm_put(@mutable bufs.memo, h_a, |remap|::Scope { depth: 3u32, lift: 0 }, r1, 16u64) == |remap|::RM_OK);
     assert_check(bufs.memo.overflow_len == 1u64);
 
-    let g0: |remap|::RemapLookup = |remap|::rm_get(@bufs.memo, h_a, 0u32);
-    let g1: |remap|::RemapLookup = |remap|::rm_get(@bufs.memo, h_a, 3u32);
+    let g0: |remap|::RemapLookup = |remap|::rm_get(@bufs.memo, h_a, |remap|::Scope { depth: 0u32, lift: 0 });
+    let g1: |remap|::RemapLookup = |remap|::rm_get(@bufs.memo, h_a, |remap|::Scope { depth: 3u32, lift: 0 });
     assert_check(g0.found && |it|::handle_eq(g0.result, r0));
     assert_check(g1.found && |it|::handle_eq(g1.result, r1));
     // Negative twin: wrong generation at the same slot misses cleanly.
-    assert_check(!|remap|::rm_get(@bufs.memo, h_a_stale, 0u32).found);
+    assert_check(!|remap|::rm_get(@bufs.memo, h_a_stale, |remap|::Scope { depth: 0u32, lift: 0 }).found);
 
     // Handle >= dense_limit goes straight to overflow.
     let h_far: |it|::GenHandle = |it|::GenHandle { index: 40u32, generation: 1u32 };
-    assert_check(|remap|::rm_put(@mutable bufs.memo, h_far, 0u32, r2, 16u64) == |remap|::RM_OK);
-    let gf: |remap|::RemapLookup = |remap|::rm_get(@bufs.memo, h_far, 0u32);
+    assert_check(|remap|::rm_put(@mutable bufs.memo, h_far, |remap|::Scope { depth: 0u32, lift: 0 }, r2, 16u64) == |remap|::RM_OK);
+    let gf: |remap|::RemapLookup = |remap|::rm_get(@bufs.memo, h_far, |remap|::Scope { depth: 0u32, lift: 0 });
     assert_check(gf.found && |it|::handle_eq(gf.result, r2));
 
     // O(1) query reset invalidates prior dense & overflow entries.
     |remap|::rm_begin(@mutable bufs.memo);
-    assert_check(!|remap|::rm_get(@bufs.memo, h_a, 0u32).found);
-    assert_check(!|remap|::rm_get(@bufs.memo, h_a, 3u32).found);
-    assert_check(!|remap|::rm_get(@bufs.memo, h_far, 0u32).found);
+    assert_check(!|remap|::rm_get(@bufs.memo, h_a, |remap|::Scope { depth: 0u32, lift: 0 }).found);
+    assert_check(!|remap|::rm_get(@bufs.memo, h_a, |remap|::Scope { depth: 3u32, lift: 0 }).found);
+    assert_check(!|remap|::rm_get(@bufs.memo, h_far, |remap|::Scope { depth: 0u32, lift: 0 }).found);
 
     // Stamp wraparound from u32::MAX resets slots cleanly and starts at stamp 1.
     bufs.memo.stamp = 4294967295u32;
-    assert_check(|remap|::rm_put(@mutable bufs.memo, h_a, 0u32, r0, 16u64) == |remap|::RM_OK);
+    assert_check(|remap|::rm_put(@mutable bufs.memo, h_a, |remap|::Scope { depth: 0u32, lift: 0 }, r0, 16u64) == |remap|::RM_OK);
     |remap|::rm_begin(@mutable bufs.memo);
     assert_check(bufs.memo.stamp == 1u32);
-    assert_check(!|remap|::rm_get(@bufs.memo, h_a, 0u32).found);
+    assert_check(!|remap|::rm_get(@bufs.memo, h_a, |remap|::Scope { depth: 0u32, lift: 0 }).found);
 }
 
 public machine test_term_syntax_table_deduplicates_and_rejects_dummy()
@@ -150,7 +150,7 @@ machine put_remap_dense_range(
         true -> {
             let term: |it|::GenHandle = |it|::GenHandle { index: idx, generation: 1u32 };
             let res: |it|::GenHandle = |it|::GenHandle { index: idx + 1000u32, generation: 2u32 };
-            assert_check(|remap|::rm_put_slice(header, slots, overflow, term, 0u32, res, slots.length) == |remap|::RM_OK);
+            assert_check(|remap|::rm_put_slice(header, slots, overflow, term, |remap|::Scope { depth: 0u32, lift: 0 }, res, slots.length) == |remap|::RM_OK);
             put_remap_dense_range(header, slots, overflow, count, idx + 1u32)
         },
         _ -> {}
@@ -171,7 +171,7 @@ machine put_remap_overflow_range(
         true -> {
             let term: |it|::GenHandle = |it|::GenHandle { index: 0u32, generation: 1u32 };
             let res: |it|::GenHandle = |it|::GenHandle { index: idx + 2000u32, generation: 3u32 };
-            assert_check(|remap|::rm_put_slice(header, slots, overflow, term, idx + 1u32, res, slots.length) == |remap|::RM_OK);
+            assert_check(|remap|::rm_put_slice(header, slots, overflow, term, |remap|::Scope { depth: idx + 1u32, lift: 0 }, res, slots.length) == |remap|::RM_OK);
             put_remap_overflow_range(header, slots, overflow, count, idx + 1u32)
         },
         _ -> {}
@@ -199,29 +199,45 @@ public machine test_remap_memo_slices_beyond_legacy_caps()
 
     let dense_term: |it|::GenHandle = |it|::GenHandle { index: 79u32, generation: 1u32 };
     let dense_stale: |it|::GenHandle = |it|::GenHandle { index: 79u32, generation: 9u32 };
-    let dense_hit: |remap|::RemapLookup = |remap|::rm_get_slice(header, @slots[..], @overflow[..], dense_term, 0u32);
+    let dense_hit: |remap|::RemapLookup = |remap|::rm_get_slice(header, @slots[..], @overflow[..], dense_term, |remap|::Scope { depth: 0u32, lift: 0 });
     assert_check(dense_hit.found && dense_hit.result.index == 1079u32);
-    assert_check(!|remap|::rm_get_slice(header, @slots[..], @overflow[..], dense_stale, 0u32).found);
+    assert_check(!|remap|::rm_get_slice(header, @slots[..], @overflow[..], dense_stale, |remap|::Scope { depth: 0u32, lift: 0 }).found);
 
     let ov_term: |it|::GenHandle = |it|::GenHandle { index: 0u32, generation: 1u32 };
-    let ov_hit: |remap|::RemapLookup = |remap|::rm_get_slice(header, @slots[..], @overflow[..], ov_term, 40u32);
+    let ov_hit: |remap|::RemapLookup = |remap|::rm_get_slice(header, @slots[..], @overflow[..], ov_term, |remap|::Scope { depth: 40u32, lift: 0 });
     assert_check(ov_hit.found && ov_hit.result.index == 2039u32);
 
     // Fail-closed negative twin: full overflow slice rejects a 41st entry.
     let ov_extra: |it|::GenHandle = |it|::GenHandle { index: 500u32, generation: 1u32 };
-    assert_check(|remap|::rm_put_slice(@mutable header, @mutable slots[..], @mutable overflow[0u64..40u64], ov_extra, 0u32, ov_extra, 96u64) == |remap|::RM_ERR_FULL);
+    assert_check(|remap|::rm_put_slice(
+        @mutable header,
+        @mutable slots[..],
+        @mutable overflow[0u64..40u64],
+        ov_extra,
+        |remap|::Scope { depth: 0u32, lift: 0 },
+        ov_extra,
+        96u64
+    ) == |remap|::RM_ERR_FULL);
 
     // O(1) stamp advance invalidates both dense and overflow; stamp wraparound clears all 96 slots.
     |remap|::rm_begin_slice(@mutable header, @mutable slots[..]);
     assert_check(header.overflow_len == 0u64);
-    assert_check(!|remap|::rm_get_slice(header, @slots[..], @overflow[..], dense_term, 0u32).found);
-    assert_check(!|remap|::rm_get_slice(header, @slots[..], @overflow[..], ov_term, 40u32).found);
+    assert_check(!|remap|::rm_get_slice(header, @slots[..], @overflow[..], dense_term, |remap|::Scope { depth: 0u32, lift: 0 }).found);
+    assert_check(!|remap|::rm_get_slice(header, @slots[..], @overflow[..], ov_term, |remap|::Scope { depth: 40u32, lift: 0 }).found);
 
     header.stamp = 4294967295u32;
-    assert_check(|remap|::rm_put_slice(@mutable header, @mutable slots[..], @mutable overflow[..], dense_term, 0u32, dense_term, 96u64) == |remap|::RM_OK);
+    assert_check(|remap|::rm_put_slice(
+        @mutable header,
+        @mutable slots[..],
+        @mutable overflow[..],
+        dense_term,
+        |remap|::Scope { depth: 0u32, lift: 0 },
+        dense_term,
+        96u64
+    ) == |remap|::RM_OK);
     |remap|::rm_begin_slice(@mutable header, @mutable slots[..]);
     assert_check(header.stamp == 1u32);
-    assert_check(!|remap|::rm_get_slice(header, @slots[..], @overflow[..], dense_term, 0u32).found);
+    assert_check(!|remap|::rm_get_slice(header, @slots[..], @overflow[..], dense_term, |remap|::Scope { depth: 0u32, lift: 0 }).found);
     assert_check(bufs.nodes.length == 64u64);
 }
 
