@@ -1,6 +1,7 @@
 // Publish and read back programs around the whole-program machine limit.
 use {psi_artifact_codec}/inspection/call_components_test.omg as chains;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+use {psi_publication_records}/publication_test.omg as records;
 
 public trait ProgramSizeTests {
     machine run(
@@ -37,4 +38,12 @@ public machine test_long_cycles_keep_their_exact_members(
     crashes? Trap {
     |chains|::check_groups(bufs, 130, 65);
     |chains|::check_groups(bufs, 1100, 1025);
+}
+
+public machine test_provenance_replays_past_the_whole_directory(
+    bufs: @mutable |chains|::CallChainBufs
+)
+    satisfies ProgramSizeTests::run
+    crashes? Trap {
+    |records|::check_provenance_overflow();
 }

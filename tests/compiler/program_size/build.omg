@@ -7,10 +7,11 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "program_size_tests" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/publication" }));
     let group: TestGroup = builder.tests.group::<|program_size_test|::ProgramSizeTests::run, |chains|::with_call_chain_bufs>();
-    // Reading back 513 machines takes the interpreter far more than its
+    // Whole directories and provenance overflow exceed the interpreter's
     // default work limit. Native runs are the only practical check here.
-    // The codec's CallComponentTests cover small programs on both engines.
+    // The codec and publication suites cover smaller inputs on both engines.
     TestGroup::engine(group, linux_x86_64, TestEngine::Psi, TestEnginePolicy::Disabled);
     TestGroup::engine(group, linux_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);
     TestGroup::engine(group, macos_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);
