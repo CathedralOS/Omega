@@ -38,7 +38,7 @@ public machine type_resolved_file(
         false -> {},
         true -> {
             let empty: [u32; 1] = [0u32];
-            _ = seed_alias_constants(roots, resolved, @empty[..0], item_count, typed, false);
+            seed_file_constants(roots, resolved, @empty[..0], typed, item_count);
             mutable work: AliasWork = AliasWork { .. };
             type_file_aliases(roots, resolved, @empty[..0], item_count, typed, @mutable work, item_count);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
@@ -64,7 +64,7 @@ public machine type_file_headers(
         false -> {},
         true -> {
             let empty: [u32; 1] = [0u32];
-            _ = seed_alias_constants(roots, resolved, @empty[..0], item_count, typed, false);
+            seed_file_constants(roots, resolved, @empty[..0], typed, item_count);
             mutable work: AliasWork = AliasWork { .. };
             type_file_aliases(roots, resolved, @empty[..0], item_count, typed, @mutable work, item_count);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
@@ -146,7 +146,23 @@ public machine type_single_machine(
     typed.projection.embed = 0;
 }
 
-// Seed closed u64 constants before aliases, independent of source order.
+// File-only entry points have no batch walk. A successful pass closes
+// at least one declaration, so the number of roots bounds the sweeps.
+machine seed_file_constants(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    remaining: u64
+)
+    terminates by remaining {
+    transition remaining > 0 && seed_alias_constants(roots, resolved, root_syms, roots.count, typed, false) {
+        true -> seed_file_constants(roots, resolved, root_syms, typed, remaining - 1),
+        false -> {}
+    }
+}
+
+// Seed closed unsigned constants before aliases, independent of source order.
 // Returns true when any constant transitions to a closed literal value.
 // Their ordinary signature and initializer checks still run below.
 machine seed_alias_constants(
@@ -175,23 +191,16 @@ machine seed_alias_constants(
                         true -> {
                             let node: |references|::TypeReferenceNode = roots.tables.type_references.nodes[reference];
                             let annotation: u32 = resolved.type_syms[reference];
-                            match node in |references|::TypeReferenceNode::Named && |type_declarations|::get_sym_type(typed, annotation) == |tside|::TYPE_U64 {
-                                true -> {
-                                    let prior: |tside|::IndexValue = typed.index_values[target];
-                                    let next: |tside|::IndexValue = |type_declarations|::constant_extent(
-                                        @roots.tables.expressions,
+                            match node in |references|::TypeReferenceNode::Named {
+                                true ->
+                                    |type_declarations|::seed_constant_index(
+                                        @roots.tables,
                                         resolved,
-                                        typed,
-                                        initializer
-                                    );
-                                    match next in |tside|::IndexValue::Literal && !(prior in |tside|::IndexValue::Literal) {
-                                        true -> {
-                                            typed.index_values[target] = next;
-                                            true
-                                        },
-                                        false -> false
-                                    }
-                                },
+                                        initializer,
+                                        symbol,
+                                        |type_declarations|::get_sym_type(typed, annotation),
+                                        typed
+                                    ),
                                 false -> false
                             }
                         },
@@ -1792,7 +1801,9 @@ machine type_imports(
             // typed pages survive the next file or constant propagation round.
             mutable scratch: |syntax|::ParsedText;
             mutable scratch_page: TypedPage;
-            seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, @mutable scratch, bindings.length +| 1);
+            // Chains may cross the same page repeatedly. Each successful
+            // sweep closes at least one previously unknown symbol.
+            seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, @mutable scratch, resolved.symbol_count as u64);
             // Every visit leaves these rows empty for the next file.
             clear_fixed_rows(typed, |rside|::SyntaxExtent::Unknown);
             let phases: [Pass; 5] = [

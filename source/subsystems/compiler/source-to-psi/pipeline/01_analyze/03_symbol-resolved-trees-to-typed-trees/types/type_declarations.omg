@@ -571,11 +571,12 @@ public machine index_argument(
     let result: u32 = match captured {
         |tside|::IndexValue::Literal { value } -> |tside|::intern_u64_argument(@mutable typed.pool, value),
         |tside|::IndexValue::Input { symbol, position } -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INPUT_INDEX, symbol, position, 0),
+        |tside|::IndexValue::NarrowUnsigned { .. } -> |tside|::TYPE_NONE,
         |tside|::IndexValue::Unknown -> |tside|::TYPE_NONE
     };
     match result == |tside|::TYPE_NONE {
         true -> {
-            let reason: u8 = match captured in |tside|::IndexValue::Unknown {
+            let reason: u8 = match captured in |tside|::IndexValue::Unknown || captured in |tside|::IndexValue::NarrowUnsigned {
                 true -> |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
                 false -> |tside|::TYPE_REFUSAL_CAPACITY
             };
@@ -3372,49 +3373,115 @@ public machine type_const_signature(
         false -> {
             let declared_type: u32 = lower_type_reference(tables, resolved, declaration.type_reference, typed);
             set_sym_type(typed, constant_symbol, declared_type);
-            let id: u64 = constant_symbol as u64;
-            match declared_type == |tside|::TYPE_U64 && id > 0 && id <= typed.index_values.length {
-                true -> {
-                    let resolved_extent: |tside|::IndexValue = constant_extent(@tables.expressions, resolved, typed, declaration.initializer);
-                    match resolved_extent in |tside|::IndexValue::Literal || !(typed.index_values[id - 1] in |tside|::IndexValue::Literal) {
-                        true -> {
-                            typed.index_values[id - 1] = resolved_extent;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
+            _ = seed_constant_index(tables, resolved, declaration.initializer, constant_symbol, declared_type, typed);
             declared_type
         }
     }
 }
 
-// Resolve either a closed u64 expression or a direct reference to an
-// already-seeded u64 constant so array extents agree across modules.
-public machine constant_extent(
-    page: @|exprs|::ExpressionTable,
+machine index_width(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> u32 {
+    let width: u32 = |tside|::type_data_b(@typed.pool, ty);
+    match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, ty) == 0 && width <= 64 {
+        true -> width,
+        false -> 0
+    }
+}
+
+// The header walk and ordinary signature checking share the same exact
+// carrier checks. A symbol advances at most once, even across page reloads.
+public machine seed_constant_index(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root: |rel|::PageHandle,
+    symbol: u32,
+    ty: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool8 {
+    let slot: u64 = (symbol as u64) -| 1;
+    let width: u32 = index_width(typed, ty);
+    transition symbol != 0 && slot < typed.index_values.length && typed.index_values[slot] in |tside|::IndexValue::Unknown && width > 0 {
+        false -> false,
+        true ->
+            match constant_extent(tables, resolved, typed, root, ty, width) {
+                |tside|::IndexValue::Literal { value } -> {
+                    set_sym_type(typed, symbol, ty);
+                    typed.index_values[slot] = match ty == |tside|::TYPE_U64 {
+                        true -> |tside|::IndexValue::Literal { value: value },
+                        false -> |tside|::IndexValue::NarrowUnsigned { value: value }
+                    };
+                    true
+                },
+                _ -> false
+            }
+    }
+}
+
+machine constant_extent(
+    tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    handle: |rel|::PageHandle
+    root: |rel|::PageHandle,
+    ty: u32,
+    width: u32
 ) -> |tside|::IndexValue {
-    let direct: |tside|::IndexValue = closed_extent(page, handle);
-    let slot: u64 = (handle.arena_index as u64) -| 1;
-    transition {
-        direct in |tside|::IndexValue::Literal -> direct,
-        handle.arena_index != 0 && slot < page.count && slot < page.nodes.length && slot < resolved.expr_syms.length ->
-            match page.nodes[slot] {
-                |exprs|::ExpressionNode::Name { .. } -> {
-                    let target: u32 = resolved.expr_syms[slot];
-                    let index: u64 = (target as u64) -| 1;
-                    transition target != 0 && lookup_symbol_kind(resolved, target) == |rside|::KIND_CONSTANT && index < typed.index_values.length {
-                        true -> typed.index_values[index],
-                        false -> direct
+    let slot: u64 = (root.arena_index as u64) -| 1;
+    transition root.arena_index != 0 && slot < tables.expressions.count && slot < tables.expressions.nodes.length {
+        false -> |tside|::IndexValue::Unknown,
+        true ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Name { .. } -> read_name(tables, resolved, typed, root, ty, width, false),
+                |exprs|::ExpressionNode::Cast { expression } -> {
+                    let target: u64 = (expression.target_type.arena_index as u64) -| 1;
+                    transition expression.form.tag == |semantics|::CAST_FORM_VALUE && expression.target_type.arena_index > 0 && expression.target_type.generation == root.generation
+                            && expression.value.generation == root.generation && target < tables.type_references.count && target < tables.type_references.nodes.length
+                            && target < resolved.type_syms.length && tables.type_references.nodes[target] in |types|::TypeReferenceNode::Named
+                            && lookup_symbol_kind(resolved, resolved.type_syms[target]) == |rside|::KIND_BUILTIN_TYPE && get_sym_type(
+                            typed,
+                            resolved.type_syms[target]
+                        ) == ty {
+                        true -> read_name(tables, resolved, typed, expression.value, ty, width, true),
+                        false -> |tside|::IndexValue::Unknown
                     }
                 },
-                _ -> direct
-            },
-        _ -> direct
+                _ -> {
+                    mutable no_types: [u32; 0];
+                    |closed_extents|::evaluate_unsigned(@tables.expressions, root, @mutable no_types[..], ty, width)
+                }
+            }
+    }
+
+    machine read_name(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        handle: |rel|::PageHandle,
+        ty: u32,
+        width: u32,
+        converted: bool8
+    ) -> |tside|::IndexValue {
+        let slot: u64 = (handle.arena_index as u64) -| 1;
+        transition handle.arena_index > 0 && slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length
+                && tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Name {
+            false -> |tside|::IndexValue::Unknown,
+            true -> {
+                let target: u32 = resolved.expr_syms[slot];
+                let index: u64 = (target as u64) -| 1;
+                let source: u32 = get_sym_type(typed, target);
+                let bits: u32 = index_width(typed, source);
+                transition target != 0 && index < typed.index_values.length && lookup_symbol_kind(resolved, target) == |rside|::KIND_CONSTANT
+                        && (source == ty || (converted && bits > 0 && bits < width)) {
+                    false -> |tside|::IndexValue::Unknown,
+                    true ->
+                        match typed.index_values[index] {
+                            |tside|::IndexValue::NarrowUnsigned { value } -> |tside|::IndexValue::Literal { value: value },
+                            _ -> typed.index_values[index]
+                        }
+                }
+            }
+        }
     }
 }
 
