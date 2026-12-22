@@ -53,6 +53,8 @@ fn data_slot_import_relocations_emit_exact_general_rela_rows() {
                 TargetProfile::LinuxArm64 => 257,
                 TargetProfile::MacosArm64
                 | TargetProfile::MacosX64
+                | TargetProfile::IosArm64
+                | TargetProfile::IosArm64Simulator
                 | TargetProfile::WindowsX64
                 | TargetProfile::WindowsArm64
                 | TargetProfile::UefiX64
@@ -141,6 +143,8 @@ fn got_plt_header_words_and_import_custody_match_target_abi() {
             TargetProfile::LinuxArm64 => assert_eq!(got0, 0),
             TargetProfile::MacosArm64
             | TargetProfile::MacosX64
+            | TargetProfile::IosArm64
+            | TargetProfile::IosArm64Simulator
             | TargetProfile::WindowsX64
             | TargetProfile::WindowsArm64
             | TargetProfile::UefiX64

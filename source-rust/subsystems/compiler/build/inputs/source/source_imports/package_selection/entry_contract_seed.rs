@@ -15,7 +15,7 @@ static EMBEDDED_TARGET_CONTRACT_TREE: OnceLock<Result<Arc<CapturedSourceTree>, S
 
 // @Volatile: keep `ALL_CONTRACT_PACKAGES` and `contract_bit` in sync with
 // `target::ProgramEntryPhysicalContractPackage` (bitmask fits in `u16` up to 16 targets).
-const ALL_CONTRACT_PACKAGES: [ContractPackage; 14] = [
+const ALL_CONTRACT_PACKAGES: [ContractPackage; 16] = [
     ContractPackage::UefiX64,
     ContractPackage::MacosArm64,
     ContractPackage::MacosX64,
@@ -30,6 +30,8 @@ const ALL_CONTRACT_PACKAGES: [ContractPackage; 14] = [
     ContractPackage::Wasm64Freestanding,
     ContractPackage::AlphaBootstrap,
     ContractPackage::LinuxRiscv64,
+    ContractPackage::IosArm64,
+    ContractPackage::IosArm64Simulator,
 ];
 
 macro_rules! embedded_contract_file {
@@ -67,6 +69,16 @@ const MACOS_ARM64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
     embedded_contract_file!("entry/platforms/darwin/arm64/entry.omg"),
+];
+const IOS_ARM64_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("entry/platforms/darwin/ios_arm64/entry.omg"),
+];
+const IOS_ARM64_SIMULATOR_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("entry/platforms/darwin/ios_arm64_simulator/entry.omg"),
 ];
 const MACOS_X86_64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
@@ -132,6 +144,8 @@ pub(super) const fn contract_closure_sources(
         ContractPackage::LinuxArm64 => LINUX_ARM64_CLOSURE,
         ContractPackage::LinuxRiscv64 => LINUX_RISCV64_CLOSURE,
         ContractPackage::MacosArm64 => MACOS_ARM64_CLOSURE,
+        ContractPackage::IosArm64 => IOS_ARM64_CLOSURE,
+        ContractPackage::IosArm64Simulator => IOS_ARM64_SIMULATOR_CLOSURE,
         ContractPackage::MacosX64 => MACOS_X86_64_CLOSURE,
         ContractPackage::WindowsX64 => WINDOWS_X86_64_CLOSURE,
         ContractPackage::WindowsArm64 => WINDOWS_ARM64_CLOSURE,
@@ -206,6 +220,8 @@ const fn contract_bit(contract: ContractPackage) -> u16 {
         ContractPackage::Wasm64Freestanding => 11,
         ContractPackage::AlphaBootstrap => 12,
         ContractPackage::LinuxRiscv64 => 13,
+        ContractPackage::IosArm64 => 14,
+        ContractPackage::IosArm64Simulator => 15,
     }
 }
 

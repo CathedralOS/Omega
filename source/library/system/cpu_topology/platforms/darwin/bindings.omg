@@ -6,10 +6,32 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|cpu_topology|::CpuTopologyHost, |macos_cpu_topology_impl|::DarwinCpuTopologyHost>(builder, macos_arm64);
+    Build::select_provider::<|cpu_topology|::CpuTopologyHost, |macos_cpu_topology_impl|::DarwinCpuTopologyHost>(builder, ios_arm64);
+    Build::select_provider::<|cpu_topology|::CpuTopologyHost, |macos_cpu_topology_impl|::DarwinCpuTopologyHost>(builder, ios_arm64_simulator);
     Build::select_provider::<|cpu_topology|::CpuTopologyHost, |macos_cpu_topology_impl|::DarwinCpuTopologyHost>(builder, macos_x86_64);
     Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysctlbyname>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_sysctlbyname"
+            }
+        }
+    );
+    Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysctlbyname>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_sysctlbyname"
+            }
+        }
+    );
+    Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysctlbyname>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -30,6 +52,26 @@ machine configure(
     Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysconf>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_sysconf"
+            }
+        }
+    );
+    Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysconf>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_sysconf"
+            }
+        }
+    );
+    Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysconf>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",

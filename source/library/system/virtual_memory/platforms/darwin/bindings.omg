@@ -8,12 +8,30 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, macos_arm64);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, ios_arm64);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, ios_arm64_simulator);
     Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, macos_x86_64);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, macos_arm64);
+    Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, ios_arm64);
+    Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, ios_arm64_simulator);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, macos_x86_64);
     Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mmap>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mmap>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mmap>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
@@ -28,6 +46,26 @@ machine configure(
     Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::munmap>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::munmap>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::munmap>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -67,9 +105,31 @@ machine configure(
         }
     );
     Build::select_provider::<|pages|::NativePages, |macos_virtual_memory_impl|::DarwinPages>(builder, macos_arm64);
+    Build::select_provider::<|pages|::NativePages, |macos_virtual_memory_impl|::DarwinPages>(builder, ios_arm64);
+    Build::select_provider::<|pages|::NativePages, |macos_virtual_memory_impl|::DarwinPages>(builder, ios_arm64_simulator);
     Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mprotect>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mprotect"
+            }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mprotect>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mprotect"
+            }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mprotect>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -87,9 +147,49 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::madvise>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_madvise"
+            }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::madvise>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_madvise"
+            }
+        }
+    );
     Build::bind_native::<|macos_virtual_memory_impl|::PageGeometry::query>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpagesize"
+            }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::PageGeometry::query>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpagesize"
+            }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::PageGeometry::query>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",

@@ -26,6 +26,8 @@ pub enum PackageReviewRepresentationTargetProfile {
     Wasm64Freestanding,
     AlphaBootstrap,
     LinuxRiscv64,
+    IosArm64,
+    IosArm64Simulator,
 }
 
 impl PackageReviewRepresentationTargetProfile {
@@ -47,6 +49,8 @@ impl PackageReviewRepresentationTargetProfile {
             Self::Wasm64Freestanding => target::TargetProfile::Wasm64Freestanding,
             Self::AlphaBootstrap => target::TargetProfile::AlphaBootstrap,
             Self::LinuxRiscv64 => target::TargetProfile::LinuxRiscv64,
+            Self::IosArm64 => target::TargetProfile::IosArm64,
+            Self::IosArm64Simulator => target::TargetProfile::IosArm64Simulator,
         }
     }
 }

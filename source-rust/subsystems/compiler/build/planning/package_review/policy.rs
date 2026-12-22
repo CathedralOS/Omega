@@ -2208,6 +2208,8 @@ pub(super) fn representation_target(
         TargetProfile::Wasm64Freestanding => Profile::Wasm64Freestanding,
         TargetProfile::AlphaBootstrap => Profile::AlphaBootstrap,
         TargetProfile::LinuxRiscv64 => Profile::LinuxRiscv64,
+        TargetProfile::IosArm64 => Profile::IosArm64,
+        TargetProfile::IosArm64Simulator => Profile::IosArm64Simulator,
     };
     let native = target.native_target();
     Ok(PackageReviewRepresentationTarget {

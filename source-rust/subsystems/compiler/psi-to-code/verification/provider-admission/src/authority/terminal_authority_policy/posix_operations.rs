@@ -132,10 +132,10 @@ fn private_linux_syscall_authority(
 fn reviewed_import(
     foreign: NormalizedForeignTerminalMechanismIdentity,
 ) -> Option<&'static [Class]> {
-    use TargetProfile::{LinuxArm64, LinuxX64, MacosArm64, MacosX64};
+    use TargetProfile::{IosArm64, IosArm64Simulator, LinuxArm64, LinuxX64, MacosArm64, MacosX64};
     if !matches!(
         foreign.target(),
-        LinuxArm64 | LinuxX64 | MacosArm64 | MacosX64
+        LinuxArm64 | LinuxX64 | MacosArm64 | MacosX64 | IosArm64 | IosArm64Simulator
     ) || foreign.implementation_contract().is_zero()
         || foreign.argument_contract() != NormalizedForeignArgumentContract::AdmittedPlan
     {

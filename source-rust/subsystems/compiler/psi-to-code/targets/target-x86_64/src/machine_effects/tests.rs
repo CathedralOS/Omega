@@ -455,10 +455,22 @@ fn bit_count_sizes_account_for_optional_rex_prefix() {
             Semantic::Bmi1TrailingZerosU32,
             crate::encoder_resolved(4, Some(5)),
         ),
-        (Semantic::TrailingZerosU64, crate::encoder_resolved(11, Some(12))),
-        (Semantic::TrailingZerosU32, crate::encoder_resolved(10, Some(12))),
-        (Semantic::LeadingZerosU64, crate::encoder_resolved(14, Some(16))),
-        (Semantic::LeadingZerosU32, crate::encoder_resolved(13, Some(16))),
+        (
+            Semantic::TrailingZerosU64,
+            crate::encoder_resolved(11, Some(12)),
+        ),
+        (
+            Semantic::TrailingZerosU32,
+            crate::encoder_resolved(10, Some(12)),
+        ),
+        (
+            Semantic::LeadingZerosU64,
+            crate::encoder_resolved(14, Some(16)),
+        ),
+        (
+            Semantic::LeadingZerosU32,
+            crate::encoder_resolved(13, Some(16)),
+        ),
     ] {
         let row = catalog.declaration_by_semantic(semantic).unwrap();
         assert_eq!(row.alternatives[0].size, size, "{semantic:?}");

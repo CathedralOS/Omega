@@ -55,7 +55,7 @@ pub(crate) struct MachOImagePlan {
     pub(crate) export_offset: usize, // 8-byte aligned after bind stream.
     pub(crate) symtab_offset: usize, // 8-byte aligned after export trie.
     pub(crate) strtab_offset: usize, // 8-byte aligned after symbol table.
-    pub(crate) code_signature_offset: usize, // Page-aligned start of `CodeDirectory` superblob.
+    pub(crate) code_signature_offset: usize, // 16-byte-aligned start of `CodeDirectory` superblob (ld64/cctools require <= 16B gap after strtab/exports).
     pub(crate) code_signature_size: usize,
     pub(crate) linkedit_vmaddr: u64,
     pub(crate) linkedit_offset: usize,
@@ -211,7 +211,9 @@ pub(crate) fn plan_macho_container(
     let strtab_offset = checked_align_to(symtab_end, 8)
         .ok_or_else(|| layout_error("strtab offset alignment overflows"))?;
     let strtab_end = checked_add_usize(strtab_offset, strtab_size, "strtab end offset")?;
-    let code_signature_offset = checked_align_to(strtab_end, page_size)
+    // Apple's `ld64`, `bitcode_strip`, and `codesign_allocate` require `LC_CODE_SIGNATURE`
+    // to follow the preceding `__LINKEDIT` payload at 16-byte alignment (no multi-KiB gap).
+    let code_signature_offset = checked_align_to(strtab_end, 16)
         .ok_or_else(|| layout_error("code signature offset alignment overflows"))?;
     let code_signature_size =
         code_signature_size(code_signature_offset, code_signature_identifier, isa)?;

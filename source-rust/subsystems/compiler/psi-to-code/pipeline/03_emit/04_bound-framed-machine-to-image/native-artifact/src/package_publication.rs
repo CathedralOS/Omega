@@ -146,13 +146,13 @@ impl NativePackagePublicationReceipt {
     }
 
     pub(crate) fn executable_component(&self) -> Option<&PackagePublicationComponent> {
-        let expected = Path::new("Contents")
+        let macos_expected = Path::new("Contents")
             .join("MacOS")
             .join(&self.application_name);
-        let mut matching = self
-            .components
-            .iter()
-            .filter(|component| component.relative_path == expected);
+        let ios_expected = PathBuf::from(&self.application_name);
+        let mut matching = self.components.iter().filter(|component| {
+            component.relative_path == macos_expected || component.relative_path == ios_expected
+        });
         let component = matching.next()?;
         matching.next().is_none().then_some(component)
     }
@@ -161,18 +161,25 @@ impl NativePackagePublicationReceipt {
         if !is_valid_application_name(&self.application_name) {
             return false;
         }
-        let contract_members = [
+        let macos_members = [
             Path::new("Contents").join("Info.plist"),
             Path::new("Contents")
                 .join("MacOS")
                 .join(&self.application_name),
         ];
-        let members_match = self.components.len() == contract_members.len()
-            && self
-                .components
-                .iter()
-                .zip(&contract_members)
-                .all(|(component, expected)| component.relative_path == *expected);
+        let ios_members = [
+            PathBuf::from("Info.plist"),
+            PathBuf::from(&self.application_name),
+        ];
+        let matches_layout = |contract_members: &[PathBuf; 2]| {
+            self.components.len() == contract_members.len()
+                && self
+                    .components
+                    .iter()
+                    .zip(contract_members)
+                    .all(|(component, expected)| component.relative_path == *expected)
+        };
+        let members_match = matches_layout(&macos_members) || matches_layout(&ios_members);
         let root_matches = self
             .package_root
             .file_name()
@@ -207,24 +214,62 @@ impl NativePackagePublicationReceipt {
     }
 }
 
-fn info_plist_bytes(application_name: &str, identifier: &str) -> Vec<u8> {
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <plist version=\"1.0\">\n\
-         <dict>\n\
-         \t<key>CFBundleExecutable</key>\n\
-         \t<string>{application_name}</string>\n\
-         \t<key>CFBundleIdentifier</key>\n\
-         \t<string>{identifier}</string>\n\
-         \t<key>CFBundleName</key>\n\
-         \t<string>{application_name}</string>\n\
-         \t<key>CFBundlePackageType</key>\n\
-         \t<string>APPL</string>\n\
-         </dict>\n\
-         </plist>\n"
-    )
-    .into_bytes()
+fn info_plist_bytes(
+    platform: target::MachoPlatform,
+    application_name: &str,
+    identifier: &str,
+) -> Vec<u8> {
+    if let Some(supported_platform) = platform.ios_supported_platform_name() {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n\
+             <dict>\n\
+             \t<key>CFBundleExecutable</key>\n\
+             \t<string>{application_name}</string>\n\
+             \t<key>CFBundleIdentifier</key>\n\
+             \t<string>{identifier}</string>\n\
+             \t<key>CFBundleInfoDictionaryVersion</key>\n\
+             \t<string>6.0</string>\n\
+             \t<key>CFBundleName</key>\n\
+             \t<string>{application_name}</string>\n\
+             \t<key>CFBundlePackageType</key>\n\
+             \t<string>APPL</string>\n\
+             \t<key>CFBundleShortVersionString</key>\n\
+             \t<string>1.0</string>\n\
+             \t<key>CFBundleSupportedPlatforms</key>\n\
+             \t<array>\n\
+             \t\t<string>{supported_platform}</string>\n\
+             \t</array>\n\
+             \t<key>CFBundleVersion</key>\n\
+             \t<string>1</string>\n\
+             \t<key>LSRequiresIPhoneOS</key>\n\
+             \t<true/>\n\
+             \t<key>MinimumOSVersion</key>\n\
+             \t<string>17.0</string>\n\
+             </dict>\n\
+             </plist>\n"
+        )
+        .into_bytes()
+    } else {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n\
+             <dict>\n\
+             \t<key>CFBundleExecutable</key>\n\
+             \t<string>{application_name}</string>\n\
+             \t<key>CFBundleIdentifier</key>\n\
+             \t<string>{identifier}</string>\n\
+             \t<key>CFBundleName</key>\n\
+             \t<string>{application_name}</string>\n\
+             \t<key>CFBundlePackageType</key>\n\
+             \t<string>APPL</string>\n\
+             </dict>\n\
+             </plist>\n"
+        )
+        .into_bytes()
+    }
 }
 
 fn plist_identifier(plist: &[u8]) -> Option<&str> {
@@ -297,7 +342,26 @@ pub fn publish_macos_application_package(
     executable_bytes: &[u8],
     executable_container_digest: ExecutableContainerDigest,
 ) -> Result<NativePackagePublicationReceipt, String> {
+    publish_apple_application_package(
+        target::MachoPlatform::Macos,
+        build_dir,
+        application_name,
+        application_identifier,
+        executable_bytes,
+        executable_container_digest,
+    )
+}
+
+pub fn publish_apple_application_package(
+    platform: target::MachoPlatform,
+    build_dir: &Path,
+    application_name: &str,
+    application_identifier: &target::ApplicationIdentifier,
+    executable_bytes: &[u8],
+    executable_container_digest: ExecutableContainerDigest,
+) -> Result<NativePackagePublicationReceipt, String> {
     publish_package_with_observers(
+        platform,
         build_dir,
         application_name,
         application_identifier,
@@ -327,6 +391,7 @@ fn is_valid_application_name(application_name: &str) -> bool {
 }
 
 fn publish_package_with_observers(
+    platform: target::MachoPlatform,
     build_dir: &Path,
     application_name: &str,
     application_identifier: &target::ApplicationIdentifier,
@@ -352,10 +417,17 @@ fn publish_package_with_observers(
                 .to_owned(),
         );
     }
-    let plist = info_plist_bytes(application_name, application_identifier.as_str());
-    let executable_leaf = Path::new("Contents").join("MacOS").join(application_name);
+    let plist = info_plist_bytes(platform, application_name, application_identifier.as_str());
+    let (plist_leaf, executable_leaf) = if platform.is_ios() {
+        (PathBuf::from("Info.plist"), PathBuf::from(application_name))
+    } else {
+        (
+            Path::new("Contents").join("Info.plist"),
+            Path::new("Contents").join("MacOS").join(application_name),
+        )
+    };
     let members: Vec<(PathBuf, Vec<u8>)> = vec![
-        (Path::new("Contents").join("Info.plist"), plist),
+        (plist_leaf, plist),
         (executable_leaf.clone(), executable_bytes.to_vec()),
     ];
     let expected_shape = expected_package_tree(&members);

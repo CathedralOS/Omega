@@ -13,6 +13,8 @@ const fn declared_elf_interpreter_default_path(target: TargetProfile) -> Option<
         TargetProfile::LinuxArm64 => Some(b"/lib/ld-linux-aarch64.so.1"),
         TargetProfile::MacosArm64
         | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
         | TargetProfile::WindowsX64
         | TargetProfile::WindowsArm64
         | TargetProfile::UefiX64

@@ -171,7 +171,11 @@ impl TargetProfile {
         let x86 = matches!(self, Self::LinuxX64 | Self::MacosX64 | Self::WindowsX64);
         let arm = matches!(
             self,
-            Self::LinuxArm64 | Self::MacosArm64 | Self::WindowsArm64
+            Self::LinuxArm64
+                | Self::MacosArm64
+                | Self::IosArm64
+                | Self::IosArm64Simulator
+                | Self::WindowsArm64
         );
         let riscv = matches!(self, Self::LinuxRiscv64);
         let alpha = matches!(self, Self::AlphaBootstrap);

@@ -10,6 +10,8 @@ pub(crate) fn interpreter(target: TargetProfile) -> NormalizedElfInterpreterPlan
         TargetProfile::LinuxArm64 => b"/lib/ld-linux-aarch64.so.1".as_slice(),
         TargetProfile::MacosArm64
         | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
         | TargetProfile::WindowsX64
         | TargetProfile::WindowsArm64
         | TargetProfile::UefiX64
@@ -236,6 +238,8 @@ pub(crate) fn insert_text_call_relocations(
             }
             TargetProfile::MacosArm64
             | TargetProfile::MacosX64
+            | TargetProfile::IosArm64
+            | TargetProfile::IosArm64Simulator
             | TargetProfile::WindowsX64
             | TargetProfile::WindowsArm64
             | TargetProfile::UefiX64
@@ -307,6 +311,8 @@ pub(crate) fn import_fixture_interpreter_path(target: TargetProfile) -> &'static
         TargetProfile::LinuxArm64 => b"/lib/ld-linux-\xfb-aarch64.so.1",
         TargetProfile::MacosArm64
         | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
         | TargetProfile::WindowsX64
         | TargetProfile::WindowsArm64
         | TargetProfile::UefiX64

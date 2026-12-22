@@ -8,12 +8,15 @@ use crate::file_layout::constants::{
 use crate::isa::MachoIsa;
 use diagnostics::Diagnostic;
 use image::OutputBuffer;
+use wire::crypto::sha256::Sha256;
 
-// Pre-encoded `LC_UUID` (`0x1b`, size 24) carrying the fixed ASCII tag
-// `"Omega-direct-m01"` so identical inputs emit byte-identical Mach-O files.
-const UUID_COMMAND: [u8; MACHO_UUID_COMMAND_SIZE] = [
-    0x1b, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x4f, 0x6d, 0x65, 0x67, 0x61, 0x2d, 0x64, 0x69,
-    0x72, 0x65, 0x63, 0x74, 0x2d, 0x6d, 0x30, 0x31,
+// `LC_UUID` (`0x1b`, size 24) header followed by 16 zero placeholder bytes.
+// `emit_macho` hashes the completed pre-signature container bytes and patches
+// the 16-byte RFC 4122 v5 UUID in place before ad-hoc signing so identical
+// inputs emit byte-identical Mach-O files while distinct images get unique UUIDs.
+const UUID_COMMAND_PLACEHOLDER: [u8; MACHO_UUID_COMMAND_SIZE] = [
+    0x1b, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
 pub(crate) fn write_macho_executable_header(
@@ -52,8 +55,20 @@ pub(crate) fn write_macho_dylib_header(
     )
 }
 
-pub(crate) fn write_macho_uuid_command(output: &mut OutputBuffer) {
-    output.write_bytes(&UUID_COMMAND);
+pub(crate) fn write_macho_uuid_command(output: &mut OutputBuffer) -> usize {
+    let uuid_bytes_offset = output.as_bytes().len() + 8;
+    output.write_bytes(&UUID_COMMAND_PLACEHOLDER);
+    uuid_bytes_offset
+}
+
+pub(crate) fn derive_macho_uuid(image_prefix: &[u8]) -> [u8; 16] {
+    let digest = Sha256::digest(image_prefix);
+    let mut uuid = [0u8; 16];
+    uuid.copy_from_slice(&digest[..16]);
+    // Set RFC 4122 version 5 (name/hash-based) and variant 1 bits.
+    uuid[6] = (uuid[6] & 0x0f) | 0x50;
+    uuid[8] = (uuid[8] & 0x3f) | 0x80;
+    uuid
 }
 
 fn header_overflow(field: &str) -> Diagnostic {

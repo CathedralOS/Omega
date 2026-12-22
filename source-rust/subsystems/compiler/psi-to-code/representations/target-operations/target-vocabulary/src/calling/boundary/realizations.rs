@@ -138,7 +138,9 @@ impl CompilerImport {
             | target::TargetProfile::Wasm32WasiP2
             | target::TargetProfile::Wasm64Wasi
             | target::TargetProfile::Wasm64Freestanding
-            | target::TargetProfile::LinuxRiscv64 => None,
+            | target::TargetProfile::LinuxRiscv64
+            | target::TargetProfile::IosArm64
+            | target::TargetProfile::IosArm64Simulator => None,
         }
     }
 
@@ -576,6 +578,8 @@ impl NormalizedForeignCallBinding {
                 | target::TargetProfile::LinuxRiscv64 => Some(binding.target.native_target()),
                 target::TargetProfile::MacosArm64
                 | target::TargetProfile::MacosX64
+                | target::TargetProfile::IosArm64
+                | target::TargetProfile::IosArm64Simulator
                 | target::TargetProfile::WindowsX64
                 | target::TargetProfile::WindowsArm64
                 | target::TargetProfile::UefiX64

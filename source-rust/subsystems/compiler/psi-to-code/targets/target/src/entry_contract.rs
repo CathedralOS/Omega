@@ -63,6 +63,8 @@ mod tests {
             Package::UefiX64,
             Package::MacosArm64,
             Package::MacosX64,
+            Package::IosArm64,
+            Package::IosArm64Simulator,
             Package::LinuxX86_64,
             Package::LinuxArm64,
             Package::LinuxRiscv64,

@@ -209,6 +209,8 @@ pub(crate) fn plan_dynamic_layout(
         TargetProfile::LinuxArm64 => SHF_ALLOC | SHF_EXECINSTR | SHF_AARCH64_PURECODE,
         TargetProfile::MacosArm64
         | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
         | TargetProfile::WindowsX64
         | TargetProfile::WindowsArm64
         | TargetProfile::UefiX64
@@ -759,6 +761,8 @@ fn validate_abi_and_envelopes(
         }
         TargetProfile::MacosArm64
         | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
         | TargetProfile::WindowsX64
         | TargetProfile::WindowsArm64
         | TargetProfile::UefiX64

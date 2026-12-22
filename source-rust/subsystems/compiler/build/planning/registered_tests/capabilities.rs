@@ -40,7 +40,9 @@ impl Capabilities {
         let local = TargetProfile::host_if_supported() == Some(target);
         let wasi = super::wasm::supports_private_filesystem(target);
         let psi = match target.platform_family() {
-            TargetPlatformFamily::Linux | TargetPlatformFamily::Macos => Filesystem::Virtual,
+            TargetPlatformFamily::Linux
+            | TargetPlatformFamily::Macos
+            | TargetPlatformFamily::Ios => Filesystem::Virtual,
             TargetPlatformFamily::Wasm if wasi => Filesystem::Virtual,
             TargetPlatformFamily::Windows if local => Filesystem::HostDirectory,
             TargetPlatformFamily::Windows

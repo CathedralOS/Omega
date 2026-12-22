@@ -86,9 +86,25 @@ machine configure(
         }
     );
     Build::select_provider::<|mapping|::NativeMapping, |darwin_map|::Provider>(builder, macos_arm64);
+    Build::select_provider::<|mapping|::NativeMapping, |darwin_map|::Provider>(builder, ios_arm64);
+    Build::select_provider::<|mapping|::NativeMapping, |darwin_map|::Provider>(builder, ios_arm64_simulator);
     Build::bind_native::<|darwin_map|::Views::map>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_map|::Views::map>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_map|::Views::map>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
@@ -100,9 +116,43 @@ machine configure(
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
     );
+    Build::bind_native::<|darwin_map|::WritableViews::map_shared>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_map|::WritableViews::map_shared>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
     Build::bind_native::<|darwin_map|::Views::unmap>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_map|::Views::unmap>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_map|::Views::unmap>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -120,9 +170,49 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|darwin_map|::Views::current_task>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_task_self_trap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_map|::Views::current_task>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_task_self_trap"
+            }
+        }
+    );
     Build::bind_native::<|darwin_map|::Views::read>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_read_overwrite"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_map|::Views::read>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_read_overwrite"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_map|::Views::read>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -140,9 +230,43 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|darwin_map|::WritableViews::store>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_write"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_map|::WritableViews::store>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_write"
+            }
+        }
+    );
     Build::bind_native::<|darwin_map|::WritableViews::flush>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_msync" }
+        }
+    );
+    Build::bind_native::<|darwin_map|::WritableViews::flush>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_msync" }
+        }
+    );
+    Build::bind_native::<|darwin_map|::WritableViews::flush>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_msync" }
         }

@@ -205,6 +205,8 @@ impl FixedActivationCall {
             target::TargetProfile::Wasm64Wasi => 13,
             target::TargetProfile::Wasm64Freestanding => 14,
             target::TargetProfile::LinuxRiscv64 => 15,
+            target::TargetProfile::IosArm64 => 16,
+            target::TargetProfile::IosArm64Simulator => 17,
         });
         match self.action {
             Action::Prepare {

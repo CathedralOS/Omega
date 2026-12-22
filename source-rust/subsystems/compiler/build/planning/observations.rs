@@ -96,7 +96,11 @@ impl ProcessExitObservation {
 pub fn trap_presentation(profile: TargetProfile) -> Option<ProcessExitObservation> {
     // @Volatile: must stay in sync with the trap instruction emitted by each target backend.
     match profile {
-        TargetProfile::MacosArm64 | TargetProfile::LinuxArm64 | TargetProfile::LinuxRiscv64 => {
+        TargetProfile::MacosArm64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator
+        | TargetProfile::LinuxArm64
+        | TargetProfile::LinuxRiscv64 => {
             Some(ProcessExitObservation::Signaled(5)) // BRK or EBREAK -> SIGTRAP
         }
         TargetProfile::MacosX64 | TargetProfile::LinuxX64 => {

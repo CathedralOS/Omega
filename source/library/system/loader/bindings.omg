@@ -87,9 +87,31 @@ machine configure(
         }
     );
     Build::select_provider::<|loader|::NativeLoader, |posix|::DarwinLoader>(builder, macos_arm64);
+    Build::select_provider::<|loader|::NativeLoader, |posix|::DarwinLoader>(builder, ios_arm64);
+    Build::select_provider::<|loader|::NativeLoader, |posix|::DarwinLoader>(builder, ios_arm64_simulator);
     Build::bind_native::<|posix|::Imports::open>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dlopen"
+            }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::open>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dlopen"
+            }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::open>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
@@ -104,9 +126,43 @@ machine configure(
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dlsym" }
         }
     );
+    Build::bind_native::<|posix|::Imports::symbol>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dlsym" }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::symbol>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dlsym" }
+        }
+    );
     Build::bind_native::<|posix|::Imports::close>(
         builder,
         macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dlclose"
+            }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::close>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dlclose"
+            }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::close>(
+        builder,
+        ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",

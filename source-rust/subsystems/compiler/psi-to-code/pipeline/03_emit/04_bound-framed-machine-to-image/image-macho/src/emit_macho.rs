@@ -53,7 +53,8 @@ mod shared_component;
 pub use shared_component::{
     MachoComponentExport, MachoForeignSharedLibraryEmissionError, MachoForeignSharedLibraryImage,
     MachoSharedComponentEmissionError, MachoSharedComponentImage,
-    emit_macho_foreign_shared_library, emit_macho_shared_component,
+    emit_macho_foreign_shared_library, emit_macho_foreign_shared_library_for_platform,
+    emit_macho_shared_component, emit_macho_shared_component_for_platform,
 };
 mod code_signature;
 pub use code_signature::code_signature_identifier;
@@ -73,13 +74,13 @@ use dyld_linking::imports::{
     validate_import_thunk_footprints_in_bytes, write_macho_bind_info_for_segment,
 };
 use dyld_linking::load_commands::{
-    write_macho_code_signature_command, write_macho_dyld_info_command, write_macho_dylib_header,
-    write_macho_dysymtab_command, write_macho_executable_build_version_command,
-    write_macho_executable_data_segment, write_macho_executable_header,
-    write_macho_executable_text_segment, write_macho_exports_trie_command,
-    write_macho_id_dylib_command, write_macho_linkedit_segment, write_macho_load_dylib_command,
-    write_macho_load_dylinker_command, write_macho_main_command, write_macho_pagezero_segment,
-    write_macho_symtab_command, write_macho_uuid_command,
+    derive_macho_uuid, write_macho_code_signature_command, write_macho_dyld_info_command,
+    write_macho_dylib_header, write_macho_dysymtab_command,
+    write_macho_executable_build_version_command, write_macho_executable_data_segment,
+    write_macho_executable_header, write_macho_executable_text_segment,
+    write_macho_exports_trie_command, write_macho_id_dylib_command, write_macho_linkedit_segment,
+    write_macho_load_dylib_command, write_macho_load_dylinker_command, write_macho_main_command,
+    write_macho_pagezero_segment, write_macho_symtab_command, write_macho_uuid_command,
 };
 pub use dyld_linking::loader_fixups::{
     MachoImportPointer, MachoRebasePointer, validate_macho_object_fixups,
@@ -107,11 +108,22 @@ pub fn emit_macho_program(
     identifier: Option<&str>,
     stack_size: u64,
 ) -> Result<ExecutableImageOutput, Diagnostic> {
+    emit_macho_program_for_platform(image, identifier, stack_size, target::MachoPlatform::Macos)
+}
+
+/// Finalize the stack request and emit a Mach-O executable for `platform`.
+pub fn emit_macho_program_for_platform(
+    image: FinalImage,
+    identifier: Option<&str>,
+    stack_size: u64,
+    platform: target::MachoPlatform,
+) -> Result<ExecutableImageOutput, Diagnostic> {
     let isa = isa::macho_isa_for(image.target)?;
     emit_macho_container_contents(
         image,
         identifier.unwrap_or(OMEGA_EXECUTABLE_LEAF),
         isa,
+        platform,
         Container::Executable { stack_size },
         &[],
     )
@@ -332,6 +344,7 @@ fn emit_macho_container_contents(
     mut image: FinalImage,
     code_signature_identifier: &str,
     isa: MachoIsa,
+    platform: target::MachoPlatform,
     container: Container<'_>,
     exports: &[image::SharedLibraryExport],
 ) -> Result<ExecutableImageOutput, Diagnostic> {
@@ -371,18 +384,26 @@ fn emit_macho_container_contents(
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
     }
-    let imports = install_import_thunks(&mut image, isa)?;
+    let imports = install_import_thunks(&mut image, isa, platform)?;
     let import_thunks = imports.thunks;
     let dylibs = imports.dylibs;
     let data_segment = file_layout::plan::macho_data_segment_index(&image, identity.is_some());
     let segment = data_segment.unwrap_or(0);
     let rebase_info = macho_rebase_info_for_segment(&image, segment)?;
     let mut dyld_bytes =
-        Vec::with_capacity(rebase_info.encoded_capacity() + bind_info_size(&import_thunks));
+        Vec::with_capacity(rebase_info.encoded_capacity() + bind_info_size(&import_thunks) + 16);
     rebase_info.write_to(&mut dyld_bytes);
+    // Apple `ld64` and `bitcode_strip` require `__LINKEDIT` tables to be
+    // contiguous with zero unattributed gaps before `LC_SYMTAB.symoff`; pad
+    // non-empty opcode streams to 8 bytes with trailing `0x00` (`DONE`).
+    while !dyld_bytes.is_empty() && !dyld_bytes.len().is_multiple_of(8) {
+        dyld_bytes.push(0);
+    }
     let bind_start = dyld_bytes.len();
     write_macho_bind_info_for_segment(&mut dyld_bytes, &import_thunks, segment)?;
-    // File alignment belongs to the layout plan, outside both opcode streams.
+    while dyld_bytes.len() > bind_start && !(dyld_bytes.len() - bind_start).is_multiple_of(8) {
+        dyld_bytes.push(0);
+    }
     let (rebase_bytes, bind_info) = dyld_bytes.split_at(bind_start);
     if data_segment.is_none() && (!rebase_bytes.is_empty() || !bind_info.is_empty()) {
         return Err(macho_emission_error(
@@ -504,8 +525,8 @@ fn emit_macho_container_contents(
     if identity.is_none() {
         write_macho_load_dylinker_command(&mut output);
     }
-    write_macho_uuid_command(&mut output);
-    write_macho_executable_build_version_command(&mut output);
+    let uuid_bytes_offset = write_macho_uuid_command(&mut output);
+    write_macho_executable_build_version_command(&mut output, platform);
     if let Some(entry_offset) = entry_offset {
         write_macho_main_command(&mut output, entry_offset, container.stack_size())?;
     }
@@ -605,6 +626,10 @@ fn emit_macho_container_contents(
         )?;
     }
     output.pad_to(plan.code_signature_offset);
+    let image_uuid = derive_macho_uuid(output.as_bytes());
+    output
+        .write_at(uuid_bytes_offset, &image_uuid)
+        .ok_or_else(|| macho_emission_error("Mach-O LC_UUID patch offset out of bounds"))?;
     let code_signature = code_signature::macho_ad_hoc_code_signature_for_container(
         output.as_bytes(),
         plan.text_file_size,
@@ -634,6 +659,7 @@ fn emit_macho_container_contents(
             image.memory.bss_size,
             isa,
             container,
+            Some(platform),
         )?;
         let import_pointers: Vec<_> = import_thunks
             .iter()

@@ -150,8 +150,13 @@ fn validate_locator(
             install_name,
             symbol,
         } => {
-            matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64)
-                && valid(install_name)
+            matches!(
+                target,
+                TargetProfile::MacosArm64
+                    | TargetProfile::MacosX64
+                    | TargetProfile::IosArm64
+                    | TargetProfile::IosArm64Simulator
+            ) && valid(install_name)
                 && valid(symbol)
         }
         PackageReviewForeignLocator::WasmImport { module, name } => {

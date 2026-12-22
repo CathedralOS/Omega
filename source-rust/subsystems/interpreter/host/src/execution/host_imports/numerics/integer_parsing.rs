@@ -288,7 +288,10 @@ fn matches_locator(binding: &NormalizedForeignCallBinding) -> bool {
         return false;
     }
     match target {
-        TargetProfile::MacosArm64 | TargetProfile::MacosX64 => matches!(
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator => matches!(
             locator.locator(),
             target::ForeignLocatorCandidate::MachODylibSymbol {
                 install_name,

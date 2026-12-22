@@ -182,7 +182,13 @@ fn validate_target(
             matches!(target, TargetProfile::LinuxArm64 | TargetProfile::LinuxX64)
         }
         ForeignLocatorCandidate::MachODylibSymbol { .. } => {
-            matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64)
+            matches!(
+                target,
+                TargetProfile::MacosArm64
+                    | TargetProfile::MacosX64
+                    | TargetProfile::IosArm64
+                    | TargetProfile::IosArm64Simulator
+            )
         }
         ForeignLocatorCandidate::WasmImport { .. } => target.is_wasm(),
     };

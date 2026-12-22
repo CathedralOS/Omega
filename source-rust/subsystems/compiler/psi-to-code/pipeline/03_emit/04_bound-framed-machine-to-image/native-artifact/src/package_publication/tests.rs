@@ -219,6 +219,7 @@ fn publication_rejects_disturbed_tree(stage: bool, disturb: &dyn Fn(&Path)) {
         }
     };
     let result = publish_package_with_observers(
+        target::MachoPlatform::Macos,
         &directory.0,
         "window_test",
         &identifier,
@@ -317,5 +318,44 @@ fn receipt_evidence_rejects_invalid_application_names() {
             !receipt_for(invalid).has_consistent_package_evidence(),
             "a receipt with invalid application name {invalid:?} must fail replay"
         );
+    }
+}
+
+#[test]
+fn ios_and_simulator_package_publication_emits_flat_bundle_with_supported_platform() {
+    for (platform, expected_platform) in [
+        (target::MachoPlatform::Ios, "iPhoneOS"),
+        (target::MachoPlatform::IosSimulator, "iPhoneSimulator"),
+    ] {
+        let directory = PublicationDirectory::new();
+        let identifier = target::ApplicationIdentifier::new(b"org.omega.ios-smoke").unwrap();
+        let executable = signed_executable(identifier.as_str());
+        let digest = executable_container_digest(&executable);
+        let receipt = publish_apple_application_package(
+            platform,
+            &directory.0,
+            "ios_smoke",
+            &identifier,
+            &executable,
+            digest,
+        )
+        .expect("iOS package publication should succeed");
+        assert!(receipt.has_consistent_package_evidence());
+        assert_eq!(
+            receipt.inner_executable_path().as_deref(),
+            Some(
+                directory
+                    .0
+                    .join("ios_smoke.app")
+                    .join("ios_smoke")
+                    .as_path()
+            )
+        );
+        let plist =
+            String::from_utf8(read(directory.0.join("ios_smoke.app").join("Info.plist")).unwrap())
+                .unwrap();
+        assert!(plist.contains(&format!("<string>{expected_platform}</string>")));
+        assert!(plist.contains("<key>LSRequiresIPhoneOS</key>"));
+        assert!(plist.contains("<string>org.omega.ios-smoke</string>"));
     }
 }

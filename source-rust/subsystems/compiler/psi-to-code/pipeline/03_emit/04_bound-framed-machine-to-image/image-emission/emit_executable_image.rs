@@ -235,11 +235,18 @@ pub(crate) fn emit_direct_executable_image_signed(
     let final_image_symbol_digest = image::final_image_symbol_digest(&image);
     let output = match artifact.target.object_format {
         ObjectFormat::Elf => crate::image_elf::emit_elf_executable(image),
-        ObjectFormat::MachO => image_macho::emit_macho_program(
-            image,
-            code_signature_identifier,
-            macho_stack_size(artifact)?,
-        ),
+        ObjectFormat::MachO => {
+            let platform = artifact
+                .profile
+                .and_then(target::TargetProfile::macho_platform)
+                .unwrap_or(target::MachoPlatform::Macos);
+            image_macho::emit_macho_program_for_platform(
+                image,
+                code_signature_identifier,
+                macho_stack_size(artifact)?,
+                platform,
+            )
+        }
         ObjectFormat::Coff => {
             image_pe::emit_pe_executable(image, subsystem, pe_stack_reserve(artifact)?)
         }
@@ -499,9 +506,17 @@ fn emit_foreign_shared_library_image(
         }
     }
     let final_image_symbol_digest = image::final_image_symbol_digest(&image);
-    let container =
-        crate::emit_foreign_shared_library_container(image, shared.library_name.clone(), exports)
-            .map_err(|(_, diagnostic)| diagnostic)?;
+    let macho_platform = artifact
+        .profile
+        .and_then(target::TargetProfile::macho_platform)
+        .unwrap_or(target::MachoPlatform::Macos);
+    let container = crate::emit_foreign_shared_library_container_for_platform(
+        image,
+        shared.library_name.clone(),
+        exports,
+        macho_platform,
+    )
+    .map_err(|(_, diagnostic)| diagnostic)?;
     let format = match artifact.target.object_format {
         ObjectFormat::Coff => "pe-dll",
         ObjectFormat::Elf => "elf-so",
@@ -573,10 +588,17 @@ pub(super) fn macho_stack_size(artifact: &ObjectArtifact) -> Result<u64, Diagnos
             )
         })
         .map_or(0, |entry| entry.context().demand.known_stack_bytes());
-    artifact.target.macho_stack_size(frames).ok_or_else(|| {
-        Diagnostic::error("Mach-O main stack size overflows")
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-    })
+    let platform = artifact
+        .profile
+        .and_then(target::TargetProfile::macho_platform)
+        .unwrap_or(target::MachoPlatform::Macos);
+    artifact
+        .target
+        .macho_stack_size_for_platform(frames, platform)
+        .ok_or_else(|| {
+            Diagnostic::error("Mach-O main stack size overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })
 }
 
 /// A hosted entry on the loader's stack gets a reserve that fits its

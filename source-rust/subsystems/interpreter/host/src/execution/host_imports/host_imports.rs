@@ -366,7 +366,9 @@ pub(super) fn host_supplies_target(target: TargetProfile) -> bool {
         | TargetProfile::Wasm32WasiP2
         | TargetProfile::Wasm64Wasi
         | TargetProfile::Wasm64Freestanding
-        | TargetProfile::LinuxRiscv64 => false,
+        | TargetProfile::LinuxRiscv64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator => false,
     }
 }
 
@@ -430,7 +432,10 @@ pub(super) fn matches_c_library_symbol(
                     && version.as_slice() == expected_version
             ))
         }
-        TargetProfile::MacosArm64 | TargetProfile::MacosX64 => {
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator => {
             validate_hosted_c_coordinate(symbol)?;
             for expected_install_name in darwin_install_names {
                 validate_hosted_c_coordinate(expected_install_name)?;

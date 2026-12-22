@@ -185,6 +185,20 @@ pub fn emit_foreign_shared_library_container(
     library_name: Vec<u8>,
     exports: Vec<image::SharedLibraryExport>,
 ) -> Result<ForeignSharedLibraryContainer, (image::FinalImage, Diagnostic)> {
+    emit_foreign_shared_library_container_for_platform(
+        image,
+        library_name,
+        exports,
+        target::MachoPlatform::Macos,
+    )
+}
+
+pub fn emit_foreign_shared_library_container_for_platform(
+    image: image::FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<image::SharedLibraryExport>,
+    macho_platform: target::MachoPlatform,
+) -> Result<ForeignSharedLibraryContainer, (image::FinalImage, Diagnostic)> {
     match image.target.object_format {
         target::ObjectFormat::Elf => {
             crate::image_elf::emit_elf_foreign_shared_library(image, library_name, exports)
@@ -194,14 +208,17 @@ pub fn emit_foreign_shared_library_container(
                     (image, diagnostic)
                 })
         }
-        target::ObjectFormat::MachO => {
-            image_macho::emit_macho_foreign_shared_library(image, library_name, exports)
-                .map(ForeignSharedLibraryContainer::MachO)
-                .map_err(|error| {
-                    let (image, _, _, diagnostic) = error.into_parts();
-                    (image, diagnostic)
-                })
-        }
+        target::ObjectFormat::MachO => image_macho::emit_macho_foreign_shared_library_for_platform(
+            image,
+            library_name,
+            exports,
+            macho_platform,
+        )
+        .map(ForeignSharedLibraryContainer::MachO)
+        .map_err(|error| {
+            let (image, _, _, diagnostic) = error.into_parts();
+            (image, diagnostic)
+        }),
         target::ObjectFormat::Coff => {
             image_pe::emit_pe_foreign_shared_library(image, library_name, exports)
                 .map(ForeignSharedLibraryContainer::Pe)

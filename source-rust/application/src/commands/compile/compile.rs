@@ -306,9 +306,10 @@ impl BuildObserver for CliBuildObserver<'_> {
                 writeln!(publications, "Psi manifest {manifest}").unwrap();
             }
             if let Some(package) = &committed.macos_package_path {
+                let kind = if profile.is_ios() { "iOS" } else { "macOS" };
                 writeln!(
                     publications,
-                    "published macOS package to {}",
+                    "published {kind} package to {}",
                     package.display()
                 )
                 .unwrap();
