@@ -386,9 +386,9 @@ pub(crate) struct SideTableSymbolIndex {
     transient_key_count: usize,
     /// Exact bucket indices written in `transient_buckets` during the active body.
     dirty_transient_buckets: Vec<usize>,
-    /// Undo log `(decl_slot, previous_bloom)` for permanent declaration records
-    /// whose `child_name_bloom` was widened by a transient child.
-    dirty_decl_blooms: Vec<(usize, u64)>,
+    /// Per-body widened bloom masks `(decl_slot, added_bloom)` for permanent
+    /// declaration parents so `installed` stays strictly immutable during body resolution.
+    transient_decl_blooms: Vec<(usize, u64)>,
     /// Sorted `(overload_group, member_symbol)` pairs for O(log M + group_size) arity selection.
     overload_group_members: Vec<(SymbolId, SymbolId)>,
     /// Direct `(trait_symbol, parent_trait_symbol)` inheritance edges from `refines` and `parents`.
@@ -490,6 +490,71 @@ struct InstalledDeclarations {
 }
 
 impl SideTableSymbolIndex {
+    #[inline]
+    pub(super) fn is_frozen(&self) -> bool {
+        self.installed.is_some()
+    }
+
+    pub(super) fn freeze_for_parallel_bodies(&mut self) -> Vec<SymbolId> {
+        if self.installed.is_none() {
+            let saved_builtins = std::mem::take(&mut self.transient_builtin_types);
+            self.freeze_declarations();
+            saved_builtins
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn unfreeze_after_parallel_bodies(&mut self, saved_builtins: Vec<SymbolId>) {
+        debug_assert!(!self.transient_active && self.records.is_empty());
+        if let Some(installed) = self.installed.take() {
+            let prefix = Arc::unwrap_or_clone(installed);
+            self.records = prefix.records;
+            self.parent_name_prev = prefix.previous;
+            self.parent_name_buckets = prefix.buckets;
+            self.parent_name_key_count = self
+                .parent_name_buckets
+                .iter()
+                .filter(|bucket| bucket.last != 0)
+                .count();
+        }
+        if let Some(installed_names) = self.names.installed.take() {
+            debug_assert!(self.names.spans.is_empty());
+            self.names = Arc::unwrap_or_clone(installed_names);
+        }
+        if !saved_builtins.is_empty() {
+            let mut combined = saved_builtins;
+            combined.extend(std::mem::take(&mut self.transient_builtin_types));
+            self.transient_builtin_types = combined;
+        }
+    }
+
+    #[inline]
+    pub(super) fn next_transient_symbol_index(&self) -> usize {
+        self.next_transient_symbol_index
+            .max(self.declaration_count())
+    }
+
+    #[inline]
+    pub(super) fn set_transient_symbol_index(&mut self, next: usize) {
+        self.next_transient_symbol_index = next;
+        self.transient_base_index = next;
+    }
+
+    pub(super) fn take_transient_builtin_types(&mut self) -> Vec<SymbolId> {
+        std::mem::take(&mut self.transient_builtin_types)
+    }
+
+    pub(super) fn adopt_parallel_body_transients(
+        &mut self,
+        next_transient_index: usize,
+        builtins: Vec<SymbolId>,
+    ) {
+        self.next_transient_symbol_index = next_transient_index;
+        self.transient_base_index = next_transient_index;
+        self.transient_builtin_types.extend(builtins);
+    }
+
     pub(super) fn freeze_declarations(&mut self) {
         assert!(self.installed.is_none() && !self.transient_active);
         self.reserve_body_ids();
@@ -562,7 +627,7 @@ impl SideTableSymbolIndex {
             transient_buckets: Vec::new(),
             transient_key_count: 0,
             dirty_transient_buckets: Vec::new(),
-            dirty_decl_blooms: Vec::new(),
+            transient_decl_blooms: Vec::new(),
             overload_group_members: Vec::new(),
             trait_parents: Vec::new(),
             source_modules_dense: Vec::new(),
@@ -744,12 +809,8 @@ impl SideTableSymbolIndex {
                 self.transient_buckets[bucket] = ParentNameBucket::default();
             }
         }
-        if !self.dirty_decl_blooms.is_empty() {
-            while let Some((decl_slot, previous_bloom)) = self.dirty_decl_blooms.pop() {
-                self.record_mut_by_slot(decl_slot)
-                    .expect("recorded parent")
-                    .child_name_bloom = previous_bloom;
-            }
+        if !self.transient_decl_blooms.is_empty() {
+            self.transient_decl_blooms.clear();
         }
         self.transient_records.clear();
         self.transient_parent_name_prev.clear();
@@ -799,9 +860,28 @@ impl SideTableSymbolIndex {
         }
     }
 
+    #[inline]
+    fn transient_decl_bloom(&self, decl_slot: usize) -> u64 {
+        if !self.transient_active || self.transient_decl_blooms.is_empty() {
+            return 0;
+        }
+        for &(slot, mask) in &self.transient_decl_blooms {
+            if slot == decl_slot {
+                return mask;
+            }
+        }
+        0
+    }
+
     pub(crate) fn has_children(&self, symbol: SymbolId) -> bool {
-        self.record(symbol)
-            .is_some_and(|record| record.child_name_bloom != 0)
+        let Some(record) = self.record(symbol) else {
+            return false;
+        };
+        if record.child_name_bloom != 0 {
+            return true;
+        }
+        let slot = symbol.zero_based_index();
+        slot < self.declaration_count() && self.transient_decl_bloom(slot) != 0
     }
 
     fn grow_parent_name_buckets(&mut self, new_capacity: usize) {
@@ -885,7 +965,13 @@ impl SideTableSymbolIndex {
             return 0;
         };
         let bloom_mask = name_bloom_mask(name_id);
-        if (parent_record.child_name_bloom & bloom_mask) != bloom_mask {
+        let parent_slot = parent.zero_based_index();
+        let effective_bloom = if parent_slot < self.declaration_count() {
+            parent_record.child_name_bloom | self.transient_decl_bloom(parent_slot)
+        } else {
+            parent_record.child_name_bloom
+        };
+        if (effective_bloom & bloom_mask) != bloom_mask {
             return 0;
         }
         if self.transient_key_count > 0 {
@@ -997,15 +1083,20 @@ impl SideTableSymbolIndex {
             let parent_slot = parent_id.zero_based_index();
             let bloom_mask = name_bloom_mask(name_id);
             if parent_slot < self.declaration_count() {
-                let old_bloom = self
+                let base_bloom = self
                     .record_by_slot(parent_slot)
                     .expect("declaration parent")
                     .child_name_bloom;
-                if (old_bloom & bloom_mask) != bloom_mask {
-                    self.dirty_decl_blooms.push((parent_slot, old_bloom));
-                    self.record_mut_by_slot(parent_slot)
-                        .expect("declaration parent")
-                        .child_name_bloom = old_bloom | bloom_mask;
+                if (base_bloom & bloom_mask) != bloom_mask {
+                    if let Some((_, added)) = self
+                        .transient_decl_blooms
+                        .iter_mut()
+                        .find(|(slot, _)| *slot == parent_slot)
+                    {
+                        *added |= bloom_mask;
+                    } else {
+                        self.transient_decl_blooms.push((parent_slot, bloom_mask));
+                    }
                 }
             } else if let Some(parent_record) = self.record_mut_by_slot(parent_slot) {
                 parent_record.child_name_bloom |= bloom_mask;
@@ -1084,13 +1175,8 @@ impl SideTableSymbolIndex {
             }
             modules[slot].get_or_insert(file);
         }
-        for (index, record) in self
-            .records
-            .iter()
-            .enumerate()
-            .skip(first - self.installed_count())
-        {
-            let symbol = SymbolId::from_zero_based(self.installed_count() + index);
+        for (slot, record) in self.declarations().enumerate().skip(first) {
+            let symbol = SymbolId::from_zero_based(slot);
             if matches!(
                 record.kind,
                 SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore

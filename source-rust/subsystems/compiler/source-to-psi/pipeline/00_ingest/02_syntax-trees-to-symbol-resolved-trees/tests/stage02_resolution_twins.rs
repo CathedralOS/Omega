@@ -413,3 +413,53 @@ fn same_named_requirements_retain_their_distinct_trait_owners() {
         .collect::<Vec<_>>();
     assert_eq!(selected, owners);
 }
+
+#[test]
+fn parallel_body_resolution_matches_sequential_bit_for_bit() {
+    use std::fmt::Write as _;
+    use worker_budget::ExecutionBudget;
+
+    let mut positive_source = String::from(
+        "data Pair { left: u64; right: u64; }\n         data PairAlias = Pair;\n         trait Step { machine step(value: u64) -> u64; }\n         trait ExtendedStep: Step { machine twice(value: u64) -> u64; }\n         machine helper<T>(input: T) -> T { input }\n",
+    );
+    for index in 0..300usize {
+        let previous = if index == 0 {
+            String::from("helper(seed)")
+        } else {
+            format!("worker_{}(seed)", index - 1)
+        };
+        let _ = writeln!(
+            positive_source,
+            "machine worker_{index}(seed: u64) -> u64 {{                 let pair: PairAlias = Pair {{ left: seed, right: {index} }};                 let subtotal: u64 = {previous} + pair.left + pair.right;                 subtotal             }}"
+        );
+    }
+
+    let sequential_budget = ExecutionBudget::with_workers(1).expect("1-worker budget");
+    let parallel_budget = ExecutionBudget::with_workers(4).expect("4-worker budget");
+
+    let sequential = sequential_budget.run(|| resolve_program(&positive_source));
+    let parallel = parallel_budget.run(|| resolve_program(&positive_source));
+    assert!(
+        sequential.is_ok(),
+        "valid 300-machine module must resolve cleanly: {:?}",
+        sequential.side_table.resolve_refusals
+    );
+    assert_eq!(
+        sequential.side_table, parallel.side_table,
+        "4-worker Pass-2 body resolution must produce an identical ResolvedSideTable to 1-worker resolution"
+    );
+
+    let negative_source = positive_source
+        .replace("subtotal }", "missing_identifier }")
+        .replace("data PairAlias = Pair;", "data PairAlias = MissingType;");
+    let sequential_neg = sequential_budget.run(|| resolve_program(&negative_source));
+    let parallel_neg = parallel_budget.run(|| resolve_program(&negative_source));
+    assert!(
+        !sequential_neg.is_ok(),
+        "invalid 300-machine twin must record resolution refusals"
+    );
+    assert_eq!(
+        sequential_neg.side_table, parallel_neg.side_table,
+        "fail-closed refusals and bindings must match identically between 1-worker and 4-worker Pass-2 resolution"
+    );
+}

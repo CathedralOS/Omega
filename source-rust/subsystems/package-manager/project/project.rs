@@ -509,7 +509,7 @@ struct SourceHost<'session, 'policy> {
     // Per-walk mutable state.
     preparation: project_build::SourcePreparation,
     observed: Vec<(AcquiredBuildSource, ExecutedBuild)>, // Workspace member Builds run during name discovery so selection can reuse them.
-    pre_executed: Vec<(AcquiredBuildSource, ExecutedBuild)>, // Speculatively pre-executed independent local-path Product dependency Builds.
+    pre_executed: Vec<(AcquiredBuildSource, Option<ExecutedBuild>)>, // Speculatively pre-executed local-path Product dependency Builds, sorted by `cmp_source`.
     active: Vec<AcquiredBuildSource>, // Current descent stack for cycle detection.
     settled: Vec<SettledSource>,      // Deduplicated settled dependency Builds in settlement order.
     settled_by_source: Vec<usize>, // Indices into `settled`, sorted by `AcquiredBuildSource::cmp_source` for O(log N) reuse lookup.
@@ -687,13 +687,13 @@ impl SourceHost<'_, '_> {
                 return Ok(stage);
             }
             if purpose == DependencyPurpose::Product
-                && let Some(pre_index) = self
-                    .pre_executed
-                    .iter()
-                    .position(|(source, _)| source.same_source(acquired))
+                && let Ok(pre_index) = search_sorted_by(&self.pre_executed, |(source, _)| {
+                    source.cmp_source(acquired)
+                })
+                && let Some(mut stage) = self.pre_executed[pre_index].1.take()
             {
-                let (source, mut stage) = self.pre_executed.swap_remove(pre_index);
-                if acquired.verify_reused_capture(&source).is_ok()
+                let source = &self.pre_executed[pre_index].0;
+                if acquired.verify_reused_capture(source).is_ok()
                     && stage.receiving.adopt_selection(acquired).is_ok()
                 {
                     self.session.record_source_completion(

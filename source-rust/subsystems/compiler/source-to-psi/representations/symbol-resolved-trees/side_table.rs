@@ -1130,6 +1130,233 @@ impl ResolvedSideTable {
 
     /// Returns `true` when no resolution refusals have been recorded.
     #[inline]
+    /// Creates a lightweight fork carrying only Pass-1 read-only metadata so
+    /// parallel Pass-2 body chunks can resolve independently without cloning
+    /// dense expression/type/local tables.
+    pub fn fork_for_body_chunk(&self) -> Self {
+        Self {
+            item_syms: self.item_syms.clone(),
+            variant_owners: self.variant_owners.clone(),
+            conformance_members: self.conformance_members.clone(),
+            conformance_member_index: self.conformance_member_index.clone(),
+            file_aliases: self.file_aliases.clone(),
+            file_alias_index: self.file_alias_index.clone(),
+            sibling_imports: self.sibling_imports.clone(),
+            product_aliases: self.product_aliases.clone(),
+            machine_overloads: self.machine_overloads.clone(),
+            machine_overload_index: self.machine_overload_index.clone(),
+            conformance_traits: self.conformance_traits.clone(),
+            trait_members: self.trait_members.clone(),
+            parameter_symbols: self.parameter_symbols.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Merges one parallel Pass-2 body chunk back into `self` in deterministic
+    /// chunk order, shifting any chunk-local transient `SymbolId` (`>= transient_base`)
+    /// by `transient_delta`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn merge_body_chunk(
+        &mut self,
+        chunk: Self,
+        base_parameter_symbols_len: usize,
+        expr_writes: &[(u32, u32)],
+        type_writes: &[(u32, u32)],
+        local_writes: &[(u32, u32)],
+        transient_base: usize,
+        transient_delta: usize,
+    ) {
+        let remap_id = |id: SymbolId| -> SymbolId {
+            let slot = id.zero_based_index();
+            if slot >= transient_base {
+                SymbolId::from_zero_based(slot + transient_delta)
+            } else {
+                id
+            }
+        };
+        let remap_raw = |raw: u32| -> u32 {
+            if raw == 0 {
+                0
+            } else {
+                let slot = (raw - 1) as usize;
+                if slot >= transient_base {
+                    (slot + transient_delta + 1) as u32
+                } else {
+                    raw
+                }
+            }
+        };
+
+        for &(slot, raw) in expr_writes {
+            self.expr_syms.set_raw_slot(slot as usize, remap_raw(raw));
+        }
+        for &(slot, raw) in type_writes {
+            self.type_syms.set_raw_slot(slot as usize, remap_raw(raw));
+        }
+        for &(slot, raw) in local_writes {
+            self.local_syms.set_raw_slot(slot as usize, remap_raw(raw));
+        }
+
+        for mut entry in chunk.call_routes {
+            entry.route.kind = match entry.route.kind {
+                CallRouteKind::Ordinary => CallRouteKind::Ordinary,
+                CallRouteKind::PublicOnly => CallRouteKind::PublicOnly,
+                CallRouteKind::RootPath => CallRouteKind::RootPath,
+                CallRouteKind::RootDescription => CallRouteKind::RootDescription,
+                CallRouteKind::Product => CallRouteKind::Product,
+                CallRouteKind::InstalledBuild(op) => CallRouteKind::InstalledBuild(op),
+                CallRouteKind::DesignatedBuild(call) => CallRouteKind::DesignatedBuild(call),
+                CallRouteKind::CpuSupports(feature) => CallRouteKind::CpuSupports(feature),
+                CallRouteKind::DataLayout(query) => CallRouteKind::DataLayout(query),
+                CallRouteKind::Requires => CallRouteKind::Requires,
+                CallRouteKind::Ensures => CallRouteKind::Ensures,
+                CallRouteKind::Holds => CallRouteKind::Holds,
+                CallRouteKind::ParameterMember(symbol) => {
+                    CallRouteKind::ParameterMember(remap_id(symbol))
+                }
+            };
+            self.call_route_index.upsert(
+                &mut self.call_routes,
+                entry,
+                |row| row.expression_slot,
+                hash_u32_key,
+            );
+        }
+
+        for mut entry in chunk.constraint_domains {
+            entry.symbol = remap_id(entry.symbol);
+            self.constraint_domain_index.upsert(
+                &mut self.constraint_domains,
+                entry,
+                ConstraintDomain::key,
+                ConstraintDomain::hash,
+            );
+        }
+
+        for (span, descriptor) in chunk.static_descriptors {
+            let remapped = match descriptor {
+                StaticDescriptor::Declaration(symbol) => {
+                    StaticDescriptor::Declaration(remap_id(symbol))
+                }
+                StaticDescriptor::Data(symbol) => StaticDescriptor::Data(remap_id(symbol)),
+                StaticDescriptor::Machine(symbol) => StaticDescriptor::Machine(remap_id(symbol)),
+                StaticDescriptor::Conformance {
+                    symbol,
+                    implemented_trait,
+                } => StaticDescriptor::Conformance {
+                    symbol: remap_id(symbol),
+                    implemented_trait: implemented_trait.map(remap_id),
+                },
+            };
+            if !self.bind_static_descriptor(span, remapped) {
+                let symbol = match remapped {
+                    StaticDescriptor::Declaration(symbol)
+                    | StaticDescriptor::Data(symbol)
+                    | StaticDescriptor::Machine(symbol)
+                    | StaticDescriptor::Conformance { symbol, .. } => symbol,
+                };
+                self.record_refusal(ResolveRefusal {
+                    kind: ResolveRefusalKind::InvalidHandle,
+                    span,
+                    existing_symbol: Some(symbol),
+                    related_symbol: None,
+                    type_lookup: None,
+                });
+            }
+        }
+
+        self.quotient_carriers.extend(
+            chunk
+                .quotient_carriers
+                .into_iter()
+                .map(|(owner, carrier)| (remap_id(owner), remap_id(carrier))),
+        );
+        self.quotient_equivalences.extend(
+            chunk
+                .quotient_equivalences
+                .into_iter()
+                .map(|(owner, eq)| (remap_id(owner), remap_id(eq))),
+        );
+        self.quotient_relations.extend(
+            chunk
+                .quotient_relations
+                .into_iter()
+                .map(|(owner, rel)| (remap_id(owner), remap_id(rel))),
+        );
+        self.satisfying_machines
+            .extend(chunk.satisfying_machines.into_iter().map(remap_id));
+        self.cast_domains.extend(
+            chunk
+                .cast_domains
+                .into_iter()
+                .map(|(span, domain)| (span, remap_id(domain))),
+        );
+        self.domain_carriers.extend(
+            chunk
+                .domain_carriers
+                .into_iter()
+                .map(|(span, carrier)| (span, remap_id(carrier))),
+        );
+        self.proof_memberships.extend(
+            chunk
+                .proof_memberships
+                .into_iter()
+                .map(|(span, symbol)| (span, remap_id(symbol))),
+        );
+        self.calling_contracts.extend(
+            chunk
+                .calling_contracts
+                .into_iter()
+                .map(|(calling, contract)| (remap_id(calling), contract.map(remap_id))),
+        );
+        self.selected_machines.extend(
+            chunk
+                .selected_machines
+                .into_iter()
+                .map(|(member, symbol)| (remap_id(member), remap_id(symbol))),
+        );
+        self.satisfied_traits.extend(
+            chunk
+                .satisfied_traits
+                .into_iter()
+                .map(|(span, symbol)| (span, remap_id(symbol))),
+        );
+        self.state_symbols.extend(
+            chunk
+                .state_symbols
+                .into_iter()
+                .map(|(state, symbol)| (state, remap_id(symbol))),
+        );
+        if chunk.parameter_symbols.len() > base_parameter_symbols_len {
+            self.parameter_symbols.extend(
+                chunk
+                    .parameter_symbols
+                    .into_iter()
+                    .skip(base_parameter_symbols_len)
+                    .map(|(span, symbol)| (span, remap_id(symbol))),
+            );
+        }
+        self.parameter_bounds.extend(
+            chunk
+                .parameter_bounds
+                .into_iter()
+                .map(|(parameter, required)| (remap_id(parameter), remap_id(required))),
+        );
+        self.nominal_contracts.extend(
+            chunk
+                .nominal_contracts
+                .into_iter()
+                .map(|(parameter, symbol)| (remap_id(parameter), remap_id(symbol))),
+        );
+        self.deferred_body_symbols
+            .extend(chunk.deferred_body_symbols.into_iter().map(remap_id));
+        for mut refusal in chunk.resolve_refusals {
+            refusal.existing_symbol = refusal.existing_symbol.map(remap_id);
+            refusal.related_symbol = refusal.related_symbol.map(remap_id);
+            self.record_refusal(refusal);
+        }
+    }
+
     pub fn is_ok(&self) -> bool {
         self.resolve_refusals.is_empty()
     }

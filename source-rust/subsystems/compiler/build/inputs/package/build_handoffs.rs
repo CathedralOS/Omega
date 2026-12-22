@@ -109,6 +109,24 @@ impl PackageBuildHandoff {
         self
     }
 
+    /// Rebinds a leaf handoff's purpose, closure, and source consumption
+    /// commitment while preserving all already-admitted declarations and
+    /// generated sources.
+    pub fn with_rebound_purpose_and_subject(
+        &self,
+        purpose: DependencyPurpose,
+        dependency_closure: PackageDependencyClosure,
+        source_consumption_commitment: PackageSourceConsumptionCommitment,
+    ) -> Self {
+        let mut contents = (*self.contents).clone();
+        contents.purpose = purpose;
+        contents.dependency_closure = dependency_closure;
+        contents.source_consumption_commitment = source_consumption_commitment;
+        Self {
+            contents: Arc::new(contents),
+        }
+    }
+
     pub fn package(&self) -> PackageKeyIdentity {
         self.contents.package
     }

@@ -30,6 +30,7 @@ language-core = { path = "../../../../foundation/language-core" }
 numerics = { path = "../../../../foundation/numerics" }
 symbols = { path = "../../../../foundation/declaration-identity" }
 syntax-trees = { path = "../../../representations/syntax-trees" }
+worker-budget = { path = "../../../../foundation/worker-budget" }
 
 [dev-dependencies]
 source-parser = { path = "../01_tokens-to-syntax-trees" }

@@ -326,6 +326,57 @@ impl PlannedProduct {
             .is_ok()
     }
 
+    /// Derives a sibling-purpose handoff (e.g. `Build` from an already-opened
+    /// leaf `Product` handoff on the same host profile and source inputs)
+    /// without re-assembling source files or re-running declaration capture.
+    pub fn build_handoff_for_sibling_purpose(
+        &self,
+        profile: TargetProfile,
+        sibling_inputs: &PackageCompilationInputs,
+        existing_handoff: &package_compilation::PackageBuildHandoff,
+    ) -> Result<package_compilation::PackageBuildHandoff, CompileFailure> {
+        let inputs = self
+            .package_inputs()
+            .ok_or_else(|| refusal("dependency has no acquired package graph".into()))?;
+        if inputs.root() != sibling_inputs.root()
+            || inputs.source_inputs() != sibling_inputs.source_inputs()
+            || !inputs.required_dependency_source_instances().is_empty()
+            || !sibling_inputs
+                .required_dependency_source_instances()
+                .is_empty()
+            || existing_handoff.package() != sibling_inputs.root()
+            || existing_handoff.target() != profile
+            || existing_handoff.build_execution_profile() != Some(self.build_profile)
+        {
+            return Err(refusal(
+                "sibling handoff inputs do not match the opened leaf dependency Product".into(),
+            ));
+        }
+        let source = self.source();
+        let subject = if sibling_inputs.compilation_purpose()
+            == package_compilation::build_declarations::DependencyPurpose::Build
+        {
+            package_compilation::derive_package_compilation_subject_from_map(
+                source.handoff_source_files(),
+                &source.parsed.files,
+                sibling_inputs,
+                &source.generated_source_custody,
+            )
+        } else {
+            package_compilation::derive_package_compilation_subject_from_map(
+                source.parsed.files.selected_files(),
+                &source.parsed.files,
+                sibling_inputs,
+                &source.generated_source_custody,
+            )
+        }?;
+        Ok(existing_handoff.with_rebound_purpose_and_subject(
+            sibling_inputs.compilation_purpose(),
+            subject.dependency_closure().clone(),
+            subject.source_consumption_commitment(),
+        ))
+    }
+
     pub fn build_handoff(
         &self,
         profile: TargetProfile,
