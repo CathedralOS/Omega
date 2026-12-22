@@ -1,0 +1,59 @@
+use ieee_meaning_order.omg as imo;
+
+public trait IeeeMeaningTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok {
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ieee_meaning_projection_and_order_laws()
+    satisfies IeeeMeaningTests::run
+    crashes? Trap {
+    let nan: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 0u8, payload: 0i64 };
+    let ninf: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 1u8, payload: 0i64 };
+    let pinf: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 2u8, payload: 0i64 };
+    let nzero: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 3u8, payload: 0i64 };
+    let pzero: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 4u8, payload: 0i64 };
+    let neg5: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 4u8, payload: -5i64 };
+    let pos7: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 4u8, payload: 7i64 };
+
+    // NaN is never eq, lt, or le with anything (including itself)
+    require_true(!|imo|::ieee_eq(nan, nan));
+    require_true(!|imo|::ieee_lt(nan, pos7));
+    require_true(!|imo|::ieee_le(ninf, nan));
+
+    // -0.0 == +0.0 and -0.0 <= +0.0, not <
+    require_true(|imo|::ieee_eq(nzero, pzero));
+    require_true(|imo|::ieee_le(nzero, pzero));
+    require_true(!|imo|::ieee_lt(nzero, pzero));
+
+    // Total order chain: -Inf < -5 < 0 < 7 < +Inf
+    require_true(|imo|::ieee_lt(ninf, neg5));
+    require_true(|imo|::ieee_lt(neg5, pzero));
+    require_true(|imo|::ieee_lt(pzero, pos7));
+    require_true(|imo|::ieee_lt(pos7, pinf));
+    require_true(|imo|::ieee_lt(ninf, pinf));
+    require_true(|imo|::ieee_eq(pinf, pinf));
+    require_true(|imo|::ieee_le(pinf, pinf));
+    require_true(!|imo|::ieee_lt(pinf, pinf));
+
+    // Negative twin: unknown order-key tags (> 3) fail closed in ord_eq, ord_lt, and ord_le.
+    let bad_ord: |imo|::IeeeOrderVal = |imo|::IeeeOrderVal { tag: 99u8, payload: 0i64 };
+    let ord_ninf: |imo|::IeeeOrderVal = |imo|::IeeeOrderVal { tag: 1u8, payload: 0i64 };
+    require_true(!|imo|::ord_eq(bad_ord, bad_ord));
+    require_true(!|imo|::ord_lt(ord_ninf, bad_ord));
+    require_true(!|imo|::ord_le(ord_ninf, bad_ord));
+    require_true(!|imo|::ord_le(bad_ord, bad_ord));
+}

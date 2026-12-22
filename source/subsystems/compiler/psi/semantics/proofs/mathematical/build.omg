@@ -17,7 +17,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "psi_mathematical_kernel" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "term/arena" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/ieee_and_bitwise_arithmetic" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/ieee" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/integer_arithmetic" }));
     _ = builder.tests.group::<|quotient_tests|::QuotientAndLevelsTests::run>();
     _ = builder.tests.group::<|remap_tests|::TermRemapTests::run>();

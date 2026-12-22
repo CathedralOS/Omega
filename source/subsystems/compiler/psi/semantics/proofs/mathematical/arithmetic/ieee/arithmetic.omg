@@ -1,15 +1,4 @@
-// Pure Omega 1:1 port of mathematical-kernel bitwise binary-add laws,
-// IEEE-754 basic operations (negate, abs, copysign, classify, min, max,
-// exact Binary32->Binary64 widening, nearest-even Binary64->Binary32 narrowing),
-// and bit-exact IEEE-754 rounded arithmetic operations & theorem builders
-// across all four IEEE-754 rounding directions (RNE, RTZ, RTP, RTN).
-//
-// Mirrors:
-// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/bitwise/binary_add_laws.rs`
-// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_arith/basic_ops.rs`
-// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_arith/arith_ops.rs`
-
-use bitwise_and_clamp.omg as bac;
+// IEEE-754 bit patterns, rounding and arithmetic over concrete operands.
 use ieee_meaning_order.omg as imo;
 
 // ============================================================================
@@ -39,16 +28,6 @@ const F64_TWO_P_U64: u64 = 9007199254740992u64; // 2^53
 
 const EXPONENT_SAFE_LIMIT: i64 = 1000000i64;
 
-// Binary-add law declaration identifiers (1:1 with `binary_add_laws.rs`)
-public const LAW_INT_DOUBLE_ADD: u32 = 0u32;
-public const LAW_INT_SUB_ADD_CANCEL_RIGHT: u32 = 1u32;
-public const LAW_INT_SUCC_DOUBLE: u32 = 2u32;
-public const LAW_INT_SUCC_ODD: u32 = 3u32;
-public const LAW_INT_ADD_DOUBLE_DOUBLE: u32 = 4u32;
-public const LAW_INT_ADD_DOUBLE_ODD: u32 = 5u32;
-public const LAW_INT_ADD_ODD_DOUBLE: u32 = 6u32;
-public const LAW_INT_ADD_ODD_ODD: u32 = 7u32;
-
 // IEEE-754 formats (`IeeeFormat` in `arith_ops.rs`)
 public const IEEE_FMT_BINARY32: u8 = 0u8;
 public const IEEE_FMT_BINARY64: u8 = 1u8;
@@ -69,11 +48,6 @@ public const IEEE_CLASS_NEG_SUBNORMAL: u8 = 5u8;
 public const IEEE_CLASS_POS_SUBNORMAL: u8 = 6u8;
 public const IEEE_CLASS_NEG_NORMAL: u8 = 7u8;
 public const IEEE_CLASS_POS_NORMAL: u8 = 8u8;
-
-// Narrowing result tags (`NarrowRes` in `basic_ops.rs`)
-public const NARROW_ZERO: u8 = 0u8;
-public const NARROW_INF: u8 = 1u8;
-public const NARROW_FINITE: u8 = 2u8;
 
 // Exact product tags (`ExactProd` in `arith_ops.rs`)
 public const EXACT_PROD_NAN: u8 = 0u8;
@@ -100,27 +74,6 @@ public const IEEE_LAW_FMA_EXACT_WITNESS: u32 = 112u32;
 // Public Data Carriers
 // ============================================================================
 
-public data KernelIntResult [copy] {
-    ok: bool8;
-    value: |bac|::KernelInt;
-}
-
-public data BinaryAddLawSpec [copy] {
-    valid: bool8;
-    law_id: u32;
-    int_arg_count: u8;
-    premise_count: u8;
-    has_carry: bool8;
-}
-
-public data BinaryAddTheoremRecord [copy] {
-    proved: bool8;
-    law_id: u32;
-    carry_out: bool8;
-    lhs_value: |bac|::KernelInt;
-    rhs_value: |bac|::KernelInt;
-}
-
 public data Uint256 [copy] {
     word0: u64;
     word1: u64;
@@ -132,11 +85,6 @@ public data ShrRoundResult [copy] {
     quotient: Uint256;
     half_bit: bool8;
     sticky_bit: bool8;
-}
-
-public data NarrowResult [copy] {
-    tag: u8;
-    magnitude: u64;
 }
 
 public data Operand [copy] {
@@ -313,14 +261,6 @@ public machine u64_bit_len(
         true -> 0u64,
         false -> u64_bit_len_step(value, 63u64)
     }
-}
-
-machine u64_bit_len_nonzero(
-    value: u64
-) -> u64
-    requires value != 0u64
-    ensures result >= 1u64 && result <= 64u64 {
-    u64_bit_len_step(value, 63u64)
 }
 
 machine u64_shl_step(
@@ -608,636 +548,7 @@ public machine u256_shr_round(
 }
 
 // ============================================================================
-// Part 1: Bitwise Binary-Add Carry & No-Overlap Laws (`bitwise/binary_add_laws.rs`)
-// ============================================================================
-
-public machine kernel_int_zero(
-) -> |bac|::KernelInt {
-    |bac|::KernelInt { is_neg_succ: false, mag: 0u64 }
-}
-
-public machine kernel_int_one(
-) -> |bac|::KernelInt {
-    |bac|::KernelInt { is_neg_succ: false, mag: 1u64 }
-}
-
-public machine kernel_int_from_i64(
-    signed_value: i64
-) -> |bac|::KernelInt {
-    match signed_value >= 0i64 {
-        true -> |bac|::KernelInt { is_neg_succ: false, mag: signed_value as u64 },
-        false -> {
-            let shifted_negative: i64 = -(signed_value + 1i64);
-            |bac|::KernelInt { is_neg_succ: true, mag: shifted_negative as u64 }
-        }
-    }
-}
-
-public machine kernel_int_eq(
-    left_value: |bac|::KernelInt,
-    right_value: |bac|::KernelInt
-) -> bool8 {
-    left_value.is_neg_succ == right_value.is_neg_succ && left_value.mag == right_value.mag
-}
-
-public machine kernel_int_is_odd(
-    operand: |bac|::KernelInt
-) -> bool8 {
-    match operand.is_neg_succ {
-        false -> (operand.mag & 1u64) != 0u64,
-        true -> (operand.mag & 1u64) == 0u64
-    }
-}
-
-public machine kernel_int_half(
-    operand: |bac|::KernelInt
-) -> |bac|::KernelInt {
-    |bac|::KernelInt { is_neg_succ: operand.is_neg_succ, mag: operand.mag >> 1u64 }
-}
-
-public machine kernel_int_neg(
-    operand: |bac|::KernelInt
-) -> KernelIntResult {
-    match operand.is_neg_succ {
-        false ->
-            match operand.mag == 0u64 {
-                true -> KernelIntResult { ok: true, value: kernel_int_zero() },
-                false -> KernelIntResult {
-                        ok: true,
-                        value: |bac|::KernelInt { is_neg_succ: true, mag: operand.mag - 1u64 }
-                    }
-            },
-        true ->
-            match operand.mag == MAX_U64 {
-                true -> KernelIntResult { ok: false, value: kernel_int_zero() },
-                false -> KernelIntResult {
-                        ok: true,
-                        value: |bac|::KernelInt { is_neg_succ: false, mag: operand.mag + 1u64 }
-                    }
-            }
-    }
-}
-
-public machine kernel_int_double(
-    operand: |bac|::KernelInt
-) -> KernelIntResult {
-    match operand.mag > HALF_MAX_U64 {
-        true -> KernelIntResult { ok: false, value: kernel_int_zero() },
-        false ->
-            match operand.is_neg_succ {
-                false -> KernelIntResult {
-                        ok: true,
-                        value: |bac|::KernelInt { is_neg_succ: false, mag: operand.mag + operand.mag }
-                    },
-                true -> KernelIntResult {
-                        ok: true,
-                        value: |bac|::KernelInt { is_neg_succ: true, mag: (operand.mag + operand.mag) + 1u64 }
-                    }
-            }
-    }
-}
-
-public machine kernel_int_odd(
-    operand: |bac|::KernelInt
-) -> KernelIntResult {
-    match operand.mag > HALF_MAX_U64 {
-        true -> KernelIntResult { ok: false, value: kernel_int_zero() },
-        false ->
-            match operand.is_neg_succ {
-                false -> KernelIntResult {
-                        ok: true,
-                        value: |bac|::KernelInt { is_neg_succ: false, mag: (operand.mag + operand.mag) + 1u64 }
-                    },
-                true -> KernelIntResult {
-                        ok: true,
-                        value: |bac|::KernelInt { is_neg_succ: true, mag: operand.mag + operand.mag }
-                    }
-            }
-    }
-}
-
-public machine kernel_int_add(
-    left_operand: |bac|::KernelInt,
-    right_operand: |bac|::KernelInt
-) -> KernelIntResult {
-    match left_operand.is_neg_succ {
-        false ->
-            match right_operand.is_neg_succ {
-                false ->
-                    match right_operand.mag > MAX_U64 - left_operand.mag {
-                        true -> KernelIntResult { ok: false, value: kernel_int_zero() },
-                        false -> KernelIntResult {
-                                ok: true,
-                                value: |bac|::KernelInt {
-                                    is_neg_succ: false,
-                                    mag: left_operand.mag + right_operand.mag
-                                }
-                            }
-                    },
-                true ->
-                    match left_operand.mag > right_operand.mag {
-                        true -> {
-                            let magnitude_difference: u64 = left_operand.mag - right_operand.mag;
-                            match magnitude_difference >= 1u64 {
-                                true -> KernelIntResult {
-                                        ok: true,
-                                        value: |bac|::KernelInt { is_neg_succ: false, mag: magnitude_difference - 1u64 }
-                                    },
-                                false -> KernelIntResult {
-                                        ok: true,
-                                        value: |bac|::KernelInt { is_neg_succ: false, mag: 0u64 }
-                                    }
-                            }
-                        },
-                        false -> KernelIntResult {
-                                ok: true,
-                                value: |bac|::KernelInt { is_neg_succ: true, mag: right_operand.mag - left_operand.mag }
-                            }
-                    }
-            },
-        true ->
-            match right_operand.is_neg_succ {
-                false ->
-                    match right_operand.mag > left_operand.mag {
-                        true -> {
-                            let magnitude_difference: u64 = right_operand.mag - left_operand.mag;
-                            match magnitude_difference >= 1u64 {
-                                true -> KernelIntResult {
-                                        ok: true,
-                                        value: |bac|::KernelInt { is_neg_succ: false, mag: magnitude_difference - 1u64 }
-                                    },
-                                false -> KernelIntResult {
-                                        ok: true,
-                                        value: |bac|::KernelInt { is_neg_succ: false, mag: 0u64 }
-                                    }
-                            }
-                        },
-                        false -> KernelIntResult {
-                                ok: true,
-                                value: |bac|::KernelInt { is_neg_succ: true, mag: left_operand.mag - right_operand.mag }
-                            }
-                    },
-                true -> {
-                    let first_sum: LimbAddResult = u64_add_two(left_operand.mag, right_operand.mag);
-                    match first_sum.carry_out != 0u64 {
-                        true -> KernelIntResult { ok: false, value: kernel_int_zero() },
-                        false -> {
-                            let final_sum: LimbAddResult = u64_add_two(first_sum.sum_word, 1u64);
-                            match final_sum.carry_out != 0u64 {
-                                true -> KernelIntResult { ok: false, value: kernel_int_zero() },
-                                false -> KernelIntResult {
-                                        ok: true,
-                                        value: |bac|::KernelInt { is_neg_succ: true, mag: final_sum.sum_word }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-public machine kernel_int_sub(
-    left_operand: |bac|::KernelInt,
-    right_operand: |bac|::KernelInt
-) -> KernelIntResult {
-    let negated_right: KernelIntResult = kernel_int_neg(right_operand);
-    match negated_right.ok {
-        false -> KernelIntResult { ok: false, value: kernel_int_zero() },
-        true -> kernel_int_add(left_operand, negated_right.value)
-    }
-}
-
-public machine nat_xor(
-    left_bits: u64,
-    right_bits: u64
-) -> u64 {
-    |bac|::nat_or(|bac|::nat_and_not(left_bits, right_bits), |bac|::nat_and_not(right_bits, left_bits))
-}
-
-public machine kernel_int_xor(
-    left_operand: |bac|::KernelInt,
-    right_operand: |bac|::KernelInt
-) -> |bac|::KernelInt {
-    let xor_mag: u64 = nat_xor(left_operand.mag, right_operand.mag);
-    let result_is_neg_succ: bool8 = left_operand.is_neg_succ != right_operand.is_neg_succ;
-    |bac|::KernelInt { is_neg_succ: result_is_neg_succ, mag: xor_mag }
-}
-
-// Descriptor table mirroring the 8 declarations in `bitwise/binary_add_laws.rs`.
-public machine binary_add_law_spec(
-    law_id: u32
-) -> BinaryAddLawSpec {
-    match law_id {
-        0u32 -> BinaryAddLawSpec {
-                valid: true,
-                law_id: LAW_INT_DOUBLE_ADD,
-                int_arg_count: 2u8,
-                premise_count: 0u8,
-                has_carry: false
-            },
-        1u32 -> BinaryAddLawSpec {
-                valid: true,
-                law_id: LAW_INT_SUB_ADD_CANCEL_RIGHT,
-                int_arg_count: 2u8,
-                premise_count: 0u8,
-                has_carry: false
-            },
-        2u32 -> BinaryAddLawSpec {
-                valid: true,
-                law_id: LAW_INT_SUCC_DOUBLE,
-                int_arg_count: 3u8,
-                premise_count: 2u8,
-                has_carry: false
-            },
-        3u32 -> BinaryAddLawSpec {
-                valid: true,
-                law_id: LAW_INT_SUCC_ODD,
-                int_arg_count: 4u8,
-                premise_count: 3u8,
-                has_carry: true
-            },
-        4u32 -> BinaryAddLawSpec {
-                valid: true,
-                law_id: LAW_INT_ADD_DOUBLE_DOUBLE,
-                int_arg_count: 6u8,
-                premise_count: 4u8,
-                has_carry: false
-            },
-        5u32 -> BinaryAddLawSpec {
-                valid: true,
-                law_id: LAW_INT_ADD_DOUBLE_ODD,
-                int_arg_count: 6u8,
-                premise_count: 4u8,
-                has_carry: false
-            },
-        6u32 -> BinaryAddLawSpec {
-                valid: true,
-                law_id: LAW_INT_ADD_ODD_DOUBLE,
-                int_arg_count: 6u8,
-                premise_count: 4u8,
-                has_carry: false
-            },
-        7u32 -> BinaryAddLawSpec {
-                valid: true,
-                law_id: LAW_INT_ADD_ODD_ODD,
-                int_arg_count: 7u8,
-                premise_count: 5u8,
-                has_carry: true
-            },
-        _ -> BinaryAddLawSpec {
-                valid: false,
-                law_id: law_id,
-                int_arg_count: 0u8,
-                premise_count: 0u8,
-                has_carry: false
-            }
-    }
-}
-
-machine failed_binary_add_record(
-    law_id: u32,
-    carry_out: bool8
-) -> BinaryAddTheoremRecord {
-    BinaryAddTheoremRecord {
-        proved: false,
-        law_id: law_id,
-        carry_out: carry_out,
-        lhs_value: kernel_int_zero(),
-        rhs_value: kernel_int_zero()
-    }
-}
-
-// `int_double_add`: int_add (int_double a) (int_double b) == int_double (int_add a b)
-public machine prove_int_double_add(
-    left_operand: |bac|::KernelInt,
-    right_operand: |bac|::KernelInt
-) -> BinaryAddTheoremRecord {
-    let doubled_left: KernelIntResult = kernel_int_double(left_operand);
-    let doubled_right: KernelIntResult = kernel_int_double(right_operand);
-    let sum_halves: KernelIntResult = kernel_int_add(left_operand, right_operand);
-    match doubled_left.ok && doubled_right.ok && sum_halves.ok {
-        false -> failed_binary_add_record(LAW_INT_DOUBLE_ADD, false),
-        true -> {
-            let lhs_sum: KernelIntResult = kernel_int_add(doubled_left.value, doubled_right.value);
-            let rhs_doubled: KernelIntResult = kernel_int_double(sum_halves.value);
-            match lhs_sum.ok && rhs_doubled.ok && kernel_int_eq(lhs_sum.value, rhs_doubled.value) {
-                true ->
-                    BinaryAddTheoremRecord {
-                        proved: true,
-                        law_id: LAW_INT_DOUBLE_ADD,
-                        carry_out: false,
-                        lhs_value: lhs_sum.value,
-                        rhs_value: rhs_doubled.value
-                    },
-                false -> failed_binary_add_record(LAW_INT_DOUBLE_ADD, false)
-            }
-        }
-    }
-}
-
-// `int_sub_add_cancel_right`: int_sub (int_add x y) y == x
-public machine prove_int_sub_add_cancel_right(
-    left_operand: |bac|::KernelInt,
-    right_operand: |bac|::KernelInt
-) -> BinaryAddTheoremRecord {
-    let added: KernelIntResult = kernel_int_add(left_operand, right_operand);
-    match added.ok {
-        false -> failed_binary_add_record(LAW_INT_SUB_ADD_CANCEL_RIGHT, false),
-        true -> {
-            let canceled: KernelIntResult = kernel_int_sub(added.value, right_operand);
-            match canceled.ok && kernel_int_eq(canceled.value, left_operand) {
-                true ->
-                    BinaryAddTheoremRecord {
-                        proved: true,
-                        law_id: LAW_INT_SUB_ADD_CANCEL_RIGHT,
-                        carry_out: false,
-                        lhs_value: canceled.value,
-                        rhs_value: left_operand
-                    },
-                false -> failed_binary_add_record(LAW_INT_SUB_ADD_CANCEL_RIGHT, false)
-            }
-        }
-    }
-}
-
-// `int_succ_double`: double(x) == dx && odd(x) == ox => dx + 1 == ox
-public machine prove_int_succ_double(
-    operand: |bac|::KernelInt,
-    doubled_value: |bac|::KernelInt,
-    odd_value: |bac|::KernelInt
-) -> BinaryAddTheoremRecord {
-    let computed_double: KernelIntResult = kernel_int_double(operand);
-    let computed_odd: KernelIntResult = kernel_int_odd(operand);
-    let doubled_plus_one: KernelIntResult = kernel_int_add(doubled_value, kernel_int_one());
-    let premises_ok: bool8 = computed_double.ok && computed_odd.ok && doubled_plus_one.ok && kernel_int_eq(computed_double.value, doubled_value)
-        && kernel_int_eq(computed_odd.value, odd_value);
-    match premises_ok && kernel_int_eq(doubled_plus_one.value, odd_value) {
-        true -> BinaryAddTheoremRecord {
-                proved: true,
-                law_id: LAW_INT_SUCC_DOUBLE,
-                carry_out: false,
-                lhs_value: doubled_plus_one.value,
-                rhs_value: odd_value
-            },
-        false -> failed_binary_add_record(LAW_INT_SUCC_DOUBLE, false)
-    }
-}
-
-// `int_succ_odd`: odd(x) == ox && x + 1 == s && double(s) == ds => ox + 1 == ds
-public machine prove_int_succ_odd(
-    operand: |bac|::KernelInt,
-    successor_value: |bac|::KernelInt,
-    odd_value: |bac|::KernelInt,
-    doubled_successor: |bac|::KernelInt
-) -> BinaryAddTheoremRecord {
-    let computed_odd: KernelIntResult = kernel_int_odd(operand);
-    let computed_succ: KernelIntResult = kernel_int_add(operand, kernel_int_one());
-    let computed_double_succ: KernelIntResult = kernel_int_double(successor_value);
-    let odd_plus_one: KernelIntResult = kernel_int_add(odd_value, kernel_int_one());
-    let premises_ok: bool8 = computed_odd.ok && computed_succ.ok && computed_double_succ.ok && odd_plus_one.ok && kernel_int_eq(computed_odd.value, odd_value)
-        && kernel_int_eq(computed_succ.value, successor_value) && kernel_int_eq(computed_double_succ.value, doubled_successor);
-    match premises_ok && kernel_int_eq(odd_plus_one.value, doubled_successor) {
-        true -> BinaryAddTheoremRecord {
-                proved: true,
-                law_id: LAW_INT_SUCC_ODD,
-                carry_out: true,
-                lhs_value: odd_plus_one.value,
-                rhs_value: doubled_successor
-            },
-        false -> failed_binary_add_record(LAW_INT_SUCC_ODD, true)
-    }
-}
-
-// `int_add_dd`: even + even = even (carry 0)
-public machine prove_int_add_double_double(
-    left_value: |bac|::KernelInt,
-    right_value: |bac|::KernelInt,
-    sum_value: |bac|::KernelInt,
-    left_half: |bac|::KernelInt,
-    right_half: |bac|::KernelInt,
-    sum_half: |bac|::KernelInt
-) -> BinaryAddTheoremRecord {
-    let doubled_left: KernelIntResult = kernel_int_double(left_half);
-    let doubled_right: KernelIntResult = kernel_int_double(right_half);
-    let doubled_sum: KernelIntResult = kernel_int_double(sum_half);
-    let half_sum: KernelIntResult = kernel_int_add(left_half, right_half);
-    let full_sum: KernelIntResult = kernel_int_add(left_value, right_value);
-    let premises_ok: bool8 = doubled_left.ok && doubled_right.ok && doubled_sum.ok && half_sum.ok && full_sum.ok && kernel_int_eq(
-        doubled_left.value,
-        left_value
-    ) && kernel_int_eq(doubled_right.value, right_value) && kernel_int_eq(doubled_sum.value, sum_value) && kernel_int_eq(half_sum.value, sum_half);
-    match premises_ok && kernel_int_eq(full_sum.value, sum_value) {
-        true -> BinaryAddTheoremRecord {
-                proved: true,
-                law_id: LAW_INT_ADD_DOUBLE_DOUBLE,
-                carry_out: false,
-                lhs_value: full_sum.value,
-                rhs_value: sum_value
-            },
-        false -> failed_binary_add_record(LAW_INT_ADD_DOUBLE_DOUBLE, false)
-    }
-}
-
-// `int_add_do`: even + odd = odd (carry 0)
-public machine prove_int_add_double_odd(
-    left_value: |bac|::KernelInt,
-    right_value: |bac|::KernelInt,
-    sum_value: |bac|::KernelInt,
-    left_half: |bac|::KernelInt,
-    right_half: |bac|::KernelInt,
-    sum_half: |bac|::KernelInt
-) -> BinaryAddTheoremRecord {
-    let doubled_left: KernelIntResult = kernel_int_double(left_half);
-    let odd_right: KernelIntResult = kernel_int_odd(right_half);
-    let odd_sum: KernelIntResult = kernel_int_odd(sum_half);
-    let half_sum: KernelIntResult = kernel_int_add(left_half, right_half);
-    let full_sum: KernelIntResult = kernel_int_add(left_value, right_value);
-    let premises_ok: bool8 = doubled_left.ok && odd_right.ok && odd_sum.ok && half_sum.ok && full_sum.ok && kernel_int_eq(doubled_left.value, left_value)
-        && kernel_int_eq(odd_right.value, right_value) && kernel_int_eq(odd_sum.value, sum_value) && kernel_int_eq(half_sum.value, sum_half);
-    match premises_ok && kernel_int_eq(full_sum.value, sum_value) {
-        true -> BinaryAddTheoremRecord {
-                proved: true,
-                law_id: LAW_INT_ADD_DOUBLE_ODD,
-                carry_out: false,
-                lhs_value: full_sum.value,
-                rhs_value: sum_value
-            },
-        false -> failed_binary_add_record(LAW_INT_ADD_DOUBLE_ODD, false)
-    }
-}
-
-// `int_add_od`: odd + even = odd (carry 0)
-public machine prove_int_add_odd_double(
-    left_value: |bac|::KernelInt,
-    right_value: |bac|::KernelInt,
-    sum_value: |bac|::KernelInt,
-    left_half: |bac|::KernelInt,
-    right_half: |bac|::KernelInt,
-    sum_half: |bac|::KernelInt
-) -> BinaryAddTheoremRecord {
-    let odd_left: KernelIntResult = kernel_int_odd(left_half);
-    let doubled_right: KernelIntResult = kernel_int_double(right_half);
-    let odd_sum: KernelIntResult = kernel_int_odd(sum_half);
-    let half_sum: KernelIntResult = kernel_int_add(left_half, right_half);
-    let full_sum: KernelIntResult = kernel_int_add(left_value, right_value);
-    let premises_ok: bool8 = odd_left.ok && doubled_right.ok && odd_sum.ok && half_sum.ok && full_sum.ok && kernel_int_eq(odd_left.value, left_value)
-        && kernel_int_eq(doubled_right.value, right_value) && kernel_int_eq(odd_sum.value, sum_value) && kernel_int_eq(half_sum.value, sum_half);
-    match premises_ok && kernel_int_eq(full_sum.value, sum_value) {
-        true -> BinaryAddTheoremRecord {
-                proved: true,
-                law_id: LAW_INT_ADD_ODD_DOUBLE,
-                carry_out: false,
-                lhs_value: full_sum.value,
-                rhs_value: sum_value
-            },
-        false -> failed_binary_add_record(LAW_INT_ADD_ODD_DOUBLE, false)
-    }
-}
-
-// `int_add_oo`: odd + odd = even with carry 1
-public machine prove_int_add_odd_odd(
-    left_value: |bac|::KernelInt,
-    right_value: |bac|::KernelInt,
-    sum_value: |bac|::KernelInt,
-    left_half: |bac|::KernelInt,
-    right_half: |bac|::KernelInt,
-    sum_half: |bac|::KernelInt,
-    sum_half_plus_one: |bac|::KernelInt
-) -> BinaryAddTheoremRecord {
-    let odd_left: KernelIntResult = kernel_int_odd(left_half);
-    let odd_right: KernelIntResult = kernel_int_odd(right_half);
-    let doubled_sum_carry: KernelIntResult = kernel_int_double(sum_half_plus_one);
-    let half_sum: KernelIntResult = kernel_int_add(left_half, right_half);
-    let carried_half: KernelIntResult = kernel_int_add(sum_half, kernel_int_one());
-    let full_sum: KernelIntResult = kernel_int_add(left_value, right_value);
-    let premises_ok: bool8 = odd_left.ok && odd_right.ok && doubled_sum_carry.ok && half_sum.ok && carried_half.ok && full_sum.ok && kernel_int_eq(
-        odd_left.value,
-        left_value
-    ) && kernel_int_eq(odd_right.value, right_value) && kernel_int_eq(doubled_sum_carry.value, sum_value) && kernel_int_eq(half_sum.value, sum_half)
-        && kernel_int_eq(carried_half.value, sum_half_plus_one);
-    match premises_ok && kernel_int_eq(full_sum.value, sum_value) {
-        true -> BinaryAddTheoremRecord {
-                proved: true,
-                law_id: LAW_INT_ADD_ODD_ODD,
-                carry_out: true,
-                lhs_value: full_sum.value,
-                rhs_value: sum_value
-            },
-        false -> failed_binary_add_record(LAW_INT_ADD_ODD_ODD, true)
-    }
-}
-
-// Automatic 1-step binary addition parity/carry theorem builder (`dd`/`do`/`od`/`oo`).
-public machine prove_int_add_parity_step(
-    left_value: |bac|::KernelInt,
-    right_value: |bac|::KernelInt
-) -> BinaryAddTheoremRecord {
-    let full_sum: KernelIntResult = kernel_int_add(left_value, right_value);
-    let left_half: |bac|::KernelInt = kernel_int_half(left_value);
-    let right_half: |bac|::KernelInt = kernel_int_half(right_value);
-    let half_sum: KernelIntResult = kernel_int_add(left_half, right_half);
-    match full_sum.ok && half_sum.ok {
-        false -> failed_binary_add_record(LAW_INT_ADD_DOUBLE_DOUBLE, false),
-        true ->
-            match kernel_int_is_odd(left_value) {
-                false ->
-                    match kernel_int_is_odd(right_value) {
-                        false -> prove_int_add_double_double(left_value, right_value, full_sum.value, left_half, right_half, half_sum.value),
-                        true -> prove_int_add_double_odd(left_value, right_value, full_sum.value, left_half, right_half, half_sum.value)
-                    },
-                true ->
-                    match kernel_int_is_odd(right_value) {
-                        false -> prove_int_add_odd_double(left_value, right_value, full_sum.value, left_half, right_half, half_sum.value),
-                        true -> {
-                            let carried_half: KernelIntResult = kernel_int_add(half_sum.value, kernel_int_one());
-                            match carried_half.ok {
-                                false -> failed_binary_add_record(LAW_INT_ADD_ODD_ODD, true),
-                                true ->
-                                    prove_int_add_odd_odd(left_value, right_value, full_sum.value, left_half, right_half, half_sum.value, carried_half.value)
-                            }
-                        }
-                    }
-            }
-    }
-}
-
-// No-overlap bitwise addition law on unsigned words:
-// `(left & right) == 0 => (left | right) == left + right`.
-public machine prove_nat_add_no_overlap(
-    left_bits: u64,
-    right_bits: u64
-) -> bool8 {
-    let overlap_bits: u64 = |bac|::nat_and(left_bits, right_bits);
-    let union_bits: u64 = |bac|::nat_or(left_bits, right_bits);
-    match overlap_bits != 0u64 || right_bits > MAX_U64 - left_bits {
-        true -> false,
-        false -> union_bits == left_bits + right_bits
-    }
-}
-
-// Bitwise carry decomposition laws on unsigned words:
-// `left + right == (left | right) + (left & right)` and
-// `left + right == (left ^ right) + 2 * (left & right)`.
-public machine prove_nat_add_carry_identity(
-    left_bits: u64,
-    right_bits: u64
-) -> bool8 {
-    let and_bits: u64 = |bac|::nat_and(left_bits, right_bits);
-    let or_bits: u64 = |bac|::nat_or(left_bits, right_bits);
-    let xor_bits: u64 = nat_xor(left_bits, right_bits);
-    match right_bits > MAX_U64 - left_bits || and_bits > HALF_MAX_U64 {
-        true -> false,
-        false -> {
-            let exact_sum: u64 = left_bits + right_bits;
-            let doubled_carry: u64 = and_bits + and_bits;
-            match and_bits > MAX_U64 - or_bits || doubled_carry > MAX_U64 - xor_bits {
-                true -> false,
-                false -> exact_sum == or_bits + and_bits && exact_sum == xor_bits + doubled_carry
-            }
-        }
-    }
-}
-
-// Two's-complement no-overlap addition law on `KernelInt`:
-// `int_and(left, right) == 0 => int_or(left, right) == int_add(left, right)`.
-public machine prove_int_add_no_overlap(
-    left_operand: |bac|::KernelInt,
-    right_operand: |bac|::KernelInt
-) -> bool8 {
-    let overlap: |bac|::KernelInt = |bac|::int_and(left_operand, right_operand);
-    let union_value: |bac|::KernelInt = |bac|::int_or(left_operand, right_operand);
-    let added: KernelIntResult = kernel_int_add(left_operand, right_operand);
-    match kernel_int_eq(overlap, kernel_int_zero()) && added.ok {
-        false -> false,
-        true -> kernel_int_eq(union_value, added.value)
-    }
-}
-
-// Two's-complement carry decomposition law on `KernelInt`:
-// `left + right == (left | right) + (left & right)` and
-// `left + right == (left ^ right) + int_double(left & right)`.
-public machine prove_int_add_carry_identity(
-    left_operand: |bac|::KernelInt,
-    right_operand: |bac|::KernelInt
-) -> bool8 {
-    let and_value: |bac|::KernelInt = |bac|::int_and(left_operand, right_operand);
-    let or_value: |bac|::KernelInt = |bac|::int_or(left_operand, right_operand);
-    let xor_value: |bac|::KernelInt = kernel_int_xor(left_operand, right_operand);
-    let direct_sum: KernelIntResult = kernel_int_add(left_operand, right_operand);
-    let or_plus_and: KernelIntResult = kernel_int_add(or_value, and_value);
-    let doubled_and: KernelIntResult = kernel_int_double(and_value);
-    match direct_sum.ok && or_plus_and.ok && doubled_and.ok {
-        false -> false,
-        true -> {
-            let xor_plus_carry: KernelIntResult = kernel_int_add(xor_value, doubled_and.value);
-            xor_plus_carry.ok && kernel_int_eq(direct_sum.value, or_plus_and.value) && kernel_int_eq(direct_sum.value, xor_plus_carry.value)
-        }
-    }
-}
-
-// ============================================================================
-// Part 2: IEEE-754 Basic Operations (`ieee_arith/basic_ops.rs`)
+// IEEE-754 Basic Operations (`ieee_arith/basic_ops.rs`)
 // ============================================================================
 
 public machine ieee_nan(
@@ -1575,172 +886,37 @@ public machine ieee_max(
     }
 }
 
-// Exact Binary32 -> Binary64 magnitude widening (`widen_mag` in `basic_ops.rs`).
-public machine widen_mag_32_to_64(
-    magnitude_32: u64
-) -> u64 {
-    match magnitude_32 == 0u64 || magnitude_32 > F32_MAX_FIN_MAG_U64 {
-        true -> 0u64,
-        false -> {
-            let exp_32: u64 = magnitude_32 >> 23u64;
-            let frac_23: u64 = magnitude_32 & F32_FRAC_MASK_U64;
-            match exp_32 == 0u64 {
-                true -> {
-                    let bit_length: u64 = u64_bit_len_nonzero(magnitude_32);
-                    match bit_length <= 23u64 {
-                        false -> 0u64,
-                        true -> {
-                            let leading_index: u64 = bit_length - 1u64;
-                            let tail_bits: u64 = magnitude_32 ^ (1u64 << leading_index);
-                            let exp_64: u64 = 874u64 + leading_index;
-                            let zero_pad: u64 = 52u64 - leading_index;
-                            let shifted_exp: u64 = u64_shl_step(exp_64, 52u64);
-                            let shifted_tail: u64 = u64_shl_step(tail_bits, zero_pad);
-                            shifted_exp | shifted_tail
-                        }
-                    }
-                },
-                false -> {
-                    let exp_64: u64 = exp_32 + 896u64;
-                    let shifted_exp: u64 = u64_shl_step(exp_64, 52u64);
-                    let shifted_frac: u64 = u64_shl_step(frac_23, 29u64);
-                    shifted_exp | shifted_frac
-                }
-            }
-        }
+// A finite operand already represents an exact dyadic. Widening fits
+// exactly. Narrowing uses the same nearest-even rounding as arithmetic.
+machine convert_format(
+    source_format: u8,
+    target_format: u8,
+    meaning: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    let value: Operand = decode_operand(source_format, meaning);
+    transition {
+        value.tag == EXACT_PROD_ZERO -> ieee_signed_zero(value.is_negative),
+        value.tag == EXACT_PROD_INF -> ieee_signed_inf(value.is_negative),
+        value.tag == EXACT_PROD_FINITE ->
+            ieee_round_dyadic(target_format, IEEE_DIR_RNE, value.is_negative, u256_from_u64(value.significand), value.exponent as i64, false),
+        _ -> ieee_nan()
     }
 }
 
-// Mirrors `ieee_widen_32_to_64` in `ieee_arith/basic_ops.rs`.
 public machine ieee_widen_32_to_64(
     meaning: |imo|::IeeeMeaning
 ) -> |imo|::IeeeMeaning {
-    match meaning.tag {
-        0u8 -> ieee_nan(),
-        1u8 -> ieee_neg_inf(),
-        2u8 -> ieee_pos_inf(),
-        3u8 -> ieee_neg_zero(),
-        4u8 -> {
-            let parts: FiniteExtraction = extract_finite_payload(meaning.payload);
-            match parts.valid {
-                false -> ieee_nan(),
-                true ->
-                    match parts.is_zero {
-                        true -> ieee_pos_zero(),
-                        false ->
-                            match parts.magnitude > F32_MAX_FIN_MAG_U64 {
-                                true -> ieee_nan(),
-                                false -> ieee_finite_signed(parts.is_negative, widen_mag_32_to_64(parts.magnitude))
-                            }
-                    }
-            }
-        },
-        _ -> ieee_nan()
-    }
+    convert_format(IEEE_FMT_BINARY32, IEEE_FMT_BINARY64, meaning)
 }
 
-// Nearest-even Binary64 -> Binary32 magnitude narrowing (`narrow_mag` in `basic_ops.rs`).
-public machine narrow_mag_64_to_32(
-    magnitude_64: u64
-) -> NarrowResult {
-    match magnitude_64 == 0u64 {
-        true -> NarrowResult { tag: NARROW_ZERO, magnitude: 0u64 },
-        false -> {
-            let exp_64: u64 = magnitude_64 >> 52u64;
-            let frac_64: u64 = magnitude_64 & F64_FRAC_MASK_U64;
-            match exp_64 <= 872u64 {
-                true -> NarrowResult { tag: NARROW_ZERO, magnitude: 0u64 },
-                false ->
-                    match exp_64 == 873u64 {
-                        true ->
-                            match frac_64 == 0u64 {
-                                true -> NarrowResult { tag: NARROW_ZERO, magnitude: 0u64 },
-                                false -> NarrowResult { tag: NARROW_FINITE, magnitude: 1u64 }
-                            },
-                        false ->
-                            match exp_64 <= 896u64 {
-                                true -> {
-                                    let sig_53: u64 = F64_MIN_NORM_MAG_U64 | frac_64;
-                                    let shift_amount: u64 = 926u64 - exp_64;
-                                    let shifted: ShrRoundResult = u256_shr_round(u256_from_u64(sig_53), shift_amount, false, false);
-                                    let quotient_word: u64 = shifted.quotient.word0;
-                                    let quotient_is_odd: bool8 = (quotient_word & 1u64) != 0u64;
-                                    let round_up: bool8 = shifted.half_bit && (shifted.sticky_bit || quotient_is_odd);
-                                    match round_up && quotient_word < F32_MAX_FIN_MAG_U64 {
-                                        true -> NarrowResult { tag: NARROW_FINITE, magnitude: quotient_word + 1u64 },
-                                        false -> NarrowResult { tag: NARROW_FINITE, magnitude: quotient_word }
-                                    }
-                                },
-                                false ->
-                                    match exp_64 <= 1150u64 {
-                                        true -> {
-                                            let exp_32: u64 = exp_64 - 896u64;
-                                            let high_23: u64 = frac_64 >> 29u64;
-                                            let mag_32: u64 = u64_shl_step(exp_32, 23u64) | high_23;
-                                            let rem_29: u64 = frac_64 & 536870911u64;
-                                            let half_bit: bool8 = (rem_29 & 268435456u64) != 0u64;
-                                            let sticky_bit: bool8 = (rem_29 & 268435455u64) != 0u64;
-                                            let quotient_is_odd: bool8 = (mag_32 & 1u64) != 0u64;
-                                            let round_up: bool8 = half_bit && (sticky_bit || quotient_is_odd);
-                                            match round_up {
-                                                false -> NarrowResult { tag: NARROW_FINITE, magnitude: mag_32 },
-                                                true ->
-                                                    match mag_32 < F32_MAX_FIN_MAG_U64 {
-                                                        true -> NarrowResult {
-                                                                tag: NARROW_FINITE,
-                                                                magnitude: u64_add_two(mag_32, 1u64).sum_word
-                                                            },
-                                                        false -> NarrowResult { tag: NARROW_INF, magnitude: 0u64 }
-                                                    }
-                                            }
-                                        },
-                                        false -> NarrowResult { tag: NARROW_INF, magnitude: 0u64 }
-                                    }
-                            }
-                    }
-            }
-        }
-    }
-}
-
-machine wrap_narrow_result(
-    is_negative: bool8,
-    narrowed: NarrowResult
-) -> |imo|::IeeeMeaning {
-    match narrowed.tag {
-        0u8 -> ieee_signed_zero(is_negative),
-        1u8 -> ieee_signed_inf(is_negative),
-        2u8 -> ieee_finite_signed(is_negative, narrowed.magnitude),
-        _ -> ieee_nan()
-    }
-}
-
-// Mirrors `ieee_narrow_64_to_32` in `ieee_arith/basic_ops.rs`.
 public machine ieee_narrow_64_to_32(
     meaning: |imo|::IeeeMeaning
 ) -> |imo|::IeeeMeaning {
-    match meaning.tag {
-        0u8 -> ieee_nan(),
-        1u8 -> ieee_neg_inf(),
-        2u8 -> ieee_pos_inf(),
-        3u8 -> ieee_neg_zero(),
-        4u8 -> {
-            let parts: FiniteExtraction = extract_finite_payload(meaning.payload);
-            match parts.valid {
-                false -> ieee_nan(),
-                true ->
-                    match parts.is_zero {
-                        true -> ieee_pos_zero(),
-                        false -> wrap_narrow_result(parts.is_negative, narrow_mag_64_to_32(parts.magnitude))
-                    }
-            }
-        },
-        _ -> ieee_nan()
-    }
+    convert_format(IEEE_FMT_BINARY64, IEEE_FMT_BINARY32, meaning)
 }
 
 // ============================================================================
-// Part 3: IEEE-754 Rounded Arithmetic Operations (`ieee_arith/arith_ops.rs`)
+// IEEE-754 Rounded Arithmetic Operations (`ieee_arith/arith_ops.rs`)
 // ============================================================================
 
 // Mirrors `ieee_decode` in `ieee_arith/arith_ops.rs`.
@@ -2002,128 +1178,68 @@ public machine ieee_round_dyadic(
     exponent: i64,
     in_sticky: bool8
 ) -> |imo|::IeeeMeaning {
-    match u256_is_zero(significand) {
-        true -> ieee_signed_zero(is_negative),
-        false ->
-            match exponent > EXPONENT_SAFE_LIMIT {
-                true -> dir_overflow(format, rounding_direction, is_negative),
-                false ->
-                    match exponent < -EXPONENT_SAFE_LIMIT {
-                        true -> {
-                            let underflow_up: bool8 = dir_round_up(rounding_direction, is_negative, false, false, true);
-                            match underflow_up {
-                                true -> ieee_finite_signed(is_negative, 1u64),
-                                false -> ieee_signed_zero(is_negative)
-                            }
-                        },
-                        false -> {
-                            let precision_bits: u64 = match format == IEEE_FMT_BINARY32 {
-                                true -> 24u64,
-                                false -> 53u64
-                            };
-                            let min_exponent: i64 = match format == IEEE_FMT_BINARY32 {
-                                true -> -149i64,
-                                false -> -1074i64
-                            };
-                            let scanned: ScanSignificandResult = scan_significand(precision_bits, significand, in_sticky);
-                            let exponent_after_scan: i64 = exponent + scanned.dropped_bits;
-                            match exponent_after_scan == min_exponent {
-                                true ->
-                                    finalize_positive_dyadic(
-                                        format,
-                                        rounding_direction,
-                                        is_negative,
-                                        scanned.top_quotient,
-                                        min_exponent,
-                                        scanned.half_bit,
-                                        scanned.sticky_bit
-                                    ),
-                                false ->
-                                    match exponent_after_scan > min_exponent {
-                                        true ->
-                                            match scanned.remaining_bits == 0u64 {
-                                                true ->
-                                                    finalize_positive_dyadic(
-                                                        format,
-                                                        rounding_direction,
-                                                        is_negative,
-                                                        scanned.top_quotient,
-                                                        exponent_after_scan,
-                                                        scanned.half_bit,
-                                                        scanned.sticky_bit
-                                                    ),
-                                                false -> {
-                                                    let available_exponent: i64 = exponent_after_scan - min_exponent;
-                                                    let remaining_signed: i64 = scanned.remaining_bits as i64;
-                                                    match available_exponent < remaining_signed && available_exponent >= 0i64 {
-                                                        true -> {
-                                                            let available_shifts: u64 = available_exponent as u64;
-                                                            let shifted_quotient: u64 = u64_shl_step(scanned.top_quotient, available_shifts);
-                                                            finalize_positive_dyadic(
-                                                                format,
-                                                                rounding_direction,
-                                                                is_negative,
-                                                                shifted_quotient,
-                                                                min_exponent,
-                                                                scanned.half_bit,
-                                                                scanned.sticky_bit
-                                                            )
-                                                        },
-                                                        false -> {
-                                                            let shifted_quotient: u64 = u64_shl_step(scanned.top_quotient, scanned.remaining_bits);
-                                                            finalize_positive_dyadic(
-                                                                format,
-                                                                rounding_direction,
-                                                                is_negative,
-                                                                shifted_quotient,
-                                                                exponent_after_scan - remaining_signed,
-                                                                scanned.half_bit,
-                                                                scanned.sticky_bit
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        false -> {
-                                            let right_shift_signed: i64 = min_exponent - exponent_after_scan;
-                                            let subnormal_in_sticky: bool8 = scanned.half_bit || scanned.sticky_bit;
-                                            let subnormal_result: ShrRoundResult = shift_subnormal_significand(
-                                                precision_bits,
-                                                scanned.top_quotient,
-                                                right_shift_signed,
-                                                subnormal_in_sticky
-                                            );
-                                            match u256_is_zero(subnormal_result.quotient) {
-                                                true -> {
-                                                    let round_up_zero: bool8 = dir_round_up(
-                                                        rounding_direction,
-                                                        is_negative,
-                                                        false,
-                                                        subnormal_result.half_bit,
-                                                        subnormal_result.sticky_bit
-                                                    );
-                                                    match round_up_zero {
-                                                        true -> ieee_finite_signed(is_negative, 1u64),
-                                                        false -> ieee_signed_zero(is_negative)
-                                                    }
-                                                },
-                                                false ->
-                                                    finalize_positive_dyadic(
-                                                        format,
-                                                        rounding_direction,
-                                                        is_negative,
-                                                        subnormal_result.quotient.word0,
-                                                        min_exponent,
-                                                        subnormal_result.half_bit,
-                                                        subnormal_result.sticky_bit
-                                                    )
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
+    transition {
+        u256_is_zero(significand) -> ieee_signed_zero(is_negative),
+        exponent > EXPONENT_SAFE_LIMIT -> dir_overflow(format, rounding_direction, is_negative),
+        exponent < -EXPONENT_SAFE_LIMIT -> {
+            match dir_round_up(rounding_direction, is_negative, false, false, true) {
+                true -> ieee_finite_signed(is_negative, 1u64),
+                false -> ieee_signed_zero(is_negative)
             }
+        },
+        _ -> {
+            let precision_bits: u64 = match format == IEEE_FMT_BINARY32 {
+                true -> 24u64,
+                false -> 53u64
+            };
+            let min_exponent: i64 = match format == IEEE_FMT_BINARY32 {
+                true -> -149i64,
+                false -> -1074i64
+            };
+            let scanned: ScanSignificandResult = scan_significand(precision_bits, significand, in_sticky);
+            let adjusted: i64 = exponent + scanned.dropped_bits;
+            transition adjusted >= min_exponent {
+                true -> {
+                    // Normalize only as far as the smallest exponent permits.
+                    let room: i64 = adjusted - min_exponent;
+                    let shift: u64 = match room < (scanned.remaining_bits as i64) {
+                        true -> room as u64,
+                        false -> scanned.remaining_bits
+                    };
+                    finalize_positive_dyadic(
+                        format,
+                        rounding_direction,
+                        is_negative,
+                        u64_shl_step(scanned.top_quotient, shift),
+                        adjusted - (shift as i64),
+                        scanned.half_bit,
+                        scanned.sticky_bit
+                    )
+                },
+                false -> {
+                    let shifted: ShrRoundResult = shift_subnormal_significand(
+                        precision_bits,
+                        scanned.top_quotient,
+                        min_exponent - adjusted,
+                        scanned.half_bit || scanned.sticky_bit
+                    );
+                    transition {
+                        !u256_is_zero(shifted.quotient) ->
+                            finalize_positive_dyadic(
+                                format,
+                                rounding_direction,
+                                is_negative,
+                                shifted.quotient.word0,
+                                min_exponent,
+                                shifted.half_bit,
+                                shifted.sticky_bit
+                            ),
+                        dir_round_up(rounding_direction, is_negative, false, shifted.half_bit, shifted.sticky_bit) -> ieee_finite_signed(is_negative, 1u64),
+                        _ -> ieee_signed_zero(is_negative)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2398,23 +1514,8 @@ public machine ieee_from_u128(
     }
 }
 
-public machine ieee_from_kernel_int(
-    format: u8,
-    rounding_direction: u8,
-    operand: |bac|::KernelInt
-) -> |imo|::IeeeMeaning {
-    match operand.is_neg_succ {
-        false -> ieee_from_u128(format, rounding_direction, false, 0u64, operand.mag),
-        true ->
-            match operand.mag == MAX_U64 {
-                true -> ieee_from_u128(format, rounding_direction, true, 1u64, 0u64),
-                false -> ieee_from_u128(format, rounding_direction, true, 0u64, operand.mag + 1u64)
-            }
-    }
-}
-
 // ============================================================================
-// Part 4: IEEE-754 Special-Value & Rounded-Arithmetic Theorem Builders
+// IEEE-754 Special-Value & Rounded-Arithmetic Theorem Builders
 // ============================================================================
 
 public machine prove_ieee_negate_involution(

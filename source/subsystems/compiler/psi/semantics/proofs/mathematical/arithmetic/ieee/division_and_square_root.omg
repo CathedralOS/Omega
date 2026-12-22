@@ -1,6 +1,6 @@
 // Exact division and integer square roots for binary32 and binary64.
 // Use the same meaning, finite decoder and dyadic rounding as multiply and add.
-use ieee_and_bitwise_laws.omg as ibl;
+use arithmetic.omg as ibl;
 use ieee_meaning_order.omg as imo;
 
 data Quotient [copy] {
