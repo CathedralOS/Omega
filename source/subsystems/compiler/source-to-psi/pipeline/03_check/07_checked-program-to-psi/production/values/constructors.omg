@@ -7,6 +7,7 @@ use production/storage_types.omg as storage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {lowered_program_names}/lowered_types.omg as types;
 
 use members.omg;
@@ -78,7 +79,7 @@ public machine establish(
                 },
                 first + count >(program.arg_count as u64) || first + count > program.args.length -> 0,
                 !append_fields(typed, program, slot, values, places, fields, input, first, 0) -> 0,
-                _ -> |codec|::push_constructor(input, producer, storage, fields.variant, base, count)
+                _ -> |codec|::push_constructor(input, producer, storage, fields.variant, base, input.record_field_init_count -| base)
             }
         }
     }
@@ -105,18 +106,31 @@ machine append_fields(
         slot >= program.insts.length || first >= program.args.length || source >= program.field_count || source >= program.fields.length -> false,
         field >= input.structural_field_count || field >= input.structural_fields.length || target >= input.record_field_inits.length -> false,
         _ -> {
-            let id: u64 = program.args[first] as u64;
-            let key: u64 = input.structural_fields[field].id;
-            // Storage authenticated the declaration against this receiver.
-            // Compare the operand with its concrete field type, including
-            // any array extent supplied by the enclosing application.
-            let symbol: u64 = program.fields[source].symbol as u64;
+            let erased: bool8 = program.fields[source].erased;
+            let relevance: u8 = input.structural_fields[field].relevance;
             transition {
-                key == 0 || id == 0 || id > slot || id > program.insts.length || id > values.length || id > places.length -> false,
-                !|storage|::matches_field_value(typed, program.insts[slot].type_id, program.fields[source].symbol, program.insts[id - 1].type_id) -> false,
-                !matches_domain(typed, symbol, program.insts[id - 1]) -> false,
-                !append_value(input, key, values[id - 1], |projection|::whole(places[id - 1]), target) -> false,
-                _ -> append_fields(typed, program, slot, values, places, fields, input, first + 1, i + 1)
+                erased ->
+                    match relevance == |field_wire|::TAG_RELEVANCE_ERASED {
+                        true -> append_fields(typed, program, slot, values, places, fields, input, first + 1, i + 1),
+                        false -> false
+                    },
+                relevance != |field_wire|::TAG_RELEVANCE_RELEVANT -> false,
+                _ -> {
+                    let id: u64 = program.args[first] as u64;
+                    let key: u64 = input.structural_fields[field].id;
+                    // Storage authenticated the declaration against this receiver.
+                    // Compare the operand with its concrete field type, including
+                    // any array extent supplied by the enclosing application.
+                    let symbol: u64 = program.fields[source].symbol as u64;
+                    transition {
+                        key == 0 || id == 0 || id > slot || id > program.insts.length || id > values.length || id > places.length -> false,
+                        !|storage|::matches_field_value(typed, program.insts[slot].type_id, program.fields[source].symbol, program.insts[id - 1].type_id) ->
+                            false,
+                        !matches_domain(typed, symbol, program.insts[id - 1]) -> false,
+                        !append_value(input, key, values[id - 1], |projection|::whole(places[id - 1]), target) -> false,
+                        _ -> append_fields(typed, program, slot, values, places, fields, input, first + 1, i + 1)
+                    }
+                }
             }
         }
     }

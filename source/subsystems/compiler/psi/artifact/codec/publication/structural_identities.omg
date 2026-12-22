@@ -130,22 +130,13 @@ machine validate_field_slice(
             let f: |canon|::PublishedStructuralField = input.structural_fields[idx];
             let ns: u64 = f.name_start;
             let nl: u64 = f.name_len;
-            transition f.id > prev_id && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && f.relevance == |sfield|::TAG_RELEVANCE_RELEVANT {
+            let rel_ok: bool8 = f.relevance == |sfield|::TAG_RELEVANCE_RELEVANT || f.relevance == |sfield|::TAG_RELEVANCE_ERASED;
+            transition f.id > prev_id && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && rel_ok {
                 false -> false,
                 _ -> {
-                    let type_ok: bool8 = match f.field_type {
-                        |sfield|::FieldType::Scalar { value } ->
-                            |canon|::valid_scalar_carrier(input, owner, f.inline_carrier, value) && validate_boundary_scalar_type(value),
-                        |sfield|::FieldType::Structural { type_id } -> f.inline_carrier == 0u64 && valid_field_link(input, type_id, false, 0u64),
-                        |sfield|::FieldType::ByteSequence { carrier } -> shared_byte_field(input, owner, f.inline_carrier, carrier),
-                        |sfield|::FieldType::PredicateByteSequence { value } ->
-                            |sfield|::is_valid_nonempty_predicate_bits(value.predicate_bits) && match value.carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW {
-                                true -> shared_byte_field(input, owner, f.inline_carrier, value.carrier) == true,
-                                false -> f.inline_carrier == 0
-                            },
-                        |sfield|::FieldType::Erased { identity as _ } -> false,
-                        |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> false,
-                        _ -> f.inline_carrier == 0u64
+                    let type_ok: bool8 = match f.relevance == |sfield|::TAG_RELEVANCE_ERASED {
+                        true -> validate_erased_field(input, scratch, f, idx),
+                        false -> validate_relevant_field(input, owner, f)
                     };
                     let name: @[u8] = @input.name_pool[ns..ns + nl];
                     let name_id: u32 = |identity_table|::intern_identity(scratch, name);
@@ -157,6 +148,51 @@ machine validate_field_slice(
                     }
                 }
             }
+        }
+    }
+}
+
+machine validate_relevant_field(
+    input: @|canon|::CanonicalPublishInput,
+    owner: u64,
+    f: |canon|::PublishedStructuralField
+) -> bool8
+    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+    match f.field_type {
+        |sfield|::FieldType::Scalar { value } -> |canon|::valid_scalar_carrier(input, owner, f.inline_carrier, value) && validate_boundary_scalar_type(value),
+        |sfield|::FieldType::Structural { type_id } -> f.inline_carrier == 0u64 && valid_field_link(input, type_id, false, 0u64),
+        |sfield|::FieldType::ByteSequence { carrier } -> shared_byte_field(input, owner, f.inline_carrier, carrier),
+        |sfield|::FieldType::PredicateByteSequence { value } ->
+            |sfield|::is_valid_nonempty_predicate_bits(value.predicate_bits) && match value.carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW {
+                true -> shared_byte_field(input, owner, f.inline_carrier, value.carrier) == true,
+                false -> f.inline_carrier == 0
+            },
+        |sfield|::FieldType::Erased { identity as _ } -> false,
+        |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> false,
+        _ -> f.inline_carrier == 0u64
+    }
+}
+
+machine validate_erased_field(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    f: |canon|::PublishedStructuralField,
+    idx: u64
+) -> bool8
+    requires idx < |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS, input.name_len <= |canon|::CANONICAL_MAX_NAMES {
+    let ts: u64 = input.structural_field_erased_type_starts[idx];
+    let tl: u64 = input.structural_field_erased_type_lens[idx];
+    let shape_ok: bool8 = match f.field_type {
+        |sfield|::FieldType::Erased { identity as _ } -> true,
+        |sfield|::FieldType::ErasedScalar { identity as _, value } -> validate_boundary_scalar_type(value),
+        _ -> false
+    };
+    transition f.inline_carrier == 0u64 && shape_ok && tl > 0u64 && ts <= input.name_len && tl <= input.name_len - ts {
+        false -> false,
+        true -> {
+            let erased_id: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ts..ts + tl]);
+            scratch.structural_field_erased_type_id_idx[idx] = erased_id;
+            erased_id != 0u32
         }
     }
 }

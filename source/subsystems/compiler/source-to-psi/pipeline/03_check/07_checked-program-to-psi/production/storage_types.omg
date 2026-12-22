@@ -60,8 +60,132 @@ machine scalar_fields(
         count > input.structural_field_count - start -> false,
         count == 0 -> true,
         start >= input.structural_fields.length -> false,
+        input.structural_fields[start].relevance == |field_wire|::TAG_RELEVANCE_ERASED -> scalar_fields(input, start + 1, count - 1),
         !(input.structural_fields[start].field_type in |field_wire|::FieldType::Scalar) -> false,
         _ -> scalar_fields(input, start + 1, count - 1)
+    }
+}
+
+// A boundary result is independent of caller input lifetimes when it has
+// no erased lifetimes and contains no borrowed views or references anywhere
+// in its fields, cases, or fixed arrays.
+public machine independent_structural(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    root_id: u64
+) -> bool8 {
+    mutable stack: [u64; 32];
+    stack[0] = root_id;
+    check_stack(input, @mutable stack[..], 1u64, 64u64)
+
+    machine check_stack(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        stack: @mutable [u64],
+        depth: u64,
+        fuel: u64
+    ) -> bool8
+        requires depth <= stack.length && stack.length <= 32u64
+        terminates by fuel {
+        transition {
+            depth == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let id: u64 = stack[depth - 1u64];
+                transition id == 0u64 || id > input.structural_type_count || id > input.structural_types.length {
+                    true -> false,
+                    false -> {
+                        let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[id - 1u64];
+                        transition row.id != id || row.has_erased_lifetimes {
+                            true -> false,
+                            false ->
+                                match {
+                                    row.shape_tag == |type_wire|::TAG_PRIMITIVE_SCALAR || row.shape_tag == |type_wire|::TAG_OPAQUE ->
+                                        check_stack(input, stack, depth - 1u64, fuel - 1u64),
+                                    row.shape_tag == |type_wire|::TAG_FIXED_ARRAY ->
+                                        match row.target_type != 0u64 {
+                                            false -> false,
+                                            true -> {
+                                                stack[depth - 1u64] = row.target_type;
+                                                check_stack(input, stack, depth, fuel - 1u64)
+                                            }
+                                        },
+                                    row.shape_tag == |type_wire|::TAG_RECORD_PACKED -> {
+                                        let next_depth: u64 = push_field_children(input, row.first_field, row.field_count, stack, depth - 1u64);
+                                        match next_depth <= stack.length {
+                                            true -> check_stack(input, stack, next_depth, fuel - 1u64),
+                                            false -> false
+                                        }
+                                    },
+                                    row.shape_tag == |type_wire|::TAG_SUM -> {
+                                        let next_depth: u64 = push_case_children(input, row.first_case, row.case_count, stack, depth - 1u64);
+                                        match next_depth <= stack.length {
+                                            true -> check_stack(input, stack, next_depth, fuel - 1u64),
+                                            false -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_field_children(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        start: u64,
+        count: u64,
+        stack: @mutable [u64],
+        depth: u64
+    ) -> u64
+        requires depth <= stack.length && stack.length <= 32u64
+        terminates by count {
+        transition {
+            count == 0u64 -> depth,
+            start >= input.structural_field_count || start >= input.structural_fields.length -> 33u64,
+            _ -> {
+                let f: |canonical_publish|::PublishedStructuralField = input.structural_fields[start];
+                transition {
+                    f.relevance == |field_wire|::TAG_RELEVANCE_ERASED -> push_field_children(input, start + 1u64, count - 1u64, stack, depth),
+                    f.field_type in |field_wire|::FieldType::Scalar -> push_field_children(input, start + 1u64, count - 1u64, stack, depth),
+                    _ ->
+                        match f.field_type {
+                            |field_wire|::FieldType::Structural { type_id } ->
+                                match depth < stack.length {
+                                    false -> 33u64,
+                                    true -> {
+                                        stack[depth] = type_id;
+                                        push_field_children(input, start + 1u64, count - 1u64, stack, depth + 1u64)
+                                    }
+                                },
+                            _ -> 33u64
+                        }
+                }
+            }
+        }
+    }
+
+    machine push_case_children(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        start: u64,
+        count: u64,
+        stack: @mutable [u64],
+        depth: u64
+    ) -> u64
+        requires depth <= stack.length && stack.length <= 32u64
+        terminates by count {
+        transition {
+            count == 0u64 -> depth,
+            start >= input.structural_case_count || start >= input.structural_cases.length -> 33u64,
+            _ -> {
+                let c: |canonical_publish|::PublishedStructuralCase = input.structural_cases[start];
+                let next_depth: u64 = push_field_children(input, c.first_field, c.field_count, stack, depth);
+                transition next_depth <= stack.length {
+                    true -> push_case_children(input, start + 1u64, count - 1u64, stack, next_depth),
+                    false -> 33u64
+                }
+            }
+        }
     }
 }
 
@@ -976,7 +1100,7 @@ machine visit(
                     Declaration::Unsupported,
                 row.shape_tag == 0 || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
                     Declaration::Unsupported,
-                in_args && !|applications|::stored_argument(@typed.pool, argument) -> {
+                (i < row.end && i < program.fields.length && program.fields[i].erased) || (in_args && !|applications|::stored_argument(@typed.pool, argument)) -> {
                     map.pending[depth - 1].next = frame.next +| 1;
                     visit(resolved, typed, program, map, input, depth, fuel - 1)
                 },
@@ -1313,12 +1437,19 @@ machine members(
             let referent_kind: u8 = |typed_table|::type_kind(@typed.pool, |typed_table|::type_data_a(@typed.pool, applied));
             let nominal_ref: bool8 = view && (referent_kind == |typed_table|::TY_KIND_DATA || referent_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE);
             transition {
-                field.erased || field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= |resolved_table|::MAX_SYMBOLS || ty == 0 || ty > map.ids.length ->
+                field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= |resolved_table|::MAX_SYMBOLS || ty == 0 || ty > map.ids.length ->
                     Declaration::Unsupported,
                 resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |resolved_table|::KIND_FIELD || typed.sym_types[index] != field.type_id ->
                     Declaration::Unsupported,
                 field.type_id != applied && !|applications|::direct_argument(resolved, typed, application.receiver, field.type_id, applied) ->
                     Declaration::Unsupported,
+                field.erased -> {
+                    let erased_res: Declaration = emit_erased_member(resolved, typed, field.symbol, applied, input, at);
+                    transition erased_res in Declaration::Ready {
+                        true -> members(resolved, typed, owner, fields, map, input, spec, application, offset + 1),
+                        false -> erased_res
+                    }
+                },
                 view && (application.owner == 0 || (!nominal_ref && resolved.stored_view_owner[index] != application.owner)) -> Declaration::Unsupported,
                 _ -> {
                     let name: Name = push_name(resolved, field.symbol, "", input);
@@ -1386,6 +1517,83 @@ machine members(
                             members(resolved, typed, owner, fields, map, input, spec, application, offset + 1)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine push_erased_type_spelling(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    ty: u32,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Name {
+    let start: u64 = input.name_len;
+    let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
+    let sym: u32 = |typed_table|::type_data_a(@typed.pool, ty);
+    transition {
+        scalar_field(typed, ty) -> {
+            let ok: bool8 = |canonical_publish|::push_name_bytes(input, "named(name(") < |canonical_publish|::CANONICAL_MAX_NAMES && |canonical_publish|::push_scalar_spelling(
+                input,
+                scalar_type_for_type_id(typed, ty)
+            ) && |canonical_publish|::push_name_bytes(input, "))") < |canonical_publish|::CANONICAL_MAX_NAMES;
+            match ok {
+                true -> Name { start: start, len: input.name_len -| start, .. },
+                false -> Name { full: true, .. }
+            }
+        },
+        (kind == |typed_table|::TY_KIND_DATA || kind == |typed_table|::TY_KIND_GENERIC_INSTANCE) && sym != 0u32 && sym <= resolved.symbol_count ->
+            push_name(resolved, sym, "erased::", input),
+        _ -> {
+            let pos: u64 = |canonical_publish|::push_name_bytes(input, "erased");
+            match pos < |canonical_publish|::CANONICAL_MAX_NAMES {
+                true -> Name { start: pos, len: input.name_len -| pos, .. },
+                false -> Name { full: true, .. }
+            }
+        }
+    }
+}
+
+machine emit_erased_member(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    field_symbol: u32,
+    applied: u32,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    at: u64
+) -> Declaration
+    requires at < input.structural_fields.length {
+    let name: Name = push_name(resolved, field_symbol, "", input);
+    transition {
+        name.full -> Declaration::Full,
+        name.len == 0u64 -> Declaration::Unsupported,
+        _ -> {
+            let erased_ty: Name = push_erased_type_spelling(resolved, typed, applied, input);
+            transition {
+                erased_ty.full -> Declaration::Full,
+                erased_ty.len == 0u64 -> Declaration::Unsupported,
+                _ -> {
+                    let value: |field_wire|::FieldType = match scalar_field(typed, applied) {
+                        true ->
+                            |field_wire|::FieldType::ErasedScalar {
+                                identity: 0u32,
+                                value: |canonical_publish|::publication_type(scalar_type_for_type_id(typed, applied))
+                            },
+                        false -> |field_wire|::FieldType::Erased { identity: 0u32 }
+                    };
+                    input.structural_fields[at] = |canonical_publish|::PublishedStructuralField {
+                        id: at + 1u64,
+                        name_start: name.start,
+                        name_len: name.len,
+                        field_type: value,
+                        inline_carrier: 0u64,
+                        relevance: |field_wire|::TAG_RELEVANCE_ERASED
+                    };
+                    input.structural_field_erased_type_starts[at] = erased_ty.start;
+                    input.structural_field_erased_type_lens[at] = erased_ty.len;
+                    input.structural_field_count = at + 1u64;
+                    Declaration::Ready { id: at + 1u64 }
                 }
             }
         }

@@ -157,8 +157,8 @@ machine independent_result(
     let id: u64 = shape.storage;
     let kind: u8 = |types|::type_kind(@typed.pool, |storage|::unwrap_policy_integer(typed, shape.source));
     transition {
-        id == 0 -> kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_INT,
-        _ -> |storage|::scalar_record(input, id)
+        id == 0 -> kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_INT || shape.source == |types|::TYPE_ADDRESS,
+        _ -> |storage|::independent_structural(input, id)
     }
 }
 
