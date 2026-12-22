@@ -627,6 +627,32 @@ public data TypeMap {
     pending: [Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
 }
 
+public machine reset_ids(
+    map: @mutable TypeMap,
+    dirty_count: u64
+) {
+    let limit: u64 = match dirty_count <= map.ids.length {
+        true -> dirty_count,
+        false -> map.ids.length
+    };
+    clear(@mutable map.ids[..limit], 0);
+
+    machine clear(
+        slots: @mutable [u64],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            true -> {
+                slots[index] = 0;
+                clear(slots, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 public data Frame [copy] {
     ty: u32;
     next: u64;

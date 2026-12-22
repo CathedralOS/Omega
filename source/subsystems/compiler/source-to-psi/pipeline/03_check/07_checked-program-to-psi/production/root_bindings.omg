@@ -29,6 +29,34 @@ public data Bindings {
 public data Pending {
     by_instruction: [u64; |ir|::MAX_LOWERED_INSTS];
     count: u64;
+    dirty_limit: u64;
+}
+
+public machine reset(
+    pending: @mutable Pending
+) {
+    let limit: u64 = match pending.dirty_limit <= pending.by_instruction.length {
+        true -> pending.dirty_limit,
+        false -> pending.by_instruction.length
+    };
+    clear(@mutable pending.by_instruction[..limit], 0);
+    pending.count = 0;
+    pending.dirty_limit = 0;
+
+    machine clear(
+        slots: @mutable [u64],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            true -> {
+                slots[index] = 0;
+                clear(slots, index + 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine keep(
@@ -131,6 +159,12 @@ public machine remember(
         _ -> {
             pending.by_instruction[slot] = at + 1;
             pending.count = count + 1;
+            match slot + 1 > pending.dirty_limit {
+                true -> {
+                    pending.dirty_limit = slot + 1;
+                },
+                false -> {}
+            };
             true
         }
     }

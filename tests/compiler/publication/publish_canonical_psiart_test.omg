@@ -11809,6 +11809,157 @@ public machine test_fixed_array_layout_only_accepts_supported_element_carriers()
     require_ok(|storage_types|::declare(@program.types.publication, @program.types, @program, invalid, false, @mutable map, @mutable input) in |storage_types|::Declaration::Unsupported);
 }
 
+// Reusing a Stage 07 workspace after a larger publish and a refused publish
+// must produce bytes identical to a fresh workspace.
+public machine test_stage07_workspace_reuse_matches_fresh_publish()
+    satisfies PublishCanonicalPsiartTests::capacities
+    crashes? Trap {
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    mutable fresh_bufs: CanonicalPsiartTestBufs;
+    |handoff|::initialize(@mutable resolved);
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+
+    let first_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "first");
+    let second_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "second");
+    let first_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        first_name,
+        true,
+        0u32,
+        0u64,
+        5u64
+    );
+    let second_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        second_name,
+        true,
+        1u32,
+        10u64,
+        16u64
+    );
+    let word: u32 = |typed_table|::TYPE_U64;
+
+    // 1. Fresh baseline publish of the 1-machine program.
+    build_small(@resolved, @typed, @mutable program, first_sym, word);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1u32;
+    let fresh_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @program,
+        @verdict,
+        @mutable fresh_bufs.workspace,
+        @mutable fresh_bufs.out_bytes[..]
+    );
+    require_ok(fresh_res.ok && fresh_res.written > 0u64 && fresh_res.written <= fresh_bufs.out_bytes.length);
+
+    // 2. Reuse the same workspace: publish a larger 2-machine program, then a refused publish.
+    build_large(@resolved, @typed, @mutable program, first_sym, second_sym, word);
+    verdict.checked_machine_count = 2u32;
+    let large_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @program,
+        @verdict,
+        @mutable fresh_bufs.workspace,
+        @mutable fresh_bufs.second_bytes[..]
+    );
+    require_ok(large_res.ok && large_res.written > 0u64);
+
+    verdict.admitted = false;
+    let refused_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @program,
+        @verdict,
+        @mutable fresh_bufs.workspace,
+        @mutable fresh_bufs.second_bytes[..]
+    );
+    require_ok(!refused_res.ok && refused_res.error_code == |canonical_stage07|::CANONICAL_PUB_NOT_ADMITTED);
+
+    // 3. Republish the 1-machine program in the dirtied workspace and require identical bytes.
+    build_small(@resolved, @typed, @mutable program, first_sym, word);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1u32;
+    let reused_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @program,
+        @verdict,
+        @mutable fresh_bufs.workspace,
+        @mutable fresh_bufs.second_bytes[..]
+    );
+    require_ok(reused_res.ok && reused_res.written == fresh_res.written);
+    require_ok(slices_equal(@fresh_bufs.out_bytes[..fresh_res.written], @fresh_bufs.second_bytes[..reused_res.written]));
+
+    machine build_small(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        program: @mutable |lowered_ir|::LoweredProgram,
+        first_sym: u32,
+        word: u32
+    )
+        crashes? Trap {
+        |lowered_ir|::init_lowered_program(program);
+        let sb0: u32 = |lowered_ir|::append_block(program);
+        let sc0: u32 = |lowered_ir|::append_inst(program, sb0, |lowered_ir|::OP_CONST_UINT, word, 0u32, 0u32, 99u64);
+        |lowered_ir|::set_block_terminator(program, sb0, |lowered_ir|::TERM_RETURN, sc0, 0u32, 0u32, 0u32);
+        program.machines[0] = |lowered_ir|::LoweredMachine {
+            sym_id: first_sym,
+            spec_id: 1u32,
+            entry_block: sb0,
+            block_start: 0u32,
+            block_count: 1u32,
+            return_type: word,
+            ..
+        };
+        program.machine_count = 1u32;
+        |handoff|::freeze(resolved, typed, @mutable program.types);
+    }
+
+    machine build_large(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        program: @mutable |lowered_ir|::LoweredProgram,
+        first_sym: u32,
+        second_sym: u32,
+        word: u32
+    )
+        crashes? Trap {
+        |lowered_ir|::init_lowered_program(program);
+        let b0: u32 = |lowered_ir|::append_block(program);
+        let loc0: u32 = |lowered_ir|::append_local(program, 1u32, word, false, true);
+        let c0: u32 = |lowered_ir|::append_inst(program, b0, |lowered_ir|::OP_CONST_UINT, word, 0u32, 0u32, 7u64);
+        _ = |lowered_ir|::append_inst(program, b0, |lowered_ir|::OP_STORE_LOCAL, word, loc0, c0, 0u64);
+        let r0: u32 = |lowered_ir|::append_inst(program, b0, |lowered_ir|::OP_CALL, word, 2u32, 0u32, 0u64);
+        |lowered_ir|::set_block_terminator(program, b0, |lowered_ir|::TERM_RETURN, r0, 0u32, 0u32, 0u32);
+        let b1: u32 = |lowered_ir|::append_block(program);
+        let c1: u32 = |lowered_ir|::append_inst(program, b1, |lowered_ir|::OP_CONST_UINT, word, 0u32, 0u32, 42u64);
+        |lowered_ir|::set_block_terminator(program, b1, |lowered_ir|::TERM_RETURN, c1, 0u32, 0u32, 0u32);
+        program.machines[0] = |lowered_ir|::LoweredMachine {
+            sym_id: first_sym,
+            spec_id: 1u32,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            return_type: word,
+            ..
+        };
+        program.machines[1] = |lowered_ir|::LoweredMachine {
+            sym_id: second_sym,
+            spec_id: 2u32,
+            entry_block: b1,
+            block_start: 1u32,
+            block_count: 1u32,
+            return_type: word,
+            ..
+        };
+        program.machine_count = 2u32;
+        |handoff|::freeze(resolved, typed, @mutable program.types);
+    }
+}
+
 public machine test_publication_workspace_covers_canonical_tables()
     satisfies PublishCanonicalPsiartTests::capacities
     crashes? Trap {

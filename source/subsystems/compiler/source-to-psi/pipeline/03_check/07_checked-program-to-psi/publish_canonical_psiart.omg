@@ -167,6 +167,14 @@ public data CanonicalPsiPublishWorkspace {
     val_types: [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS];
     local_val: [u64; |lowered_ir|::MAX_LOWERED_LOCALS];
     local_types: [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_LOCALS];
+    // High-water marks of touched scratch prefixes so fresh OS demand-zero
+    // workspaces stay unfaulted and reused workspaces clear O(dirty).
+    dirty_inst_count: u64;
+    dirty_local_count: u64;
+    dirty_place_count: u64;
+    dirty_machine_count: u64;
+    dirty_type_count: u64;
+    dirty_join_place_count: u64;
 }
 
 public machine default_portable_publication_custody(
@@ -830,9 +838,11 @@ machine publish_selected(
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             workspace.published_native_binding_count = 0u64;
                                             workspace.published_native_bytes_used = 0u64;
-                                            workspace.boundaries = zero_value::<|boundary_calls|::Catalog>();
-                                            workspace.boundaries.package_key = custody.package_key;
-                                            workspace.boundaries.collect_requests = receiver_type != |typed_table|::TYPE_NONE;
+                                            |boundary_calls|::reset(
+                                                @mutable workspace.boundaries,
+                                                custody.package_key,
+                                                receiver_type != |typed_table|::TYPE_NONE
+                                            );
                                             let translate_error: u8 = match checked_entry == 0 || checked_entry > machine_count {
                                                 true -> CANONICAL_PUB_INVALID_ENTRY,
                                                 false ->

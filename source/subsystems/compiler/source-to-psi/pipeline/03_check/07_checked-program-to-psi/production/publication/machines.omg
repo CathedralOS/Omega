@@ -37,30 +37,39 @@ machine translate_program(
 ) -> u8 {
     let count: u64 = program.machine_count as u64;
     let base: u64 = workspace.input.machine_count;
-    workspace.callbacks = |callbacks|::Bindings { entry: entry, .. };
+    |callbacks|::reset(@mutable workspace.callbacks, entry);
     transition {
         count == 0 -> |publisher|::CANONICAL_PUB_EMPTY,
         count > |lowered_ir|::MAX_LOWERED_MACHINES || count > |canonical_publish|::CANONICAL_MAX_MACHINES -> |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {
-            workspace.storage_types = zero_value::<|storage|::TypeMap>();
-            |value_bindings|::reset_bindings(@mutable workspace.value_places[..], @mutable workspace.val_remap[..], @mutable workspace.val_types[..], 0);
-            workspace.needs_value = zero_value::<[bool8; |lowered_ir|::MAX_LOWERED_INSTS]>();
-            workspace.changed_homes = zero_value::<[bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES]>();
-            workspace.last_storage_use = zero_value::<[u32; |lowered_ir|::MAX_LOWERED_LOCALS]>();
+            reset_translation_scratch(workspace);
+            let inst_limit: u64 = clamp_limit(program.inst_count as u64, |lowered_ir|::MAX_LOWERED_INSTS);
+            let local_limit: u64 = clamp_limit(program.local_count as u64, |lowered_ir|::MAX_LOWERED_LOCALS);
+            let type_limit: u64 = clamp_limit(typed.pool.count as u64, |typed_table|::MAX_TYPES);
+            workspace.dirty_inst_count = inst_limit;
+            workspace.dirty_local_count = local_limit;
+            workspace.dirty_type_count = type_limit;
+            workspace.dirty_machine_count = count;
             let selected: bool8 = |place_uses|::mark_value_uses(
                 typed,
                 program,
-                @mutable workspace.needs_value[..],
-                @mutable workspace.last_storage_use[..],
+                @mutable workspace.needs_value[..inst_limit],
+                @mutable workspace.last_storage_use[..local_limit],
                 0,
                 false
             );
-            workspace.callers = zero_value::<[|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES]>();
             let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable workspace.callbacks, 0) {
                 true -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
                 false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, workspace)
+            };
+            let used_places: u64 = clamp_limit(workspace.input.structural_place_count, |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
+            match used_places > workspace.dirty_place_count {
+                true -> {
+                    workspace.dirty_place_count = used_places;
+                },
+                false -> {}
             };
             let bcount: u64 = workspace.input.boundary_machine_count;
             transition {
@@ -69,6 +78,83 @@ machine translate_program(
                 !|call_arguments|::bind_requirements_with_boundaries(program, typed, numbering, @workspace.boundaries.applications[..bcount], @mutable workspace.input, @workspace.callers[..count]) ->
                     |publisher|::CANONICAL_PUB_INVALID_OPERAND,
                 _ -> |publisher|::CANONICAL_PUB_OK
+            }
+        }
+    }
+
+    machine clamp_limit(
+        used: u64,
+        capacity: u64
+    ) -> u64
+        ensures result <= capacity {
+        match used <= capacity {
+            true -> used,
+            false -> capacity
+        }
+    }
+
+    machine reset_translation_scratch(
+        workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    ) {
+        |storage|::reset_ids(@mutable workspace.storage_types, workspace.dirty_type_count);
+        let prev_insts: u64 = clamp_limit(workspace.dirty_inst_count, |lowered_ir|::MAX_LOWERED_INSTS);
+        |value_bindings|::reset_bindings(
+            @mutable workspace.value_places[..prev_insts],
+            @mutable workspace.val_remap[..prev_insts],
+            @mutable workspace.val_types[..prev_insts],
+            0
+        );
+        clear_bools(@mutable workspace.needs_value[..prev_insts], 0);
+        let prev_places: u64 = clamp_limit(workspace.dirty_place_count, |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
+        clear_bools(@mutable workspace.changed_homes[..prev_places], 0);
+        let prev_locals: u64 = clamp_limit(workspace.dirty_local_count, |lowered_ir|::MAX_LOWERED_LOCALS);
+        clear_u32s(@mutable workspace.last_storage_use[..prev_locals], 0);
+        let prev_machines: u64 = clamp_limit(workspace.dirty_machine_count, |canonical_publish|::CANONICAL_MAX_MACHINES);
+        clear_callers(@mutable workspace.callers[..prev_machines], 0);
+        workspace.dirty_place_count = 0;
+
+        machine clear_bools(
+            slots: @mutable [bool8],
+            index: u64
+        )
+            requires index <= slots.length
+            terminates by slots.length - index {
+            transition index < slots.length {
+                true -> {
+                    slots[index] = false;
+                    clear_bools(slots, index + 1)
+                },
+                false -> {}
+            }
+        }
+
+        machine clear_u32s(
+            slots: @mutable [u32],
+            index: u64
+        )
+            requires index <= slots.length
+            terminates by slots.length - index {
+            transition index < slots.length {
+                true -> {
+                    slots[index] = 0;
+                    clear_u32s(slots, index + 1)
+                },
+                false -> {}
+            }
+        }
+
+        machine clear_callers(
+            slots: @mutable [|call_arguments|::Caller],
+            index: u64
+        )
+            requires index <= slots.length
+            terminates by slots.length - index {
+            transition index < slots.length {
+                true -> {
+                    slots[index] = |call_arguments|::Caller { .. };
+                    clear_callers(slots, index + 1)
+                },
+                false -> {}
             }
         }
     }
