@@ -869,8 +869,11 @@ machine index_run_primitive(
                             buf[owner_len] = 58u8;
                             buf[owner_len + 1u64] = 58u8;
                             copy_span(@source[leaf_start..leaf_end], @mutable buf[..], owner_len + 2u64, leaf_len);
-                            let total: u64 = owner_len + 2u64 + leaf_len;
-                            |primitives|::index_run(@mutable resolved.primitives, file, @buf[..total], symbol);
+                            let total: u64 = (owner_len +| 2u64) +| leaf_len;
+                            match total <= buf.length {
+                                true -> |primitives|::index_run(@mutable resolved.primitives, file, @buf[..total], symbol),
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
