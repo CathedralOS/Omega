@@ -770,8 +770,10 @@ public machine lex_compact_soa(
         true -> cap0,
         _ -> lens.length
     };
-    transition end > src.length || start > end || !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) {
-        true -> CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
+    transition {
+        end > src.length || start > end -> CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
+        !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) ->
+            CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
         _ -> loop_soa(@mutable masks, src, start, end, kinds, starts, lens, cap, 0u64)
     }
 
@@ -1000,7 +1002,11 @@ public machine lex_compact_soa_packed(
         true -> kinds.length,
         _ -> span_cap
     };
-    loop_packed(@mutable masks, src, start, end, kinds, packed_spans, cap, 0u64)
+    transition {
+        !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) ->
+            CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
+        _ -> loop_packed(@mutable masks, src, start, end, kinds, packed_spans, cap, 0u64)
+    }
 
     machine write_packed_span(
         packed_spans: @mutable [u8],
@@ -1030,7 +1036,8 @@ public machine lex_compact_soa_packed(
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Ssse3)
+            || |arm|::cpu_supports(|arm|::Feature::Neon)
         terminates by end - pos {
         match end >= 72u64 && pos <= end - 72u64 {
             true -> {
