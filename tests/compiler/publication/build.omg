@@ -68,7 +68,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/checked-program" })
     );
     _ = builder.tests.group::<|publication_checks_test|::PublicationChecks::run>();
-    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::run>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::run, |canonical_tests|::with_publication_buffers>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::callable_ids>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::capacities>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::call_arguments>();

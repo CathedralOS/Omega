@@ -374,10 +374,6 @@ edge	checked_program_to_psi	psi_wire_block_wire	psi_wire_block_wire
 edge	checked_program_to_psi	psi_wire_storage_operations	psi_wire_storage_operations
 edge	checked_program_to_psi	psi_wire_structural_field_wire	psi_wire_structural_field_wire
 edge	checked_program_to_psi	psi_wire_structural_type_wire	psi_wire_structural_type_wire
-edge	checked_program_to_psi	stage07_build_bindings	stage07_build_bindings
-edge	checked_program_to_psi	stage07_build_custody	stage07_build_custody
-edge	checked_program_to_psi	stage07_production_and_build	stage07_production_and_build
-edge	checked_program_to_psi	stage07_source	stage07_source
 edge	checked_program_to_psi	wire	wire
 edge	cli_execution	backend_target	backend_target
 edge	cli_execution	compiler_foundation	compiler_foundation
@@ -1389,10 +1385,6 @@ edge	stage06_storage_places	stage06_storage_views	stage06_storage_views
 edge	stage06_storage_views	compiler_foundation	compiler_foundation
 edge	stage06_verdict	stage06_verdict_checks	stage06_verdict_checks
 edge	stage06_verdict_checks	compiler_checked_output	compiler_checked_output
-edge	stage07_source	compiler_foundation	compiler_foundation
-edge	stage07_source	omega_record_storage	omega_record_storage
-edge	stage07_source	psi_artifact_authorization	psi_artifact_authorization
-edge	stage07_source	psi_publication_records	psi_publication_records
 edge	symbol_resolved_trees_source_inputs	compiler_foundation	compiler_foundation
 edge	symbol_resolved_trees_source_inputs	omega_source_text	omega_source_text
 edge	symbol_resolved_trees_source_inputs	source_admission	source_admission
@@ -2050,10 +2042,7 @@ package	stage06_storage_views	source/subsystems/compiler/source-to-psi/pipeline/
 package	stage06_verdict	source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict
 package	stage06_verdict_checks	source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks
 package	stage06_verdict_publication	source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/publication/verdict_publication
-package	stage07_build_bindings	source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build/bindings
 package	stage07_build_custody	source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build/custody
-package	stage07_production_and_build	source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/production_and_build
-package	stage07_source	source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source
 package	standalone_request	source/subsystems/compiler/facade/standalone_request
 package	strength_reduce_and_cleanup	source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce-and-cleanup
 package	structural_records_arrays_and_runs	source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/records_arrays_and_runs

@@ -53,6 +53,16 @@ public data CanonicalPsiartTestBufs {
     decoded_arguments: [u64; 16384];
 }
 
+// Keep the canonical encoder storage in a separate frame from the
+// resolved, typed and lowered tables built by each test.
+public data CanonicalTest = machine(bufs: @mutable CanonicalPsiartTestBufs) crashes? Trap;
+
+public machine with_publication_buffers<const Test: CanonicalTest>()
+    crashes? Trap {
+    mutable bufs: CanonicalPsiartTestBufs;
+    Test(@mutable bufs);
+}
+
 public trait PublishCanonicalPsiartTests {
     machine callable_ids()
         crashes? Trap;
@@ -63,7 +73,9 @@ public trait PublishCanonicalPsiartTests {
     machine call_arguments()
         crashes? Trap;
 
-    machine run()
+    machine run(
+        bufs: @mutable CanonicalPsiartTestBufs
+    )
         crashes? Trap;
 
     machine checked_operands()
@@ -1181,10 +1193,11 @@ machine local_admission(
     }
 }
 
-public machine test_publish_selected_build_receiver_before_main()
+public machine test_publish_selected_build_receiver_before_main(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -1271,20 +1284,20 @@ public machine test_publish_selected_build_receiver_before_main()
     require_ok(bufs.workspace.input.structural_params[0].structural_type == bufs.workspace.input.structural_types[0].id);
 
     // The source selection, lowered machine, and installed declaration must still agree on reuse.
-    refused(@resolved, @typed, @mutable program, @verdict, @custody, 2, selected, plan, @mutable bufs);
+    refused(@resolved, @typed, @mutable program, @verdict, @custody, 2, selected, plan, bufs);
     require_ok(bufs.workspace.boundaries.requests.entry_id == 0);
-    refused(@resolved, @typed, @mutable program, @verdict, @custody, 1, application, plan, @mutable bufs);
-    refused(@resolved, @typed, @mutable program, @verdict, @custody, 1, selected, marker, @mutable bufs);
+    refused(@resolved, @typed, @mutable program, @verdict, @custody, 1, application, plan, bufs);
+    refused(@resolved, @typed, @mutable program, @verdict, @custody, 1, selected, marker, bufs);
     resolved.symbol_parent[(builder - 1) as u64] = application;
-    refused(@resolved, @typed, @mutable program, @verdict, @custody, 1, selected, plan, @mutable bufs);
+    refused(@resolved, @typed, @mutable program, @verdict, @custody, 1, selected, plan, bufs);
     resolved.symbol_parent[(builder - 1) as u64] = selected;
     program.residual_requires[0] = true;
-    refused(@resolved, @typed, @mutable program, @verdict, @custody, 1, selected, plan, @mutable bufs);
+    refused(@resolved, @typed, @mutable program, @verdict, @custody, 1, selected, plan, bufs);
     program.residual_requires[0] = false;
     let shared: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, record, |typed_table|::REF_ACCESS_SHARED, 0);
     program.locals[0].type_id = shared;
     program.insts[0].type_id = shared;
-    refused(@resolved, @typed, @mutable program, @verdict, @custody, 1, selected, plan, @mutable bufs);
+    refused(@resolved, @typed, @mutable program, @verdict, @custody, 1, selected, plan, bufs);
 
     machine insert(
         table: @mutable |resolved_table|::ResolvedSyntaxSideTable,
@@ -1323,10 +1336,11 @@ public machine test_publish_selected_build_receiver_before_main()
     }
 }
 
-public machine test_publish_canonical_psiart_v4_and_verify_closed_module()
+public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -1528,10 +1542,11 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module()
     require_ok(!exact_shift.ok && exact_shift.written == 0 && exact_shift.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
 }
 
-public machine test_package_storage_uses_the_defining_file_and_key()
+public machine test_package_storage_uses_the_defining_file_and_key(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -1575,10 +1590,11 @@ public machine test_package_storage_uses_the_defining_file_and_key()
     ));
 }
 
-public machine test_default_body_uses_trait_file_and_leaf()
+public machine test_default_body_uses_trait_file_and_leaf(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -1621,10 +1637,11 @@ public machine test_default_body_uses_trait_file_and_leaf()
     require_ok(slices_equal(@bufs.workspace.input.name_pool[nested.name_start..nested.name_start + nested.name_len], "buffers.omg::inner"));
 }
 
-public machine test_contract_types_use_their_catalog_path_only_for_installed_owners()
+public machine test_contract_types_use_their_catalog_path_only_for_installed_owners(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -1665,10 +1682,11 @@ public machine test_contract_types_use_their_catalog_path_only_for_installed_own
     require_ok(!|resolved_table|::contract_module(@resolved, scope));
 }
 
-public machine test_generic_payload_publication_needs_its_own_field_application()
+public machine test_generic_payload_publication_needs_its_own_field_application(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -1847,10 +1865,11 @@ public machine test_publish_shared_arguments_through_the_last_declared_parameter
     }
 }
 
-public machine test_interleaved_structural_and_scalar_parameters()
+public machine test_interleaved_structural_and_scalar_parameters(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -1924,10 +1943,11 @@ public machine test_interleaved_structural_and_scalar_parameters()
     require_ok(|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE);
 }
 
-public machine test_empty_arrays_keep_literal_extent_and_element_identity()
+public machine test_empty_arrays_keep_literal_extent_and_element_identity(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -1964,10 +1984,11 @@ public machine test_empty_arrays_keep_literal_extent_and_element_identity()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_structural_arrays_use_owned_places_in_source_order()
+public machine test_structural_arrays_use_owned_places_in_source_order(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -2025,10 +2046,11 @@ public machine test_structural_arrays_use_owned_places_in_source_order()
     require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.second_bytes[..]).ok);
 }
 
-public machine test_scalar_array_and_slice_share_the_primitive_row()
+public machine test_scalar_array_and_slice_share_the_primitive_row(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -2176,10 +2198,11 @@ public machine test_shared_borrow_keeps_array_constructor_storage()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_whole_array_view_borrows_until_the_consuming_call()
+public machine test_whole_array_view_borrows_until_the_consuming_call(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -2259,10 +2282,11 @@ public machine test_whole_array_view_borrows_until_the_consuming_call()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_shared_record_suffix_measures_the_formal_and_releases_the_result()
+public machine test_shared_record_suffix_measures_the_formal_and_releases_the_result(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -2416,10 +2440,11 @@ public machine test_shared_record_suffix_measures_the_formal_and_releases_the_re
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_fixed_array_places_and_constant_projections()
+public machine test_fixed_array_places_and_constant_projections(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -2509,10 +2534,11 @@ public machine test_fixed_array_places_and_constant_projections()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_structural_return_has_separate_contract_source_and_caller_places()
+public machine test_structural_return_has_separate_contract_source_and_caller_places(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -2580,7 +2606,7 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_semantic_round_trip(@mutable bufs, projected);
+    require_semantic_round_trip(bufs, projected);
     require_ok(bufs.workspace.input.structural_fields[0].field_type in |field_wire|::FieldType::Scalar);
     let projected_type: |scalar_body|::ScalarType = bufs.workspace.input.ops[4].result.scalar_type;
     require_ok(projected_type.tag == 3 && projected_type.width == 32 && !projected_type.signed);
@@ -2602,7 +2628,7 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_semantic_round_trip(@mutable bufs, narrow_result);
+    require_semantic_round_trip(bufs, narrow_result);
     require_ok(bufs.workspace.input.structural_fields[0].field_type in |field_wire|::FieldType::Scalar);
     require_ok(|scalar_body|::same_type(bufs.workspace.input.ops[4].result.scalar_type, |scalar_body|::signed_type(13)));
 
@@ -2646,10 +2672,11 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
     require_ok(!aggregate.ok && aggregate.written == 0 && aggregate.error_code == scalar.error_code);
 }
 
-public machine test_zeroed_record_place()
+public machine test_zeroed_record_place(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -2704,10 +2731,11 @@ public machine test_zeroed_record_place()
 
 // Keep the impossible Abort arm on x == 41 without adding Abort to a
 // Trap-only contract. A forged admission must not authorize a reachable arm.
-public machine test_publish_impossible_crash_guard()
+public machine test_publish_impossible_crash_guard(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -3146,10 +3174,11 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
 // Rust --emit-psi for let x: i128 = -85070591730234615865843651857942052865i128;
 // let y: i128 = x <<% 1u64;  Three consecutive OperationRows from
 // SHA-256 139784702a5a957e9290665630f2c2e5a841e01d4cbd6afe00e740b9d26a2562.
-public machine test_publish_local_integer128()
+public machine test_publish_local_integer128(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -3191,7 +3220,7 @@ public machine test_publish_local_integer128()
         @typed,
         @mutable program,
         @verdict,
-        @mutable bufs,
+        bufs,
         "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xbf\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x11\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
     );
 
@@ -3210,7 +3239,7 @@ public machine test_publish_local_integer128()
         @typed,
         @mutable program,
         @verdict,
-        @mutable bufs,
+        bufs,
         "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xbf\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x5b\x06\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
     );
     program.insts[4].op = |lowered_ir|::OP_SHR;
@@ -3223,7 +3252,7 @@ public machine test_publish_local_integer128()
         @typed,
         @mutable program,
         @verdict,
-        @mutable bufs,
+        bufs,
         "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\xc0\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x5b\x07\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
     );
     program.insts[3].op = |lowered_ir|::OP_CONST_BOOL;
@@ -3283,7 +3312,7 @@ public machine test_publish_local_integer128()
         @typed,
         @mutable program,
         @verdict,
-        @mutable bufs,
+        bufs,
         "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x80\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x5b\x06\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
     );
 
@@ -3322,10 +3351,11 @@ public machine test_publish_local_integer128()
     }
 }
 
-public machine test_publish_canonical_psiart_custody_and_malformed_negative_twins()
+public machine test_publish_canonical_psiart_custody_and_malformed_negative_twins(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -3339,47 +3369,51 @@ public machine test_publish_canonical_psiart_custody_and_malformed_negative_twin
     verdict.ranges[1] = |checked_verdict|::unsigned_interval(23, 23);
     verdict.admitted = true;
 
-    // 1. Mismatched custody identity (`stage07_build_bindings` / `stage07_source` / `stage07_production_and_build`).
-    mutable bad_custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
-    bad_custody.artifact_custody_lo = 999u64;
+    // Bind to the identity of a real publication, then change only the
+    // selected owner. No request can declare the artifact identity itself.
+    mutable bound: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
-    let res_bad_custody: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+    let first: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
         @program,
         @verdict,
-        @bad_custody,
+        @bound,
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_ok(!res_bad_custody.result.ok && res_bad_custody.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED && res_bad_custody.result.written == 0u64);
-
-    // 2. Non-portable artifact refused by `stage07_build_custody::into_portable_publication`.
-    mutable non_portable: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
-    non_portable.is_portable_artifact = false;
-    |handoff|::freeze(@resolved, @typed, @mutable program.types);
-    let res_non_portable: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+    require_ok(first.result.ok);
+    mutable owner: |closed_module|::TerminalExecutionIdentity = |closed_module|::closed_custody_identity(@first.closed_module);
+    bound.selections = |canonical_stage07|::SelectionOwner::Bound { identity: owner };
+    let same: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
         @program,
         @verdict,
-        @non_portable,
+        @bound,
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_ok(!res_non_portable.result.ok && res_non_portable.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
-
-    // 3. Foreign source selections refused by `stage07_build_custody::into_portable_publication`.
-    mutable foreign_sel: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
-    foreign_sel.has_source_selections = true;
-    foreign_sel.selections_owner_view_id = 77u64;
-    |handoff|::freeze(@resolved, @typed, @mutable program.types);
-    let res_foreign_sel: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+    require_ok(same.result.ok && bufs.workspace.application_target == 0);
+    owner.semantic.program_fingerprint[31] = owner.semantic.program_fingerprint[31] ^ 1u8;
+    bound.selections = |canonical_stage07|::SelectionOwner::Bound { identity: owner };
+    let foreign: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
         @program,
         @verdict,
-        @foreign_sel,
+        @bound,
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_ok(!res_foreign_sel.result.ok && res_foreign_sel.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+    require_ok(!foreign.result.ok && foreign.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED && foreign.result.written == 0);
+    owner = |closed_module|::closed_custody_identity(@first.closed_module);
+    owner.invocation = |closed_module|::InvocationCodeScope { has_scope: true, owner_token: 77 };
+    bound.selections = |canonical_stage07|::SelectionOwner::Bound { identity: owner };
+    let private_scope: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @program,
+        @verdict,
+        @bound,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!private_scope.result.ok && private_scope.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED && private_scope.result.written == 0);
 
-    // 4. Anonymous Build source without invocation consent refused by `stage07_build_custody::check_invocation_source_consent`.
+    // Anonymous Build source still needs invocation consent.
     mutable no_consent: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
     no_consent.requires_anonymous_source = true;
     no_consent.has_invocation_consent = false;
@@ -3393,7 +3427,7 @@ public machine test_publish_canonical_psiart_custody_and_malformed_negative_twin
     );
     require_ok(!res_no_consent.result.ok && res_no_consent.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
 
-    // 5. Provider target mismatch refused by `stage07_publication_provider_supply::selection_applies_to_target`.
+    // A target-qualified selection must match the requested deployment.
     mutable wrong_target: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
     wrong_target.selection_target_id = 2u32;
     wrong_target.requested_target_id = 3u32;
@@ -3530,10 +3564,11 @@ public machine test_publish_canonical_psiart_custody_and_malformed_negative_twin
     require_ok(!res_missing_op.ok && res_missing_op.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
 }
 
-public machine test_publish_multiblock_diamond_phi_canonical_psiart_v4()
+public machine test_publish_multiblock_diamond_phi_canonical_psiart_v4(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     |handoff|::initialize(@mutable resolved);
     let main_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "main");
@@ -3613,10 +3648,11 @@ public machine test_publish_multiblock_diamond_phi_canonical_psiart_v4()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_publish_canonical_psiart_refuses_bad_symbol_local_range_and_call_signature()
+public machine test_publish_canonical_psiart_refuses_bad_symbol_local_range_and_call_signature(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     |handoff|::initialize(@mutable resolved);
     let helper_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "helper");
@@ -3760,10 +3796,11 @@ public machine test_publish_canonical_psiart_refuses_bad_symbol_local_range_and_
     require_ok(!bad_ret.ok && bad_ret.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND && bad_ret.written == 0u64);
 }
 
-public machine test_exact_cast_seal_uses_checked_local()
+public machine test_exact_cast_seal_uses_checked_local(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     // let n: u16 = 255u16; n as u8
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -4178,10 +4215,11 @@ public machine test_publish_trapping_shift_sites()
     }
 }
 
-public machine test_nominal_array_fields_reuse_the_element_and_preserve_extent()
+public machine test_nominal_array_fields_reuse_the_element_and_preserve_extent(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -4240,10 +4278,11 @@ public machine test_nominal_array_fields_reuse_the_element_and_preserve_extent()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_nominal_slice_parameters_share_the_element_and_keep_their_access()
+public machine test_nominal_slice_parameters_share_the_element_and_keep_their_access(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -4280,10 +4319,11 @@ public machine test_nominal_slice_parameters_share_the_element_and_keep_their_ac
     require_ok(|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE);
 }
 
-public machine test_byte_domain_addition_checks_the_literal_and_constructor_field()
+public machine test_byte_domain_addition_checks_the_literal_and_constructor_field(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -4347,10 +4387,11 @@ public machine test_byte_domain_addition_checks_the_literal_and_constructor_fiel
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_publish_shared_byte_fields_in_lifetime_record()
+public machine test_publish_shared_byte_fields_in_lifetime_record(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -4595,10 +4636,11 @@ machine boundary_application(
     |typed_table|::retain_boundary_application(typed, member, 0, 0, signature, 0, 0)
 }
 
-public machine test_borrowed_direct_calls_keep_storage_separate_from_scalars()
+public machine test_borrowed_direct_calls_keep_storage_separate_from_scalars(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -4688,10 +4730,11 @@ public machine test_borrowed_direct_calls_keep_storage_separate_from_scalars()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_provider_options_use_source_labels_and_declared_storage()
+public machine test_provider_options_use_source_labels_and_declared_storage(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
     bufs.workspace.input.structural_type_count = 1;
     bufs.workspace.input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
@@ -4772,10 +4815,11 @@ machine targets(
     }
 }
 
-public machine test_provider_publication_pairs_the_applied_option_with_its_activation()
+public machine test_provider_publication_pairs_the_applied_option_with_its_activation(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -4976,10 +5020,11 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
     ));
 }
 
-public machine test_native_binding_keeps_the_closed_locator_and_its_activation()
+public machine test_native_binding_keeps_the_closed_locator_and_its_activation(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -5228,10 +5273,11 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation()
     require_ok(bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.requests.count == 2);
 }
 
-public machine test_path_bindings_pair_only_their_own_activations()
+public machine test_path_bindings_pair_only_their_own_activations(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -5502,10 +5548,11 @@ machine selected_request(
     )
 }
 
-public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entry()
+public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entry(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     let prepare: u32 = prepare_selection(@mutable resolved, @mutable typed);
@@ -5534,15 +5581,15 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
     };
     |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
     bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
-    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     bufs.workspace.boundaries.collect_requests = true;
-    match selected_request(@resolved, @typed, 1, prepare, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, prepare, bufs) {
         |requests|::Request::PrepareService { occurrence, service } -> require_ok(occurrence == 1 && service == 1),
         _ -> {
             crash Trap;
         }
     };
-    match selected_request(@resolved, @typed, 1, commit, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, commit, bufs) {
         |requests|::Request::DescribeService { occurrence, service } -> require_ok(occurrence == 1 && service == 1),
         _ -> {
             crash Trap;
@@ -5550,9 +5597,9 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
     };
     require_ok(bufs.workspace.input.service_count == 1 && bufs.workspace.boundaries.owners[0] == subject);
     require_ok(bufs.workspace.input.machine_service_id_count == 0);
-    require_ok(selected_request(@resolved, @typed, 0, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 0, commit, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].requirement_symbol = 0;
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     // A Product reference survives reuse of the typed names. It cannot
     // add a declaration to the Build catalog or the machine's reach.
     typed.selections[0].operands.source_span.source_id = 7;
@@ -5563,7 +5610,7 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
     typed.selections[0].operands.subject.written.end = 33;
     typed.selections[0].operands.subject.applied = true;
     _ = |published_names|::intern_name(@mutable bufs.workspace.boundaries.requests.service_names, "another");
-    match selected_request(@resolved, @typed, 1, prepare, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, prepare, bufs) {
         |requests|::Request::PrepareProductService { occurrence, operand } -> {
             require_ok(occurrence == 1 && operand.subject.applied && operand.source_span.source_id == 7);
             require_ok(operand.subject.written.start == 19 && operand.subject.written.end == 33);
@@ -5573,7 +5620,7 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
             crash Trap;
         }
     };
-    match selected_request(@resolved, @typed, 1, commit, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, commit, bufs) {
         |requests|::Request::DescribeProductService { occurrence, operand } -> {
             require_ok(occurrence == 1 && operand.source_span.span.start == 2 && operand.source_span.span.end == 16);
             require_ok(operand.subject.applied && operand.provider.name == 0);
@@ -5585,30 +5632,31 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
     };
     require_ok(bufs.workspace.input.service_count == 1 && bufs.workspace.input.machine_service_id_count == 0);
     typed.selections[0].operands.subject.written.start = 16;
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].operands.subject.written.start = 19;
     typed.selections[0].operands.provider.name = 1;
-    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].operands.provider.name = 0;
     typed.selections[0].commit = prepare;
-    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].commit = commit;
     typed.selection_names.count = 0;
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     require_ok(|published_names|::matches_text(@bufs.workspace.boundaries.requests.service_names, 2, "|io|::Sink"));
     typed.selections[0].requirement_symbol = subject;
     typed.selections[0].commit = prepare;
-    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].commit = commit;
     resolved.selection_protocol = subject;
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     require_ok(bufs.workspace.input.service_count == 1);
 }
 
-public machine test_boundary_acceptance_requests_bind_the_installed_pair_and_fail_closed()
+public machine test_boundary_acceptance_requests_bind_the_installed_pair_and_fail_closed(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     let prepare: u32 = prepare_selection(@mutable resolved, @mutable typed);
@@ -5638,9 +5686,9 @@ public machine test_boundary_acceptance_requests_bind_the_installed_pair_and_fai
     typed.selections[0].operands.subject.written.end = 39;
     |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
     bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
-    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     bufs.workspace.boundaries.collect_requests = true;
-    match selected_request(@resolved, @typed, 1, prepare, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, prepare, bufs) {
         |requests|::Request::PrepareBoundaryAcceptance { occurrence, operand } -> {
             require_ok(occurrence == 1 && operand.source_span.source_id == 3 && operand.provider.name == 0);
             require_ok(|published_names|::matches_text(@bufs.workspace.boundaries.requests.service_names, operand.subject.name, "|app|::Provider"));
@@ -5649,7 +5697,7 @@ public machine test_boundary_acceptance_requests_bind_the_installed_pair_and_fai
             crash Trap;
         }
     };
-    match selected_request(@resolved, @typed, 1, commit, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, commit, bufs) {
         |requests|::Request::SelectBoundaryAcceptance { occurrence, operand } -> {
             require_ok(occurrence == 1 && operand.subject.written.start == 24 && operand.subject.written.end == 39);
             require_ok(|published_names|::matches_text(@bufs.workspace.boundaries.requests.service_names, operand.subject.name, "|app|::Provider"));
@@ -5661,22 +5709,23 @@ public machine test_boundary_acceptance_requests_bind_the_installed_pair_and_fai
     require_ok(bufs.workspace.input.service_count == 0);
     // Fail closed on extra operand, wrong arity, bad span ordering, or local requirement symbol.
     typed.selections[0].operands.provider.name = 1;
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].operands.provider.name = 0;
     typed.selections[0].names = |handles|::page_handle_span(0, 2, 1);
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].names = |handles|::page_handle_span(0, 1, 1);
     typed.selections[0].operands.subject.written.start = 20;
-    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].operands.subject.written.start = 24;
     typed.selections[0].requirement_symbol = owner;
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
 }
 
-public machine test_representation_selection_requests_bind_both_operands_and_fail_closed()
+public machine test_representation_selection_requests_bind_both_operands_and_fail_closed(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     let prepare: u32 = prepare_selection(@mutable resolved, @mutable typed);
@@ -5710,7 +5759,7 @@ public machine test_representation_selection_requests_bind_both_operands_and_fai
     |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
     bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
     bufs.workspace.boundaries.collect_requests = true;
-    match selected_request(@resolved, @typed, 1, prepare, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, prepare, bufs) {
         |requests|::Request::PrepareRepresentation { occurrence, operand } -> {
             require_ok(occurrence == 1 && operand.source_span.source_id == 5);
             require_ok(|published_names|::matches_text(@bufs.workspace.boundaries.requests.service_names, operand.subject.name, "|producer|::InternetAddress"));
@@ -5724,7 +5773,7 @@ public machine test_representation_selection_requests_bind_both_operands_and_fai
             crash Trap;
         }
     };
-    match selected_request(@resolved, @typed, 1, commit, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, commit, bufs) {
         |requests|::Request::SelectRepresentation { occurrence, operand } -> {
             require_ok(occurrence == 1 && operand.provider.written.start == 59 && operand.provider.written.end == 92);
             require_ok(|published_names|::matches_text(@bufs.workspace.boundaries.requests.service_names, operand.subject.name, "|producer|::InternetAddress"));
@@ -5741,22 +5790,23 @@ public machine test_representation_selection_requests_bind_both_operands_and_fai
     require_ok(bufs.workspace.input.service_count == 0);
     // Fail closed on wrong arity, overlapping spans, missing provider name, or non-zero requirement symbol.
     typed.selections[0].names = |handles|::page_handle_span(0, 1, 1);
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].names = |handles|::page_handle_span(0, 2, 1);
     typed.selections[0].operands.provider.written.start = 57;
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].operands.provider.written.start = 59;
     typed.selections[0].operands.provider.name = 0;
-    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].operands.provider.name = 2;
     typed.selections[0].requirement_symbol = owner;
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
 }
 
-public machine test_unsafe_requests_require_the_same_installed_atom_on_both_calls()
+public machine test_unsafe_requests_require_the_same_installed_atom_on_both_calls(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     let prepare: u32 = prepare_selection(@mutable resolved, @mutable typed);
@@ -5786,7 +5836,7 @@ public machine test_unsafe_requests_require_the_same_installed_atom_on_both_call
     |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
     bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
     bufs.workspace.boundaries.collect_requests = true;
-    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     resolved.core_vocabulary[index] = |vocabulary|::CoreVocabularyResult {
         found: true,
         vocab: |vocabulary|::CoreVocabulary {
@@ -5794,20 +5844,20 @@ public machine test_unsafe_requests_require_the_same_installed_atom_on_both_call
             sub: |vocabulary|::UNSAFE_RAW_MEMORY_READ
         }
     };
-    match selected_request(@resolved, @typed, 1, prepare, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, prepare, bufs) {
         |requests|::Request::PrepareUnsafe { occurrence, atom } -> require_ok(occurrence == 1 && atom == |vocabulary|::UNSAFE_RAW_MEMORY_READ),
         _ -> {
             crash Trap;
         }
     };
-    match selected_request(@resolved, @typed, 1, commit, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, commit, bufs) {
         |requests|::Request::EnableUnsafe { occurrence, atom } -> require_ok(occurrence == 1 && atom == |vocabulary|::UNSAFE_RAW_MEMORY_READ),
         _ -> {
             crash Trap;
         }
     };
     typed.selections[0].unsafe_atom = |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION;
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     let foreign: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "ForeignCodeExecution");
     require_ok(foreign > 0 && foreign as u64 <= resolved.symbol_is_boundary_trait.length && foreign as u64 <= resolved.core_vocabulary.length);
     resolved.symbol_is_boundary_trait[(foreign -1) as u64] = true;
@@ -5819,17 +5869,17 @@ public machine test_unsafe_requests_require_the_same_installed_atom_on_both_call
         }
     };
     typed.selections[0].requirement_symbol = foreign;
-    match selected_request(@resolved, @typed, 1, commit, @mutable bufs) {
+    match selected_request(@resolved, @typed, 1, commit, bufs) {
         |requests|::Request::EnableUnsafe { occurrence, atom } -> require_ok(occurrence == 1 && atom == |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION),
         _ -> {
             crash Trap;
         }
     };
     typed.selections[0].commit = prepare;
-    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].commit = commit;
     typed.selections[0].route.operation = |build_ops|::BUILD_OP_SERVICE_DESCRIPTION;
-    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     require_ok(bufs.workspace.input.service_count == 0 && bufs.workspace.input.machine_service_id_count == 0);
 }
 
@@ -5845,10 +5895,11 @@ machine require_primitive(
     require_ok(slices_equal(@names[row.name_start..last], expected));
 }
 
-public machine test_boundary_scalar_declarations_follow_the_signature()
+public machine test_boundary_scalar_declarations_follow_the_signature(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -5880,10 +5931,11 @@ public machine test_boundary_scalar_declarations_follow_the_signature()
     require_primitive(bufs.workspace.input.structural_types[1], @bufs.workspace.input.name_pool[..], "named(name(u8))");
 }
 
-public machine test_process_exit_primitive_and_requirement_publication_and_refusal()
+public machine test_process_exit_primitive_and_requirement_publication_and_refusal(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -5958,10 +6010,11 @@ public machine test_process_exit_primitive_and_requirement_publication_and_refus
     require_ok(!refused.result.ok);
 }
 
-public machine test_boundary_calls_reuse_the_declared_signature()
+public machine test_boundary_calls_reuse_the_declared_signature(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6218,10 +6271,11 @@ public machine test_record_qualification_and_shared_dereference()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_match_joins_copyable_and_affine_values_on_structural_edges()
+public machine test_match_joins_copyable_and_affine_values_on_structural_edges(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6278,10 +6332,11 @@ public machine test_match_joins_copyable_and_affine_values_on_structural_edges()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_scalar_index_preserves_the_enclosing_record_path()
+public machine test_scalar_index_preserves_the_enclosing_record_path(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6402,10 +6457,11 @@ machine array_field(
     array
 }
 
-public machine test_indexed_record_reads_lend_the_original_path_or_copy_the_value()
+public machine test_indexed_record_reads_lend_the_original_path_or_copy_the_value(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6466,10 +6522,11 @@ public machine test_indexed_record_reads_lend_the_original_path_or_copy_the_valu
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_indexed_replacement_preserves_the_array_field_and_selector()
+public machine test_indexed_replacement_preserves_the_array_field_and_selector(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6510,12 +6567,12 @@ public machine test_indexed_replacement_preserves_the_array_field_and_selector()
     require_ok(bufs.workspace.input.path_segs[1].tag == |declaration|::SEG_FIXED_INDEX && bufs.workspace.input.path_segs[1].u64_a == 1);
     require_ok(bufs.workspace.input.struct_args[0].place_id == 2 && bufs.workspace.input.struct_args[0].access == |declaration|::ACCESS_OWNED);
     program.insts[5].imm_u64 = 2;
-    refuse(@resolved, @typed, @mutable program, @verdict, @mutable bufs);
+    refuse(@resolved, @typed, @mutable program, @verdict, bufs);
     program.insts[5].imm_u64 = 1;
     program.insts[7].imm_u64 = index as u64;
-    refuse(@resolved, @typed, @mutable program, @verdict, @mutable bufs);
+    refuse(@resolved, @typed, @mutable program, @verdict, bufs);
     program.insts[7].imm_u64 = write as u64;
-    refuse(@resolved, @typed, @mutable program, @verdict, @mutable bufs);
+    refuse(@resolved, @typed, @mutable program, @verdict, bufs);
     program.insts[7].imm_u64 = rhs as u64;
 
     // A computed index needs its own range even for a known singleton.
@@ -6528,7 +6585,7 @@ public machine test_indexed_replacement_preserves_the_array_field_and_selector()
     };
     verdict.exact_arithmetic_proved[5] = true;
     verdict.ranges[5] = |checked_verdict|::unsigned_interval(0, 2);
-    refuse(@resolved, @typed, @mutable program, @verdict, @mutable bufs);
+    refuse(@resolved, @typed, @mutable program, @verdict, bufs);
     verdict.ranges[5] = |checked_verdict|::unsigned_interval(0, 0);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     require_ok(|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
@@ -6540,7 +6597,7 @@ public machine test_indexed_replacement_preserves_the_array_field_and_selector()
     let shared: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, parent, |typed_table|::REF_ACCESS_SHARED, 0);
     program.locals[0].type_id = shared;
     program.insts[3].type_id = shared;
-    refuse(@resolved, @typed, @mutable program, @verdict, @mutable bufs);
+    refuse(@resolved, @typed, @mutable program, @verdict, bufs);
 
     machine refuse(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
@@ -6555,10 +6612,11 @@ public machine test_indexed_replacement_preserves_the_array_field_and_selector()
     }
 }
 
-public machine test_boundary_calls_bind_each_structural_result_to_its_own_home()
+public machine test_boundary_calls_bind_each_structural_result_to_its_own_home(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6605,10 +6663,11 @@ public machine test_boundary_calls_bind_each_structural_result_to_its_own_home()
     require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.second_bytes[..]).ok);
 }
 
-public machine test_owned_record_arguments_transfer_a_child_of_the_parameter()
+public machine test_owned_record_arguments_transfer_a_child_of_the_parameter(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6666,10 +6725,11 @@ public machine test_owned_record_arguments_transfer_a_child_of_the_parameter()
     require_ok(bufs.workspace.input.cleanup_action_count == 0);
 }
 
-public machine test_branch_keeps_an_affine_local_consumed_by_both_returns()
+public machine test_branch_keeps_an_affine_local_consumed_by_both_returns(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6760,10 +6820,11 @@ public machine test_branch_keeps_an_affine_local_consumed_by_both_returns()
     }
 }
 
-public machine test_affine_local_move_consumes_the_exact_load_and_cleans_its_result()
+public machine test_affine_local_move_consumes_the_exact_load_and_cleans_its_result(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6808,10 +6869,11 @@ public machine test_affine_local_move_consumes_the_exact_load_and_cleans_its_res
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_record_local_copies_are_disjoint_and_require_unrestricted_storage()
+public machine test_record_local_copies_are_disjoint_and_require_unrestricted_storage(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6854,10 +6916,11 @@ public machine test_record_local_copies_are_disjoint_and_require_unrestricted_st
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_owned_record_arguments_preserve_boundary_access()
+public machine test_owned_record_arguments_preserve_boundary_access(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6909,10 +6972,11 @@ public machine test_owned_record_arguments_preserve_boundary_access()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_borrowed_direct_call_lends_a_field()
+public machine test_borrowed_direct_call_lends_a_field(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -6966,10 +7030,11 @@ public machine test_borrowed_direct_call_lends_a_field()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_record_parameters_publish_child_storage_once()
+public machine test_record_parameters_publish_child_storage_once(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -7091,10 +7156,11 @@ machine declare_symbol(
     |resolved_table|::insert_symbol_raw(table, kind, owner, name, true, 0, 0, text.length)
 }
 
-public machine test_sum_parameters_share_the_lifetime_across_case_payloads()
+public machine test_sum_parameters_share_the_lifetime_across_case_payloads(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -7215,10 +7281,11 @@ public machine test_sum_parameters_share_the_lifetime_across_case_payloads()
     require_ok(bufs.workspace.input.path_segs[0].u64_a == bufs.workspace.input.structural_fields[2].id);
 }
 
-public machine test_sum_parameters_publish_case_payload_partitions()
+public machine test_sum_parameters_publish_case_payload_partitions(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -7337,10 +7404,11 @@ public machine test_sum_parameters_publish_case_payload_partitions()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_published_lengths_of_a_local_array_and_a_byte_literal()
+public machine test_published_lengths_of_a_local_array_and_a_byte_literal(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -7384,10 +7452,11 @@ public machine test_published_lengths_of_a_local_array_and_a_byte_literal()
     require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_checked_byte_domain_preserves_owned_array_storage()
+public machine test_checked_byte_domain_preserves_owned_array_storage(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -7426,10 +7495,11 @@ public machine test_checked_byte_domain_preserves_owned_array_storage()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_fixed_byte_literals_use_scalar_array_storage()
+public machine test_fixed_byte_literals_use_scalar_array_storage(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -7488,10 +7558,11 @@ public machine test_fixed_byte_literals_use_scalar_array_storage()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_byte_literal_destinations_have_dense_ordinals_and_no_operation_result()
+public machine test_byte_literal_destinations_have_dense_ordinals_and_no_operation_result(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -8481,10 +8552,11 @@ public machine test_write_reborrow_keeps_the_parameter_place()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_write_only_borrow_parameter_and_field_store()
+public machine test_write_only_borrow_parameter_and_field_store(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -9293,10 +9365,11 @@ public machine test_return_settles_only_the_current_machines_owned_record_roots(
     require_ok(!|cleanup|::return_discards(input, inherited, 1, 4, true));
 }
 
-public machine test_suspending_application_allows_bound_nonwaiting_internal_provider_and_fails_closed()
+public machine test_suspending_application_allows_bound_nonwaiting_internal_provider_and_fails_closed(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -9437,10 +9510,11 @@ public machine test_suspending_application_allows_bound_nonwaiting_internal_prov
     }
 }
 
-public machine test_guarded_crash_route_with_checked_condition_publishes_and_unknown_fails_closed()
+public machine test_guarded_crash_route_with_checked_condition_publishes_and_unknown_fails_closed(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -9500,10 +9574,11 @@ public machine test_guarded_crash_route_with_checked_condition_publishes_and_unk
     require_ok(!must_cond_res.ok && must_cond_res.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
 }
 
-public machine test_fixed_byte_window_reference_recast_publishes_and_fails_closed()
+public machine test_fixed_byte_window_reference_recast_publishes_and_fails_closed(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -11427,10 +11502,11 @@ public machine test_nested_record_slice_projected_field_read_and_write()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_registered_test_uses_its_satisfaction_edge_and_direct_progress()
+public machine test_registered_test_uses_its_satisfaction_edge_and_direct_progress(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -11497,10 +11573,11 @@ public machine test_registered_test_uses_its_satisfaction_edge_and_direct_progre
     require_ok(!waiting.result.ok && waiting.result.written == 0);
 }
 
-public machine test_registered_adapter_only_publishes_the_proven_test_call()
+public machine test_registered_adapter_only_publishes_the_proven_test_call(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -11657,10 +11734,11 @@ public machine test_registered_adapter_only_publishes_the_proven_test_call()
     require_ok(!bypass.result.ok && bypass.result.written == 0 && bufs.workspace.application_target == 0);
 }
 
-public machine test_sealed_stream_requires_the_resolved_owner_and_alpha_target()
+public machine test_sealed_stream_requires_the_resolved_owner_and_alpha_target(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {
-    mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;

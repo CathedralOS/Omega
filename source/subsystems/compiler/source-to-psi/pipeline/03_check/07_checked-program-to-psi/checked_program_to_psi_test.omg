@@ -1,3 +1,5 @@
+use {psi_artifact_codec}/publication/closed_module.omg;
+use production/publication/publication_checks.omg;
 use {lowered_program_names}/lowered_types.omg as facts;
 use {lowered_program_names}/publication_facts.omg as declarations;
 use applied_storage.omg as applications;
@@ -61,22 +63,27 @@ public machine test_provider_scope_matches_the_published_target()
     require_ok(|publisher|::validate_publication_custody(@custody));
 }
 
-public machine test_custody_checks_the_real_view_and_both_identity_words()
+public machine test_selection_custody_checks_the_whole_portable_identity()
     satisfies CheckedProgramToPsiTests::run
     crashes? Trap {
+    mutable semantic: |closed_module|::TerminalPsiIdentity;
+    semantic.vocabulary_marker = 143;
+    semantic.program_fingerprint[0] = 7;
+    let scope: |closed_module|::InvocationCodeScope = |closed_module|::InvocationCodeScope { .. };
+    let module: |closed_module|::ClosedTerminalModuleMeta = |closed_module|::closed_local(semantic, scope, 0, 0);
+    mutable owner: |closed_module|::TerminalExecutionIdentity = |closed_module|::closed_custody_identity(@module);
+    require_ok(|publication_checks|::owns_publication(|publisher|::SelectionOwner::Bound { identity: owner }, @module));
+    owner.semantic.program_fingerprint[31] = 1;
+    require_ok(!|publication_checks|::owns_publication(|publisher|::SelectionOwner::Bound { identity: owner }, @module));
+    owner.semantic = semantic;
+    owner.semantic.vocabulary_marker = 0;
+    require_ok(!|publication_checks|::owns_publication(|publisher|::SelectionOwner::Bound { identity: owner }, @module));
+    owner.semantic = semantic;
+    owner.invocation = |closed_module|::InvocationCodeScope { has_scope: true, owner_token: 8 };
+    require_ok(!|publication_checks|::owns_publication(|publisher|::SelectionOwner::Bound { identity: owner }, @module));
+    let private_module: |closed_module|::ClosedTerminalModuleMeta = |closed_module|::closed_local(semantic, owner.invocation, 0, 0);
+    require_ok(!|publication_checks|::owns_publication(|publisher|::SelectionOwner::Absent, @private_module));
     mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
-    custody.has_source_selections = true;
-    require_ok(|publisher|::validate_publication_custody(@custody));
-    custody.selections_owner_view_id = 2;
-    require_ok(!|publisher|::validate_publication_custody(@custody));
-    custody.selections_owner_view_id = custody.artifact_view_id;
-    custody.owner_custody_hi = 2;
-    require_ok(!|publisher|::validate_publication_custody(@custody));
-    custody.artifact_custody_hi = 2;
-    custody.artifact_custody_lo = 7;
-    require_ok(!|publisher|::validate_publication_custody(@custody));
-    custody.owner_custody_lo = 7;
-    require_ok(|publisher|::validate_publication_custody(@custody));
     custody.requires_anonymous_source = true;
     require_ok(!|publisher|::validate_publication_custody(@custody));
     custody.has_invocation_consent = true;
