@@ -1,42 +1,121 @@
-// One judgment owns a growing term arena and a fixed signature. A key
-// names a term under a particular sequence of binders. The same key also
-// names the child scope obtained by binding that term as a domain.
+// One drive owns both dense prefixes. A scope key is stable for the
+// entire drive. Completed results may evict one another without changing
+// the identity of a pending inference. Scope zero disables sharing.
 public data Slot [copy] {
     head: u64;
     previous: u64;
     parent: u64;
     term: u32;
-    inferred: bool8;
+    result_index: u64;
+    result: Key;
     ty: u32;
 }
 
-// Zero is the root scope and the miss sentinel. All other keys index the
-// current drive's dense prefix, starting at one. No clearing pass is needed.
+public data Key [copy] {
+    scope: u64;
+    term: u32;
+}
+
+public data State [copy] {
+    scopes: u64;
+    results: u64;
+}
+
 public machine request(
     slots: @mutable [Slot],
-    used: @mutable u64,
+    state: @mutable State,
     bindings: @[u32],
     term: u32
-) -> u64 {
-    extend(slots, used, bindings, 0, 0, term)
+) -> Key {
+    let scope: u64 = scope_for(slots, @mutable state.scopes, bindings, 0, 1);
+    Key { scope: scope, term: term }
 
-    machine extend(
+    machine scope_for(
         slots: @mutable [Slot],
         used: @mutable u64,
         bindings: @[u32],
         index: u64,
-        parent: u64,
-        term: u32
+        parent: u64
     ) -> u64
         requires index <= bindings.length
         terminates by bindings.length - index {
-        transition index < bindings.length {
-            false -> intern(slots, used, parent, term),
-            true -> {
-                let child: u64 = intern(slots, used, parent, bindings[index]);
-                transition child == 0 {
-                    true -> 0,
-                    false -> extend(slots, used, bindings, index + 1, child, term)
+        transition {
+            index == bindings.length -> parent,
+            _ -> {
+                let id: u64 = intern(slots, used, parent, bindings[index]);
+                transition id > 0 && id < 18446744073709551615u64 {
+                    true -> scope_for(slots, used, bindings, index + 1, id + 1),
+                    false -> 0
+                }
+            }
+        }
+    }
+}
+
+machine bucket_for(
+    key: Key,
+    size: u64
+) -> u64
+    requires size > 0
+    ensures result < size {
+    // Mix the scope independently. Within one scope, multiplication by
+    // an odd number preserves distinct low bits for power-of-two tables.
+    let salt: u64 = key.scope *% 11400714819323198485u64;
+    (salt ^ (salt >> 32u64) ^ ((key.term as u64) *% 5871781006564002453u64)) % size
+}
+
+public data Answer [copy] {
+    found: bool8;
+    ty: u32;
+}
+
+public machine lookup_type(
+    slots: @[Slot],
+    used: u64,
+    key: Key
+) -> Answer {
+    transition slots.length > 0 && key.scope > 0 && used <= slots.length {
+        false -> Answer { .. },
+        true -> {
+            let bucket: u64 = bucket_for(key, slots.length);
+            let index: u64 = slots[bucket].result_index;
+            match index < used && slots[index].result.scope == key.scope && slots[index].result.term == key.term {
+                true -> Answer { found: true, ty: slots[index].ty },
+                false -> Answer { .. }
+            }
+        }
+    }
+}
+
+public machine complete(
+    slots: @mutable [Slot],
+    state: @mutable State,
+    key: Key,
+    ty: u32
+) {
+    let count: u64 = state.results;
+    transition slots.length > 0 && key.scope > 0 && count <= slots.length {
+        false -> {},
+        true -> {
+            let bucket: u64 = bucket_for(key, slots.length);
+            // A reused buffer can contain arbitrary indices. Only the
+            // active prefix belongs to this drive. Reconstructing the old
+            // bucket also rules out a stale link into that prefix.
+            let old: u64 = slots[bucket].result_index;
+            let index: u64 = match old < count && bucket_for(slots[old].result, slots.length) == bucket {
+                true -> old,
+                false -> count
+            };
+            transition index < slots.length {
+                false -> {},
+                true -> {
+                    slots[index].result = key;
+                    slots[index].ty = ty;
+                    slots[bucket].result_index = index;
+                    state.results = match index == count {
+                        true -> index + 1,
+                        false -> count
+                    };
                 }
             }
         }
@@ -64,7 +143,6 @@ machine intern(
                     slots[count].previous = head;
                     slots[count].parent = parent;
                     slots[count].term = term;
-                    slots[count].inferred = false;
                     slots[bucket].head = count + 1;
                     $used = count + 1;
                     count + 1

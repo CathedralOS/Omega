@@ -154,7 +154,7 @@ public machine level_successor(
                                 next_len: len,
                                 unbound_param: 0u32
                             },
-                        _ -> push_node(nodes, len, LevelNode { tag: LEVEL_CONSTANT, payload: n.payload + 1u32, left: 0u32, right: 0u32 })
+                        _ -> intern_constant(nodes, len, n.payload + 1)
                     },
                 _ -> push_node(nodes, len, LevelNode { tag: LEVEL_SUCCESSOR, payload: 0u32, left: inner, right: 0u32 })
             }
@@ -177,17 +177,17 @@ public machine level_maximum(
 ) -> LevelAllocResult {
     let li: u64 = left as u64;
     let ri: u64 = right as u64;
-    match left < len && right < len && li < nodes.length && ri < nodes.length {
+    match (len as u64) <= nodes.length && left < len && right < len && li < nodes.length && ri < nodes.length {
         true -> {
             let ln: LevelNode = nodes[li];
             let rn: LevelNode = nodes[ri];
             match ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_CONSTANT {
                 true -> {
-                    let m: u32 = match ln.payload >= rn.payload {
-                        true -> ln.payload,
-                        _ -> rn.payload
+                    let maximum: u32 = match ln.payload >= rn.payload {
+                        true -> left,
+                        false -> right
                     };
-                    push_node(nodes, len, LevelNode { tag: LEVEL_CONSTANT, payload: m, left: 0u32, right: 0u32 })
+                    LevelAllocResult { status: LEVEL_OK, handle: maximum, next_len: len, .. }
                 },
                 _ -> push_node(nodes, len, LevelNode { tag: LEVEL_MAXIMUM, payload: 0u32, left: left, right: right })
             }

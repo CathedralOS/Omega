@@ -47,6 +47,8 @@ public machine test_mutual_family_parameters()
     terms[4] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
     terms[5] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0, c1: 0, .. };
     terms[6] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 1, .. };
+    terms[7] = |tw|::TermNode { tag: |tw|::TERM_SIGMA, c0: 1, c1: 1, .. };
+    terms[8] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 7, c1: 0, .. };
     mutable rows: [|tw|::Declaration; 5];
     rows[0] = |tw|::Declaration {
         ty: 6,
@@ -90,7 +92,11 @@ public machine test_mutual_family_parameters()
     require_true(members[1].indices.start == 2 && members[1].indices.end == 3 && storage[2] == 1);
     let short: u8 = check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..2]);
     require_true(short == |tc|::TYPE_ERR_STACK_OVERFLOW);
+    // Type 0 does not inhabit the parameter sort Type 0.
     rows[2].ty = 5;
+    require_true(check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    // Two and Sigma Two Two inhabit the same sort but are distinct types.
+    rows[2].ty = 8;
     require_true(check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]) == |blocks|::PARAMETER_MISMATCH);
     rows[2].ty = 0;
     require_true(check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]) == |blocks|::INVALID_BLOCK);
@@ -106,7 +112,7 @@ public machine test_mutual_family_parameters()
         mutable intern_slots: [|syntax|::Slot; 128];
         mutable reduction_args: [u32; 32];
 
-        mutable state: |blocks|::State = |blocks|::State { term_len: 7, level_len: 2, budget: |tw|::budget_default(), .. };
+        mutable state: |blocks|::State = |blocks|::State { term_len: 9, level_len: 2, budget: |tw|::budget_default(), .. };
         mutable ctx: [u32; 8];
         mutable frames_types: [|types|::Slot; 128];
         mutable frames: [|tc|::JudgmentFrame; 32];

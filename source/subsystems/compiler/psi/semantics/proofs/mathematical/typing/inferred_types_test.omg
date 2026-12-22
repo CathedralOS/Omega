@@ -28,16 +28,39 @@ machine assert_check(
 public machine test_scope_keys_follow_the_whole_binder_prefix()
     satisfies InferredTypesTests::run
     crashes? Trap {
-    mutable slots: [|types|::Slot; 5];
-    mutable used: u64 = 0;
+    mutable slots: [|types|::Slot; 3];
+    mutable state: |types|::State;
     let a: [u32; 2] = [4, 7];
     let b: [u32; 2] = [4, 9];
-    let first: u64 = |types|::request(@mutable slots[..], @mutable used, @a[..], 6);
-    let second: u64 = |types|::request(@mutable slots[..], @mutable used, @b[..], 6);
-    assert_check(first != 0 && second != 0 && first != second && used == 5);
-    assert_check(|types|::request(@mutable slots[..], @mutable used, @a[..], 6) == first);
-    assert_check(|types|::request(@mutable slots[..], @mutable used, @a[..], 8) == 0);
-    assert_check(|types|::request(@mutable slots[..], @mutable used, @b[..], 6) == second);
+    let c: [u32; 2] = [5, 7];
+    let first: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @a[..], 6);
+    let second: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @b[..], 6);
+    assert_check(first.scope != 0 && second.scope != 0 && first.scope != second.scope && state.scopes == 3);
+    |types|::complete(@mutable slots[..], @mutable state, first, 19);
+    assert_check(!|types|::lookup_type(@slots[..], state.results, second).found);
+    assert_check(|types|::request(@mutable slots[..], @mutable state, @c[..], 6).scope == 0);
+    let again: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @a[..], 6);
+    let hit: |types|::Answer = |types|::lookup_type(@slots[..], state.results, again);
+    assert_check(hit.found && hit.ty == 19);
+}
+
+public machine test_completed_result_replaces_only_its_bucket()
+    satisfies InferredTypesTests::run
+    crashes? Trap {
+    mutable slots: [|types|::Slot; 1];
+    mutable state: |types|::State;
+    let empty: [u32; 0] = [];
+    let outer: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @empty[..], 8);
+    let inner: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @empty[..], 0);
+    assert_check(!|types|::lookup_type(@slots[..], state.results, inner).found);
+    |types|::complete(@mutable slots[..], @mutable state, inner, 13);
+    assert_check(!|types|::lookup_type(@slots[..], state.results, outer).found);
+    |types|::complete(@mutable slots[..], @mutable state, outer, 0);
+    assert_check(state.results == 1 && !|types|::lookup_type(@slots[..], state.results, inner).found);
+    let hit: |types|::Answer = |types|::lookup_type(@slots[..], state.results, outer);
+    assert_check(hit.found && hit.ty == 0);
+    // The next judgment owns an empty prefix even when its storage is dirty.
+    assert_check(!|types|::lookup_type(@slots[..], 0, outer).found);
 }
 
 public machine test_repeated_endpoint_reuses_its_type_only_within_one_drive()
@@ -47,11 +70,14 @@ public machine test_repeated_endpoint_reuses_its_type_only_within_one_drive()
     mutable terms: [|tw|::TermNode; 32];
     terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
     terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    terms[2] = |tw|::TermNode { tag: |tw|::TERM_ID, c0: 0, c1: 1, c2: 1, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 2, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 3, c1: 1, .. };
+    terms[5] = |tw|::TermNode { tag: |tw|::TERM_ID, c0: 0, c1: 4, c2: 4, .. };
     let direct: |tc|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..0]);
     let shared: |tc|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..]);
     assert_check(direct.status == |tc|::TYPE_OK && shared.status == |tc|::TYPE_OK);
-    assert_check(shared.next_term_len < direct.next_term_len);
+    assert_check(shared.budget.remaining_steps > direct.budget.remaining_steps);
     let size: u64 = shared.next_term_len as u64;
     transition size <= 32 {
         false -> {
@@ -88,13 +114,13 @@ machine infer(
         @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         terms,
-        3,
+        6,
         @mutable levels[..],
         0,
         @decls[..],
         @empty[..],
         0,
-        |tc|::Judgment::Infer { term: 2 },
+        |tc|::Judgment::Infer { term: 5 },
         |tw|::budget_default(),
         @mutable ctx[..],
         slots,
