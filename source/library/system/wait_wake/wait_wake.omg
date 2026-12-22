@@ -26,4 +26,15 @@ public boundary trait AtomicWaitWake {
         limit: u64
     ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake;
+
+    // Atomically wakes every waiter currently parked on `word`.
+    // Multi-waiter epoch and barrier broadcasts must use `wake_all` rather than
+    // a counted `wake_many(worker_count)`: on LIFO wait queues (Darwin ulock,
+    // Windows WaitOnAddress), fast workers that finish the new epoch and re-park
+    // on the same word can steal single-wake notifications from slower waiters
+    // still parked on the previous epoch.
+    machine wake_all(
+        word: @AtomicU64
+    ) -> |core_wait|::WakeCount
+        reaches |core_wait|::WaitWake;
 }

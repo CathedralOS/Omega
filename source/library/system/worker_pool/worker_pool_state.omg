@@ -14,7 +14,7 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 //   1. Coordinator waits until `active_workers == 0` (previous batch drained).
 //   2. Coordinator publishes `next_ticket = 0`, `ticket_limit = N`, `task_kind`,
 //      `task_arg`, `active_workers = worker_count`, then increments `epoch` and
-//      calls `AtomicWaitWake::wake_many(@state.epoch, worker_count)`.
+//      calls `AtomicWaitWake::wake_all(@state.epoch)`.
 //   3. Each worker wakes on `epoch != seen_epoch`, claims tickets via lock-free
 //      `next_ticket.fetch_add(1, ReceivePublish)` until `ticket >= ticket_limit`,
 //      then decrements `active_workers`. The last worker (`prev == 1`) wakes

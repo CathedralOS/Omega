@@ -144,6 +144,10 @@ pub enum Effect<'a> {
     StoreTokenInShared,
     PassTokenToForeign,
     ExternalBlock,
+    /// Blocking OS wait reaching `core::WaitWake` outside the sealed `omega::core`
+    /// linear synchronization primitives. Unlike external I/O, holding any live
+    /// synchronization token across an unchecked `WaitWake` wait fails closed.
+    InternalWaitWake,
     ExternalSuspend,
     /// Cooperative activation parking (`activation::park`, `park_shared`,
     /// `park_mutable`) returns control to Omega scheduler code and cannot
@@ -175,6 +179,7 @@ pub enum Failure {
     BackEdge,
     Escape,
     TokenSuspend,
+    UncheckedWaitWake,
     MaskedWait,
     UnknownCallback,
     Cycle,
@@ -207,11 +212,19 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
             }
             Effect::RecoverableCrash if has_sync_token => return Err((site, Failure::Crash)),
             Effect::UnrankedBackEdge if !live.is_empty() => return Err((site, Failure::BackEdge)),
-            Effect::ExternalBlock | Effect::ExternalSuspend | Effect::InternalSuspend if masked => {
+            Effect::ExternalBlock
+            | Effect::InternalWaitWake
+            | Effect::ExternalSuspend
+            | Effect::InternalSuspend
+                if masked =>
+            {
                 return Err((site, Failure::MaskedWait));
             }
             Effect::InternalSuspend if has_sync_token => {
                 return Err((site, Failure::TokenSuspend));
+            }
+            Effect::InternalWaitWake if has_sync_token => {
+                return Err((site, Failure::UncheckedWaitWake));
             }
             Effect::UnknownCallback => return Err((site, Failure::UnknownCallback)),
             Effect::Wait(ref wait) => std::slice::from_ref(wait),
@@ -222,6 +235,7 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
             | Effect::RecoverableCrash
             | Effect::UnrankedBackEdge
             | Effect::ExternalBlock
+            | Effect::InternalWaitWake
             | Effect::ExternalSuspend
             | Effect::InternalSuspend => &[],
         };
@@ -826,6 +840,17 @@ mod tests {
         assert_eq!(verify(&[site(&guard, ExternalSuspend)]), Ok(()));
         assert_eq!(
             verify(&[site(&mask, ExternalSuspend)]),
+            Err((0, Failure::MaskedWait))
+        );
+        // Raw WaitWake outside sealed core primitives fails closed while holding
+        // any live synchronization token, and forbids masked execution.
+        assert_eq!(verify(&[site(&[], Effect::InternalWaitWake)]), Ok(()));
+        assert_eq!(
+            verify(&[site(&guard, Effect::InternalWaitWake)]),
+            Err((0, Failure::UncheckedWaitWake))
+        );
+        assert_eq!(
+            verify(&[site(&mask, Effect::InternalWaitWake)]),
             Err((0, Failure::MaskedWait))
         );
 

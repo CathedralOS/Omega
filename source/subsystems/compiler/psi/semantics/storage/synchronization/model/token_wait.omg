@@ -134,6 +134,7 @@ public const WAIT_CYCLE: u32 = 11u32;
 public const TOKEN_SUSPEND: u32 = 12u32;
 public const CIRCULAR_COMPLETION: u32 = 13u32;
 public const CAPACITY_EXHAUSTED: u32 = 14u32;
+public const UNCHECKED_WAIT_WAKE: u32 = 15u32;
 public const UNPROVED: u32 = 3u32;
 
 public machine held_role_of_kind(
@@ -178,6 +179,7 @@ public data LiveToken [copy] {
     may_block: bool8;
     may_suspend: bool8;
     internal_suspend: bool8;
+    internal_wait_wake: bool8;
     internal_wait: bool8;
     target: PlacePath;
     target_role: u64;
@@ -199,12 +201,17 @@ machine local_rule(
                             match token.stored_shared || token.passed_foreign {
                                 true -> TOKEN_ESCAPE,
                                 false ->
-                                    match token.kind == INTERRUPT_MASK_GUARD && (token.may_block || token.may_suspend || token.internal_suspend) {
+                                    match token.kind == INTERRUPT_MASK_GUARD && (token.may_block || token.may_suspend || token.internal_suspend
+                                            || token.internal_wait_wake) {
                                         true -> MASKED_BLOCKING,
                                         false ->
-                                            match token.internal_suspend && !is_task_obligation(token.kind) {
-                                                true -> TOKEN_SUSPEND,
-                                                false -> PROVED
+                                            match token.internal_wait_wake && !is_task_obligation(token.kind) {
+                                                true -> UNCHECKED_WAIT_WAKE,
+                                                false ->
+                                                    match token.internal_suspend && !is_task_obligation(token.kind) {
+                                                        true -> TOKEN_SUSPEND,
+                                                        false -> PROVED
+                                                    }
                                             }
                                     }
                             }

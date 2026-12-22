@@ -186,6 +186,14 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
             }
         }
     }
+
+    machine wake_all(
+        word: @AtomicU64
+    ) -> |core_wait|::WakeCount
+        reaches |core_wait|::WaitWake {
+        WindowsWaitWakeIo::atomic_wake_by_address_all(word);
+        |core_wait|::WakeCount::Unreported
+    }
 }
 
 machine notify_atomic_word(

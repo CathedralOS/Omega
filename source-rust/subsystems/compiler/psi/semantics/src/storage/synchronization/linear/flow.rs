@@ -730,6 +730,26 @@ impl Analysis<'_> {
         (!machines.is_empty()).then_some(machines)
     }
 
+    fn reaches_wait_wake(&self, reach: &[semantic_vocabulary::ServiceId]) -> bool {
+        for service_id in reach {
+            let Some(service) = self.module.service(*service_id) else {
+                return true;
+            };
+            if self.module.is_core_wait_wake_service(service) {
+                return true;
+            }
+            for parent in &service.parents {
+                let Some(row) = self.module.service(*parent) else {
+                    return true;
+                };
+                if self.module.is_core_wait_wake_service(row) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn pure_callback_contract(
         &self,
         contract_id: semantic_vocabulary::CallableContractId,
@@ -1671,7 +1691,17 @@ impl Analysis<'_> {
                 );
                 if let Some(declaration) = &boundary.declaration {
                     if declaration.source.published_may_block {
-                        record(Action::Block);
+                        let reaches_wait_wake = self
+                            .reaches_wait_wake(&boundary.fixed_service_reach)
+                            || self.reaches_wait_wake(&boundary.published_service_ceiling)
+                            || boundary
+                                .owning_service
+                                .is_some_and(|service_id| self.reaches_wait_wake(&[service_id]));
+                        if reaches_wait_wake {
+                            record(Action::InternalWaitWake);
+                        } else {
+                            record(Action::Block);
+                        }
                     }
                     if is_internal_park {
                         record(Action::InternalPark);

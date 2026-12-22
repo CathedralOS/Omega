@@ -182,6 +182,15 @@ public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
             }
         }
     }
+
+    machine wake_all(
+        word: @AtomicU64
+    ) -> |core_wait|::WakeCount
+        reaches |core_wait|::WaitWake {
+        // UL_COMPARE_AND_WAIT64 | ULF_WAKE_ALL | ULF_NO_ERRNO = 5 | 256 | 16777216 = 16777477
+        let _status: i32 = DarwinUlockIo::atomic_ulock_wake(16777477u32, word, 0u64);
+        |core_wait|::WakeCount::Unreported
+    }
 }
 
 machine notify_atomic_word(

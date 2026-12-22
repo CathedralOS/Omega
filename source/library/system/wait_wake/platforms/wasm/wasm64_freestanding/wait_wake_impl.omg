@@ -85,4 +85,15 @@ public Wasm64FreestandingAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
             false -> |core_wait|::WakeCount::Unreported
         }
     }
+
+    machine wake_all(
+        word: @AtomicU64
+    ) -> |core_wait|::WakeCount
+        reaches |core_wait|::WaitWake {
+        let woken: i32 = |wasm_prim|::WasmThreads::atomic_notify(word, 4294967295u32);
+        transition woken >= 0i32 {
+            true -> |core_wait|::WakeCount::Known { count: woken as u64 },
+            false -> |core_wait|::WakeCount::Unreported
+        }
+    }
 }

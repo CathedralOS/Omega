@@ -152,4 +152,11 @@ public LinuxArm64AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
             |linux_wait|::wake_result(LinuxArm64FutexIo::atomic_futex_wake(word, 129i32, count, 0u64, 0u64, 0u32))
         }
     }
+
+    machine wake_all(
+        word: @AtomicU64
+    ) -> |core_wait|::WakeCount
+        reaches |core_wait|::WaitWake {
+        |linux_wait|::wake_result(LinuxArm64FutexIo::atomic_futex_wake(word, 129i32, 2147483647i32, 0u64, 0u64, 0u32))
+    }
 }
