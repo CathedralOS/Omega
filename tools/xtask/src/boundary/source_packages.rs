@@ -328,6 +328,11 @@ impl Packages<'_> {
 // Cross-owner data inputs are explicit. In particular, the build model and
 // artifact store are leaf packages, not the Build driver or its evaluators.
 const SHARED_INPUTS: &[(&str, &str)] = &[
+    // Checked arithmetic declarations are built in the kernel term arena.
+    (
+        "source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic",
+        "source/subsystems/compiler/psi/semantics/proofs/mathematical/term/arena",
+    ),
     (
         "source/subsystems/compiler/source-to-psi",
         "source/subsystems/compiler/psi/layouts/geometry",
@@ -471,4 +476,26 @@ fn fixed_layout_consumers_share_integer_geometry_without_opening_semantics() {
         assert!(!packages.permits_dependency(&file, semantics, None));
     }
     assert!(!packages.permits_dependency(&format!("{schema}/build.omg"), &integers, None));
+}
+
+#[test]
+fn arithmetic_builders_share_only_the_kernel_term_arena() {
+    let kernel = "source/subsystems/compiler/psi/semantics/proofs/mathematical";
+    let division = format!("{kernel}/arithmetic/division_and_remainder");
+    let integer = format!("{kernel}/arithmetic/integer_arithmetic");
+    let arena = format!("{kernel}/term/arena");
+    let typing = format!("{kernel}/typing");
+    let manifests = [&division, &integer, &arena, &typing].map(|directory| Module {
+        file: format!("{directory}/build.omg"),
+        imports: vec![],
+        product: None,
+        paths: vec![],
+    });
+    let packages = Packages::collect(&manifests);
+    let file = format!("{division}/div_proof_arena.omg");
+    assert!(packages.permits_dependency(&file, &arena, Some("terms_and_whnf.omg")));
+    assert!(packages.permits_dependency(&format!("{division}/build.omg"), &arena, None));
+    assert!(!packages.permits_dependency(&file, &integer, None));
+    assert!(!packages.permits_dependency(&file, &typing, None));
+    assert!(!packages.permits_dependency(&format!("{typing}/build.omg"), &arena, None));
 }

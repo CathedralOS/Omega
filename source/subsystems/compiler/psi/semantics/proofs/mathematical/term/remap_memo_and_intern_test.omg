@@ -1,6 +1,6 @@
-use term/terms_and_whnf.omg as tw;
-use typing/inferred_types.omg as it;
-use remap_memo.omg as remap;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/handles.omg;
+use {psi_mathematical_term_arena}/remap_memo.omg as remap;
 use term_syntax_table.omg as syntax;
 
 public data RemapInternTestBufs {
@@ -31,8 +31,8 @@ public machine test_remap_memo_reuses_dirty_storage()
     crashes? Trap {
     mutable slots: [|remap|::RemapSlot; 3];
     mutable used: u64 = 0;
-    let term: |it|::GenHandle = |it|::GenHandle { index: 4000, generation: 7 };
-    let fresh: |it|::GenHandle = |it|::GenHandle { index: 4000, generation: 8 };
+    let term: |handles|::GenHandle = |handles|::GenHandle { index: 4000, generation: 7 };
+    let fresh: |handles|::GenHandle = |handles|::GenHandle { index: 4000, generation: 8 };
     let outer: |remap|::Scope = |remap|::Scope { depth: 1, lift: 0 };
     let inner: |remap|::Scope = |remap|::Scope { depth: 2, lift: 0 };
     let lift: |remap|::Scope = |remap|::Scope { depth: 1, lift: 2 };
@@ -143,9 +143,9 @@ public machine test_remap_memo_uses_every_slot_for_shared_scopes()
         transition i < 120 {
             false -> {},
             true -> {
-                let key: |it|::GenHandle = |it|::GenHandle { index: 4000 + (i % 80), generation: 1 };
+                let key: |handles|::GenHandle = |handles|::GenHandle { index: 4000 + (i % 80), generation: 1 };
                 let scope: |remap|::Scope = |remap|::Scope { depth: i / 80, lift: 0 };
-                let mapped: |it|::GenHandle = |it|::GenHandle { index: i, generation: 2 };
+                let mapped: |handles|::GenHandle = |handles|::GenHandle { index: i, generation: 2 };
                 assert_check(|remap|::rm_put(count, rows, key, scope, mapped) == |remap|::RM_OK);
                 fill(rows, count, i + 1)
             }
@@ -163,7 +163,7 @@ public machine test_remap_memo_uses_every_slot_for_shared_scopes()
         transition i < 120 {
             false -> {},
             true -> {
-                let key: |it|::GenHandle = |it|::GenHandle { index: 4000 + (i % 80), generation: 1 };
+                let key: |handles|::GenHandle = |handles|::GenHandle { index: 4000 + (i % 80), generation: 1 };
                 let scope: |remap|::Scope = |remap|::Scope { depth: i / 80, lift: 0 };
                 let hit: |remap|::RemapLookup = |remap|::rm_get(count, rows, key, scope);
                 assert_check(hit.found && hit.result.index == i && hit.result.generation == 2);

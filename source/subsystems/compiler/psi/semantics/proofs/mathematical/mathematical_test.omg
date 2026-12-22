@@ -1,22 +1,22 @@
 use typing/delta_congruence.omg as delta;
 use proof_evidence/signature_prefixes.omg as prefixes;
-use term/levels.omg as lv;
-use term/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/levels.omg as lv;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use typing/inductive.omg as ind;
 use typing/strict_and_conversion.omg as sc;
 use term/batch_and_abstraction.omg as ba;
 use typing/typing_and_conversion.omg as tc;
 use proof_evidence/signature_and_proof_evidence.omg as evidence;
 use typing/plain_and_indexed_data.omg as plain_idx;
-use typing/inferred_types.omg as it;
 use {psi_mathematical_binary_arithmetic}/binary_numerals.omg as bin_num;
+use {psi_mathematical_term_arena}/handles.omg;
 use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as bin_bridge;
 use {psi_mathematical_division_and_remainder}/division_and_remainder.omg as div_rem;
 use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as ieee_bit;
 use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as ieee_ord;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core;
 use term/quotient_and_levels/quotient_family_laws.omg as quot_laws;
-use remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use term/structural_equality.omg as seq_eq;
 use term_syntax_table.omg as tst;
 
@@ -3903,8 +3903,8 @@ public machine test_indexed_data_layout_sigma_and_builders()
 public machine test_remap_memo_distinguishes_scopes()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
-    let term_ok: |it|::GenHandle = |it|::GenHandle { index: 3u32, generation: 1u32 };
-    let mapped_ok: |it|::GenHandle = |it|::GenHandle { index: 9u32, generation: 2u32 };
+    let term_ok: |handles|::GenHandle = |handles|::GenHandle { index: 3u32, generation: 1u32 };
+    let mapped_ok: |handles|::GenHandle = |handles|::GenHandle { index: 9u32, generation: 2u32 };
     mutable memo_slots: [|rm|::RemapSlot; 4];
     mutable used: u64 = 0;
     require_true(|rm|::rm_put(@mutable used, @mutable memo_slots[..], term_ok, |rm|::Scope { depth: 1u32, lift: 0 }, mapped_ok) == |rm|::RM_OK);

@@ -1,0 +1,5 @@
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_mathematical_term_arena" };
+}

@@ -1,11 +1,6 @@
-// Self-contained zero-allocation proof-term arena, declaration table,
-// de Bruijn verifier, assumption-closure counter, and checked-prefix tier
-// overlay mirroring `arithmetic.rs` (`CheckedIntegerPrefix`, `IntegerTheoryTier`)
-// for the `division_and_remainder` proof layers.
-//
-// Strictly adheres to `bootstrap/omega/SUBSET.md`: monomorphic records, flat
-// arrays, bounded `terminates by` loops, zero external dependencies, and zero
-// `crashes?` in library machines.
+// Division declarations and prefix checks use kernel terms directly.
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/levels.omg;
 
 public const DIV_STATUS_OK: u8 = 0u8;
 public const DIV_STATUS_ARENA_FULL: u8 = 1u8;
@@ -20,31 +15,8 @@ public const DIV_STATUS_STACK_OVERFLOW: u8 = 9u8;
 
 public const DIV_TERM_CAPACITY: u64 = 4096u64;
 public const DIV_DECL_CAPACITY: u64 = 256u64;
-public const DIV_WORK_STACK_CAPACITY: u64 = 128u64;
 public const DIV_U32_SENTINEL: u32 = 4294967295u32;
 public const DIV_ASSUMPTION_ERR: u64 = 18446744073709551615u64;
-
-// Proof-term AST tags matching mathematical-kernel `Term` variants 1:1.
-public const PROOF_TERM_DUMMY: u8 = 0u8;
-public const PROOF_TERM_VARIABLE: u8 = 1u8;
-public const PROOF_TERM_SORT_TYPE: u8 = 2u8;
-public const PROOF_TERM_PI: u8 = 3u8;
-public const PROOF_TERM_LAMBDA: u8 = 4u8;
-public const PROOF_TERM_APPLY: u8 = 5u8;
-public const PROOF_TERM_SIGMA: u8 = 6u8;
-public const PROOF_TERM_PAIR: u8 = 7u8;
-public const PROOF_TERM_FST: u8 = 8u8;
-public const PROOF_TERM_SND: u8 = 9u8;
-public const PROOF_TERM_TWO: u8 = 10u8;
-public const PROOF_TERM_TWO_ZERO: u8 = 11u8;
-public const PROOF_TERM_TWO_ONE: u8 = 12u8;
-public const PROOF_TERM_CASE_TWO: u8 = 13u8;
-public const PROOF_TERM_ID: u8 = 14u8;
-public const PROOF_TERM_REFL: u8 = 15u8;
-public const PROOF_TERM_ID_ELIM: u8 = 16u8;
-public const PROOF_TERM_EMPTY: u8 = 17u8;
-public const PROOF_TERM_EMPTY_ELIM: u8 = 18u8;
-public const PROOF_TERM_CONSTANT: u8 = 21u8;
 
 // Declaration kind tags matching mathematical-kernel `DeclarationKind`.
 public const PROOF_DECL_DEFINITION: u8 = 0u8;
@@ -80,15 +52,6 @@ public const TIER_DIV_BITWISE: u8 = 5u8;
 public const TIER_IEEE_ARITH: u8 = 6u8;
 public const TIER_IEEE_DIV_SQRT: u8 = 7u8;
 
-public data ProofTermNode [copy] {
-    tag: u8;
-    payload: u32;
-    first_child: u32;
-    second_child: u32;
-    third_child: u32;
-    fourth_child: u32;
-}
-
 public data ProofDeclaration [copy] {
     level_arity: u32;
     type_term: u32;
@@ -101,7 +64,7 @@ public data ProofDeclaration [copy] {
 }
 
 public data DivProofArena {
-    terms: [ProofTermNode; 4096];
+    terms: [|tw|::TermNode; 4096];
     term_count: u64;
     declarations: [ProofDeclaration; 256];
     declaration_count: u64;
@@ -266,7 +229,7 @@ public machine div_theory_reset(
 
 public machine div_push_term(
     arena: @mutable DivProofArena,
-    node: ProofTermNode
+    node: |tw|::TermNode
 ) -> u32 {
     match arena.status == DIV_STATUS_OK {
         false -> DIV_U32_SENTINEL,
@@ -277,10 +240,17 @@ public machine div_push_term(
                     DIV_U32_SENTINEL
                 },
                 false -> {
-                    let slot_index: u64 = arena.term_count;
-                    arena.terms[slot_index] = node;
-                    arena.term_count = slot_index + 1u64;
-                    slot_index as u32
+                    let result: |tw|::TermOpResult = |tw|::term_push(@mutable arena.terms[..], arena.term_count as u32, node);
+                    match result.status == |tw|::KERNEL_OK {
+                        false -> {
+                            arena.status = DIV_STATUS_ARENA_FULL;
+                            DIV_U32_SENTINEL
+                        },
+                        true -> {
+                            arena.term_count = result.next_len as u64;
+                            result.handle
+                        }
+                    }
                 }
             }
     }
@@ -311,17 +281,17 @@ public machine div_push_declaration(
 public machine div_get_term(
     arena: @DivProofArena,
     handle: u32
-) -> ProofTermNode {
+) -> |tw|::TermNode {
     let index_u64: u64 = handle as u64;
     match index_u64 < arena.term_count && index_u64 < DIV_TERM_CAPACITY {
         true -> arena.terms[index_u64],
-        false -> ProofTermNode {
-                tag: PROOF_TERM_DUMMY,
+        false -> |tw|::TermNode {
+                tag: |tw|::TERM_DUMMY,
                 payload: 0u32,
-                first_child: 0u32,
-                second_child: 0u32,
-                third_child: 0u32,
-                fourth_child: 0u32
+                c0: 0u32,
+                c1: 0u32,
+                c2: 0u32,
+                c3: 0u32
             }
     }
 }
@@ -351,51 +321,21 @@ public machine term_variable(
     arena: @mutable DivProofArena,
     index: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_VARIABLE,
-            payload: index,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: index, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_sort_type(
     arena: @mutable DivProofArena,
     level: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_SORT_TYPE,
-            payload: level,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_SORT, payload: |levels|::SORT_TYPE as u32, c0: level, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_constant_zero(
     arena: @mutable DivProofArena,
     declaration_index: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_CONSTANT,
-            payload: declaration_index,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: declaration_index, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_constant_level(
@@ -403,17 +343,7 @@ public machine term_constant_level(
     declaration_index: u32,
     level_value: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_CONSTANT,
-            payload: declaration_index,
-            first_child: level_value,
-            second_child: 1u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: declaration_index, c0: level_value, c1: 1u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_pi(
@@ -421,17 +351,7 @@ public machine term_pi(
     domain_term: u32,
     codomain_term: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_PI,
-            payload: 0u32,
-            first_child: domain_term,
-            second_child: codomain_term,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_PI, payload: 0u32, c0: domain_term, c1: codomain_term, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_lambda(
@@ -439,17 +359,7 @@ public machine term_lambda(
     domain_term: u32,
     body_term: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_LAMBDA,
-            payload: 0u32,
-            first_child: domain_term,
-            second_child: body_term,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_LAMBDA, payload: 0u32, c0: domain_term, c1: body_term, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_apply(
@@ -457,17 +367,7 @@ public machine term_apply(
     function_term: u32,
     argument_term: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_APPLY,
-            payload: 0u32,
-            first_child: function_term,
-            second_child: argument_term,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_APPLY, payload: 0u32, c0: function_term, c1: argument_term, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_apply1(
@@ -517,29 +417,19 @@ public machine term_apply4(
 public machine term_two(
     arena: @mutable DivProofArena
 ) -> u32 {
-    div_push_term(arena, ProofTermNode { tag: PROOF_TERM_TWO, payload: 0u32, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_TWO, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_two_zero(
     arena: @mutable DivProofArena
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_TWO_ZERO,
-            payload: 0u32,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_two_one(
     arena: @mutable DivProofArena
 ) -> u32 {
-    div_push_term(arena, ProofTermNode { tag: PROOF_TERM_TWO_ONE, payload: 0u32, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_case_two(
@@ -549,17 +439,7 @@ public machine term_case_two(
     one_branch: u32,
     scrutinee_term: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_CASE_TWO,
-            payload: 0u32,
-            first_child: motive_term,
-            second_child: zero_branch,
-            third_child: one_branch,
-            fourth_child: scrutinee_term
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_CASE_TWO, payload: 0u32, c0: motive_term, c1: zero_branch, c2: one_branch, c3: scrutinee_term })
 }
 
 public machine term_id(
@@ -568,17 +448,7 @@ public machine term_id(
     left_term: u32,
     right_term: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_ID,
-            payload: 0u32,
-            first_child: carrier_type,
-            second_child: left_term,
-            third_child: right_term,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_ID, payload: 0u32, c0: carrier_type, c1: left_term, c2: right_term, c3: 0u32 })
 }
 
 public machine term_refl(
@@ -586,17 +456,7 @@ public machine term_refl(
     carrier_type: u32,
     value_term: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_REFL,
-            payload: 0u32,
-            first_child: carrier_type,
-            second_child: value_term,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_REFL, payload: 0u32, c0: carrier_type, c1: value_term, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_pair(
@@ -604,57 +464,27 @@ public machine term_pair(
     first_term: u32,
     second_term: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_PAIR,
-            payload: 0u32,
-            first_child: first_term,
-            second_child: second_term,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_PAIR, payload: 0u32, c0: first_term, c1: second_term, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_fst(
     arena: @mutable DivProofArena,
     pair_term: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_FST,
-            payload: 0u32,
-            first_child: pair_term,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_FST, payload: 0u32, c0: pair_term, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_snd(
     arena: @mutable DivProofArena,
     pair_term: u32
 ) -> u32 {
-    div_push_term(
-        arena,
-        ProofTermNode {
-            tag: PROOF_TERM_SND,
-            payload: 0u32,
-            first_child: pair_term,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_SND, payload: 0u32, c0: pair_term, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_empty(
     arena: @mutable DivProofArena
 ) -> u32 {
-    div_push_term(arena, ProofTermNode { tag: PROOF_TERM_EMPTY, payload: 0u32, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
+    div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_EMPTY, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 // --- Pi-Binder Stripping, Conclusion Classification, Closedness, and Prefix Seal ---
@@ -681,8 +511,8 @@ machine peel_pi_binders_step(
                         conclusion_term: current_term
                     },
                 false -> {
-                    let node: ProofTermNode = arena.terms[term_index];
-                    match node.tag == PROOF_TERM_PI {
+                    let node: |tw|::TermNode = arena.terms[term_index];
+                    match node.tag == |tw|::TERM_PI {
                         false -> PiStripResult {
                                 valid: true,
                                 binder_count: binder_count,
@@ -695,7 +525,7 @@ machine peel_pi_binders_step(
                                         binder_count: binder_count,
                                         conclusion_term: current_term
                                     },
-                                false -> peel_pi_binders_step(arena, node.second_child, binder_count + 1u8, remaining_steps - 1u64)
+                                false -> peel_pi_binders_step(arena, node.c1, binder_count + 1u8, remaining_steps - 1u64)
                             }
                     }
                 }
@@ -716,19 +546,19 @@ public machine classify_div_conclusion(
     base_handles: DivBaseHandles,
     conclusion_term: u32
 ) -> u8 {
-    let node: ProofTermNode = div_get_term(arena, conclusion_term);
-    match node.tag {
-        17u8 -> CONCLUSION_EMPTY,
-        21u8 ->
+    let node: |tw|::TermNode = div_get_term(arena, conclusion_term);
+    transition {
+        node.tag == |tw|::TERM_EMPTY -> CONCLUSION_EMPTY,
+        node.tag == |tw|::TERM_CONSTANT ->
             match node.payload == base_handles.int_type || node.payload == base_handles.nat {
                 true -> CONCLUSION_VALUE_TYPE,
                 false -> CONCLUSION_GENERIC
             },
-        10u8 -> CONCLUSION_VALUE_TYPE,
-        2u8 -> CONCLUSION_VALUE_TYPE,
-        14u8 -> {
-            let carrier_node: ProofTermNode = div_get_term(arena, node.first_child);
-            match carrier_node.tag == PROOF_TERM_CONSTANT {
+        node.tag == |tw|::TERM_TWO -> CONCLUSION_VALUE_TYPE,
+        node.tag == |tw|::TERM_SORT -> CONCLUSION_VALUE_TYPE,
+        node.tag == |tw|::TERM_ID -> {
+            let carrier_node: |tw|::TermNode = div_get_term(arena, node.c0);
+            match carrier_node.tag == |tw|::TERM_CONSTANT {
                 false -> CONCLUSION_GENERIC,
                 true ->
                     match carrier_node.payload == base_handles.int_type {
@@ -741,13 +571,13 @@ public machine classify_div_conclusion(
                     }
             }
         },
-        5u8 -> {
-            let head_apply: ProofTermNode = div_get_term(arena, node.first_child);
-            match head_apply.tag == PROOF_TERM_APPLY {
+        node.tag == |tw|::TERM_APPLY -> {
+            let head_apply: |tw|::TermNode = div_get_term(arena, node.c0);
+            match head_apply.tag == |tw|::TERM_APPLY {
                 false -> CONCLUSION_GENERIC,
                 true -> {
-                    let relation_node: ProofTermNode = div_get_term(arena, head_apply.first_child);
-                    match relation_node.tag == PROOF_TERM_CONSTANT {
+                    let relation_node: |tw|::TermNode = div_get_term(arena, head_apply.c0);
+                    match relation_node.tag == |tw|::TERM_CONSTANT {
                         false -> CONCLUSION_GENERIC,
                         true ->
                             match relation_node.payload == base_handles.int_le {
@@ -766,311 +596,57 @@ public machine classify_div_conclusion(
     }
 }
 
-machine verify_term_closed_loop(
-    arena: @DivProofArena,
-    declaration_limit: u32,
-    work_handles: @mutable [u32],
-    work_depths: @mutable [u32],
-    stack_length: u64,
-    remaining_steps: u64
-) -> u8
-    requires work_handles.length >= 4u64 && work_depths.length >= work_handles.length
-    terminates by remaining_steps {
-    transition stack_length == 0u64 {
-        true -> DIV_STATUS_OK,
-        false ->
-            match remaining_steps == 0u64 {
-                true -> DIV_STATUS_STACK_OVERFLOW,
-                false -> {
-                    let top_slot: u64 = stack_length - 1u64;
-                    match top_slot >= work_handles.length {
-                        true -> DIV_STATUS_STACK_OVERFLOW,
-                        false -> {
-                            let current_handle: u32 = work_handles[top_slot];
-                            let current_depth: u32 = work_depths[top_slot];
-                            let popped_length: u64 = top_slot;
-                            let handle_u64: u64 = current_handle as u64;
-                            match handle_u64 >= arena.term_count || handle_u64 >= DIV_TERM_CAPACITY {
-                                true -> DIV_STATUS_INVALID_HANDLE,
-                                false -> {
-                                    let node: ProofTermNode = arena.terms[handle_u64];
-                                    match node.tag {
-                                        0u8 -> DIV_STATUS_INVALID_HANDLE,
-                                        1u8 ->
-                                            match node.payload < current_depth {
-                                                true ->
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                false -> DIV_STATUS_UNBOUND_REFERENCE
-                                            },
-                                        21u8 ->
-                                            match node.payload < declaration_limit {
-                                                true ->
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                false -> DIV_STATUS_UNBOUND_REFERENCE
-                                            },
-                                        2u8 ->
-                                            verify_term_closed_loop(arena, declaration_limit, work_handles, work_depths, popped_length, remaining_steps - 1u64),
-                                        10u8 ->
-                                            verify_term_closed_loop(arena, declaration_limit, work_handles, work_depths, popped_length, remaining_steps - 1u64),
-                                        11u8 ->
-                                            verify_term_closed_loop(arena, declaration_limit, work_handles, work_depths, popped_length, remaining_steps - 1u64),
-                                        12u8 ->
-                                            verify_term_closed_loop(arena, declaration_limit, work_handles, work_depths, popped_length, remaining_steps - 1u64),
-                                        17u8 ->
-                                            verify_term_closed_loop(arena, declaration_limit, work_handles, work_depths, popped_length, remaining_steps - 1u64),
-                                        3u8 ->
-                                            match popped_length > work_handles.length - 2u64 || current_depth >= 1000000u32 {
-                                                true -> DIV_STATUS_STACK_OVERFLOW,
-                                                false -> {
-                                                    work_handles[popped_length] = node.first_child;
-                                                    work_depths[popped_length] = current_depth;
-                                                    work_handles[popped_length + 1u64] = node.second_child;
-                                                    work_depths[popped_length + 1u64] = current_depth + 1u32;
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length + 2u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                }
-                                            },
-                                        4u8 ->
-                                            match popped_length > work_handles.length - 2u64 || current_depth >= 1000000u32 {
-                                                true -> DIV_STATUS_STACK_OVERFLOW,
-                                                false -> {
-                                                    work_handles[popped_length] = node.first_child;
-                                                    work_depths[popped_length] = current_depth;
-                                                    work_handles[popped_length + 1u64] = node.second_child;
-                                                    work_depths[popped_length + 1u64] = current_depth + 1u32;
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length + 2u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                }
-                                            },
-                                        6u8 ->
-                                            match popped_length > work_handles.length - 2u64 || current_depth >= 1000000u32 {
-                                                true -> DIV_STATUS_STACK_OVERFLOW,
-                                                false -> {
-                                                    work_handles[popped_length] = node.first_child;
-                                                    work_depths[popped_length] = current_depth;
-                                                    work_handles[popped_length + 1u64] = node.second_child;
-                                                    work_depths[popped_length + 1u64] = current_depth + 1u32;
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length + 2u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                }
-                                            },
-                                        5u8 ->
-                                            match popped_length > work_handles.length - 2u64 {
-                                                true -> DIV_STATUS_STACK_OVERFLOW,
-                                                false -> {
-                                                    work_handles[popped_length] = node.first_child;
-                                                    work_depths[popped_length] = current_depth;
-                                                    work_handles[popped_length + 1u64] = node.second_child;
-                                                    work_depths[popped_length + 1u64] = current_depth;
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length + 2u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                }
-                                            },
-                                        7u8 ->
-                                            match popped_length > work_handles.length - 2u64 {
-                                                true -> DIV_STATUS_STACK_OVERFLOW,
-                                                false -> {
-                                                    work_handles[popped_length] = node.first_child;
-                                                    work_depths[popped_length] = current_depth;
-                                                    work_handles[popped_length + 1u64] = node.second_child;
-                                                    work_depths[popped_length + 1u64] = current_depth;
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length + 2u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                }
-                                            },
-                                        15u8 ->
-                                            match popped_length > work_handles.length - 2u64 {
-                                                true -> DIV_STATUS_STACK_OVERFLOW,
-                                                false -> {
-                                                    work_handles[popped_length] = node.first_child;
-                                                    work_depths[popped_length] = current_depth;
-                                                    work_handles[popped_length + 1u64] = node.second_child;
-                                                    work_depths[popped_length + 1u64] = current_depth;
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length + 2u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                }
-                                            },
-                                        8u8 -> {
-                                            work_handles[popped_length] = node.first_child;
-                                            work_depths[popped_length] = current_depth;
-                                            verify_term_closed_loop(
-                                                arena,
-                                                declaration_limit,
-                                                work_handles,
-                                                work_depths,
-                                                popped_length + 1u64,
-                                                remaining_steps - 1u64
-                                            )
-                                        },
-                                        9u8 -> {
-                                            work_handles[popped_length] = node.first_child;
-                                            work_depths[popped_length] = current_depth;
-                                            verify_term_closed_loop(
-                                                arena,
-                                                declaration_limit,
-                                                work_handles,
-                                                work_depths,
-                                                popped_length + 1u64,
-                                                remaining_steps - 1u64
-                                            )
-                                        },
-                                        14u8 ->
-                                            match popped_length > work_handles.length - 3u64 {
-                                                true -> DIV_STATUS_STACK_OVERFLOW,
-                                                false -> {
-                                                    work_handles[popped_length] = node.first_child;
-                                                    work_depths[popped_length] = current_depth;
-                                                    work_handles[popped_length + 1u64] = node.second_child;
-                                                    work_depths[popped_length + 1u64] = current_depth;
-                                                    work_handles[popped_length + 2u64] = node.third_child;
-                                                    work_depths[popped_length + 2u64] = current_depth;
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length + 3u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                }
-                                            },
-                                        13u8 ->
-                                            match popped_length > work_handles.length - 4u64 {
-                                                true -> DIV_STATUS_STACK_OVERFLOW,
-                                                false -> {
-                                                    work_handles[popped_length] = node.first_child;
-                                                    work_depths[popped_length] = current_depth;
-                                                    work_handles[popped_length + 1u64] = node.second_child;
-                                                    work_depths[popped_length + 1u64] = current_depth;
-                                                    work_handles[popped_length + 2u64] = node.third_child;
-                                                    work_depths[popped_length + 2u64] = current_depth;
-                                                    work_handles[popped_length + 3u64] = node.fourth_child;
-                                                    work_depths[popped_length + 3u64] = current_depth;
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length + 4u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                }
-                                            },
-                                        16u8 ->
-                                            match popped_length > work_handles.length - 4u64 {
-                                                true -> DIV_STATUS_STACK_OVERFLOW,
-                                                false -> {
-                                                    work_handles[popped_length] = node.first_child;
-                                                    work_depths[popped_length] = current_depth;
-                                                    work_handles[popped_length + 1u64] = node.second_child;
-                                                    work_depths[popped_length + 1u64] = current_depth;
-                                                    work_handles[popped_length + 2u64] = node.third_child;
-                                                    work_depths[popped_length + 2u64] = current_depth;
-                                                    work_handles[popped_length + 3u64] = node.fourth_child;
-                                                    work_depths[popped_length + 3u64] = current_depth;
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length + 4u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                }
-                                            },
-                                        18u8 ->
-                                            match popped_length > work_handles.length - 2u64 {
-                                                true -> DIV_STATUS_STACK_OVERFLOW,
-                                                false -> {
-                                                    work_handles[popped_length] = node.first_child;
-                                                    work_depths[popped_length] = current_depth;
-                                                    work_handles[popped_length + 1u64] = node.second_child;
-                                                    work_depths[popped_length + 1u64] = current_depth;
-                                                    verify_term_closed_loop(
-                                                        arena,
-                                                        declaration_limit,
-                                                        work_handles,
-                                                        work_depths,
-                                                        popped_length + 2u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                }
-                                            },
-                                        _ -> DIV_STATUS_INVALID_HANDLE
-                                    }
-                                }
-                            }
-                        }
+// Closure and reachability use the kernel's child order and binder
+// depths. A pending occurrence has one handle and one binding depth.
+public data PendingTerm [copy] {
+    handle: u32;
+    depth: u32;
+}
+
+data Expansion [copy] {
+    status: u8;
+    size: u64;
+}
+
+machine expand(
+    node: |tw|::TermNode,
+    depth: u32,
+    work: @mutable [PendingTerm],
+    base: u64
+) -> Expansion {
+    let arity: u64 = |tw|::term_child_count(node.tag);
+    transition {
+        node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT -> Expansion { status: DIV_STATUS_INVALID_HANDLE, .. },
+        base > work.length || arity > work.length -| base -> Expansion { status: DIV_STATUS_STACK_OVERFLOW, .. },
+        _ -> push(node, depth, work, base, 0, arity)
+    }
+
+    machine push(
+        node: |tw|::TermNode,
+        depth: u32,
+        work: @mutable [PendingTerm],
+        size: u64,
+        slot: u64,
+        arity: u64
+    ) -> Expansion
+        requires slot <= arity
+        terminates by arity - slot {
+        transition {
+            slot == arity -> Expansion { status: DIV_STATUS_OK, size: size },
+            size >= work.length -> Expansion { status: DIV_STATUS_STACK_OVERFLOW, .. },
+            _ -> {
+                let binders: u32 = |tw|::term_child_binders(node.tag, slot);
+                transition depth > 4294967295u32 - binders {
+                    true -> Expansion { status: DIV_STATUS_STACK_OVERFLOW, .. },
+                    false -> {
+                        work[size] = PendingTerm {
+                            handle: |tw|::term_child_at(node, slot),
+                            depth: depth +| binders
+                        };
+                        push(node, depth, work, size + 1, slot + 1, arity)
                     }
                 }
             }
-    }
-}
-
-public machine verify_term_closed_before_into(
-    arena: @DivProofArena,
-    root_term: u32,
-    declaration_limit: u32,
-    work_handles: @mutable [u32],
-    work_depths: @mutable [u32],
-    step_budget: u64
-) -> u8 {
-    match work_handles.length < 4u64 || work_depths.length < work_handles.length {
-        true -> DIV_STATUS_STACK_OVERFLOW,
-        false -> {
-            work_handles[0u64] = root_term;
-            work_depths[0u64] = 0u32;
-            verify_term_closed_loop(arena, declaration_limit, work_handles, work_depths, 1u64, step_budget)
         }
     }
 }
@@ -1078,11 +654,52 @@ public machine verify_term_closed_before_into(
 public machine verify_term_closed_before(
     arena: @DivProofArena,
     root_term: u32,
-    declaration_limit: u32
+    declaration_limit: u32,
+    work: @mutable [PendingTerm],
+    step_budget: u64
 ) -> u8 {
-    mutable work_handles: [u32; 128];
-    mutable work_depths: [u32; 128];
-    verify_term_closed_before_into(arena, root_term, declaration_limit, @mutable work_handles[..], @mutable work_depths[..], 4096u64)
+    transition work.length == 0 {
+        true -> DIV_STATUS_STACK_OVERFLOW,
+        false -> {
+            work[0] = PendingTerm { handle: root_term, depth: 0 };
+            walk(arena, declaration_limit, work, 1, step_budget)
+        }
+    }
+
+    machine walk(
+        arena: @DivProofArena,
+        limit: u32,
+        work: @mutable [PendingTerm],
+        size: u64,
+        steps: u64
+    ) -> u8
+        terminates by steps {
+        transition {
+            size == 0 -> DIV_STATUS_OK,
+            steps == 0 || size > work.length -> DIV_STATUS_STACK_OVERFLOW,
+            _ -> {
+                let pending: PendingTerm = work[size - 1];
+                let index: u64 = pending.handle as u64;
+                transition {
+                    index >= arena.term_count || index >= DIV_TERM_CAPACITY -> DIV_STATUS_INVALID_HANDLE,
+                    _ -> {
+                        let node: |tw|::TermNode = arena.terms[index];
+                        transition {
+                            node.tag == |tw|::TERM_VARIABLE && node.payload >= pending.depth -> DIV_STATUS_UNBOUND_REFERENCE,
+                            node.tag == |tw|::TERM_CONSTANT && node.payload >= limit -> DIV_STATUS_UNBOUND_REFERENCE,
+                            _ -> {
+                                let next: Expansion = expand(node, pending.depth, work, size - 1);
+                                transition next.status == DIV_STATUS_OK {
+                                    true -> walk(arena, limit, work, next.size, steps - 1),
+                                    false -> next.status
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine mark_reachable_from_term_loop(
@@ -1092,391 +709,74 @@ machine mark_reachable_from_term_loop(
     visited_decls: @mutable [bool8],
     decl_queue: @mutable [u32],
     decl_queue_len: @mutable u64,
-    term_stack: @mutable [u32],
-    stack_length: u64,
-    remaining_steps: u64
+    term_stack: @mutable [PendingTerm],
+    size: u64,
+    steps: u64
 ) -> bool8
-    requires term_stack.length >= 4u64
-    terminates by remaining_steps {
-    transition stack_length == 0u64 {
-        true -> true,
-        false ->
-            match remaining_steps == 0u64 {
-                true -> false,
-                false -> {
-                    let top_slot: u64 = stack_length - 1u64;
-                    match top_slot >= term_stack.length {
-                        true -> false,
+    terminates by steps {
+    transition {
+        size == 0 -> true,
+        size > term_stack.length || steps == 0 -> false,
+        _ -> {
+            let pending: PendingTerm = term_stack[size - 1];
+            let index: u64 = pending.handle as u64;
+            transition {
+                index >= arena.term_count || index >= DIV_TERM_CAPACITY -> false,
+                _ -> {
+                    let next: Expansion = match index < prefix_term_cutoff {
+                        true -> Expansion { status: DIV_STATUS_OK, size: size - 1 },
                         false -> {
-                            let handle: u32 = term_stack[top_slot];
-                            let popped_length: u64 = top_slot;
-                            let handle_u64: u64 = handle as u64;
-                            match handle_u64 >= arena.term_count || handle_u64 >= DIV_TERM_CAPACITY {
-                                true -> false,
-                                false ->
-                                    match handle_u64 < prefix_term_cutoff {
-                                        true ->
-                                            mark_reachable_from_term_loop(
-                                                arena,
-                                                prefix_term_cutoff,
-                                                prefix_decl_cutoff,
-                                                visited_decls,
-                                                decl_queue,
-                                                decl_queue_len,
-                                                term_stack,
-                                                popped_length,
-                                                remaining_steps - 1u64
-                                            ),
-                                        false -> {
-                                            let node: ProofTermNode = arena.terms[handle_u64];
-                                            match node.tag {
-                                                0u8 -> false,
-                                                1u8 ->
-                                                    mark_reachable_from_term_loop(
-                                                        arena,
-                                                        prefix_term_cutoff,
-                                                        prefix_decl_cutoff,
-                                                        visited_decls,
-                                                        decl_queue,
-                                                        decl_queue_len,
-                                                        term_stack,
-                                                        popped_length,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                2u8 ->
-                                                    mark_reachable_from_term_loop(
-                                                        arena,
-                                                        prefix_term_cutoff,
-                                                        prefix_decl_cutoff,
-                                                        visited_decls,
-                                                        decl_queue,
-                                                        decl_queue_len,
-                                                        term_stack,
-                                                        popped_length,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                10u8 ->
-                                                    mark_reachable_from_term_loop(
-                                                        arena,
-                                                        prefix_term_cutoff,
-                                                        prefix_decl_cutoff,
-                                                        visited_decls,
-                                                        decl_queue,
-                                                        decl_queue_len,
-                                                        term_stack,
-                                                        popped_length,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                11u8 ->
-                                                    mark_reachable_from_term_loop(
-                                                        arena,
-                                                        prefix_term_cutoff,
-                                                        prefix_decl_cutoff,
-                                                        visited_decls,
-                                                        decl_queue,
-                                                        decl_queue_len,
-                                                        term_stack,
-                                                        popped_length,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                12u8 ->
-                                                    mark_reachable_from_term_loop(
-                                                        arena,
-                                                        prefix_term_cutoff,
-                                                        prefix_decl_cutoff,
-                                                        visited_decls,
-                                                        decl_queue,
-                                                        decl_queue_len,
-                                                        term_stack,
-                                                        popped_length,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                17u8 ->
-                                                    mark_reachable_from_term_loop(
-                                                        arena,
-                                                        prefix_term_cutoff,
-                                                        prefix_decl_cutoff,
-                                                        visited_decls,
-                                                        decl_queue,
-                                                        decl_queue_len,
-                                                        term_stack,
-                                                        popped_length,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                21u8 -> {
-                                                    let decl_u64: u64 = node.payload as u64;
-                                                    match decl_u64 >= arena.declaration_count || decl_u64 >= visited_decls.length {
-                                                        true -> false,
-                                                        false -> {
-                                                            let enqueue_ok: bool8 = match decl_u64 >= prefix_decl_cutoff {
-                                                                true ->
-                                                                    match visited_decls[decl_u64] {
-                                                                        true -> true,
-                                                                        false -> {
-                                                                            visited_decls[decl_u64] = true;
-                                                                            let queue_slot: u64 = $decl_queue_len;
-                                                                            match queue_slot < decl_queue.length {
-                                                                                true -> {
-                                                                                    decl_queue[queue_slot] = node.payload;
-                                                                                    $decl_queue_len = queue_slot + 1u64;
-                                                                                    true
-                                                                                },
-                                                                                false -> false
-                                                                            }
-                                                                        }
-                                                                    },
-                                                                false -> true
-                                                            };
-                                                            match enqueue_ok {
-                                                                false -> false,
-                                                                true ->
-                                                                    mark_reachable_from_term_loop(
-                                                                        arena,
-                                                                        prefix_term_cutoff,
-                                                                        prefix_decl_cutoff,
-                                                                        visited_decls,
-                                                                        decl_queue,
-                                                                        decl_queue_len,
-                                                                        term_stack,
-                                                                        popped_length,
-                                                                        remaining_steps - 1u64
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                3u8 ->
-                                                    match popped_length <= term_stack.length - 2u64 {
-                                                        true -> {
-                                                            term_stack[popped_length] = node.first_child;
-                                                            term_stack[popped_length + 1u64] = node.second_child;
-                                                            mark_reachable_from_term_loop(
-                                                                arena,
-                                                                prefix_term_cutoff,
-                                                                prefix_decl_cutoff,
-                                                                visited_decls,
-                                                                decl_queue,
-                                                                decl_queue_len,
-                                                                term_stack,
-                                                                popped_length + 2u64,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> false
-                                                    },
-                                                4u8 ->
-                                                    match popped_length <= term_stack.length - 2u64 {
-                                                        true -> {
-                                                            term_stack[popped_length] = node.first_child;
-                                                            term_stack[popped_length + 1u64] = node.second_child;
-                                                            mark_reachable_from_term_loop(
-                                                                arena,
-                                                                prefix_term_cutoff,
-                                                                prefix_decl_cutoff,
-                                                                visited_decls,
-                                                                decl_queue,
-                                                                decl_queue_len,
-                                                                term_stack,
-                                                                popped_length + 2u64,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> false
-                                                    },
-                                                5u8 ->
-                                                    match popped_length <= term_stack.length - 2u64 {
-                                                        true -> {
-                                                            term_stack[popped_length] = node.first_child;
-                                                            term_stack[popped_length + 1u64] = node.second_child;
-                                                            mark_reachable_from_term_loop(
-                                                                arena,
-                                                                prefix_term_cutoff,
-                                                                prefix_decl_cutoff,
-                                                                visited_decls,
-                                                                decl_queue,
-                                                                decl_queue_len,
-                                                                term_stack,
-                                                                popped_length + 2u64,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> false
-                                                    },
-                                                6u8 ->
-                                                    match popped_length <= term_stack.length - 2u64 {
-                                                        true -> {
-                                                            term_stack[popped_length] = node.first_child;
-                                                            term_stack[popped_length + 1u64] = node.second_child;
-                                                            mark_reachable_from_term_loop(
-                                                                arena,
-                                                                prefix_term_cutoff,
-                                                                prefix_decl_cutoff,
-                                                                visited_decls,
-                                                                decl_queue,
-                                                                decl_queue_len,
-                                                                term_stack,
-                                                                popped_length + 2u64,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> false
-                                                    },
-                                                7u8 ->
-                                                    match popped_length <= term_stack.length - 2u64 {
-                                                        true -> {
-                                                            term_stack[popped_length] = node.first_child;
-                                                            term_stack[popped_length + 1u64] = node.second_child;
-                                                            mark_reachable_from_term_loop(
-                                                                arena,
-                                                                prefix_term_cutoff,
-                                                                prefix_decl_cutoff,
-                                                                visited_decls,
-                                                                decl_queue,
-                                                                decl_queue_len,
-                                                                term_stack,
-                                                                popped_length + 2u64,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> false
-                                                    },
-                                                15u8 ->
-                                                    match popped_length <= term_stack.length - 2u64 {
-                                                        true -> {
-                                                            term_stack[popped_length] = node.first_child;
-                                                            term_stack[popped_length + 1u64] = node.second_child;
-                                                            mark_reachable_from_term_loop(
-                                                                arena,
-                                                                prefix_term_cutoff,
-                                                                prefix_decl_cutoff,
-                                                                visited_decls,
-                                                                decl_queue,
-                                                                decl_queue_len,
-                                                                term_stack,
-                                                                popped_length + 2u64,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> false
-                                                    },
-                                                18u8 ->
-                                                    match popped_length <= term_stack.length - 2u64 {
-                                                        true -> {
-                                                            term_stack[popped_length] = node.first_child;
-                                                            term_stack[popped_length + 1u64] = node.second_child;
-                                                            mark_reachable_from_term_loop(
-                                                                arena,
-                                                                prefix_term_cutoff,
-                                                                prefix_decl_cutoff,
-                                                                visited_decls,
-                                                                decl_queue,
-                                                                decl_queue_len,
-                                                                term_stack,
-                                                                popped_length + 2u64,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> false
-                                                    },
-                                                8u8 -> {
-                                                    term_stack[popped_length] = node.first_child;
-                                                    mark_reachable_from_term_loop(
-                                                        arena,
-                                                        prefix_term_cutoff,
-                                                        prefix_decl_cutoff,
-                                                        visited_decls,
-                                                        decl_queue,
-                                                        decl_queue_len,
-                                                        term_stack,
-                                                        popped_length + 1u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                },
-                                                9u8 -> {
-                                                    term_stack[popped_length] = node.first_child;
-                                                    mark_reachable_from_term_loop(
-                                                        arena,
-                                                        prefix_term_cutoff,
-                                                        prefix_decl_cutoff,
-                                                        visited_decls,
-                                                        decl_queue,
-                                                        decl_queue_len,
-                                                        term_stack,
-                                                        popped_length + 1u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                },
-                                                14u8 ->
-                                                    match popped_length <= term_stack.length - 3u64 {
-                                                        true -> {
-                                                            term_stack[popped_length] = node.first_child;
-                                                            term_stack[popped_length + 1u64] = node.second_child;
-                                                            term_stack[popped_length + 2u64] = node.third_child;
-                                                            mark_reachable_from_term_loop(
-                                                                arena,
-                                                                prefix_term_cutoff,
-                                                                prefix_decl_cutoff,
-                                                                visited_decls,
-                                                                decl_queue,
-                                                                decl_queue_len,
-                                                                term_stack,
-                                                                popped_length + 3u64,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> false
-                                                    },
-                                                13u8 ->
-                                                    match popped_length <= term_stack.length - 4u64 {
-                                                        true -> {
-                                                            term_stack[popped_length] = node.first_child;
-                                                            term_stack[popped_length + 1u64] = node.second_child;
-                                                            term_stack[popped_length + 2u64] = node.third_child;
-                                                            term_stack[popped_length + 3u64] = node.fourth_child;
-                                                            mark_reachable_from_term_loop(
-                                                                arena,
-                                                                prefix_term_cutoff,
-                                                                prefix_decl_cutoff,
-                                                                visited_decls,
-                                                                decl_queue,
-                                                                decl_queue_len,
-                                                                term_stack,
-                                                                popped_length + 4u64,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> false
-                                                    },
-                                                16u8 ->
-                                                    match popped_length <= term_stack.length - 4u64 {
-                                                        true -> {
-                                                            term_stack[popped_length] = node.first_child;
-                                                            term_stack[popped_length + 1u64] = node.second_child;
-                                                            term_stack[popped_length + 2u64] = node.third_child;
-                                                            term_stack[popped_length + 3u64] = node.fourth_child;
-                                                            mark_reachable_from_term_loop(
-                                                                arena,
-                                                                prefix_term_cutoff,
-                                                                prefix_decl_cutoff,
-                                                                visited_decls,
-                                                                decl_queue,
-                                                                decl_queue_len,
-                                                                term_stack,
-                                                                popped_length + 4u64,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> false
-                                                    },
-                                                _ -> false
-                                            }
-                                        }
-                                    }
+                            let node: |tw|::TermNode = arena.terms[index];
+                            match node.tag == |tw|::TERM_CONSTANT {
+                                true -> {
+                                    enqueue(arena, prefix_decl_cutoff, visited_decls, decl_queue, decl_queue_len, node.payload, size - 1)
+                                },
+                                false -> expand(node, pending.depth, term_stack, size - 1)
                             }
                         }
+                    };
+                    transition next.status == DIV_STATUS_OK {
+                        false -> false,
+                        true ->
+                            mark_reachable_from_term_loop(
+                                arena,
+                                prefix_term_cutoff,
+                                prefix_decl_cutoff,
+                                visited_decls,
+                                decl_queue,
+                                decl_queue_len,
+                                term_stack,
+                                next.size,
+                                steps - 1
+                            )
                     }
                 }
             }
+        }
+    }
+
+    machine enqueue(
+        arena: @DivProofArena,
+        cutoff: u64,
+        visited: @mutable [bool8],
+        queue: @mutable [u32],
+        count: @mutable u64,
+        handle: u32,
+        size: u64
+    ) -> Expansion {
+        let decl: u64 = handle as u64;
+        let tail: u64 = $count;
+        transition {
+            decl >= arena.declaration_count || decl >= visited.length -> Expansion { status: DIV_STATUS_INVALID_HANDLE, .. },
+            decl < cutoff || visited[decl] -> Expansion { status: DIV_STATUS_OK, size: size },
+            tail >= queue.length -> Expansion { status: DIV_STATUS_STACK_OVERFLOW, .. },
+            _ -> {
+                visited[decl] = true;
+                queue[tail] = handle;
+                $count = tail + 1;
+                Expansion { status: DIV_STATUS_OK, size: size }
+            }
+        }
     }
 }
 
@@ -1503,13 +803,13 @@ machine walk_assumption_queue_step(
     visited_decls: @mutable [bool8],
     decl_queue: @mutable [u32],
     decl_queue_len: @mutable u64,
-    term_stack: @mutable [u32],
+    term_stack: @mutable [PendingTerm],
     term_step_budget: u64,
     read_cursor: u64,
     assumption_total: u64,
     remaining_steps: u64
 ) -> u64
-    requires assumption_total <= 1000000u64 && term_stack.length >= 4u64
+    requires assumption_total <= 1000000u64 && term_stack.length >= 2u64
     terminates by remaining_steps {
     transition read_cursor >= $decl_queue_len {
         true -> assumption_total,
@@ -1523,10 +823,10 @@ machine walk_assumption_queue_step(
                         true -> assumption_total + 1u64,
                         false -> assumption_total
                     };
-                    term_stack[0u64] = decl_entry.type_term;
+                    term_stack[0u64] = PendingTerm { handle: decl_entry.type_term, depth: 0 };
                     let initial_len: u64 = match decl_entry.has_body {
                         true -> {
-                            term_stack[1u64] = decl_entry.body_term;
+                            term_stack[1u64] = PendingTerm { handle: decl_entry.body_term, depth: 0 };
                             2u64
                         },
                         false -> 1u64
@@ -1564,29 +864,26 @@ machine walk_assumption_queue_step(
     }
 }
 
-public machine count_reachable_assumptions_from_decl_into(
+public machine count_reachable_assumptions_from_decl(
     arena: @DivProofArena,
     root_declaration: u32,
     prefix_term_cutoff: u64,
     prefix_decl_cutoff: u64,
     visited_decls: @mutable [bool8],
     decl_queue: @mutable [u32],
-    term_stack: @mutable [u32],
+    term_stack: @mutable [PendingTerm],
     term_step_budget: u64,
     queue_step_budget: u64
 ) -> u64 {
-    let decl_limit: u64 = match arena.declaration_count <= DIV_DECL_CAPACITY {
-        true -> arena.declaration_count,
-        false -> DIV_DECL_CAPACITY
-    };
+    let decl_limit: u64 = arena.declaration_count;
     let root_u64: u64 = root_declaration as u64;
-    match root_u64 >= decl_limit {
+    match root_u64 >= decl_limit || decl_limit > DIV_DECL_CAPACITY {
         true -> DIV_ASSUMPTION_ERR,
         false ->
             match root_u64 < prefix_decl_cutoff {
                 true -> 0u64,
                 false ->
-                    match visited_decls.length < decl_limit || decl_queue.length == 0u64 || term_stack.length < 4u64 {
+                    match visited_decls.length < decl_limit || decl_queue.length == 0u64 || term_stack.length < 2u64 {
                         true -> DIV_ASSUMPTION_ERR,
                         false -> {
                             zero_bool_prefix(visited_decls, decl_limit, 0u64);
@@ -1612,29 +909,6 @@ public machine count_reachable_assumptions_from_decl_into(
     }
 }
 
-public machine count_reachable_assumptions_from_decl(
-    arena: @DivProofArena,
-    root_declaration: u32,
-    prefix_term_cutoff: u64,
-    prefix_decl_cutoff: u64
-) -> u64 {
-    mutable visited_decls: [bool8; 256];
-    mutable decl_queue: [u32; 256];
-    mutable term_stack: [u32; 128];
-    count_reachable_assumptions_from_decl_into(
-        arena,
-        root_declaration,
-        prefix_term_cutoff,
-        prefix_decl_cutoff,
-        @mutable visited_decls[..],
-        @mutable decl_queue[..],
-        @mutable term_stack[..],
-        2048u64,
-        DIV_DECL_CAPACITY
-    )
-}
-
-// Mirrors `arithmetic.rs::IntegerTheoryTier` feature matrix 1:1.
 public machine seal_checked_prefix(
     arena: @mutable DivProofArena,
     tier: u8,

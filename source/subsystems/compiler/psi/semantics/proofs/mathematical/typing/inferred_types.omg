@@ -3,40 +3,37 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/judgments.rs`
 // (`InferredTypes`, `InferenceScope`) 1:1.
 
+use {psi_mathematical_term_arena}/handles.omg;
+
 public const IT_OK: u8 = 0u8;
 public const IT_ERR_FULL: u8 = 1u8;
 
-public data GenHandle [copy] {
-    index: u32;
-    generation: u32;
-}
-
 public data ScopeEdge [copy] {
     parent: u32;
-    binding: GenHandle;
+    binding: |handles|::GenHandle;
     child: u32;
 }
 
 public data ActiveBinding [copy] {
-    binding: GenHandle;
+    binding: |handles|::GenHandle;
     scope: u32;
 }
 
 public data PrefixEntry [copy] {
-    term: GenHandle;
-    ty: GenHandle;
+    term: |handles|::GenHandle;
+    ty: |handles|::GenHandle;
 }
 
 public data ScopeZeroSlot [copy] {
     populated: bool8;
     generation: u32;
-    ty: GenHandle;
+    ty: |handles|::GenHandle;
 }
 
 public data ScopedTypeEntry [copy] {
     scope: u32;
-    term: GenHandle;
-    ty: GenHandle;
+    term: |handles|::GenHandle;
+    ty: |handles|::GenHandle;
 }
 
 public data ScopeResult [copy] {
@@ -46,7 +43,7 @@ public data ScopeResult [copy] {
 
 public data TypeLookup [copy] {
     found: bool8;
-    ty: GenHandle;
+    ty: |handles|::GenHandle;
 }
 
 public data InferredTypes [copy] {
@@ -59,8 +56,8 @@ public data InferredTypes [copy] {
 }
 
 public machine handle_eq(
-    a: GenHandle,
-    b: GenHandle
+    a: |handles|::GenHandle,
+    b: |handles|::GenHandle
 ) -> bool8 {
     a.index == b.index && a.generation == b.generation
 }
@@ -90,7 +87,7 @@ public machine it_init(
                 slots[slot_index] = ScopeZeroSlot {
                     populated: false,
                     generation: 0u32,
-                    ty: GenHandle { index: 0u32, generation: 0u32 }
+                    ty: |handles|::GenHandle { index: 0u32, generation: 0u32 }
                 };
                 clear_slots(slots, slot_index + 1u64)
             },
@@ -128,7 +125,7 @@ public machine it_get(
     scope_zero: @[ScopeZeroSlot],
     scoped_types: @[ScopedTypeEntry],
     scope: u32,
-    term: GenHandle
+    term: |handles|::GenHandle
 ) -> TypeLookup {
     match scope == 0u32 {
         true ->
@@ -148,13 +145,13 @@ public machine it_get(
                                 true -> TypeLookup { found: true, ty: entry.ty },
                                 _ -> TypeLookup {
                                         found: false,
-                                        ty: GenHandle { index: 0u32, generation: 0u32 }
+                                        ty: |handles|::GenHandle { index: 0u32, generation: 0u32 }
                                     }
                             }
                         },
                         _ -> TypeLookup {
                                 found: false,
-                                ty: GenHandle { index: 0u32, generation: 0u32 }
+                                ty: |handles|::GenHandle { index: 0u32, generation: 0u32 }
                             }
                     }
                 }
@@ -170,7 +167,7 @@ public machine it_get(
     machine lookup_prefix(
         rows: @[PrefixEntry],
         len: u64,
-        term: GenHandle,
+        term: |handles|::GenHandle,
         entry_index: u64
     ) -> TypeLookup
         requires len <= rows.length && entry_index <= len
@@ -185,7 +182,7 @@ public machine it_get(
             },
             _ -> TypeLookup {
                     found: false,
-                    ty: GenHandle { index: 0u32, generation: 0u32 }
+                    ty: |handles|::GenHandle { index: 0u32, generation: 0u32 }
                 }
         }
     }
@@ -194,7 +191,7 @@ public machine it_get(
         rows: @[ScopedTypeEntry],
         len: u64,
         scope: u32,
-        term: GenHandle,
+        term: |handles|::GenHandle,
         entry_index: u64
     ) -> TypeLookup
         requires len <= rows.length && entry_index <= len
@@ -209,7 +206,7 @@ public machine it_get(
             },
             _ -> TypeLookup {
                     found: false,
-                    ty: GenHandle { index: 0u32, generation: 0u32 }
+                    ty: |handles|::GenHandle { index: 0u32, generation: 0u32 }
                 }
         }
     }
@@ -222,8 +219,8 @@ public machine it_insert(
     scope_zero: @mutable [ScopeZeroSlot],
     scoped_types: @mutable [ScopedTypeEntry],
     scope: u32,
-    term: GenHandle,
-    ty: GenHandle
+    term: |handles|::GenHandle,
+    ty: |handles|::GenHandle
 ) -> u8 {
     transition {
         scope != 0 && header.scoped_type_count > scoped_types.length -> IT_ERR_FULL,
@@ -248,8 +245,8 @@ public machine it_insert(
     machine insert_prefix(
         header: @mutable InferredTypes,
         rows: @mutable [PrefixEntry],
-        term: GenHandle,
-        ty: GenHandle
+        term: |handles|::GenHandle,
+        ty: |handles|::GenHandle
     ) -> u8
         requires header.prefix_count <= rows.length {
         let pn: u64 = header.prefix_count;
@@ -274,7 +271,7 @@ public machine it_insert(
     machine find_prefix(
         rows: @[PrefixEntry],
         len: u64,
-        term: GenHandle,
+        term: |handles|::GenHandle,
         entry_index: u64
     ) -> u64
         requires len <= rows.length && entry_index <= len
@@ -294,8 +291,8 @@ public machine it_insert(
         header: @mutable InferredTypes,
         rows: @mutable [ScopedTypeEntry],
         scope: u32,
-        term: GenHandle,
-        ty: GenHandle
+        term: |handles|::GenHandle,
+        ty: |handles|::GenHandle
     ) -> u8
         requires header.scoped_type_count <= rows.length {
         let sn: u64 = header.scoped_type_count;
@@ -321,7 +318,7 @@ public machine it_insert(
         rows: @[ScopedTypeEntry],
         len: u64,
         scope: u32,
-        term: GenHandle,
+        term: |handles|::GenHandle,
         entry_index: u64
     ) -> u64
         requires len <= rows.length && entry_index <= len
@@ -349,7 +346,7 @@ public machine it_scope(
     header: @mutable InferredTypes,
     scope_edges: @mutable [ScopeEdge],
     active_bindings: @mutable [ActiveBinding],
-    bindings: @[GenHandle],
+    bindings: @[|handles|::GenHandle],
     binding_len: u64
 ) -> ScopeResult
     requires binding_len <= bindings.length {
@@ -376,7 +373,7 @@ public machine it_scope(
     machine count_common(
         active: @[ActiveBinding],
         active_len: u64,
-        bindings: @[GenHandle],
+        bindings: @[|handles|::GenHandle],
         ext_base: u64,
         ext_len: u64,
         binding_index: u64
@@ -402,7 +399,7 @@ public machine it_scope(
         edges: @[ScopeEdge],
         len: u64,
         parent: u32,
-        binding: GenHandle,
+        binding: |handles|::GenHandle,
         edge_index: u64
     ) -> u64
         requires len <= edges.length && edge_index <= len
@@ -424,7 +421,7 @@ public machine it_scope(
         header: @mutable InferredTypes,
         scope_edges: @mutable [ScopeEdge],
         active_bindings: @mutable [ActiveBinding],
-        bindings: @[GenHandle],
+        bindings: @[|handles|::GenHandle],
         ext_base: u64,
         ext_len: u64,
         binding_index: u64,
@@ -437,7 +434,7 @@ public machine it_scope(
             binding_index == ext_len -> ScopeResult { status: IT_OK, scope: scope },
             en > scope_edges.length || binding_index >= active_bindings.length -> ScopeResult { status: IT_ERR_FULL, scope: 0 },
             _ -> {
-                let binding: GenHandle = bindings[ext_base + binding_index];
+                let binding: |handles|::GenHandle = bindings[ext_base + binding_index];
                 let next: u32 = intern_child(header, scope_edges, scope, binding, en);
                 transition next == 0 {
                     true -> ScopeResult { status: IT_ERR_FULL, scope: 0 },
@@ -457,7 +454,7 @@ public machine it_scope(
         header: @mutable InferredTypes,
         edges: @mutable [ScopeEdge],
         scope: u32,
-        binding: GenHandle,
+        binding: |handles|::GenHandle,
         count: u64
     ) -> u32
         requires count <= edges.length {

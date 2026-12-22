@@ -5,9 +5,12 @@
 
 use div_proof_arena.omg as dpa;
 use division_and_remainder.omg as dr;
-use division_and_remainder_entrypoints.omg as entry;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 
 public data DivRemTestBufs {
+    work: [|dpa|::PendingTerm; 256];
+    seen: [bool8; 256];
+    queue: [u32; 256];
     arena: |dpa|::DivProofArena;
     reference_arena: |dpa|::DivProofArena;
     theory: |dpa|::DivisionTheoryState;
@@ -74,7 +77,7 @@ public machine test_div_ops_and_laws_emit_zero_assumptions_and_exact_arities(
     require_true(buffers.arena.term_count == full_term_count);
 
     // Full verification: zero assumptions, closed de Bruijn terms, exact binder counts and conclusions.
-    let report: |dpa|::DivVerificationReport = |dr|::verify_div_signature_full(@buffers.arena, buffers.theory.base);
+    let report: |dpa|::DivVerificationReport = |dr|::verify_div_signature_full(@buffers.arena, buffers.theory.base, @mutable buffers.work[..], 4096);
     require_true(report.status == |dpa|::DIV_STATUS_OK);
     require_true(report.checked_declarations == 73u64);
     require_true(report.assumption_count == 0u64);
@@ -96,9 +99,39 @@ public machine test_div_ops_and_laws_emit_zero_assumptions_and_exact_arities(
     require_true(rem_lt_pi.valid && rem_lt_pi.binder_count == 3u8);
     require_true(|dpa|::classify_div_conclusion(@buffers.arena, buffers.theory.base, rem_lt_pi.conclusion_term) == |dpa|::CONCLUSION_INT_LT);
 
-    require_true(|dpa|::count_reachable_assumptions_from_decl(@buffers.arena, laws.int_quot_rem_eq, 0u64, 0u64) == 0u64);
-    require_true(|dpa|::count_reachable_assumptions_from_decl(@buffers.arena, laws.int_rem_mul_zero_pos, 0u64, 0u64) == 0u64);
-    require_true(|dpa|::count_reachable_assumptions_from_decl(@buffers.arena, laws.int_quot_bound_neg_lower_strict, 0u64, 0u64) == 0u64);
+    require_true(|dpa|::count_reachable_assumptions_from_decl(
+        @buffers.arena,
+        laws.int_quot_rem_eq,
+        0u64,
+        0u64,
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
+        4096,
+        256
+    ) == 0u64);
+    require_true(|dpa|::count_reachable_assumptions_from_decl(
+        @buffers.arena,
+        laws.int_rem_mul_zero_pos,
+        0u64,
+        0u64,
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
+        4096,
+        256
+    ) == 0u64);
+    require_true(|dpa|::count_reachable_assumptions_from_decl(
+        @buffers.arena,
+        laws.int_quot_bound_neg_lower_strict,
+        0u64,
+        0u64,
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
+        4096,
+        256
+    ) == 0u64);
 }
 
 public machine test_executable_div_rem_identity_bounds_and_divisibility(
@@ -220,13 +253,30 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
     require_true(tail_decl == 73u32);
 
     // Fast prefix extension check spends strictly fewer steps than full verification.
-    let fast_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(@buffers.arena, @buffers.reference_arena, active_seal, base);
-    let full_report: |dpa|::DivVerificationReport = |dr|::verify_div_signature_full(@buffers.arena, base);
+    let fast_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(
+        @buffers.arena,
+        @buffers.reference_arena,
+        active_seal,
+        base,
+        @mutable buffers.work[..],
+        4096
+    );
+    let full_report: |dpa|::DivVerificationReport = |dr|::verify_div_signature_full(@buffers.arena, base, @mutable buffers.work[..], 4096);
     require_true(fast_report.status == |dpa|::DIV_STATUS_OK && fast_report.used_fast_prefix_path);
     require_true(full_report.status == |dpa|::DIV_STATUS_OK && !full_report.used_fast_prefix_path);
     require_true(fast_report.steps_spent == 1u64 && full_report.steps_spent == 74u64);
     require_true(fast_report.steps_spent < full_report.steps_spent);
-    require_true(|dr|::count_prefix_assumption_closure(@buffers.arena, @buffers.reference_arena, active_seal, tail_decl) == 0u64);
+    require_true(|dr|::count_prefix_assumption_closure(
+        @buffers.arena,
+        @buffers.reference_arena,
+        active_seal,
+        tail_decl,
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
+        4096,
+        256
+    ) == 0u64);
 
     // Append a tail assumption and a tail theorem referencing it; fast closure count must match full walk (1 assumption).
     let int_term: u32 = |dpa|::term_constant_zero(@mutable buffers.arena, base.int_type);
@@ -257,8 +307,28 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
             conclusion_kind: |dpa|::CONCLUSION_VALUE_TYPE
         }
     );
-    let fast_assumptions: u64 = |dr|::count_prefix_assumption_closure(@buffers.arena, @buffers.reference_arena, active_seal, tail_using_axiom);
-    let full_assumptions: u64 = |dpa|::count_reachable_assumptions_from_decl(@buffers.arena, tail_using_axiom, 0u64, 0u64);
+    let fast_assumptions: u64 = |dr|::count_prefix_assumption_closure(
+        @buffers.arena,
+        @buffers.reference_arena,
+        active_seal,
+        tail_using_axiom,
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
+        4096,
+        256
+    );
+    let full_assumptions: u64 = |dpa|::count_reachable_assumptions_from_decl(
+        @buffers.arena,
+        tail_using_axiom,
+        0u64,
+        0u64,
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
+        4096,
+        256
+    );
     require_true(fast_assumptions == 1u64 && full_assumptions == 1u64);
 
     // Negative twin 1: bad tail declaration referencing an out-of-range forward constant is rejected.
@@ -276,7 +346,14 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
             conclusion_kind: |dpa|::CONCLUSION_VALUE_TYPE
         }
     );
-    let bad_tail_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(@buffers.arena, @buffers.reference_arena, active_seal, base);
+    let bad_tail_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(
+        @buffers.arena,
+        @buffers.reference_arena,
+        active_seal,
+        base,
+        @mutable buffers.work[..],
+        4096
+    );
     require_true(bad_tail_report.status == |dpa|::DIV_STATUS_UNBOUND_REFERENCE && bad_tail_report.failing_declaration == bad_tail);
 
     // Negative twin 2: tampering with a prefix declaration forces fallback and catches forged shape.
@@ -290,12 +367,29 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
             crash Trap;
         }
     };
-    let tampered_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(@buffers.arena, @buffers.reference_arena, active_seal, base);
+    let tampered_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(
+        @buffers.arena,
+        @buffers.reference_arena,
+        active_seal,
+        base,
+        @mutable buffers.work[..],
+        4096
+    );
     require_true(!tampered_report.used_fast_prefix_path);
     require_true(tampered_report.status == |dpa|::DIV_STATUS_SHAPE_MISMATCH && tampered_report.failing_declaration == base.int_zero);
 
     // Negative twin 3: OOB declaration root and assumptions hidden inside Sigma/EmptyElim/IdElim are detected.
-    require_true(|dpa|::count_reachable_assumptions_from_decl(@buffers.arena, 250u32, 0u64, 0u64) == |dpa|::DIV_ASSUMPTION_ERR);
+    require_true(|dpa|::count_reachable_assumptions_from_decl(
+        @buffers.arena,
+        250u32,
+        0u64,
+        0u64,
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
+        4096,
+        256
+    ) == |dpa|::DIV_ASSUMPTION_ERR);
 
     |dpa|::div_arena_init(@mutable buffers.arena);
     |dpa|::div_theory_reset(@mutable buffers.theory);
@@ -319,13 +413,13 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
     let hidden_ref: u32 = |dpa|::term_constant_zero(@mutable buffers.arena, hidden_ax);
     let sigma_body: u32 = |dpa|::div_push_term(
         @mutable buffers.arena,
-        |dpa|::ProofTermNode {
-            tag: |dpa|::PROOF_TERM_SIGMA,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SIGMA,
             payload: 0u32,
-            first_child: int_t2,
-            second_child: hidden_ref,
-            third_child: 0u32,
-            fourth_child: 0u32
+            c0: int_t2,
+            c1: hidden_ref,
+            c2: 0u32,
+            c3: 0u32
         }
     );
     let sigma_decl: u32 = |dpa|::div_push_declaration(
@@ -341,32 +435,49 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
             conclusion_kind: |dpa|::CONCLUSION_VALUE_TYPE
         }
     );
-    require_true(|dr|::count_prefix_assumption_closure(@buffers.arena, @buffers.reference_arena, active_seal, sigma_decl) == 1u64);
+    require_true(|dr|::count_prefix_assumption_closure(
+        @buffers.arena,
+        @buffers.reference_arena,
+        active_seal,
+        sigma_decl,
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
+        4096,
+        256
+    ) == 1u64);
 
     // Negative twin 4: tampering with a frozen prefix term (not declaration metadata) forces full verification fallback.
     buffers.arena.declaration_count = 73u64;
-    buffers.arena.terms[0u64] = |dpa|::ProofTermNode {
-        tag: |dpa|::PROOF_TERM_DUMMY,
+    buffers.arena.terms[0u64] = |tw|::TermNode {
+        tag: |tw|::TERM_DUMMY,
         payload: 0u32,
-        first_child: 0u32,
-        second_child: 0u32,
-        third_child: 0u32,
-        fourth_child: 0u32
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
     };
-    let tampered_term_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(@buffers.arena, @buffers.reference_arena, active_seal, base);
+    let tampered_term_report: |dpa|::DivVerificationReport = |dr|::verify_div_prefix_extension(
+        @buffers.arena,
+        @buffers.reference_arena,
+        active_seal,
+        base,
+        @mutable buffers.work[..],
+        4096
+    );
     require_true(!tampered_term_report.used_fast_prefix_path);
     require_true(tampered_term_report.status == |dpa|::DIV_STATUS_INVALID_HANDLE);
 }
 
-public machine test_division_and_remainder_entrypoints_wiring(
+public machine test_division_values_and_theory_reset(
     buffers: @mutable DivRemTestBufs
 )
     satisfies DivisionAndRemainderTests::run
     crashes? Trap {
-    require_true(|entry|::eval_nat_div(23u64, 5u64) == 4u64);
-    require_true(|entry|::eval_nat_rem(23u64, 5u64) == 3u64);
-    require_true(|entry|::verify_int_quot_rem_identity(-23i64, 5i64));
-    |entry|::div_theory_reset(@mutable buffers.theory);
+    require_true(|dr|::eval_nat_div(23u64, 5u64) == 4u64);
+    require_true(|dr|::eval_nat_rem(23u64, 5u64) == 3u64);
+    require_true(|dr|::verify_int_quot_rem_identity(-23i64, 5i64));
+    |dpa|::div_theory_reset(@mutable buffers.theory);
     require_true(!buffers.theory.has_base);
 }
 
@@ -377,66 +488,57 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
     crashes? Trap {
     |dpa|::div_arena_init(@mutable buffers.arena);
     let type0: u32 = |dpa|::term_sort_type(@mutable buffers.arena, 0u32);
-    let two: u32 = |dpa|::div_push_term(
-        @mutable buffers.arena,
-        |dpa|::ProofTermNode {
-            tag: |dpa|::PROOF_TERM_TWO,
-            payload: 0u32,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    );
+    let two: u32 = |dpa|::div_push_term(@mutable buffers.arena, |tw|::TermNode { tag: |tw|::TERM_TWO, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 });
 
-    // 1. Build a 140-binder Pi chain (> 64!) ending in `Two` and verify `peel_pi_binders`.
+    let sort: u32 = |dpa|::term_sort_type(@mutable buffers.arena, 3);
+    let sort_node: |tw|::TermNode = |dpa|::div_get_term(@buffers.arena, sort);
+    require_true(sort_node.tag == |tw|::TERM_SORT && sort_node.payload == 0 && sort_node.c0 == 3);
+    // The kernel treats SquashElim as a three-child term. A declaration
+    // in its scrutinee must be seen by the division closure check.
+    let reference: u32 = |dpa|::term_constant_zero(@mutable buffers.arena, 0);
+    let squash: u32 = |dpa|::div_push_term(@mutable buffers.arena, |tw|::TermNode { tag: |tw|::TERM_SQUASH_ELIM, c0: two, c1: two, c2: reference,.. });
+    require_true(|dpa|::verify_term_closed_before(@buffers.arena, squash, 0, @mutable buffers.work[..3], 4) == |dpa|::DIV_STATUS_UNBOUND_REFERENCE);
+    require_true(|dpa|::verify_term_closed_before(@buffers.arena, squash, 1, @mutable buffers.work[..3], 4) == |dpa|::DIV_STATUS_OK);
+
     let pi_140: u32 = push_pi_chain(@mutable buffers.arena, type0, two, 140u64);
     let peeled: |dpa|::PiStripResult = |dpa|::peel_pi_binders(@buffers.arena, pi_140);
     require_true(peeled.valid && peeled.binder_count == 140u8 && peeled.conclusion_term == two);
 
-    // 2. Build a 150-deep Apply tree (pushes 2 children per step -> peak stack depth = 151 > 128!).
-    //    `Apply(type0, Apply(type0, ... var0))` inside 1 Pi binder so var0 is bound.
+    // A Pi and 150 right-nested applications occupy 152 pending
+    // entries at the deepest leaf and visit 303 occurrences in total.
     let v0: u32 = |dpa|::div_push_term(
         @mutable buffers.arena,
-        |dpa|::ProofTermNode {
-            tag: |dpa|::PROOF_TERM_VARIABLE,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
             payload: 0u32,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
         }
     );
     let deep_apply_v0: u32 = push_apply_chain(@mutable buffers.arena, two, v0, 150u64);
     let closed_root: u32 = |dpa|::div_push_term(
         @mutable buffers.arena,
-        |dpa|::ProofTermNode {
-            tag: |dpa|::PROOF_TERM_PI,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PI,
             payload: 0u32,
-            first_child: type0,
-            second_child: deep_apply_v0,
-            third_child: 0u32,
-            fourth_child: 0u32
+            c0: type0,
+            c1: deep_apply_v0,
+            c2: 0u32,
+            c3: 0u32
         }
     );
 
-    // Legacy 128-slot wrapper overflows its fixed work stack on depth 151.
-    require_true(|dpa|::verify_term_closed_before(@buffers.arena, closed_root, 0u32) == |dpa|::DIV_STATUS_STACK_OVERFLOW);
-
-    // Caller-owned 256-slot scratch succeeds cleanly.
-    mutable work_h: [u32; 256];
-    mutable work_d: [u32; 256];
-    require_true(|entry|::verify_term_closed_before_into(@buffers.arena, closed_root, 0u32, @mutable work_h[..], @mutable work_d[..], 4096u64) == |dpa|::DIV_STATUS_OK);
+    require_true(|dpa|::verify_term_closed_before(@buffers.arena, closed_root, 0u32, @mutable buffers.work[..152], 303u64) == |dpa|::DIV_STATUS_OK);
 
     // Negative twin 1: unbound variable at depth 150 is rejected fail-closed.
-    require_true(|entry|::verify_term_closed_before_into(@buffers.arena, deep_apply_v0, 0u32, @mutable work_h[..], @mutable work_d[..], 4096u64) == |dpa|::DIV_STATUS_UNBOUND_REFERENCE);
+    require_true(|dpa|::verify_term_closed_before(@buffers.arena, deep_apply_v0, 0u32, @mutable buffers.work[..], 4096u64) == |dpa|::DIV_STATUS_UNBOUND_REFERENCE);
 
-    // Negative twin 2: undersized `work_handles` (< 4 or < depth) or shorter `work_depths` fails closed.
-    mutable tiny_h: [u32; 3];
-    mutable tiny_d: [u32; 3];
-    mutable short_d: [u32; 16];
-    require_true(|entry|::verify_term_closed_before_into(@buffers.arena, closed_root, 0u32, @mutable tiny_h[..], @mutable tiny_d[..], 4096u64) == |dpa|::DIV_STATUS_STACK_OVERFLOW);
-    require_true(|entry|::verify_term_closed_before_into(@buffers.arena, closed_root, 0u32, @mutable work_h[..], @mutable short_d[..], 4096u64) == |dpa|::DIV_STATUS_STACK_OVERFLOW);
+    let too_shallow: u8 = |dpa|::verify_term_closed_before(@buffers.arena, closed_root, 0, @mutable buffers.work[..151], 303);
+    require_true(too_shallow == |dpa|::DIV_STATUS_STACK_OVERFLOW);
+    require_true(|dpa|::verify_term_closed_before(@buffers.arena, type0, 0, @mutable buffers.work[..1], 1) == |dpa|::DIV_STATUS_OK);
+    require_true(|dpa|::verify_term_closed_before(@buffers.arena, closed_root, 0, @mutable buffers.work[..152], 302) == |dpa|::DIV_STATUS_STACK_OVERFLOW);
 
     // 3. Assumption closure over a 150-deep Apply body referencing an assumption declaration.
     let ax_decl: u32 = |dpa|::div_push_declaration(
@@ -481,57 +583,50 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
         }
     );
 
-    // Legacy 128-slot wrapper overflows `term_stack` on depth 151.
-    require_true(|dpa|::count_reachable_assumptions_from_decl(@buffers.arena, deep_def, 0u64, 0u64) == |dpa|::DIV_ASSUMPTION_ERR);
-
-    // Caller-owned 256-slot scratch counts 1 assumption, and reused scratch on `clean_def` counts 0.
-    mutable visited: [bool8; 256];
-    mutable queue: [u32; 256];
-    mutable tstack: [u32; 256];
-    require_true(|entry|::count_reachable_assumptions_from_decl_into(
+    require_true(|dpa|::count_reachable_assumptions_from_decl(
         @buffers.arena,
         deep_def,
         0u64,
         0u64,
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable tstack[..],
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
         4096u64,
         256u64
     ) == 1u64);
-    require_true(|entry|::count_reachable_assumptions_from_decl_into(
+    require_true(|dpa|::count_reachable_assumptions_from_decl(
         @buffers.arena,
         clean_def,
         0u64,
         0u64,
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable tstack[..],
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
         4096u64,
         256u64
     ) == 0u64);
 
     // Negative twins: undersized `visited` or `term_stack` fails closed with `DIV_ASSUMPTION_ERR`.
     mutable tiny_visited: [bool8; 1];
-    require_true(|entry|::count_reachable_assumptions_from_decl_into(
+    require_true(|dpa|::count_reachable_assumptions_from_decl(
         @buffers.arena,
         deep_def,
         0u64,
         0u64,
         @mutable tiny_visited[..],
-        @mutable queue[..],
-        @mutable tstack[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..],
         4096u64,
         256u64
     ) == |dpa|::DIV_ASSUMPTION_ERR);
-    require_true(|entry|::count_reachable_assumptions_from_decl_into(
+    require_true(|dpa|::count_reachable_assumptions_from_decl(
         @buffers.arena,
         deep_def,
         0u64,
         0u64,
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable tiny_h[..],
+        @mutable buffers.seen[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.work[..1],
         4096u64,
         256u64
     ) == |dpa|::DIV_ASSUMPTION_ERR);
@@ -546,17 +641,7 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
         transition rem == 0u64 {
             true -> cur,
             false -> {
-                let next: u32 = |dpa|::div_push_term(
-                    arena,
-                    |dpa|::ProofTermNode {
-                        tag: |dpa|::PROOF_TERM_PI,
-                        payload: 0u32,
-                        first_child: dom,
-                        second_child: cur,
-                        third_child: 0u32,
-                        fourth_child: 0u32
-                    }
-                );
+                let next: u32 = |dpa|::div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_PI, payload: 0u32, c0: dom, c1: cur, c2: 0u32, c3: 0u32 });
                 push_pi_chain(arena, dom, next, rem - 1u64)
             }
         }
@@ -572,17 +657,7 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
         transition rem == 0u64 {
             true -> cur,
             false -> {
-                let next: u32 = |dpa|::div_push_term(
-                    arena,
-                    |dpa|::ProofTermNode {
-                        tag: |dpa|::PROOF_TERM_APPLY,
-                        payload: 0u32,
-                        first_child: fn_term,
-                        second_child: cur,
-                        third_child: 0u32,
-                        fourth_child: 0u32
-                    }
-                );
+                let next: u32 = |dpa|::div_push_term(arena, |tw|::TermNode { tag: |tw|::TERM_APPLY, payload: 0u32, c0: fn_term, c1: cur, c2: 0u32, c3: 0u32 });
                 push_apply_chain(arena, fn_term, next, rem - 1u64)
             }
         }

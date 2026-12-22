@@ -5,12 +5,12 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
 // {signature.rs, proof_evidence/proof_evidence.rs, quotient/quotient.rs}` 1:1.
 
-use remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use typing/delta_congruence.omg as delta;
 use term/structural_equality.omg as seq_eq;
-use term/levels.omg as lv;
+use {psi_mathematical_term_arena}/levels.omg as lv;
 use proof_evidence/signature_prefixes.omg as prefixes;
-use term/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use typing/typing_and_conversion.omg as tc;
 
 public const PROOF_EVIDENCE_OK: u8 = 0u8;

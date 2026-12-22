@@ -1,4 +1,4 @@
-use term/levels.omg as lv;
+use {psi_mathematical_term_arena}/levels.omg as lv;
 use term/quotient_and_levels/term_arity.omg as ula;
 use term/quotient_and_levels/quotient_family_laws.omg as qfl;
 

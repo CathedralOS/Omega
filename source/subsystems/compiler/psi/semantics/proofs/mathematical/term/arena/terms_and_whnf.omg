@@ -4,8 +4,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
 // {term/term.rs, term/substitution.rs, conversion.rs, signature.rs, typing/typing.rs}` 1:1.
 
-use term/levels.omg as lv;
-use typing/inferred_types.omg as handles;
+use levels.omg as lv;
+use handles.omg;
 use remap_memo.omg as remap;
 
 // Term tags matching `Term` variants 1:1.
