@@ -1234,13 +1234,15 @@ impl HandoffSources<'_> {
         // Offline check cache eviction depends on commit order. Also avoid
         // batching whole component suppliers, whose Products remain live.
         let check_handoffs = products.check_handoffs.clone();
+        if check_handoffs.is_none()
+            && products.independent_target.is_none()
+            && worker_budget::current_workers() > 1
+        {
+            return self.join_dependency_inputs_parallel_waves(inputs, target, products);
+        }
         let mut batch = CaptureBatch {
             ready: Vec::new(),
-            width: if check_handoffs.is_some() || products.independent_target.is_some() {
-                1
-            } else {
-                worker_budget::current_workers().clamp(1, 12)
-            },
+            width: 1,
             check_handoffs: check_handoffs.as_ref(),
         };
         let result = self.join_dependency_inputs(inputs, target, products, &mut batch);
@@ -1248,6 +1250,324 @@ impl HandoffSources<'_> {
         // opening failure. A successful walk already drained all its demands.
         batch.finish(products)?;
         result
+    }
+
+    /// Executes independent dependency handoff openings in topological waves
+    /// while committing completed handoffs, Build rechecks, timings, and any
+    /// first refusal in exact depth-first post-order.
+    fn join_dependency_inputs_parallel_waves(
+        &self,
+        inputs: PackageCompilationInputs,
+        target: target::TargetProfile,
+        products: &mut DependencyProducts,
+    ) -> Result<PackageCompilationInputs, HandoffFailure> {
+        struct HandoffNode {
+            package: semantic_vocabulary::PackageKeyIdentity,
+            purpose: DependencyPurpose,
+            deployment: target::TargetProfile,
+            child_index: usize,
+            selected: PackageCompilationInputs,
+            required_instances: Vec<(semantic_vocabulary::PackageKeyIdentity, DependencyPurpose)>,
+            uncompleted_dependencies: Vec<usize>,
+        }
+
+        enum WaveOutcome<'batch> {
+            Stored {
+                package: semantic_vocabulary::PackageKeyIdentity,
+                purpose: DependencyPurpose,
+                deployment: target::TargetProfile,
+                handoff: PackageBuildHandoff,
+            },
+            Opened {
+                job: OpenHandoff<'batch>,
+                result: Result<PackageBuildHandoff, CompileFailure>,
+            },
+            Failure(HandoffFailure),
+        }
+
+        let mut nodes: Vec<HandoffNode> = Vec::new();
+        let mut node_index_by_key: Vec<(CompletedDependencyKey, usize)> = Vec::new();
+
+        fn lookup_node_index(
+            index_table: &[(CompletedDependencyKey, usize)],
+            key: &CompletedDependencyKey,
+        ) -> Result<usize, usize> {
+            super::search_sorted_by(index_table, |(existing_key, _)| existing_key.cmp(key))
+        }
+
+        fn collect_nodes(
+            sources: &HandoffSources<'_>,
+            required_instances: &[(semantic_vocabulary::PackageKeyIdentity, DependencyPurpose)],
+            target: target::TargetProfile,
+            products: &DependencyProducts,
+            nodes: &mut Vec<HandoffNode>,
+            node_index_by_key: &mut Vec<(CompletedDependencyKey, usize)>,
+        ) -> Result<Vec<usize>, HandoffFailure> {
+            let mut uncompleted_dependencies = Vec::new();
+            for &(package, purpose) in required_instances {
+                let deployment = match purpose {
+                    DependencyPurpose::Product => target,
+                    DependencyPurpose::Build => sources.profile,
+                };
+                if products
+                    .find_completed(package, purpose, deployment)
+                    .is_some()
+                {
+                    continue;
+                }
+                let key = (package, purpose, deployment.target_name());
+                if let Ok(found_slot) = lookup_node_index(node_index_by_key, &key) {
+                    uncompleted_dependencies.push(node_index_by_key[found_slot].1);
+                    continue;
+                }
+                let child_index = sources
+                    .settled
+                    .iter()
+                    .position(|child| child.declaration.identity() == package)
+                    .ok_or_else(|| {
+                        refused("dependency graph has no corresponding settled Build")
+                    })?;
+                let child = &sources.settled[child_index];
+                let selected =
+                    sources.select_dependency_inputs(&child.build, purpose, deployment)?;
+                let child_required = selected.required_dependency_source_instances();
+                let child_deps = collect_nodes(
+                    sources,
+                    &child_required,
+                    deployment,
+                    products,
+                    nodes,
+                    node_index_by_key,
+                )?;
+                let node_index = nodes.len();
+                nodes.push(HandoffNode {
+                    package,
+                    purpose,
+                    deployment,
+                    child_index,
+                    selected,
+                    required_instances: child_required,
+                    uncompleted_dependencies: child_deps,
+                });
+                match lookup_node_index(node_index_by_key, &key) {
+                    Ok(existing_slot) => node_index_by_key[existing_slot].1 = node_index,
+                    Err(insert_slot) => {
+                        if insert_slot == node_index_by_key.len() {
+                            node_index_by_key.push((key, node_index));
+                        } else {
+                            node_index_by_key.insert(insert_slot, (key, node_index));
+                        }
+                    }
+                }
+                uncompleted_dependencies.push(node_index);
+            }
+            Ok(uncompleted_dependencies)
+        }
+
+        let root_required = inputs.required_dependency_source_instances();
+        collect_nodes(
+            self,
+            &root_required,
+            target,
+            products,
+            &mut nodes,
+            &mut node_index_by_key,
+        )?;
+
+        if !nodes.is_empty() {
+            let node_count = nodes.len();
+            let mut handoffs: Vec<Option<PackageBuildHandoff>> = vec![None; node_count];
+            let mut outcomes: Vec<Option<WaveOutcome<'_>>> =
+                (0..node_count).map(|_| None).collect();
+            let mut remaining: Vec<usize> = (0..node_count).collect();
+            let mut next_commit = 0usize;
+
+            while !remaining.is_empty() {
+                let mut ready_indices = Vec::new();
+                let mut still_waiting = Vec::new();
+                for node_index in remaining {
+                    if nodes[node_index]
+                        .uncompleted_dependencies
+                        .iter()
+                        .all(|&dependency_index| handoffs[dependency_index].is_some())
+                    {
+                        ready_indices.push(node_index);
+                    } else {
+                        still_waiting.push(node_index);
+                    }
+                }
+
+                let mut wave_jobs: Vec<(usize, OpenHandoff<'_>)> = Vec::new();
+                for node_index in ready_indices {
+                    let node = &nodes[node_index];
+                    let mut bundles = Vec::with_capacity(node.required_instances.len());
+                    let mut missing_bundle = false;
+                    for &(dep_package, dep_purpose) in &node.required_instances {
+                        let dep_deployment = match dep_purpose {
+                            DependencyPurpose::Product => node.deployment,
+                            DependencyPurpose::Build => self.profile,
+                        };
+                        let dep_key = (dep_package, dep_purpose, dep_deployment.target_name());
+                        if let Ok(slot) = lookup_node_index(&node_index_by_key, &dep_key) {
+                            if let Some(bundle) = &handoffs[node_index_by_key[slot].1] {
+                                bundles.push(bundle.clone());
+                            } else {
+                                missing_bundle = true;
+                                break;
+                            }
+                        } else if let Some(row) =
+                            products.find_completed(dep_package, dep_purpose, dep_deployment)
+                        {
+                            bundles.push(row.handoff.clone());
+                        } else {
+                            missing_bundle = true;
+                            break;
+                        }
+                    }
+                    if missing_bundle {
+                        outcomes[node_index] = Some(WaveOutcome::Failure(
+                            refused("dependency Product did not produce its requested handoff")
+                                .into(),
+                        ));
+                        continue;
+                    }
+                    let assembled = node
+                        .selected
+                        .clone()
+                        .with_complete_dependency_build_handoffs(bundles)
+                        .map_err(|errors| {
+                            HandoffFailure::from(refused(format!(
+                                "cannot admit dependency Build handoffs: {errors:?}"
+                            )))
+                        })
+                        .and_then(|joined| {
+                            joined
+                                .validate_execution_context(
+                                    Some(node.deployment),
+                                    Some(self.profile),
+                                )
+                                .map_err(CompileFailure::from)
+                                .map_err(HandoffFailure::from)?;
+                            Ok(joined)
+                        });
+                    let child_inputs = match assembled {
+                        Ok(child_inputs) => child_inputs,
+                        Err(failure) => {
+                            outcomes[node_index] = Some(WaveOutcome::Failure(failure));
+                            continue;
+                        }
+                    };
+                    let child = &self.settled[node.child_index];
+                    match stored_handoff(child, node.purpose, node.deployment, &child_inputs) {
+                        Ok(Some(bundle)) => {
+                            let bundle = bundle.clone();
+                            handoffs[node_index] = Some(bundle.clone());
+                            outcomes[node_index] = Some(WaveOutcome::Stored {
+                                package: node.package,
+                                purpose: node.purpose,
+                                deployment: node.deployment,
+                                handoff: bundle,
+                            });
+                            continue;
+                        }
+                        Ok(None) => {}
+                        Err(failure) => {
+                            outcomes[node_index] = Some(WaveOutcome::Failure(failure.into()));
+                            continue;
+                        }
+                    }
+                    if !child.build.has_live_source() {
+                        outcomes[node_index] = Some(WaveOutcome::Failure(
+                            HandoffFailure::NeedsLiveBuild(node.child_index),
+                        ));
+                        continue;
+                    }
+                    wave_jobs.push((
+                        node_index,
+                        OpenHandoff {
+                            package: node.package,
+                            purpose: node.purpose,
+                            deployment: node.deployment,
+                            settled: &child.build,
+                            inputs: Some(child_inputs),
+                            product: None,
+                            keep_supplier: false,
+                            reuse: None,
+                            timings: super::planning_timings(self.timings),
+                        },
+                    ));
+                }
+
+                let formed: Vec<Result<PackageBuildHandoff, CompileFailure>> =
+                    if wave_jobs.len() <= 1 {
+                        wave_jobs
+                            .iter_mut()
+                            .map(|(_, job)| job.open_and_form())
+                            .collect()
+                    } else {
+                        use worker_budget::prelude::*;
+                        wave_jobs
+                            .par_iter_mut()
+                            .with_max_len(1)
+                            .map(|(_, job)| job.open_and_form())
+                            .collect()
+                    };
+                for ((node_index, job), result) in wave_jobs.into_iter().zip(formed) {
+                    if let Ok(bundle) = &result {
+                        handoffs[node_index] = Some(bundle.clone());
+                    }
+                    outcomes[node_index] = Some(WaveOutcome::Opened { job, result });
+                }
+
+                while next_commit < node_count {
+                    let Some(outcome) = outcomes[next_commit].take() else {
+                        break;
+                    };
+                    match outcome {
+                        WaveOutcome::Stored {
+                            package,
+                            purpose,
+                            deployment,
+                            handoff,
+                        } => {
+                            products.record_completed(package, purpose, deployment, handoff);
+                        }
+                        WaveOutcome::Opened { job, result } => {
+                            job.commit(result, products)?;
+                        }
+                        WaveOutcome::Failure(failure) => return Err(failure),
+                    }
+                    next_commit += 1;
+                }
+
+                remaining = still_waiting;
+            }
+        }
+
+        let mut bundles = Vec::with_capacity(root_required.len());
+        for (package, purpose) in root_required {
+            let deployment = match purpose {
+                DependencyPurpose::Product => target,
+                DependencyPurpose::Build => self.profile,
+            };
+            let row = products
+                .find_completed(package, purpose, deployment)
+                .ok_or_else(|| {
+                    refused("dependency Product did not produce its requested handoff")
+                })?;
+            bundles.push(row.handoff.clone());
+        }
+        let inputs = inputs
+            .with_complete_dependency_build_handoffs(bundles)
+            .map_err(|errors| {
+                refused(format!(
+                    "cannot admit dependency Build handoffs: {errors:?}"
+                ))
+            })?;
+        inputs
+            .validate_execution_context(Some(target), Some(self.profile))
+            .map_err(CompileFailure::from)?;
+        Ok(inputs)
     }
 
     fn select_dependency_inputs(
