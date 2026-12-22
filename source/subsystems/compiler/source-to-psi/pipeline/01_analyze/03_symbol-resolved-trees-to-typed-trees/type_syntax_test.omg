@@ -4319,6 +4319,23 @@ public machine test_literals_into_and_contract_operands_into_exceed_512_and_fail
     require_ok(!|embeddings|::literals_into(@tables, root, @mutable empty_pending[..]));
 }
 
+public machine test_integer_arithmetic_accepts_divide_and_modulo_and_rejects_bitwise()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    // Positive twins: exact mathematical integer arithmetic includes Divide and Modulo
+    // (used by `embed(base) % 4096 == 0` and `embed(base) % embed(align_of::<T>()) == 0`).
+    require_ok(|embeddings|::integer_arithmetic(|exprs|::BinaryOperator::Add));
+    require_ok(|embeddings|::integer_arithmetic(|exprs|::BinaryOperator::Subtract));
+    require_ok(|embeddings|::integer_arithmetic(|exprs|::BinaryOperator::Multiply));
+    require_ok(|embeddings|::integer_arithmetic(|exprs|::BinaryOperator::Divide));
+    require_ok(|embeddings|::integer_arithmetic(|exprs|::BinaryOperator::Modulo));
+    // Negative twins: bitwise and shift operators remain outside integer_arithmetic.
+    require_ok(!|embeddings|::integer_arithmetic(|exprs|::BinaryOperator::BitwiseAnd));
+    require_ok(!|embeddings|::integer_arithmetic(|exprs|::BinaryOperator::BitwiseOr));
+    require_ok(!|embeddings|::integer_arithmetic(|exprs|::BinaryOperator::ShiftLeft));
+    require_ok(!|embeddings|::integer_arithmetic(|exprs|::BinaryOperator::Equal));
+}
+
 public machine test_record_cast_set_is_checked_before_publishing_symbols()
     satisfies TypeSyntaxTests::run
     crashes? Trap {

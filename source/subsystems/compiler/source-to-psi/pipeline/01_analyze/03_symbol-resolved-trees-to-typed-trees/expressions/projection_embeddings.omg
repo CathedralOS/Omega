@@ -198,7 +198,8 @@ public machine contract_operands_into(
 public machine integer_arithmetic(
     op: |exprs|::BinaryOperator
 ) -> bool8 {
-    op in |exprs|::BinaryOperator::Add || op in |exprs|::BinaryOperator::Subtract || op in |exprs|::BinaryOperator::Multiply
+    op in |exprs|::BinaryOperator::Add || op in |exprs|::BinaryOperator::Subtract || op in |exprs|::BinaryOperator::Multiply || op in |exprs|::BinaryOperator::Divide
+        || op in |exprs|::BinaryOperator::Modulo
 }
 
 // A literal calculation on the other side need not contain an embed.
