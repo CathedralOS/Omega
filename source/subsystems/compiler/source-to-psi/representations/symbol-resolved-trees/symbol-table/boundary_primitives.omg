@@ -16,6 +16,9 @@ public const SEALED_RUN_INIT_ZEROED_BYTES: u8 = 3u8;
 public const SEALED_RUN_RETIRE_BYTE_RUN: u8 = 4u8;
 public const SEALED_RUN_RETIRE_PLAIN: u8 = 5u8;
 public const SEALED_RUN_INIT_ZEROED: u8 = 6u8;
+public const SEALED_RUN_RETIRE_EMPTY: u8 = 7u8;
+public const SEALED_RUN_SPLIT: u8 = 8u8;
+public const SEALED_RUN_MERGE: u8 = 9u8;
 
 public data RunBindings [copy] {
     as_slice: u32;
@@ -24,6 +27,9 @@ public data RunBindings [copy] {
     retire_byte_run: u32;
     retire_plain: u32;
     initialize_zeroed: u32;
+    retire_empty: u32;
+    split: u32;
+    merge: u32;
 }
 
 public data Bindings [copy] {
@@ -43,6 +49,9 @@ public machine index(
 ) -> |vocabulary|::CoreVocabularyResult {
     let classified: |vocabulary|::CoreVocabularyResult = |vocabulary|::core_vocabulary_classify_bundled(file, name);
     match {
+        file == |files|::BF_CORE_RUN -> {
+            index_run(bindings, file, name, symbol);
+        },
         file == |files|::BF_CORE_PROCESS_EXIT_NATIVE || file == |files|::BF_CORE_ALPHA_PRIMITIVES -> {
             let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
             match {
@@ -84,9 +93,27 @@ public machine index_run(
         false -> {},
         true -> {
             let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
+            match op.found && op.intrinsic.tag == |sealed|::SI_EMPTY_RUN_RELEASE {
+                true -> {
+                    bindings.run.retire_empty = symbol;
+                },
+                false -> {}
+            };
             match op.found && op.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE {
                 false -> {},
                 true -> {
+                    match op.intrinsic.sub == |sealed|::CP_RUN_PARTITION && op.intrinsic.aux == |sealed|::RUN_PART_SPLIT {
+                        true -> {
+                            bindings.run.split = symbol;
+                        },
+                        false -> {}
+                    };
+                    match op.intrinsic.sub == |sealed|::CP_RUN_PARTITION && op.intrinsic.aux == |sealed|::RUN_PART_MERGE {
+                        true -> {
+                            bindings.run.merge = symbol;
+                        },
+                        false -> {}
+                    };
                     match op.intrinsic.sub == |sealed|::CP_RUN_SLICE && op.intrinsic.aux == |sealed|::RUN_SLICE_SHARED {
                         true -> {
                             bindings.run.as_slice = symbol;
@@ -141,6 +168,9 @@ public machine run_kind(
         symbol == bindings.run.retire_byte_run -> SEALED_RUN_RETIRE_BYTE_RUN,
         symbol == bindings.run.retire_plain -> SEALED_RUN_RETIRE_PLAIN,
         symbol == bindings.run.initialize_zeroed -> SEALED_RUN_INIT_ZEROED,
+        symbol == bindings.run.retire_empty -> SEALED_RUN_RETIRE_EMPTY,
+        symbol == bindings.run.split -> SEALED_RUN_SPLIT,
+        symbol == bindings.run.merge -> SEALED_RUN_MERGE,
         _ -> SEALED_RUN_NONE
     }
 }

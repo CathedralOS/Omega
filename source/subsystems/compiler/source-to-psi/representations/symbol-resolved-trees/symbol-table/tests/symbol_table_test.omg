@@ -923,17 +923,23 @@ public machine test_sealed_run_primitive_bindings_and_refusals(
     require_true(|primitives|::run_kind(@bindings, 98) == |primitives|::SEALED_RUN_NONE);
     require_true(|primitives|::run_kind(@bindings, 0) == |primitives|::SEALED_RUN_NONE);
 
-    // Positive twins: all 6 sealed Run::* boundary machines map uniquely.
+    // Positive twins: all 9 sealed Run::* / partition / retire_empty machines map uniquely.
     |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::as_slice", 11);
     |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::as_mut_slice", 12);
     |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::initialize_zeroed_bytes", 13);
     |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::retire_byte_run", 14);
     |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::retire_plain", 15);
     |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::initialize_zeroed", 16);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RUN, "retire_empty", 17);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RUN, "split", 18);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RUN, "merge", 19);
     require_true(|primitives|::run_kind(@bindings, 11) == |primitives|::SEALED_RUN_AS_SLICE);
     require_true(|primitives|::run_kind(@bindings, 12) == |primitives|::SEALED_RUN_AS_MUT_SLICE);
     require_true(|primitives|::run_kind(@bindings, 13) == |primitives|::SEALED_RUN_INIT_ZEROED_BYTES);
     require_true(|primitives|::run_kind(@bindings, 14) == |primitives|::SEALED_RUN_RETIRE_BYTE_RUN);
     require_true(|primitives|::run_kind(@bindings, 15) == |primitives|::SEALED_RUN_RETIRE_PLAIN);
     require_true(|primitives|::run_kind(@bindings, 16) == |primitives|::SEALED_RUN_INIT_ZEROED);
+    require_true(|primitives|::run_kind(@bindings, 17) == |primitives|::SEALED_RUN_RETIRE_EMPTY);
+    require_true(|primitives|::run_kind(@bindings, 18) == |primitives|::SEALED_RUN_SPLIT);
+    require_true(|primitives|::run_kind(@bindings, 19) == |primitives|::SEALED_RUN_MERGE);
 }

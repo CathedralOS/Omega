@@ -456,7 +456,8 @@ machine validate_generic_machine_template(
         body_is_present: !declaration.bodyless,
         has_bodyless_signature: declaration.bodyless,
         supply_mode: supply_mode,
-        specializes_sealed_header: declaration.bodyless && declaration.boundary,
+        specializes_sealed_header: declaration.bodyless && (declaration.boundary || (machine_symbol > 0u32 && (machine_symbol as u64) <= resolved.installed_machine_header.length
+            && resolved.installed_machine_header[(machine_symbol - 1u32) as u64])),
         has_attached_data_symbol: false,
         has_attached_data_application: false,
         has_generic_data_template: false,
