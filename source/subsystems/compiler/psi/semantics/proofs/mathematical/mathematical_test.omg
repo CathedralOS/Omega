@@ -99,7 +99,9 @@ public machine test_level_folding_arity_and_instantiation()
     require_true(expr.status == |lv|::LEVEL_OK);
     len = expr.next_len;
 
-    require_true(|lv|::level_parameter_arity(@arena[..], len, expr.handle) == 3u32);
+    mutable level_visits: [|lv|::LevelVisit; 64];
+    let arity: |lv|::LevelArityResult = |lv|::level_parameter_arity(@arena[..], len, expr.handle, @mutable level_visits[..]);
+    require_true(arity.status == |lv|::LEVEL_OK && arity.arity == 3);
 
     let args: [u32; 3] = [c2.handle, c3.handle, c5.handle];
     mutable frames: [|lv|::InstantiationFrame; 2];
@@ -122,7 +124,7 @@ public machine test_level_folding_arity_and_instantiation()
     require_true(bad.status == |lv|::LEVEL_ERR_UNBOUND_PARAMETER && bad.unbound_param == 2u32);
 
     // Out-of-bounds level handle fails closed with saturating U32_MAX arity.
-    require_true(|lv|::level_parameter_arity(@arena[..], len, 63u32) == |lv|::U32_MAX);
+    require_true(|lv|::level_parameter_arity(@arena[..], len, 63u32, @mutable level_visits[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
 }
 
 public machine test_normal_form_equality_inequality_and_sorts()
@@ -1238,6 +1240,7 @@ public machine test_batch_sharing_import_and_abstraction()
 public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 64];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
 
@@ -1665,7 +1668,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(empty_budget.status == |tc|::TYPE_ERR_STEP_CEILING);
     let exact_budget: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -1684,7 +1688,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(exact_budget.status == |tc|::TYPE_OK && exact_budget.budget.remaining_steps == 0);
     require_true((exact_budget.term as u64) < terms.length && terms[exact_budget.term as u64].tag == |tw|::TERM_TWO);
@@ -1705,7 +1710,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(dummy_res.status == |tc|::TYPE_ERR_DUMMY);
 
@@ -1725,7 +1731,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(unbound_res.status == |tc|::TYPE_ERR_UNBOUND_VAR);
 
@@ -1745,7 +1752,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(pi_te_res.status == |tc|::TYPE_OK);
     tlen = pi_te_res.next_term_len;
@@ -1778,7 +1786,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(sg_ee_res.status == |tc|::TYPE_OK);
     tlen = sg_ee_res.next_term_len;
@@ -1811,7 +1820,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(sg_te_res.status == |tc|::TYPE_OK);
     tlen = sg_te_res.next_term_len;
@@ -1845,7 +1855,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(sq_ok.status == |tc|::TYPE_OK);
     tlen = sq_ok.next_term_len;
@@ -1878,7 +1889,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(sq_bad.status == |tc|::TYPE_ERR_STRICT_SQUASH_DOMAIN);
 
@@ -1898,7 +1910,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(bx_ok.status == |tc|::TYPE_OK);
     tlen = bx_ok.next_term_len;
@@ -1931,7 +1944,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(bx_bad.status == |tc|::TYPE_ERR_NON_STRICT_BOX_DOMAIN);
 
@@ -1951,7 +1965,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(id_bad.status == |tc|::TYPE_ERR_STRICT_ID_DOMAIN);
 
@@ -1972,7 +1987,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(lam_ty.status == |tc|::TYPE_OK);
     tlen = lam_ty.next_term_len;
@@ -2005,7 +2021,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(bad_app_res.status == |tc|::TYPE_ERR_NOT_A_FUNCTION);
 
@@ -2030,7 +2047,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(beta_eq.status == |tc|::TYPE_OK && beta_eq.converted);
     tlen = beta_eq.next_term_len;
@@ -2056,7 +2074,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(z_neq.status == |tc|::TYPE_OK && !z_neq.converted);
     tlen = z_neq.next_term_len;
@@ -2083,7 +2102,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(strict_eq.status == |tc|::TYPE_OK && strict_eq.converted);
     tlen = strict_eq.next_term_len;
@@ -2177,7 +2197,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(eta_lam_eq.status == |tc|::TYPE_OK && eta_lam_eq.converted);
     tlen = eta_lam_eq.next_term_len;
@@ -2243,7 +2264,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(eta_pair_eq.status == |tc|::TYPE_OK && eta_pair_eq.converted);
 }
@@ -2251,6 +2273,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 public machine test_signature_proof_evidence_prefix_and_quotient_family()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 64];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
 
@@ -2432,7 +2455,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(sig_ok.status == |evidence|::PROOF_EVIDENCE_OK);
     tlen = sig_ok.next_term_len;
@@ -2469,7 +2493,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(sig_bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && sig_bad.failed_decl == 1u64);
     tlen = sig_bad.next_term_len;
@@ -2491,7 +2516,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(sig_stray.status == |evidence|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE && sig_stray.failed_decl == 0u64);
 
@@ -2517,7 +2543,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(cv_ok.status == |evidence|::PROOF_EVIDENCE_OK && cv_ok.failed_stage == |evidence|::STAGE_NONE);
     tlen = cv_ok.next_term_len;
@@ -2543,7 +2570,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(cv_bad_term.status == |tc|::TYPE_ERR_TYPE_MISMATCH && cv_bad_term.failed_stage == |evidence|::STAGE_TERM);
     tlen = cv_bad_term.next_term_len;
@@ -2570,7 +2598,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(cv_bad_ctx.status == |tc|::TYPE_ERR_NOT_A_SORT && cv_bad_ctx.failed_stage == |evidence|::STAGE_CONTEXT && cv_bad_ctx.failed_index == 0u64);
     tlen = cv_bad_ctx.next_term_len;
@@ -2623,6 +2652,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
 public machine test_levels_structural_eq_and_conversion_fail_closed()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 16];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
 
@@ -2846,7 +2876,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         |tw|::budget_default(),
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(inf_bad.status == |tc|::TYPE_ERR_INVALID_HANDLE);
 
@@ -2873,7 +2904,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(conv_dummy.status != |tc|::TYPE_OK || !conv_dummy.converted);
 
@@ -2893,7 +2925,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(conv_oob.status == |tc|::TYPE_ERR_INVALID_HANDLE);
 
@@ -2917,7 +2950,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(conv_const_diff.status == |tc|::TYPE_OK && !conv_const_diff.converted);
 
@@ -2941,7 +2975,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(conv_const_same.status == |tc|::TYPE_OK && conv_const_same.converted);
 
@@ -2965,7 +3000,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(conv_bad_sort.status == |tc|::TYPE_OK && !conv_bad_sort.converted);
 }
@@ -4338,14 +4374,11 @@ public machine test_levels_unbounded_slices()
     let rev_root: u32 = rev_built.handle;
     len = rev_built.next_len;
 
-    // 1. level_parameter_arity_into beyond 64 stack frames:
-    require_true(|lv|::level_parameter_arity(@nodes[..], len, fwd_root) == |lv|::U32_MAX);
-    mutable arity_pend: [u32; 128] = zero_value::<[u32; 128]>();
-    let a_ok: |lv|::LevelArityResult = |lv|::level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable arity_pend[..], 4096u64);
-    require_true(a_ok.ok && a_ok.arity == 72u32);
-    mutable tiny_pend: [u32; 16] = zero_value::<[u32; 16]>();
-    let a_oom: |lv|::LevelArityResult = |lv|::level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable tiny_pend[..], 4096u64);
-    require_true(!a_oom.ok && a_oom.arity == |lv|::U32_MAX);
+    mutable level_visits: [|lv|::LevelVisit; 1024];
+    let a_ok: |lv|::LevelArityResult = |lv|::level_parameter_arity(@nodes[..], len, fwd_root, @mutable level_visits[..]);
+    require_true(a_ok.status == |lv|::LEVEL_OK && a_ok.arity == 72);
+    let a_oom: |lv|::LevelArityResult = |lv|::level_parameter_arity(@nodes[..], len, fwd_root, @mutable level_visits[..16]);
+    require_true(a_oom.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 
     // 2. level_normalize_into beyond 16 params and 64 stack frames:
     let legacy_norm: |lv|::NormalLevel = |lv|::level_normalize(@nodes[..], len, fwd_root);
@@ -4652,6 +4685,7 @@ public machine test_sort_check_through_deep_projections()
 public machine test_unbounded_typing_and_conversion_slices()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable level_visits: [|lv|::LevelVisit; 512];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
 
@@ -4885,7 +4919,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(deep.status == |tc|::TYPE_OK && deep.converted && deep.budget.remaining_steps == 0);
     let deep_short: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -4904,7 +4939,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(deep_short.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let deep_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -4923,7 +4959,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(deep_pi.status == |tc|::TYPE_OK);
     let res_idx: u64 = deep_pi.term as u64;
@@ -4946,7 +4983,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(short_ctx_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let short_frames_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -4965,7 +5003,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(short_frames_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let two_init_ctx: [u32; 2] = [0u32, 0u32];
@@ -4985,7 +5024,8 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
-        65536
+        65536,
+        @mutable level_visits[..]
     );
     require_true(init_overflow_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
 
@@ -5466,6 +5506,119 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+public machine test_shared_universe_arity_in_sort_inference()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable levels: [|lv|::LevelNode; 82];
+    levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 4, .. };
+    build(@mutable levels[..], 1);
+    mutable terms: [|tw|::TermNode; 2];
+    terms[0] = |tw|::TermNode {
+        tag: |tw|::TERM_SORT,
+        c0: 80,
+        payload: |lv|::SORT_TYPE as u32,
+        ..
+    };
+    mutable decls: [|tw|::Declaration; 1];
+    mutable level_visits: [|lv|::LevelVisit; 81];
+    mutable remap_slots: [|rm|::RemapSlot; 1];
+    mutable remap_frames: [|tw|::RemapFrame; 1];
+    let ctx: [u32; 0] = [];
+    let short: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable terms[..],
+        1,
+        @mutable levels[..],
+        81,
+        @decls[..0],
+        @ctx[..],
+        0,
+        5,
+        0,
+        |tw|::budget_default(),
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        64,
+        @mutable level_visits[..80]
+    );
+    require_true(short.status == |tc|::TYPE_ERR_STACK_OVERFLOW && short.next_level_len == 81);
+    let inferred: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable terms[..],
+        1,
+        @mutable levels[..],
+        81,
+        @decls[..0],
+        @ctx[..],
+        0,
+        5,
+        0,
+        |tw|::budget_default(),
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        64,
+        @mutable level_visits[..]
+    );
+    require_true(inferred.status == |tc|::TYPE_OK && inferred.next_level_len == 82);
+    let unbound: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable terms[..],
+        1,
+        @mutable levels[..],
+        81,
+        @decls[..0],
+        @ctx[..],
+        0,
+        4,
+        0,
+        |tw|::budget_default(),
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        64,
+        @mutable level_visits[..]
+    );
+    require_true(unbound.status == |tc|::TYPE_ERR_UNBOUND_LEVEL);
+    levels[80].right = 80;
+    let cycle: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable terms[..],
+        1,
+        @mutable levels[..],
+        81,
+        @decls[..0],
+        @ctx[..],
+        0,
+        |lv|::U32_MAX,
+        0,
+        |tw|::budget_default(),
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        64,
+        @mutable level_visits[..]
+    );
+    require_true(cycle.status == |tc|::TYPE_ERR_INVALID_HANDLE && cycle.next_level_len == 81);
+
+    levels[80].right = 81;
+    let stale: |lv|::LevelArityResult = |lv|::level_parameter_arity(@levels[..], 81, 80, @mutable level_visits[..]);
+    require_true(stale.status == |lv|::LEVEL_ERR_INVALID_HANDLE);
+    levels[80].right = 79;
+    levels[0].payload = |lv|::U32_MAX;
+    let saturated: |lv|::LevelArityResult = |lv|::level_parameter_arity(@levels[..], 81, 80, @mutable level_visits[..]);
+    require_true(saturated.status == |lv|::LEVEL_OK && saturated.arity == |lv|::U32_MAX);
+
+    machine build(
+        levels: @mutable [|lv|::LevelNode],
+        i: u64
+    )
+        requires i >= 1 && i <= 81 && levels.length >= 81
+        terminates by 81 - i {
+        transition i < 81 {
+            false -> {},
+            true -> {
+                let child: u32 = (i - 1) as u32;
+                levels[i] = |lv|::LevelNode { tag: |lv|::LEVEL_MAXIMUM, left: child, right: child, .. };
+                build(levels, i + 1)
             }
         }
     }
