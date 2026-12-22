@@ -1581,7 +1581,7 @@ machine main()
             false -> 1i32,
             true -> {
                 let out_init: |buffer_lib|::ByteBuffer = open_text("");
-                transition |capture_lib|::format_packet_manifest_json(@pkt_storage[0..pkt_len], target_slice, move out_init) {
+                transition |capture_lib|::format_packet_manifest_json(@pkt_storage[0..pkt_len], target_slice, |wire_v2|::PURPOSE_EXECUTABLE, move out_init) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         1i32

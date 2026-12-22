@@ -251,23 +251,24 @@ machine test_literal_parser_and_malformed_packets(
             true -> !|verify_lib|::parse_packet_view(@baseline[0..(baseline_len - 1u64)]).valid
         };
         let truncated_ok: bool8 = empty_rejected && short_rejected;
-        let bad_purpose: bool8 = !rejects_word_mutation(baseline, 0u64, 99u32);
-        let bad_version_zero: bool8 = !rejects_word_mutation(baseline, 4u64, 0u32);
-        let bad_version_three: bool8 = !rejects_word_mutation(baseline, 4u64, 3u32);
-        let bad_pkg_cap: bool8 = !rejects_word_mutation(baseline, 8u64, 2049u32);
-        let bad_edge_cap: bool8 = !rejects_word_mutation(baseline, 12u64, 4097u32);
-        let bad_unit_cap: bool8 = !rejects_word_mutation(baseline, 16u64, 16385u32);
-        let bad_entry_unit: bool8 = !rejects_word_mutation(baseline, 20u64, 5u32);
-        let bad_entry_span: bool8 = !rejects_word_mutation(baseline, 24u64, 999999u32);
-        let bad_arena_len: bool8 = !rejects_word_mutation(baseline, 32u64, 999999u32);
-        let bad_build_cap: bool8 = !rejects_word_mutation(baseline, 36u64, 2049u32);
-        let bad_role: bool8 = !rejects_word_mutation(baseline, 48u64, 9u32);
-        let bad_role_four: bool8 = !rejects_word_mutation(baseline, 48u64, 4u32);
-        truncated_ok && bad_purpose && bad_version_zero && bad_version_three && bad_pkg_cap && bad_edge_cap && bad_unit_cap && bad_entry_unit
+        let reserved_zero: bool8 = |buffer_lib|::bytes_starts_with(baseline, "\x00\x00\x00\x00\x02\x00\x00\x00");
+        let purpose_rejected: bool8 = !accepts_word_mutation(baseline, 0u64, |wire_v2|::PURPOSE_EXECUTABLE);
+        let bad_version_zero: bool8 = !accepts_word_mutation(baseline, 4u64, 0u32);
+        let bad_version_three: bool8 = !accepts_word_mutation(baseline, 4u64, 3u32);
+        let bad_pkg_cap: bool8 = !accepts_word_mutation(baseline, 8u64, 2049u32);
+        let bad_edge_cap: bool8 = !accepts_word_mutation(baseline, 12u64, 4097u32);
+        let bad_unit_cap: bool8 = !accepts_word_mutation(baseline, 16u64, 16385u32);
+        let bad_entry_unit: bool8 = !accepts_word_mutation(baseline, 20u64, 5u32);
+        let bad_entry_span: bool8 = !accepts_word_mutation(baseline, 24u64, 999999u32);
+        let bad_arena_len: bool8 = !accepts_word_mutation(baseline, 32u64, 999999u32);
+        let bad_build_cap: bool8 = !accepts_word_mutation(baseline, 36u64, 2049u32);
+        let bad_role: bool8 = !accepts_word_mutation(baseline, 48u64, 9u32);
+        let bad_role_four: bool8 = !accepts_word_mutation(baseline, 48u64, 4u32);
+        truncated_ok && reserved_zero && purpose_rejected && bad_version_zero && bad_version_three && bad_pkg_cap && bad_edge_cap && bad_unit_cap && bad_entry_unit
             && bad_entry_span && bad_arena_len && bad_build_cap && bad_role && bad_role_four
     }
 
-    machine rejects_word_mutation(
+    machine accepts_word_mutation(
         baseline: @[u8],
         word_offset: u64,
         new_word: u32

@@ -12,7 +12,6 @@ use {system}/virtual_memory/virtual_memory.omg;
 // (`reaches` only `OsPageMemory`).
 public data WirePacketLayout [copy] {
     valid: bool8;
-    purpose: u32;
     version: u32;
     package_count: u64;
     edge_count: u64;
@@ -159,7 +158,6 @@ machine invalid_layout(
     reaches none {
     WirePacketLayout {
         valid: false,
-        purpose: 0u32,
         version: 0u32,
         package_count: 0u64,
         edge_count: 0u64,
@@ -186,7 +184,7 @@ public machine parse_wire_packet(
     transition packet_length < 36u64 {
         true -> invalid_layout(),
         false -> {
-            let purpose: u32 = |buffer_lib|::read_u32_le(packet, 0u64);
+            let reserved: u32 = |buffer_lib|::read_u32_le(packet, 0u64);
             let version: u32 = |buffer_lib|::read_u32_le(packet, 4u64);
             let package_count: u64 = |buffer_lib|::read_u32_le(packet, 8u64) as u64;
             let edge_count: u64 = |buffer_lib|::read_u32_le(packet, 12u64) as u64;
@@ -195,15 +193,12 @@ public machine parse_wire_packet(
             let entry_start: u32 = |buffer_lib|::read_u32_le(packet, 24u64);
             let entry_end: u32 = |buffer_lib|::read_u32_le(packet, 28u64);
             let arena_length: u64 = |buffer_lib|::read_u32_le(packet, 32u64) as u64;
-            let valid_purpose: bool8 = purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS;
-            let valid_version: bool8 = version == 1u32 || version == 2u32;
             let within_caps: bool8 = package_count <= |wire_v2|::MAX_PACKAGES && edge_count <= |wire_v2|::MAX_EDGES && unit_count <= |wire_v2|::MAX_TOTAL_UNITS;
-            transition valid_purpose && valid_version && within_caps {
+            transition |wire_v2|::valid_frame_header(reserved, version) && within_caps {
                 false -> invalid_layout(),
                 true ->
                     check_version_and_layout(
                         packet_length,
-                        purpose,
                         version,
                         package_count,
                         edge_count,
@@ -220,7 +215,6 @@ public machine parse_wire_packet(
 
     machine check_version_and_layout(
         packet_length: u64,
-        purpose: u32,
         version: u32,
         package_count: u64,
         edge_count: u64,
@@ -241,7 +235,6 @@ public machine parse_wire_packet(
                 finalize_layout(
                     packet_length,
                     36u64,
-                    purpose,
                     version,
                     package_count,
                     edge_count,
@@ -265,7 +258,6 @@ public machine parse_wire_packet(
                                 finalize_layout(
                                     packet_length,
                                     40u64,
-                                    purpose,
                                     version,
                                     package_count,
                                     edge_count,
@@ -286,7 +278,6 @@ public machine parse_wire_packet(
     machine finalize_layout(
         packet_length: u64,
         header_bytes: u64,
-        purpose: u32,
         version: u32,
         package_count: u64,
         edge_count: u64,
@@ -319,7 +310,6 @@ public machine parse_wire_packet(
             true ->
                 WirePacketLayout {
                     valid: true,
-                    purpose: purpose,
                     version: version,
                     package_count: package_count,
                     edge_count: edge_count,
@@ -2054,7 +2044,7 @@ public machine project_scoped_packet(
                                 fail_projection("failed configuring entry unit on projected packet")
                             },
                             |wire_v2|::EncoderStepResult::Ok { encoder as ready_encoder } ->
-                                match |wire_v2|::encoder_encode(move ready_encoder, layout.purpose, false) {
+                                match |wire_v2|::encoder_encode(move ready_encoder, |wire_v2|::PURPOSE_EXECUTABLE, false) {
                                     |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> {
                                         |buffer_lib|::buffer_close(move scoped_paths_nul);
                                         |wire_v2|::encoder_close(move kept);
