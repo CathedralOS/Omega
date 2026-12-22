@@ -353,7 +353,6 @@
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce/analysis/range_and_shift.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce/analysis/shifted_word_and_flags.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/slot-analysis/slot_analysis.omg
-60 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vector_promotion.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/packed-inst-promotion/aarch64_bitops_pack.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/packed-inst-promotion/packed_inst_promotion.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/vec256-promotion/vec256_promotion.omg

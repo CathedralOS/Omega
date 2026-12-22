@@ -73,7 +73,6 @@ use {slot_analysis}/slot_analysis.omg as slots;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength;
 use {vec256_promotion}/splat_and_block_params.omg as vec256;
 use {vector_promotion}/vector_promotion.omg as vectors;
-use {vector_promotion}/vector_promotion_entrypoints.omg as vector_folds;
 use {vector_promotion}/vzeroupper_and_movemask.omg as vp_vz;
 
 public trait SelectedRewritesTests {
@@ -782,10 +781,10 @@ public machine test_range_progress_and_hazards()
 public machine test_vector_promotion()
     crashes? Trap {
     // vzeroupper_and_movemask
-    require_ok(|vector_folds|::vp_needs_vzeroupper_before_inst(|vp_vz|::INST_NORMALIZED_FOREIGN_CALL, |vp_vz|::CALL_TARGET_NONE));
-    require_ok(!|vector_folds|::vp_needs_vzeroupper_before_inst(|vp_vz|::INST_CALL_SCALAR, |vp_vz|::CALL_TARGET_DIRECT_MACHINE));
-    let hit: |vp_vz|::DirectCallTargetResult = |vector_folds|::vp_direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_DIRECT_MACHINE, 91u32);
-    let miss: |vp_vz|::DirectCallTargetResult = |vector_folds|::vp_direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_INDIRECT_CALLABLE, 91u32);
+    require_ok(|vp_vz|::needs_vzeroupper_before_inst(|vp_vz|::INST_NORMALIZED_FOREIGN_CALL, |vp_vz|::CALL_TARGET_NONE));
+    require_ok(!|vp_vz|::needs_vzeroupper_before_inst(|vp_vz|::INST_CALL_SCALAR, |vp_vz|::CALL_TARGET_DIRECT_MACHINE));
+    let hit: |vp_vz|::DirectCallTargetResult = |vp_vz|::direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_DIRECT_MACHINE, 91u32);
+    let miss: |vp_vz|::DirectCallTargetResult = |vp_vz|::direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_INDIRECT_CALLABLE, 91u32);
     require_ok(hit.found && hit.machine_id == 91u32 && !miss.found);
 
     // address-mode-fold/{common_base, x86_memory_alu_fold}
@@ -796,7 +795,7 @@ public machine test_vector_promotion()
     mutable cb_order: [u64; 1];
     mutable cb_uses: [u64; 1];
     mutable cb_out: [|amf_cb|::Instruction; 1];
-    let cb_res: |amf_cb|::Result = |vector_folds|::vp_fold_aarch64_common_base(
+    let cb_res: |amf_cb|::Result = |amf_cb|::fold_aarch64_common_base(
         @cb_rows[..],
         @cb_facts[..],
         true,
@@ -818,7 +817,7 @@ public machine test_vector_promotion()
     let x86_multi: [bool8; 1] = [false];
     let x86_spills: [u32; 0] = [];
     mutable x86_caps: |amf_x86|::X86MemAluCapabilities;
-    let x86_ok: |amf_x86|::X86MemAluFoldSummary = |vector_folds|::vp_fold_x86_memory_alu_block_guarded(
+    let x86_ok: |amf_x86|::X86MemAluFoldSummary = |amf_x86|::fold_x86_memory_alu_block_guarded(
         @mutable x86_insts[..],
         @mutable x86_rem[..],
         @x86_uses[..],
@@ -832,7 +831,7 @@ public machine test_vector_promotion()
     );
     require_ok(x86_ok.ok && x86_ok.folded_count == 0u32);
     mutable x86_rem_short: [bool8; 0];
-    let x86_bad: |amf_x86|::X86MemAluFoldSummary = |vector_folds|::vp_fold_x86_memory_alu_block_guarded(
+    let x86_bad: |amf_x86|::X86MemAluFoldSummary = |amf_x86|::fold_x86_memory_alu_block_guarded(
         @mutable x86_insts[..],
         @mutable x86_rem_short[..],
         @x86_uses[..],
@@ -867,9 +866,9 @@ public machine test_vector_promotion()
         lhs_constant: 0u64,
         rhs_constant: 0u64
     };
-    let alts: |sr_cs|::SelectAlternatives = |vector_folds|::vp_select_arithmetic_arm_alternatives(true, true, |sr_rs|::COND_EQ, t_arm, f_arm);
+    let alts: |sr_cs|::SelectAlternatives = |sr_cs|::select_arithmetic_arm_alternatives(true, true, |sr_rs|::COND_EQ, t_arm, f_arm);
     require_ok(alts.transform_false.transform == |sr_cs|::SELECT_INVERT && alts.transform_false.rhs == 4u32);
-    let alts_no: |sr_cs|::SelectAlternatives = |vector_folds|::vp_select_arithmetic_arm_alternatives(false, true, |sr_rs|::COND_EQ, t_arm, f_arm);
+    let alts_no: |sr_cs|::SelectAlternatives = |sr_cs|::select_arithmetic_arm_alternatives(false, true, |sr_rs|::COND_EQ, t_arm, f_arm);
     require_ok(alts_no.transform_false.transform == |sr_cs|::SELECT_PLAIN);
 
     let div_in: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
@@ -886,7 +885,7 @@ public machine test_vector_promotion()
         condition: |sr_rs|::COND_EQ,
         compare_limit_first: false
     };
-    let plan: |sr_div|::DivisibilityPlan = |vector_folds|::vp_plan_divisibility(div_in);
+    let plan: |sr_div|::DivisibilityPlan = |sr_div|::plan_divisibility(div_in);
     require_ok(plan.folded && plan.rotate == 1u8 && plan.condition == |sr_rs|::COND_ULE);
     let regs: |sr_div|::DivisibilityRegisters = |sr_div|::DivisibilityRegisters {
         dividend: 1u32,
@@ -895,7 +894,7 @@ public machine test_vector_promotion()
         rotated: 4u32,
         limit: 5u32
     };
-    let rw: |sr_div|::DivisibilityRewrite = |vector_folds|::vp_lower_divisibility(div_in, regs);
+    let rw: |sr_div|::DivisibilityRewrite = |sr_div|::lower_divisibility(div_in, regs);
     require_ok(rw.length > 0u8 && rw.condition == |sr_rs|::COND_ULE);
     let div_bad: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
         is_aarch64: true,
@@ -911,7 +910,7 @@ public machine test_vector_promotion()
         condition: |sr_rs|::COND_EQ,
         compare_limit_first: false
     };
-    require_ok(!|vector_folds|::vp_plan_divisibility(div_bad).folded);
+    require_ok(!|sr_div|::plan_divisibility(div_bad).folded);
 }
 
 // Keep separate inputs for each family of rewrite checks.

@@ -1,14 +1,32 @@
+use cfg.omg;
+use chunk_liveness.omg as liveness;
+use vector_promotion.omg as vp;
+use vzeroupper_and_movemask.omg as vz;
+use {address_mode_fold}/address_mode_fold.omg as addr_mode;
 use {address_mode_fold}/common_base.omg as addr_cb;
 use {address_mode_fold}/x86_memory_alu_fold.omg as addr_x86;
 use {block_promotion}/block_promotion.omg as bp;
 use {block_state}/block_state.omg as bs;
+use {cleanup}/cleanup.omg as cl_ep;
+use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as enc_spec;
+use {flag_ccmp_addr_cse}/flag_reuse_and_ccmp.omg as flag_ccmp;
+use {if_convert}/if_convert.omg as if_conv;
+use {packed_inst_promotion}/packed_inst_promotion.omg as packed_prom;
+use {pair_memory_and_cleanup}/pair_memory.omg as pair_cl;
+use {scalar_float_promotion}/scalar_float_promotion.omg as fp_prom;
+use {scalar_immediates}/bitwise_and_shift_folds.omg as sc_imm;
+use {selected_address_cse}/same_block_cse.omg as addr_cse;
+use {selected_address_fold_and_state}/address_fold.omg as addr_fold;
+use {selected_ccmp}/ccmp_model.omg as ccmp_mod;
+use {selected_flag_reuse}/flag_state.omg as flag_st;
+use {selected_pair_memory}/pair_model.omg as pair_mod;
+use {selected_strength_reduce}/analysis/mul_div_model.omg as sr_mod;
+use {selected_strength_reduce}/analysis/range_and_shift.omg as sr_rs;
 use {selected_strength_reduce}/rewrites/conditional_select.omg as sr_cs;
 use {selected_strength_reduce}/rewrites/divisibility.omg as sr_div;
-use {selected_strength_reduce}/analysis/range_and_shift.omg as sr_rs;
 use {slot_analysis}/slot_analysis.omg as sa;
-use vector_promotion.omg as vp;
-use vector_promotion_entrypoints.omg as vpe;
-use vzeroupper_and_movemask.omg as vz;
+use {strength_reduce_and_cleanup}/strength_reduce.omg as sr_cl;
+use {vec256_promotion}/splat_and_block_params.omg as vec256;
 
 public trait VectorPromotionTests {
     machine run()
@@ -40,7 +58,7 @@ machine require_true(
     }
 }
 
-public machine test_addressing_and_cfg_dominators()
+public machine test_addressing()
     satisfies VectorPromotionTests::run
     crashes? Trap {
     // Target addressing predicates.
@@ -59,58 +77,6 @@ public machine test_addressing_and_cfg_dominators()
     // Negative twin: zero-width memory access fails closed on all targets.
     require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_AARCH64, 0u32, 0u32));
     require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_X86_64, 0u32, 0u32));
-
-    // Diamond CFG: 0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> 1 (loop through 1 & 3), 4 unreachable.
-    let succs: [u64; 5] = [
-        |vp|::bit_u64(1u64) | |vp|::bit_u64(2u64),
-        |vp|::bit_u64(3u64),
-        |vp|::bit_u64(3u64),
-        |vp|::bit_u64(1u64),
-        0u64
-    ];
-    let preds: [u64; 5] = [
-        0u64,
-        |vp|::bit_u64(0u64) | |vp|::bit_u64(3u64),
-        |vp|::bit_u64(0u64),
-        |vp|::bit_u64(1u64) | |vp|::bit_u64(2u64),
-        0u64
-    ];
-    let reachable: u64 = |vp|::reach_from(@succs[..], 5u64, |vp|::bit_u64(0u64));
-    require_true(reachable == (|vp|::bit_u64(0u64) | |vp|::bit_u64(1u64) | |vp|::bit_u64(2u64) | |vp|::bit_u64(3u64)));
-
-    mutable dom: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    |vp|::compute_dominators(5u64, 0u64, @preds[..], reachable, @mutable dom[..]);
-    require_true(dom[0u64] == |vp|::bit_u64(0u64));
-    require_true(dom[1u64] == (|vp|::bit_u64(0u64) | |vp|::bit_u64(1u64)));
-    require_true(dom[2u64] == (|vp|::bit_u64(0u64) | |vp|::bit_u64(2u64)));
-    require_true(dom[3u64] == (|vp|::bit_u64(0u64) | |vp|::bit_u64(3u64)));
-    require_true(dom[4u64] == 0u64);
-
-    // Call in block 3 puts blocks {1, 3} in a call cycle, not 0 or 2.
-    let cyc_call3: u64 = |vp|::compute_in_call_cycle(5u64, @succs[..], @preds[..], |vp|::bit_u64(3u64));
-    require_true(cyc_call3 == (|vp|::bit_u64(1u64) | |vp|::bit_u64(3u64)));
-    // Calls in BOTH block 1 and block 3 (same SCC) still yield exact {1, 3} with SCC deduplication.
-    let cyc_both: u64 = |vp|::compute_in_call_cycle(5u64, @succs[..], @preds[..], |vp|::bit_u64(1u64) | |vp|::bit_u64(3u64));
-    require_true(cyc_both == (|vp|::bit_u64(1u64) | |vp|::bit_u64(3u64)));
-    // Call in block 2 (not on any cycle) puts no blocks in a call cycle.
-    let cyc_call2: u64 = |vp|::compute_in_call_cycle(5u64, @succs[..], @preds[..], |vp|::bit_u64(2u64));
-    require_true(cyc_call2 == 0u64);
-
-    // Bitset chunk liveness across the same CFG (0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> 1):
-    // Chunk 0 used in B3 and killed in B1 -> live-in at B3, B2, B0 (via B2), NOT B1.
-    // Chunk 1 read on structural edge leaving B1 -> live-in at B1, B3 (via 3->1), B2 (via 2->3), B0.
-    let chunk_uses: [u64; 5] = [0u64, 0u64, 0u64, |vp|::bit_u64(0u64), 0u64];
-    let chunk_kills: [u64; 5] = [0u64, |vp|::bit_u64(0u64), 0u64, 0u64, 0u64];
-    let edge_reads: [u64; 5] = [0u64, |vp|::bit_u64(1u64), 0u64, 0u64, 0u64];
-    mutable chunk_live_in: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    |vp|::compute_chunk_liveness(5u64, @succs[..], @chunk_uses[..], @chunk_kills[..], @edge_reads[..], @mutable chunk_live_in[..]);
-    let c0: u64 = |vp|::bit_u64(0u64);
-    let c1: u64 = |vp|::bit_u64(1u64);
-    require_true(chunk_live_in[0u64] == (c0 | c1));
-    require_true(chunk_live_in[1u64] == c1);
-    require_true(chunk_live_in[2u64] == (c0 | c1));
-    require_true(chunk_live_in[3u64] == (c0 | c1));
-    require_true(chunk_live_in[4u64] == 0u64);
 }
 
 public machine test_edge_copy_and_movemask_fusion()
@@ -208,7 +174,7 @@ public machine test_vzeroupper_module_propagation_and_contracts()
     mutable offsets19: [u64; 19];
     mutable targets17: [u64; 17];
     mutable worklist18: [u64; 18];
-    let any18: bool8 = |vpe|::vp_propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
+    let any18: bool8 = |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         @fns18[..],
         @edges17[..],
         true,
@@ -224,7 +190,7 @@ public machine test_vzeroupper_module_propagation_and_contracts()
     mutable dirty18_fp: [bool8; 18];
     mutable foreign18_fp: [bool8; 18];
     mutable internal18_fp: [bool8; 18];
-    let any18_fp: bool8 = |vpe|::vp_propagate_module_ymm_dirty_and_foreign_returns_into(
+    let any18_fp: bool8 = |vz|::propagate_module_ymm_dirty_and_foreign_returns_into(
         @fns18[..],
         @edges17[..],
         true,
@@ -283,7 +249,7 @@ public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
     mutable items18: [|vz|::BlockInstructionItem; 18];
     items18[17u64].kind_tag = |vz|::INST_NORMALIZED_FOREIGN_CALL;
     mutable out20: [|vz|::BlockInstructionItem; 20];
-    let res18: |vz|::VzeroupperSliceResult = |vpe|::vp_insert_late_vzeroupper_block_into(@items18[..], true, true, 300u32, @mutable out20[..]);
+    let res18: |vz|::VzeroupperSliceResult = |vz|::insert_late_vzeroupper_block_into(@items18[..], true, true, 300u32, @mutable out20[..]);
     require_true(res18.inserted && !res18.overflow && res18.instruction_count == 20u64 && out20[17u64].kind_tag == |vz|::INST_VZEROUPPER && out20[18u64].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL
         && out20[19u64].kind_tag == |vz|::INST_VZEROUPPER && res18.next_instruction_id == 302u32);
 }
@@ -355,7 +321,7 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     mutable mm_scratch: [|vz|::MovemaskChainEntry; 8];
     mutable site_scratch: [|vz|::FusedRewriteSite; 5];
     mutable tiny_out: [|vz|::BlockInstructionItem; 1];
-    let ov_fused: |vz|::MovemaskFusionSliceResult = |vpe|::vp_fuse_movemask_bitwise_block_into(
+    let ov_fused: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_into(
         @items[..],
         true,
         true,
@@ -387,26 +353,14 @@ public machine test_vec_param_csr_span_and_fast_exit_gates()
     require_true(!|vp|::can_skip_vec_edge_resolution(4u64));
 
     let offsets: [u64; 4] = [0u64, 0u64, 2u64, 3u64];
-    let b0: |vp|::VecBlockParamSpan = |vpe|::vp_lookup_vec_param_csr_span(@offsets[..], 0u64);
-    let b1: |vp|::VecBlockParamSpan = |vpe|::vp_lookup_vec_param_csr_span(@offsets[..], 1u64);
-    let b2: |vp|::VecBlockParamSpan = |vpe|::vp_lookup_vec_param_csr_span(@offsets[..], 2u64);
-    let oob: |vp|::VecBlockParamSpan = |vpe|::vp_lookup_vec_param_csr_span(@offsets[..], 3u64);
+    let b0: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 0u64);
+    let b1: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 1u64);
+    let b2: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 2u64);
+    let oob: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 3u64);
     require_true(b0.param_count == 0u64);
     require_true(b1.start_index == 0u64 && b1.param_count == 2u64);
     require_true(b2.start_index == 2u64 && b2.param_count == 1u64);
     require_true(oob.param_count == 0u64);
-
-    // Single-pass Tarjan SCC call-cycle detection agrees with reference dual-DFS:
-    // 0 -> {1, 2}, 1 (call) -> 3, 2 -> 3, 3 -> 4, 4 -> 5, 5 (call) -> 4, 6 (call) -> 6, 7 (call) -> {}.
-    let succ_masks: [u64; 8] = [6u64, 8u64, 8u64, 16u64, 32u64, 16u64, 64u64, 0u64];
-    let pred_masks: [u64; 8] = [0u64, 1u64, 1u64, 6u64, 40u64, 16u64, 64u64, 0u64];
-    // has_call on blocks 1, 5, 6, 7 -> (1<<1)|(1<<5)|(1<<6)|(1<<7) = 2 + 32 + 64 + 128 = 226.
-    let call_mask: u64 = 226u64;
-    let ref_cycle: u64 = |vp|::compute_in_call_cycle(8u64, @succ_masks[..], @pred_masks[..], call_mask);
-    let scc_cycle: u64 = |vp|::compute_in_call_cycle_scc(8u64, @succ_masks[..], call_mask);
-    // Expected in_call_cycle: blocks 4, 5, 6 -> 16 + 32 + 64 = 112.
-    require_true(ref_cycle == 112u64 && scc_cycle == ref_cycle);
-    require_true(|vp|::compute_in_call_cycle_scc(8u64, @succ_masks[..], 0u64) == 0u64);
 }
 
 public machine test_interprocedural_ymm_and_tail_return_bfs_matches_fixpoint()
@@ -437,84 +391,140 @@ public machine test_interprocedural_ymm_and_tail_return_bfs_matches_fixpoint()
 public machine test_packed_chunk_liveness_worklist_loop_and_kill()
     satisfies VectorPromotionTests::run
     crashes? Trap {
-    // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (loop backedge), 3 -> {}
-    let succ_masks: [u64; 4] = [2u64, 12u64, 2u64, 0u64];
-    let chunk_use_masks: [u64; 4] = [0u64, 0u64, 3u64, 8u64];
-    let chunk_kill_masks: [u64; 4] = [0u64, 2u64, 0u64, 0u64];
-    let edge_read_masks: [u64; 4] = [0u64, 0u64, 4u64, 0u64];
-    mutable live_in: [u64; 4];
-    |vp|::compute_chunk_liveness(4u64, @succ_masks[..], @chunk_use_masks[..], @chunk_kill_masks[..], @edge_read_masks[..], @mutable live_in[..]);
-    require_true(live_in[0u64] == 13u64);
-    require_true(live_in[1u64] == 13u64);
-    require_true(live_in[2u64] == 15u64);
-    require_true(live_in[3u64] == 8u64);
+    let offsets: [u64; 5] = [0u64, 1u64, 3u64, 4u64, 4u64];
+    let targets: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
+    mutable calls: [bool8; 4];
+    mutable blocks: [|cfg|::Block; 4];
+    mutable incoming: [u64; 4];
+    mutable order: [u64; 4];
+    mutable work: [|cfg|::Work; 4];
+    let graph: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
+        @offsets[..],
+        @targets[..],
+        @calls[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
+    );
+    mutable words: [|liveness|::ChunkWord; 4];
+    mutable pending: [|liveness|::Pending; 4];
+    words[0u64].live = 255u64;
+    words[2u64].used = 3u64;
+    words[3u64].used = 8u64;
+    words[1u64].killed = 2u64;
+    words[2u64].edge_reads = 4u64;
+    require_true(|liveness|::compute_chunk_liveness(graph, @blocks[..], @targets[..], @incoming[..], @order[..], 1u64, @mutable words[..], @mutable pending[..]));
+    require_true(words[0u64].live == 13u64 && words[1u64].live == 13u64);
+    require_true(words[2u64].live == 15u64 && words[3u64].live == 8u64);
 }
 
-public machine test_chunk_liveness_and_scc_with_dirty_scratch()
+public machine test_call_cycles_and_dominance()
     satisfies VectorPromotionTests::run
     crashes? Trap {
-    let succ_masks: [u64; 4] = [2u64, 12u64, 2u64, 0u64];
-    let chunk_use_masks: [u64; 4] = [0u64, 0u64, 3u64, 8u64];
-    let chunk_kill_masks: [u64; 4] = [0u64, 2u64, 0u64, 0u64];
-    let edge_read_masks: [u64; 4] = [0u64, 0u64, 4u64, 0u64];
-    mutable live_in: [u64; 4] = [999u64, 999u64, 999u64, 999u64];
-    mutable pred_masks: [u64; 4] = [15u64, 15u64, 15u64, 15u64];
-    mutable worklist: [u64; 4] = [3u64, 3u64, 3u64, 3u64];
-    mutable in_worklist: [bool8; 4] = [true, true, true, true];
-    |vpe|::vp_compute_chunk_liveness_with_scratch(
-        4u64,
-        @succ_masks[..],
-        @chunk_use_masks[..],
-        @chunk_kill_masks[..],
-        @edge_read_masks[..],
-        @mutable live_in[..],
-        @mutable pred_masks[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..]
+    // Diamond with a reachable call loop, an unreachable self-loop and an isolated call.
+    let offsets: [u64; 9] = [0u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 8u64];
+    let targets: [u64; 8] = [1u64, 2u64, 3u64, 3u64, 4u64, 5u64, 4u64, 6u64];
+    let calls: [bool8; 8] = [false, true, false, false, false, true, true, true];
+    mutable blocks: [|cfg|::Block; 8];
+    mutable incoming: [u64; 8];
+    mutable order: [u64; 8];
+    mutable work: [|cfg|::Work; 8];
+    work[3u64].discovery = 100u64;
+    blocks[7u64].in_call_cycle = true;
+    let result: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
+        @offsets[..],
+        @targets[..],
+        @calls[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
     );
-    require_true(live_in[0u64] == 13u64 && live_in[1u64] == 13u64 && live_in[2u64] == 15u64 && live_in[3u64] == 8u64);
-
-    // Tarjan SCC with exact-sized (8-element, not 64-element) dirty scratch slices.
-    let scc_succs: [u64; 8] = [6u64, 8u64, 8u64, 16u64, 32u64, 16u64, 64u64, 0u64];
-    let call_mask: u64 = 226u64;
-    mutable disc: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
-    mutable low: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
-    mutable on_stack: [bool8; 8] = [true, true, true, true, true, true, true, true];
-    mutable dfs_node: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
-    mutable dfs_next_target: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
-    mutable tarjan_stack: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
-    let scc_cycle: u64 = |vpe|::vp_compute_in_call_cycle_scc_with_scratch(
-        8u64,
-        @scc_succs[..],
-        call_mask,
-        @mutable disc[..],
-        @mutable low[..],
-        @mutable on_stack[..],
-        @mutable dfs_node[..],
-        @mutable dfs_next_target[..],
-        @mutable tarjan_stack[..]
+    require_true(result.valid && result.reachable == 6u64);
+    require_true(!blocks[0u64].in_call_cycle && !blocks[1u64].in_call_cycle && !blocks[2u64].in_call_cycle && !blocks[3u64].in_call_cycle);
+    require_true(blocks[4u64].in_call_cycle && blocks[5u64].in_call_cycle && blocks[6u64].in_call_cycle && !blocks[7u64].in_call_cycle);
+    require_true(|cfg|::dominates(@blocks[..], 0u64, 3u64));
+    require_true(|cfg|::dominates(@blocks[..], 0u64, 5u64));
+    require_true(|cfg|::dominates(@blocks[..], 3u64, 5u64));
+    require_true(|cfg|::dominates(@blocks[..], 4u64, 5u64));
+    require_true(!|cfg|::dominates(@blocks[..], 1u64, 3u64));
+    require_true(!|cfg|::dominates(@blocks[..], 2u64, 3u64));
+    require_true(!|cfg|::dominates(@blocks[..], 5u64, 4u64));
+    require_true(!|cfg|::dominates(@blocks[..], 0u64, 6u64));
+    require_true(!|cfg|::dominates(@blocks[..], 6u64, 6u64));
+    mutable no_calls: [bool8; 8];
+    let clean: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
+        @offsets[..],
+        @targets[..],
+        @no_calls[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
     );
-    require_true(scc_cycle == 112u64);
+    require_true(clean.valid && !blocks[4u64].in_call_cycle && !blocks[5u64].in_call_cycle && !blocks[6u64].in_call_cycle);
 }
 
-public machine test_vector_promotion_and_vzeroupper_fail_closed()
+public machine test_multiword_chunk_liveness()
     satisfies VectorPromotionTests::run
     crashes? Trap {
-    // 1. Out-of-bounds successor mask bit fails closed in compute_chunk_liveness (all 64 chunks live-in).
-    let bad_succs: [u64; 2] = [|vp|::bit_u64(5u64), 0u64];
-    let zero_masks: [u64; 2] = [0u64, 0u64];
-    mutable live_in: [u64; 2] = [0u64, 0u64];
-    |vp|::compute_chunk_liveness(2u64, @bad_succs[..], @zero_masks[..], @zero_masks[..], @zero_masks[..], @mutable live_in[..]);
-    require_true(live_in[0u64] == 18446744073709551615u64 && live_in[1u64] == 18446744073709551615u64);
+    // 0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> 1. Unreachable 4 feeds 3.
+    let offsets: [u64; 6] = [0u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+    let targets: [u64; 6] = [1u64, 2u64, 3u64, 3u64, 1u64, 3u64];
+    mutable calls: [bool8; 5];
+    calls[3u64] = true;
+    mutable blocks: [|cfg|::Block; 5];
+    mutable incoming: [u64; 6];
+    mutable order: [u64; 5];
+    mutable work: [|cfg|::Work; 5];
+    let graph: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
+        @offsets[..],
+        @targets[..],
+        @calls[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
+    );
+    require_true(graph.valid && graph.reachable == 4u64);
+    require_true(blocks[1u64].in_call_cycle && blocks[3u64].in_call_cycle && !blocks[2u64].in_call_cycle);
+    require_true(|cfg|::dominates(@blocks[..], 0u64, 1u64) && !|cfg|::dominates(@blocks[..], 1u64, 3u64));
+    mutable words: [|liveness|::ChunkWord; 10];
+    mutable pending: [|liveness|::Pending; 5];
+    words[6u64].used = 1u64;
+    words[2u64].killed = 1u64;
+    words[2u64].edge_reads = 2u64;
+    words[7u64].used = 12u64;
+    words[1u64].killed = 4u64;
+    words[8u64].used = 255u64;
+    words[9u64].live = 99u64;
+    pending[0u64].queued = true;
+    require_true(|liveness|::compute_chunk_liveness(graph, @blocks[..], @targets[..], @incoming[..], @order[..], 2u64, @mutable words[..], @mutable pending[..]));
+    require_true(words[0u64].live == 3u64 && words[2u64].live == 2u64 && words[4u64].live == 3u64 && words[6u64].live == 3u64);
+    require_true(words[1u64].live == 8u64 && words[3u64].live == 12u64 && words[5u64].live == 12u64 && words[7u64].live == 12u64);
+    require_true(words[8u64].live == 0u64 && words[9u64].live == 0u64);
+    require_true(!|liveness|::compute_chunk_liveness(
+        graph,
+        @blocks[..],
+        @targets[..],
+        @incoming[..],
+        @order[..],
+        1u64,
+        @mutable words[..],
+        @mutable pending[..]
+    ));
+    require_true(words[0u64].live == 18446744073709551615u64 && words[9u64].live == 18446744073709551615u64);
+}
 
-    // 2. Out-of-bounds successor or call mask bits fail closed in compute_in_call_cycle and compute_in_call_cycle_scc.
-    let valid_two: u64 = 3u64;
-    require_true(|vp|::compute_in_call_cycle(2u64, @bad_succs[..], @zero_masks[..], 0u64) == valid_two);
-    require_true(|vp|::compute_in_call_cycle(2u64, @zero_masks[..], @zero_masks[..], |vp|::bit_u64(4u64)) == valid_two);
-    require_true(|vp|::compute_in_call_cycle_scc(2u64, @bad_succs[..], 0u64) == valid_two);
-    require_true(|vp|::compute_in_call_cycle_scc(2u64, @zero_masks[..], |vp|::bit_u64(4u64)) == valid_two);
-
-    // 3. Out-of-bounds call-graph edge (bad caller or bad callee) fails closed in BOTH fixpoint and BFS
+public machine test_vzeroupper_rejects_invalid_edges()
+    satisfies VectorPromotionTests::run
+    crashes? Trap {
+    // Out-of-bounds call-graph edge (bad caller or bad callee) fails closed in BOTH fixpoint and BFS
     //    module YMM analyses: marks all functions may_dirty_ymm=true and returns_to_foreign=true.
     mutable clean_fns: [|vz|::ModuleFunctionVzeroupperInfo; 3];
     clean_fns[0u64].is_entry_machine = true;
@@ -557,7 +567,7 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
 
     mutable vz_out: [|vz|::BlockInstructionItem; 8];
     mutable pos_map: [u32; 5];
-    let vz_res: |vz|::VzeroupperSliceResult = |vpe|::vp_insert_late_vzeroupper_block_with_settlements_into(
+    let vz_res: |vz|::VzeroupperSliceResult = |vz|::insert_late_vzeroupper_block_with_settlements_into(
         @vz_in[..],
         true,
         true,
@@ -620,107 +630,110 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
     require_true(!origin_res.changed && !origin_res.overflow && origin_res.instruction_count == 4u64);
 }
 
-public machine test_wired_vector_promotion_subpackage_entrypoints()
+public machine test_scalar_addressing_and_vector_rewrites()
     satisfies VectorPromotionTests::run
     crashes? Trap {
     // 1. block-promotion: inline scalar codec specialization (positive + invalid width fail-closed).
-    require_true(|vpe|::classify_inline_scalar_codec(260u64) == |bp|::ENCODED_EXT_SEXT_I32);
-    require_true(|vpe|::classify_inline_scalar_codec(2u64) == |bp|::ENCODED_EXT_ZEXT_U16);
-    require_true(|vpe|::classify_inline_scalar_codec(8u64) == |bp|::ENCODED_EXT_COPY_I64);
-    require_true(|vpe|::classify_inline_scalar_codec(3u64) == |bp|::ENCODED_EXT_NONE);
+    require_true(|bp|::classify_encoded_scalar_load_ext(260u64) == |bp|::ENCODED_EXT_SEXT_I32);
+    require_true(|bp|::classify_encoded_scalar_load_ext(2u64) == |bp|::ENCODED_EXT_ZEXT_U16);
+    require_true(|bp|::classify_encoded_scalar_load_ext(8u64) == |bp|::ENCODED_EXT_COPY_I64);
+    require_true(!|bp|::is_specializable_inline_codec(3u64));
+    require_true(|bp|::classify_encoded_scalar_load_ext(3u64) == |bp|::ENCODED_EXT_NONE);
 
     // 2. block-state: saturating u32 addition & symbolic byte equality.
-    require_true(|vpe|::symbolic_byte_saturating_offset(100u32, 25u32) == 125u32);
-    require_true(|vpe|::symbolic_byte_saturating_offset(4294967290u32, 100u32) == 4294967295u32);
+    require_true(|bs|::sat_add_u32(100u32, 25u32) == 125u32);
+    require_true(|bs|::sat_add_u32(4294967290u32, 100u32) == 4294967295u32);
     let b1: |bs|::SymByte = |bs|::sym_const(7u8);
     let b2: |bs|::SymByte = |bs|::sym_const(7u8);
     let b3: |bs|::SymByte = |bs|::sym_const(8u8);
-    require_true(|vpe|::symbolic_bytes_equal(b1, b2));
-    require_true(!|vpe|::symbolic_bytes_equal(b1, b3));
+    require_true(|bs|::sym_byte_eq(b1, b2));
+    require_true(!|bs|::sym_byte_eq(b1, b3));
 
-    // 3. cleanup facade re-export: external coalescing alignment check.
-    require_true(|vpe|::cleanup_offset_supported(true, 16u32, 16u32));
-    require_true(!|vpe|::cleanup_offset_supported(true, 12u32, 16u32));
+    // 3. external coalescing alignment check.
+    require_true(|cl_ep|::external_coalescing_offset_supported(true, 16u32, 16u32));
+    require_true(!|cl_ep|::external_coalescing_offset_supported(true, 12u32, 16u32));
 
     // 4. slot-analysis: candidate slot check & edge register escape check.
-    require_true(|vpe|::slot_candidate_for_promotion(|sa|::SLOT_STRUCTURAL, 32u64));
-    require_true(|vpe|::slot_candidate_for_promotion(|sa|::SLOT_WIDE_SCALAR, 16u64));
-    require_true(!|vpe|::slot_candidate_for_promotion(|sa|::SLOT_WIDE_SCALAR, 8u64));
-    require_true(!|vpe|::slot_candidate_for_promotion(|sa|::SLOT_OTHER, 32u64));
-    require_true(|vpe|::slot_edge_register_escapes(2u32, false));
-    require_true(!|vpe|::slot_edge_register_escapes(2u32, true));
+    require_true(|sa|::is_candidate_local_slot(|sa|::SLOT_STRUCTURAL, 32u64));
+    require_true(|sa|::is_candidate_local_slot(|sa|::SLOT_WIDE_SCALAR, 16u64));
+    require_true(!|sa|::is_candidate_local_slot(|sa|::SLOT_WIDE_SCALAR, 8u64));
+    require_true(!|sa|::is_candidate_local_slot(|sa|::SLOT_OTHER, 32u64));
+    require_true(|sa|::edge_register_escapes(2u32, false));
+    require_true(!|sa|::edge_register_escapes(2u32, true));
 
     // 5. addressing/address-cse
-    require_true(|vpe|::vp_address_cse_pure_key_eq(1u64, 16u32, 1u64, 16u32));
-    require_true(!|vpe|::vp_address_cse_pure_key_eq(1u64, 16u32, 1u64, 24u32));
+    let key: |addr_cse|::PureKey = |addr_cse|::PureKey { base: 1u64, kind: 1u8, byte_offset: 16u32, .. };
+    let other: |addr_cse|::PureKey = |addr_cse|::PureKey { base: 1u64, kind: 1u8, byte_offset: 24u32, .. };
+    require_true(|addr_cse|::key_eq(key, key));
+    require_true(!|addr_cse|::key_eq(key, other));
 
     // 6. addressing/address-fold-and-state (arch=0 AArch64: scale=8 aligned <= 4095*8)
-    require_true(|vpe|::vp_address_fold_admitted_offset(16u32, 8u32, 0u8));
-    require_true(!|vpe|::vp_address_fold_admitted_offset(12u32, 8u32, 0u8));
+    require_true(|addr_fold|::admitted_offset(16u32, 8u32, 0u8));
+    require_true(!|addr_fold|::admitted_offset(12u32, 8u32, 0u8));
 
     // 7. addressing/address-mode-fold (ARCH_AARCH64=1 or 0; scale=8: check unscaled 255 vs aligned)
-    require_true(|vpe|::vp_address_mode_offset_admitted(0u8, 16u32, 8u32, false));
-    require_true(!|vpe|::vp_address_mode_offset_admitted(99u8, 16u32, 8u32, false));
+    require_true(|addr_mode|::offset_admitted(0u8, 16u32, 8u32, false));
+    require_true(!|addr_mode|::offset_admitted(99u8, 16u32, 8u32, false));
 
     // 8. addressing/pair-memory
-    require_true(|vpe|::vp_pair_memory_select_u16(true, 10u16, 20u16) == 10u16);
-    require_true(|vpe|::vp_pair_memory_select_u16(false, 10u16, 20u16) == 20u16);
+    require_true(|pair_mod|::select_u16(true, 10u16, 20u16) == 10u16);
+    require_true(|pair_mod|::select_u16(false, 10u16, 20u16) == 20u16);
 
     // 9. addressing/pair-memory-and-cleanup
-    require_true(|vpe|::vp_pair_cleanup_is_candidate_kind(1u8));
-    require_true(!|vpe|::vp_pair_cleanup_is_candidate_kind(0u8));
+    require_true(|pair_cl|::is_pair_candidate_kind(1u8));
+    require_true(!|pair_cl|::is_pair_candidate_kind(0u8));
 
     // 10. control_flow/ccmp
-    require_true(|vpe|::vp_ccmp_cond_invert(0u8) != 0u8);
+    require_true(|ccmp_mod|::cond_invert(0u8) != 0u8);
 
     // 11. control_flow/flag-ccmp-addr-cse
-    require_true(|vpe|::vp_flag_ccmp_invert_condition(0u8) == 1u8);
-    require_true(|vpe|::vp_flag_ccmp_invert_condition(1u8) == 0u8);
+    require_true(|flag_ccmp|::invert_condition(0u8) == 1u8);
+    require_true(|flag_ccmp|::invert_condition(1u8) == 0u8);
 
     // 12. control_flow/flag-reuse
-    require_true(|vpe|::vp_flag_reuse_cond_invert(0u8) != 0u8);
+    require_true(|flag_st|::cond_invert(0u8) != 0u8);
 
     // 13. control_flow/if-convert
-    require_true(|vpe|::vp_if_convert_invert_select_condition(0u8) != 0u8);
+    require_true(|if_conv|::invert_select_condition(0u8) != 0u8);
 
     // 14. scalar/encoded-scalar-specialization
     let settled_flags: [bool8; 2] = [false, true];
-    require_true(|vpe|::vp_can_specialize_encoded_scalar_block(true, @settled_flags[..], 0u32, true));
-    require_true(!|vpe|::vp_can_specialize_encoded_scalar_block(true, @settled_flags[..], 1u32, true));
-    require_true(!|vpe|::vp_can_specialize_encoded_scalar_block(false, @settled_flags[..], 0u32, false));
+    require_true(|enc_spec|::can_specialize_encoded_scalar_block(true, @settled_flags[..], 0u32, true));
+    require_true(!|enc_spec|::can_specialize_encoded_scalar_block(true, @settled_flags[..], 1u32, true));
+    require_true(!|enc_spec|::can_specialize_encoded_scalar_block(false, @settled_flags[..], 0u32, false));
 
     // 15. scalar/scalar-float-promotion
-    require_true(|vpe|::vp_scalar_float_supported_binary(0u8) || |vpe|::vp_scalar_float_supported_binary(1u8));
-    require_true(!|vpe|::vp_scalar_float_supported_binary(255u8));
+    require_true(|fp_prom|::is_supported_binary(0u8) || |fp_prom|::is_supported_binary(1u8));
+    require_true(!|fp_prom|::is_supported_binary(255u8));
 
     // 16. scalar/scalar-immediates
-    require_true(|vpe|::vp_scalar_imm_is_power_of_two(16u64));
-    require_true(!|vpe|::vp_scalar_imm_is_power_of_two(0u64));
-    require_true(!|vpe|::vp_scalar_imm_is_power_of_two(12u64));
+    require_true(|sc_imm|::is_power_of_two_u64(16u64));
+    require_true(!|sc_imm|::is_power_of_two_u64(0u64));
+    require_true(!|sc_imm|::is_power_of_two_u64(12u64));
 
     // 17. scalar/strength-reduce
-    require_true(|vpe|::vp_strength_reduce_wrap_add_u64(10u64, 5u64) == 15u64);
-    require_true(|vpe|::vp_strength_reduce_wrap_add_u64(18446744073709551615u64, 1u64) == 0u64);
+    require_true(|sr_mod|::wrap_add_u64(10u64, 5u64) == 15u64);
+    require_true(|sr_mod|::wrap_add_u64(18446744073709551615u64, 1u64) == 0u64);
 
     // 18. scalar/strength-reduce-and-cleanup (3 = (1<<1)+1 valid; 13 has popcount 3 -> None)
-    require_true(|vpe|::vp_strength_reduce_cleanup_mul_valid(3u64, 3u8, 3u8));
-    require_true(!|vpe|::vp_strength_reduce_cleanup_mul_valid(13u64, 3u8, 3u8));
+    require_true(|sr_cl|::decompose_mul_constant(3u64, 3u8, 3u8).kind != 0u8);
+    require_true(|sr_cl|::decompose_mul_constant(13u64, 3u8, 3u8).kind == 0u8);
 
     // 19. vectors/packed-inst-promotion
-    require_true(|vpe|::vp_packed_classify_memory_access_update(0u64, false) != |vpe|::vp_packed_classify_memory_access_update(1u64, false));
+    require_true(|packed_prom|::classify_memory_access_update(0u64, false) != |packed_prom|::classify_memory_access_update(1u64, false));
 
     // 20. vectors/vec256-promotion
-    require_true(|vpe|::vp_vec256_splat_lane_mask(1u8) == 255u64);
-    require_true(|vpe|::vp_vec256_splat_lane_mask(2u8) == 65535u64);
+    require_true(|vec256|::splat_lane_mask(1u8) == 255u64);
+    require_true(|vec256|::splat_lane_mask(2u8) == 65535u64);
 
     // 21. vzeroupper_and_movemask
-    require_true(|vpe|::vp_needs_vzeroupper_before_inst(|vz|::INST_NORMALIZED_FOREIGN_CALL, |vz|::CALL_TARGET_NONE));
-    require_true(!|vpe|::vp_needs_vzeroupper_before_inst(|vz|::INST_CALL_UNIT, |vz|::CALL_TARGET_DIRECT_MACHINE));
-    let tgt_ok: |vz|::DirectCallTargetResult = |vpe|::vp_direct_call_target(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_DIRECT_MACHINE, 77u32);
-    let tgt_bad: |vz|::DirectCallTargetResult = |vpe|::vp_direct_call_target(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_INDIRECT_CALLABLE, 77u32);
+    require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_NORMALIZED_FOREIGN_CALL, |vz|::CALL_TARGET_NONE));
+    require_true(!|vz|::needs_vzeroupper_before_inst(|vz|::INST_CALL_UNIT, |vz|::CALL_TARGET_DIRECT_MACHINE));
+    let tgt_ok: |vz|::DirectCallTargetResult = |vz|::direct_call_target(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_DIRECT_MACHINE, 77u32);
+    let tgt_bad: |vz|::DirectCallTargetResult = |vz|::direct_call_target(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_INDIRECT_CALLABLE, 77u32);
     require_true(tgt_ok.found && tgt_ok.machine_id == 77u32 && !tgt_bad.found);
-    require_true(|vpe|::vp_is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
-    require_true(!|vpe|::vp_is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_DIRECT_MACHINE));
+    require_true(|vz|::is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
+    require_true(!|vz|::is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_DIRECT_MACHINE));
 
     // 22. addressing/address-mode-fold/{common_base, x86_memory_alu_fold} (settled-block fail-closed guard)
     let cb_rows: [|addr_cb|::Instruction; 0] = [];
@@ -730,7 +743,7 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
     mutable cb_order: [u64; 1];
     mutable cb_uses: [u64; 1];
     mutable cb_out: [|addr_cb|::Instruction; 1];
-    let cb_res: |addr_cb|::Result = |vpe|::vp_fold_aarch64_common_base(
+    let cb_res: |addr_cb|::Result = |addr_cb|::fold_aarch64_common_base(
         @cb_rows[..],
         @cb_facts[..],
         true,
@@ -752,7 +765,7 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
     let x86_multi: [bool8; 1] = [false];
     let x86_spills: [u32; 0] = [];
     mutable x86_caps: |addr_x86|::X86MemAluCapabilities;
-    let x86_settled: |addr_x86|::X86MemAluFoldSummary = |vpe|::vp_fold_x86_memory_alu_block_guarded(
+    let x86_settled: |addr_x86|::X86MemAluFoldSummary = |addr_x86|::fold_x86_memory_alu_block_guarded(
         @mutable x86_insts[..],
         @mutable x86_rem[..],
         @x86_uses[..],
@@ -766,7 +779,7 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
     );
     require_true(x86_settled.ok && x86_settled.folded_count == 0u32);
     mutable x86_rem_short: [bool8; 0];
-    let x86_short: |addr_x86|::X86MemAluFoldSummary = |vpe|::vp_fold_x86_memory_alu_block_guarded(
+    let x86_short: |addr_x86|::X86MemAluFoldSummary = |addr_x86|::fold_x86_memory_alu_block_guarded(
         @mutable x86_insts[..],
         @mutable x86_rem_short[..],
         @x86_uses[..],
@@ -801,9 +814,9 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
         lhs_constant: 0u64,
         rhs_constant: 0u64
     };
-    let alts_ok: |sr_cs|::SelectAlternatives = |vpe|::vp_select_arithmetic_arm_alternatives(true, true, |sr_rs|::COND_EQ, true_arm, false_arm);
+    let alts_ok: |sr_cs|::SelectAlternatives = |sr_cs|::select_arithmetic_arm_alternatives(true, true, |sr_rs|::COND_EQ, true_arm, false_arm);
     require_true(alts_ok.transform_false.transform == |sr_cs|::SELECT_INVERT && alts_ok.transform_false.rhs == 3u32);
-    let alts_bad: |sr_cs|::SelectAlternatives = |vpe|::vp_select_arithmetic_arm_alternatives(false, true, |sr_rs|::COND_EQ, true_arm, false_arm);
+    let alts_bad: |sr_cs|::SelectAlternatives = |sr_cs|::select_arithmetic_arm_alternatives(false, true, |sr_rs|::COND_EQ, true_arm, false_arm);
     require_true(alts_bad.transform_false.transform == |sr_cs|::SELECT_PLAIN);
 
     let div_in: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
@@ -820,7 +833,7 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
         condition: |sr_rs|::COND_EQ,
         compare_limit_first: false
     };
-    let div_plan: |sr_div|::DivisibilityPlan = |vpe|::vp_plan_divisibility(div_in);
+    let div_plan: |sr_div|::DivisibilityPlan = |sr_div|::plan_divisibility(div_in);
     require_true(div_plan.folded && div_plan.rotate == 1u8 && div_plan.condition == |sr_rs|::COND_ULE);
     let div_regs: |sr_div|::DivisibilityRegisters = |sr_div|::DivisibilityRegisters {
         dividend: 10u32,
@@ -829,7 +842,7 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
         rotated: 13u32,
         limit: 14u32
     };
-    let div_rw: |sr_div|::DivisibilityRewrite = |vpe|::vp_lower_divisibility(div_in, div_regs);
+    let div_rw: |sr_div|::DivisibilityRewrite = |sr_div|::lower_divisibility(div_in, div_regs);
     require_true(div_rw.length > 0u8 && div_rw.condition == |sr_rs|::COND_ULE);
     let div_pow2: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
         is_aarch64: true,
@@ -845,25 +858,20 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
         condition: |sr_rs|::COND_EQ,
         compare_limit_first: false
     };
-    require_true(!|vpe|::vp_plan_divisibility(div_pow2).folded);
+    require_true(!|sr_div|::plan_divisibility(div_pow2).folded);
 }
 
-public machine test_wired_vector_promotion_direct_module_entrypoints()
+public machine test_offsets_and_movemask_pairs()
     satisfies VectorPromotionTests::run
     crashes? Trap {
-    // vector_promotion via facade: offset legality, CFG reachability, and movemask pair fusion.
-    require_true(|vpe|::vp_external_offset_supported(|vp|::ARCH_X86_64, 64u64));
-    require_true(!|vpe|::vp_external_offset_supported(99u32, 64u64));
-    require_true(|vpe|::vp_packed_mem_offset_supported(|vp|::ARCH_X86_64, 16u32, 16u32));
-    require_true(!|vpe|::vp_packed_mem_offset_supported(|vp|::ARCH_X86_64, 16u32, 0u32));
+    require_true(|vp|::external_offset_supported(|vp|::ARCH_X86_64, 64u64));
+    require_true(!|vp|::external_offset_supported(99u32, 64u64));
+    require_true(|vp|::packed_mem_offset_supported(|vp|::ARCH_X86_64, 16u32, 16u32));
+    require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_X86_64, 16u32, 0u32));
 
-    let adj: [u64; 3] = [2u64, 4u64, 0u64];
-    require_true(|vpe|::vp_reach_from(@adj[..], 3u64, 1u64) == 7u64);
-    require_true(|vpe|::vp_reach_from(@adj[..], 3u64, 4u64) == 4u64);
-
-    require_true(|vpe|::vp_can_fuse_movemask_pair(1u64, 2u64, true, true, false, true));
-    require_true(!|vpe|::vp_can_fuse_movemask_pair(1u64, 1u64, true, true, false, true));
-    require_true(!|vpe|::vp_can_fuse_movemask_pair(1u64, 2u64, true, true, true, true));
+    require_true(|vp|::can_fuse_movemask_pair(1u64, 2u64, true, true, false, true));
+    require_true(!|vp|::can_fuse_movemask_pair(1u64, 1u64, true, true, false, true));
+    require_true(!|vp|::can_fuse_movemask_pair(1u64, 2u64, true, true, true, true));
 }
 
 public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
@@ -917,7 +925,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
     use_counts[76u64] = 1u32;
 
     // Positive: fuses instructions 66..70 into PackedBitOrU8x16 + PackedMovemaskU8x16 with combined provenance 0x1F.
-    let res: |vz|::MovemaskFusionSliceResult = |vpe|::vp_fuse_movemask_bitwise_block_unbounded_into(
+    let res: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_unbounded_into(
         @items[..],
         true,
         true,
@@ -945,7 +953,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
     // Negative twin 1: shared chain root (v75 copied from v72, sharing root 66 with v74) blocks fusion.
     items[69u64].kind_tag = |vz|::INST_COPY_I64;
     items[69u64].operand_0 = 72u32;
-    let shared_root_res: |vz|::MovemaskFusionSliceResult = |vpe|::vp_fuse_movemask_bitwise_block_unbounded_into(
+    let shared_root_res: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_unbounded_into(
         @items[..],
         true,
         true,
@@ -965,7 +973,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
 
     // Negative twin 2: multi-def source vector (v70 > 64) blocks fusion.
     multi_def[70u64] = true;
-    let multi_def_res: |vz|::MovemaskFusionSliceResult = |vpe|::vp_fuse_movemask_bitwise_block_unbounded_into(
+    let multi_def_res: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_unbounded_into(
         @items[..],
         true,
         true,
@@ -984,7 +992,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
 
     // Negative twin 3: settlement block blocks fusion.
     items[0u64].in_settlement_block = true;
-    let settled_res: |vz|::MovemaskFusionSliceResult = |vpe|::vp_fuse_movemask_bitwise_block_unbounded_into(
+    let settled_res: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_unbounded_into(
         @items[..],
         true,
         true,
@@ -1003,7 +1011,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
 
     // Negative twin 4: undersized scratch fails closed with overflow = true.
     mutable tiny_prev: [u32; 4];
-    let ov_res: |vz|::MovemaskFusionSliceResult = |vpe|::vp_fuse_movemask_bitwise_block_unbounded_into(
+    let ov_res: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_unbounded_into(
         @items[..],
         true,
         true,
@@ -1066,14 +1074,10 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
     mutable succ_offsets: [u64; 73];
     mutable succ_targets: [u64; 72];
     mutable has_call: [bool8; 72];
-    mutable in_cycle: [bool8; 72];
-    mutable disc: [u64; 72];
-    mutable low: [u64; 72];
-    mutable on_stack: [bool8; 72];
-    mutable dfs_node: [u64; 72];
-    mutable dfs_cursor: [u64; 72];
-    mutable tarjan_stack: [u64; 72];
-
+    mutable blocks: [|cfg|::Block; 72];
+    mutable incoming: [u64; 72];
+    mutable order: [u64; 72];
+    mutable work: [|cfg|::Work; 72];
     init_spine(@mutable succ_offsets[..], @mutable succ_targets[..], @mutable has_call[..], 0u64);
 
     // Block 65: acyclic call block -> 66
@@ -1109,77 +1113,63 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
     succ_offsets[72u64] = 72u64;
     has_call[71u64] = true;
 
-    // Positive: 72-block CSR Tarjan finds exact call cycles past block 64.
-    let ok1: bool8 = |vpe|::vp_compute_in_call_cycle_scc_csr(
-        72u64,
+    let first: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
         @succ_offsets[..],
         @succ_targets[..],
         @has_call[..],
-        @mutable in_cycle[..],
-        @mutable disc[..],
-        @mutable low[..],
-        @mutable on_stack[..],
-        @mutable dfs_node[..],
-        @mutable dfs_cursor[..],
-        @mutable tarjan_stack[..]
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
     );
-    require_true(ok1);
-    require_true(!in_cycle[0u64] && !in_cycle[64u64] && !in_cycle[65u64]);
-    require_true(!in_cycle[66u64] && !in_cycle[67u64]);
-    require_true(in_cycle[68u64] && in_cycle[69u64] && in_cycle[70u64]);
-    require_true(in_cycle[71u64]);
+    require_true(first.valid && first.reachable == 68u64);
+    require_true(|cfg|::dominates(@blocks[..], 64u64, 67u64));
+    require_true(!|cfg|::dominates(@blocks[..], 0u64, 68u64));
+    require_true(!blocks[0u64].in_call_cycle && !blocks[64u64].in_call_cycle && !blocks[65u64].in_call_cycle);
+    require_true(!blocks[66u64].in_call_cycle && !blocks[67u64].in_call_cycle);
+    require_true(blocks[68u64].in_call_cycle && blocks[69u64].in_call_cycle && blocks[70u64].in_call_cycle);
+    require_true(blocks[71u64].in_call_cycle);
 
-    // Negative twin 1: self-loop without call is NOT in a call cycle.
     has_call[71u64] = false;
-    let ok2: bool8 = |vpe|::vp_compute_in_call_cycle_scc_csr(
-        72u64,
+    let again: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
         @succ_offsets[..],
         @succ_targets[..],
         @has_call[..],
-        @mutable in_cycle[..],
-        @mutable disc[..],
-        @mutable low[..],
-        @mutable on_stack[..],
-        @mutable dfs_node[..],
-        @mutable dfs_cursor[..],
-        @mutable tarjan_stack[..]
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
     );
-    require_true(ok2 && !in_cycle[71u64] && in_cycle[68u64] && in_cycle[69u64] && in_cycle[70u64]);
+    require_true(again.valid && !blocks[71u64].in_call_cycle && blocks[68u64].in_call_cycle);
 
-    // Negative twin 2: out-of-bounds CSR target (72 >= 72) fails closed, marking every block in_cycle = true.
     succ_targets[71u64] = 72u64;
-    let bad_tgt: bool8 = |vpe|::vp_compute_in_call_cycle_scc_csr(
-        72u64,
+    let bad_target: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
         @succ_offsets[..],
         @succ_targets[..],
         @has_call[..],
-        @mutable in_cycle[..],
-        @mutable disc[..],
-        @mutable low[..],
-        @mutable on_stack[..],
-        @mutable dfs_node[..],
-        @mutable dfs_cursor[..],
-        @mutable tarjan_stack[..]
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
     );
-    require_true(!bad_tgt && in_cycle[0u64] && in_cycle[65u64] && in_cycle[66u64] && in_cycle[71u64]);
+    require_true(!bad_target.valid && blocks[0u64].in_call_cycle && blocks[71u64].in_call_cycle);
+    require_true(!|cfg|::dominates(@blocks[..], 0u64, 1u64));
     succ_targets[71u64] = 71u64;
-
-    // Negative twin 3: non-monotonic CSR offsets fail closed.
     succ_offsets[71u64] = 73u64;
-    let bad_off: bool8 = |vpe|::vp_compute_in_call_cycle_scc_csr(
-        72u64,
+    let bad_offset: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
         @succ_offsets[..],
         @succ_targets[..],
         @has_call[..],
-        @mutable in_cycle[..],
-        @mutable disc[..],
-        @mutable low[..],
-        @mutable on_stack[..],
-        @mutable dfs_node[..],
-        @mutable dfs_cursor[..],
-        @mutable tarjan_stack[..]
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
     );
-    require_true(!bad_off && in_cycle[0u64] && in_cycle[71u64]);
+    require_true(!bad_offset.valid && blocks[0u64].in_call_cycle && blocks[71u64].in_call_cycle);
 
     machine init_spine(
         succ_offsets: @mutable [u64],
@@ -1211,18 +1201,14 @@ public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
     // - Block 69 uses chunk 2 (mask 4); block 68 kills chunk 2 -> live_in[69] has bit 2, live_in[68] & live_in[70] do not.
     mutable succ_offsets: [u64; 73];
     mutable succ_targets: [u64; 72];
-    mutable use_masks: [u64; 72];
-    mutable kill_masks: [u64; 72];
-    mutable edge_reads: [u64; 72];
-    mutable live_in: [u64; 72];
-    mutable pred_counts: [u64; 72];
-    mutable pred_offsets: [u64; 73];
-    mutable pred_targets: [u64; 72];
-    mutable worklist: [u64; 72];
-    mutable in_worklist: [bool8; 72];
-
-    init_spine(@mutable succ_offsets[..], @mutable succ_targets[..], @mutable use_masks[..], @mutable kill_masks[..], @mutable edge_reads[..], 0u64);
-
+    mutable blocks: [|cfg|::Block; 72];
+    mutable incoming: [u64; 72];
+    mutable order: [u64; 72];
+    mutable work: [|cfg|::Work; 72];
+    mutable has_call: [bool8; 72];
+    mutable chunks: [|liveness|::ChunkWord; 72];
+    mutable pending: [|liveness|::Pending; 72];
+    init_spine(@mutable succ_offsets[..], @mutable succ_targets[..], 0u64);
     // Block 70: two successors -> 68 (back-edge) and 71 (exit)
     succ_offsets[70u64] = 70u64;
     succ_targets[70u64] = 68u64;
@@ -1230,103 +1216,85 @@ public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
     succ_offsets[71u64] = 72u64;
     succ_offsets[72u64] = 72u64;
 
-    kill_masks[66u64] = 1u64;
-    kill_masks[68u64] = 4u64;
-    use_masks[69u64] = 4u64;
-    edge_reads[70u64] = 2u64;
-    use_masks[71u64] = 1u64;
-
-    // Positive: 72-block CSR worklist liveness converges with exact bitmasks across kill & loop back-edge.
-    let ok: bool8 = |vpe|::vp_compute_chunk_liveness_csr(
-        72u64,
+    chunks[66u64].killed = 1u64;
+    chunks[68u64].killed = 4u64;
+    chunks[69u64].used = 4u64;
+    chunks[70u64].edge_reads = 2u64;
+    chunks[71u64].used = 1u64;
+    let graph: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
         @succ_offsets[..],
         @succ_targets[..],
-        @use_masks[..],
-        @kill_masks[..],
-        @edge_reads[..],
-        @mutable live_in[..],
-        @mutable pred_counts[..],
-        @mutable pred_offsets[..],
-        @mutable pred_targets[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..]
+        @has_call[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
     );
-    require_true(ok);
-    require_true(live_in[0u64] == 2u64);
-    require_true(live_in[66u64] == 2u64);
-    require_true(live_in[67u64] == 3u64);
-    require_true(live_in[68u64] == 3u64);
-    require_true(live_in[69u64] == 7u64);
-    require_true(live_in[70u64] == 3u64);
-    require_true(live_in[71u64] == 1u64);
+    require_true(graph.valid && graph.reachable == 72u64);
+    require_true(|liveness|::compute_chunk_liveness(
+        graph,
+        @blocks[..],
+        @succ_targets[..],
+        @incoming[..],
+        @order[..],
+        1u64,
+        @mutable chunks[..],
+        @mutable pending[..]
+    ));
+    require_true(chunks[0u64].live == 2u64 && chunks[66u64].live == 2u64 && chunks[67u64].live == 3u64);
+    require_true(chunks[68u64].live == 3u64 && chunks[69u64].live == 7u64);
+    require_true(chunks[70u64].live == 3u64 && chunks[71u64].live == 1u64);
 
-    // Negative twin 1: out-of-bounds CSR target (72 >= 72) fails closed (all chunks live everywhere).
     succ_targets[71u64] = 72u64;
-    let bad_tgt: bool8 = |vpe|::vp_compute_chunk_liveness_csr(
-        72u64,
-        @succ_offsets[..],
+    require_true(!|liveness|::compute_chunk_liveness(
+        graph,
+        @blocks[..],
         @succ_targets[..],
-        @use_masks[..],
-        @kill_masks[..],
-        @edge_reads[..],
-        @mutable live_in[..],
-        @mutable pred_counts[..],
-        @mutable pred_offsets[..],
-        @mutable pred_targets[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..]
-    );
-    require_true(!bad_tgt && live_in[0u64] == 18446744073709551615u64 && live_in[71u64] == 18446744073709551615u64);
+        @incoming[..],
+        @order[..],
+        1u64,
+        @mutable chunks[..],
+        @mutable pending[..]
+    ));
+    require_true(chunks[0u64].live == 18446744073709551615u64 && chunks[71u64].live == 18446744073709551615u64);
     succ_targets[71u64] = 71u64;
-
-    // Negative twin 2: undersized pred_targets scratch (< 72) fails closed.
-    mutable short_preds: [u64; 64];
-    let bad_buf: bool8 = |vpe|::vp_compute_chunk_liveness_csr(
-        72u64,
+    let short: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
         @succ_offsets[..],
         @succ_targets[..],
-        @use_masks[..],
-        @kill_masks[..],
-        @edge_reads[..],
-        @mutable live_in[..],
-        @mutable pred_counts[..],
-        @mutable pred_offsets[..],
-        @mutable short_preds[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..]
+        @has_call[..],
+        @mutable blocks[..],
+        @mutable incoming[..71],
+        @mutable order[..],
+        @mutable work[..]
     );
-    require_true(!bad_buf && live_in[0u64] == 18446744073709551615u64 && live_in[71u64] == 18446744073709551615u64);
+    require_true(!short.valid);
+    require_true(!|liveness|::compute_chunk_liveness(
+        short,
+        @blocks[..],
+        @succ_targets[..],
+        @incoming[..],
+        @order[..],
+        1u64,
+        @mutable chunks[..],
+        @mutable pending[..]
+    ));
 
     machine init_spine(
-        succ_offsets: @mutable [u64],
-        succ_targets: @mutable [u64],
-        use_masks: @mutable [u64],
-        kill_masks: @mutable [u64],
-        edge_reads: @mutable [u64],
+        offsets: @mutable [u64],
+        targets: @mutable [u64],
         i: u64
     )
-        requires succ_offsets.length == 73u64
-            && succ_targets.length == 72u64
-            && use_masks.length == 72u64
-            && kill_masks.length == 72u64
-            && edge_reads.length == 72u64
-            && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
-            false -> {},
+        requires offsets.length == 73u64 && targets.length == 72u64 && i <= 70u64
+        terminates by 70u64 - i {
+        transition i < 70u64 {
             true -> {
-                use_masks[i] = 0u64;
-                kill_masks[i] = 0u64;
-                edge_reads[i] = 0u64;
-                match i < 70u64 {
-                    true -> {
-                        succ_offsets[i] = i;
-                        succ_targets[i] = i + 1u64;
-                    },
-                    false -> {}
-                };
-                init_spine(succ_offsets, succ_targets, use_masks, kill_masks, edge_reads, i + 1u64)
-            }
+                offsets[i] = i;
+                targets[i] = i + 1u64;
+                init_spine(offsets, targets, i + 1u64)
+            },
+            false -> {}
         }
     }
 }
