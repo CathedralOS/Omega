@@ -22,6 +22,9 @@ use canonical_native_pipeline.omg as driver;
 use {psiart_to_admitted_input}/lowering/dense_values.omg as dense;
 use psiart_to_canonical_native.omg as psiart_bridge;
 
+const IMAGE_BYTES: u64 = 2097152;
+const LAST_REL32: u64 = IMAGE_BYTES - 4;
+
 public data PsiartMultifuncTestBufs {
     publish_input: |canonical_publish|::CanonicalPublishInput;
     publish_scratch: |canonical_publish|::CanonicalPublishScratch;
@@ -29,7 +32,7 @@ public data PsiartMultifuncTestBufs {
     ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     inspection: |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
-    image_output: [u8; 2097152];
+    image_output: [u8; IMAGE_BYTES];
 }
 
 public data PsiartMultifuncTestFn = machine(bufs: @mutable PsiartMultifuncTestBufs) crashes? Trap;
@@ -1357,10 +1360,9 @@ machine check_call(
             let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.call_patch_offsets[caller];
             let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.function_offsets[callee];
             require_ok(image.text_byte_length >= 4 && patch <= image.text_byte_length - 4 && target < image.text_byte_length);
-            let last: u64 = bufs.image_output.length - 4;
-            require_ok(patch <= last && image.text_file_offset <= last - patch);
+            require_ok(patch <= LAST_REL32 && image.text_file_offset <= LAST_REL32 - patch);
             let at: u64 = image.text_file_offset + patch;
-            require_ok(at <= last);
+            require_ok(at <= LAST_REL32);
             let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
             require_ok(target == ((patch +% 4 +% delta) & 4294967295u64));
         }

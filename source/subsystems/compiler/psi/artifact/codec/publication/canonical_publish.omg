@@ -73,8 +73,9 @@ public const CANONICAL_MAX_ARGS: u64 = 1048576u64;
 public const CANONICAL_MAX_NAMES: u64 = 786432u64;
 const CANONICAL_MAX_TYPE_NAME_BYTES: u64 = 16384u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = |prefix|::MAX_DECODE_IDENTITIES;
-// Each machine contributes several full source identities.
-public const CANONICAL_MAX_ID_TEXT: u64 = CANONICAL_MAX_MACHINES * 512u64;
+// A machine contributes its qualified machine and state names, declaration
+// and full signature. Even short names cost over 512 bytes together.
+public const CANONICAL_MAX_ID_TEXT: u64 = CANONICAL_MAX_MACHINES * 1024u64;
 // The compiler artifact needs up to 128 MiB for semantic records alone.
 public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 134217728u64;
 // A full module records every machine's name and its first caller.
