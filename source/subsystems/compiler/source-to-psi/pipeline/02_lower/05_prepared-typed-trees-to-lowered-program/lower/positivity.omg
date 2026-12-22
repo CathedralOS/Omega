@@ -4,44 +4,91 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 
+// A type can be waiting once as a result and once as an input.
 const LIMIT: u64 = |types|::MAX_TYPES * 2u64;
 
+// Most fields reach few types, so a visit starts with a small table. A field
+// that fills it is visited again with room for every possible row.
+public const SMALL_PENDING_ROWS: u64 = 128;
+
+// A zero key marks a vacant row. Used rows form a queue in arrival order.
+data PendingRow [copy] {
+    key: u32;
+    next: u32;
+}
+
+// Row positions are one-based. Zero ends the queue.
 data Pending {
-    ids: [u32; LIMIT];
-    inputs: [bool8; LIMIT];
-    seen: [bool8; LIMIT];
-    count: u64;
+    last: u32;
     recursive_result: bool8;
+    table_full: bool8;
 }
 
 machine enqueue(
+    rows: @mutable [PendingRow],
     pending: @mutable Pending,
     subject: u32,
     input: bool8
 ) -> bool8 {
     let key: u64 = ((subject as u64) -| 1u64) * 2u64 + (
         match input {
-            true -> 1u64,
-            false -> 0u64
+            true -> 2u64,
+            false -> 1u64
         }
     );
-    let slot: u64 = pending.count;
+    let slot: u64 = find_row(@rows[..], key);
     transition {
-        subject == 0 || key >= pending.seen.length -> false,
-        pending.seen[key] -> true,
-        slot >= pending.ids.length || slot >= pending.inputs.length -> false,
+        subject == 0 || key > LIMIT -> false,
+        slot >= rows.length || slot >= LIMIT -> {
+            pending.table_full = true;
+            false
+        },
+        (rows[slot].key as u64) == key -> true,
         _ -> {
-            pending.seen[key] = true;
-            pending.ids[slot] = subject;
-            pending.inputs[slot] = input;
-            pending.count = slot + 1u64;
+            rows[slot] = PendingRow { key: key as u32, next: 0 };
+            let previous: u64 = (pending.last as u64) -| 1u64;
+            match pending.last != 0 && previous < rows.length {
+                true -> {
+                    rows[previous] = PendingRow { key: rows[previous].key, next: (slot + 1u64) as u32 };
+                },
+                false -> {}
+            };
+            pending.last = (slot + 1u64) as u32;
             true
+        }
+    }
+}
+
+// Return the key's row or the vacant row where it belongs. A full table
+// without the key returns the table length.
+machine find_row(
+    rows: @[PendingRow],
+    key: u64
+) -> u64 {
+    transition rows.length > 0 {
+        false -> 0,
+        true -> probe(rows, key, (key -| 1u64) % rows.length, rows.length)
+    }
+
+    machine probe(
+        rows: @[PendingRow],
+        key: u64,
+        index: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            remaining == 0 || index >= rows.length -> rows.length,
+            (rows[index].key as u64) == key || rows[index].key == 0 -> index,
+            index + 1u64 == rows.length -> probe(rows, key, 0, remaining - 1u64),
+            _ -> probe(rows, key, index + 1u64, remaining - 1u64)
         }
     }
 }
 
 machine arguments(
     pool: @|types|::TypePool,
+    rows: @mutable [PendingRow],
     pending: @mutable Pending,
     first: u64,
     remaining: u64,
@@ -51,8 +98,8 @@ machine arguments(
     transition {
         remaining == 0 -> true,
         first >= pool.args.length || first >= (pool.args_count as u64) -> false,
-        !enqueue(pending, pool.args[first], input) -> false,
-        _ -> arguments(pool, pending, first + 1u64, remaining - 1u64, input)
+        !enqueue(rows, pending, pool.args[first], input) -> false,
+        _ -> arguments(pool, rows, pending, first + 1u64, remaining - 1u64, input)
     }
 }
 
@@ -82,6 +129,7 @@ machine leaf(
 
 machine visit(
     pool: @|types|::TypePool,
+    rows: @mutable [PendingRow],
     pending: @mutable Pending,
     owner: u32,
     subject: u32,
@@ -103,13 +151,13 @@ machine visit(
                         false -> {}
                     };
                     // A second function input cannot restore strict positivity.
-                    (third == 0 || enqueue(pending, third, input)) && arguments(pool, pending, first as u64, second as u64, true)
+                    (third == 0 || enqueue(rows, pending, third, input)) && arguments(pool, rows, pending, first as u64, second as u64, true)
                 },
-                |types|::TY_KIND_TUPLE -> arguments(pool, pending, first as u64, second as u64, input),
-                |types|::TY_KIND_GENERIC_INSTANCE -> arguments(pool, pending, second as u64, third as u64, input),
-                |types|::TY_KIND_REFERENCE -> enqueue(pending, first, input),
-                |types|::TY_KIND_SLICE -> enqueue(pending, first, input),
-                |types|::TY_KIND_ARRAY -> enqueue(pending, first, input),
+                |types|::TY_KIND_TUPLE -> arguments(pool, rows, pending, first as u64, second as u64, input),
+                |types|::TY_KIND_GENERIC_INSTANCE -> arguments(pool, rows, pending, second as u64, third as u64, input),
+                |types|::TY_KIND_REFERENCE -> enqueue(rows, pending, first, input),
+                |types|::TY_KIND_SLICE -> enqueue(rows, pending, first, input),
+                |types|::TY_KIND_ARRAY -> enqueue(rows, pending, first, input),
                 _ -> leaf(kind)
             };
             match valid {
@@ -141,38 +189,80 @@ machine inspect(
     owner: u32,
     field_type: u32
 ) -> Occurrences {
+    mutable rows: [PendingRow; SMALL_PENDING_ROWS];
     mutable pending: Pending;
-    pending.count = 0;
-    pending.recursive_result = false;
-    pending.seen = zero_value::<[bool8; LIMIT]>();
-    transition enqueue(@mutable pending, field_type, false) {
-        true -> walk(pool, @mutable pending, owner, 0),
-        false -> Occurrences { refusal: |ir|::LOWER_REFUSAL_INVALID_HANDLE, .. }
+    let result: Occurrences = begin(pool, @mutable rows[..], @mutable pending, owner, field_type);
+    transition pending.table_full {
+        true -> inspect_all_types(pool, owner, field_type),
+        false -> result
+    }
+
+    // Every type has a row for each role here, so this table cannot fill up.
+    machine inspect_all_types(
+        pool: @|types|::TypePool,
+        owner: u32,
+        field_type: u32
+    ) -> Occurrences {
+        mutable rows: [PendingRow; LIMIT];
+        mutable pending: Pending;
+        begin(pool, @mutable rows[..], @mutable pending, owner, field_type)
+    }
+
+    machine begin(
+        pool: @|types|::TypePool,
+        rows: @mutable [PendingRow],
+        pending: @mutable Pending,
+        owner: u32,
+        field_type: u32
+    ) -> Occurrences {
+        transition enqueue(rows, pending, field_type, false) {
+            true -> {
+                let first: u32 = pending.last;
+                walk(pool, rows, pending, owner, first, LIMIT)
+            },
+            false -> Occurrences { refusal: |ir|::LOWER_REFUSAL_INVALID_HANDLE, .. }
+        }
     }
 
     machine walk(
         pool: @|types|::TypePool,
+        rows: @mutable [PendingRow],
         pending: @mutable Pending,
         owner: u32,
-        slot: u64
+        position: u32,
+        remaining: u64
     ) -> Occurrences
-        requires slot <= LIMIT
-        terminates by LIMIT - slot {
+        terminates by remaining {
+        let slot: u64 = (position as u64) -| 1u64;
         transition {
-            slot == pending.count -> Occurrences {
+            position == 0 -> Occurrences {
                     refusal: |ir|::LOWER_REFUSAL_NONE,
                     recursive_result: pending.recursive_result
                 },
-            slot >= LIMIT -> Occurrences { refusal: |ir|::LOWER_REFUSAL_CAPACITY, .. },
+            remaining == 0 || slot >= rows.length -> Occurrences { refusal: |ir|::LOWER_REFUSAL_CAPACITY, .. },
             _ -> {
-                let subject: u32 = pending.ids[slot];
-                let input: bool8 = pending.inputs[slot];
-                let refusal: u8 = visit(pool, pending, owner, subject, input);
+                let role: u64 = (rows[slot].key as u64) -| 1u64;
+                let subject: u32 = (role / 2u64 + 1u64) as u32;
+                let refusal: u8 = visit(pool, rows, pending, owner, subject, role % 2u64 == 1u64);
                 transition refusal == |ir|::LOWER_REFUSAL_NONE {
-                    true -> walk(pool, pending, owner, slot + 1u64),
+                    true -> {
+                        // The visit may have added the next row.
+                        let next: u32 = next_position(@rows[..], slot);
+                        walk(pool, rows, pending, owner, next, remaining - 1u64)
+                    },
                     false -> Occurrences { refusal: refusal, .. }
                 }
             }
+        }
+    }
+
+    machine next_position(
+        rows: @[PendingRow],
+        slot: u64
+    ) -> u32 {
+        transition slot < rows.length {
+            true -> rows[slot].next,
+            false -> 0
         }
     }
 }

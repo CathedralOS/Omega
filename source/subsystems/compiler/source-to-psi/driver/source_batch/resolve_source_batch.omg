@@ -1,4 +1,5 @@
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
+use {omega}/language/core/collections/slice.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -646,6 +647,19 @@ public data ResolvedPage {
     occurrence_count: u64;
     scalar_guarantee_owner: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_syms: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
+    // A page built by hand leaves this unknown and is copied in full.
+    syntax_extent: |rside|::SyntaxExtent;
+}
+
+public machine syntax_extent(
+    roots: @|parser|::ParsedRootItems
+) -> |rside|::SyntaxExtent {
+    |rside|::syntax_extent(
+        roots.tables.expressions.static_count as u64,
+        roots.tables.type_references.count,
+        roots.tables.statements.count as u64,
+        roots.clauses.fact_count as u64
+    )
 }
 
 public data ModuleResult [copy] {
@@ -932,16 +946,105 @@ public machine load_binding(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) {
     resolved.active_module = binding.module_scope;
-    resolved.static_syms = binding.static_syms;
-    resolved.type_syms = binding.type_syms;
-    resolved.local_syms = binding.local_syms;
+    load_syntax_rows(binding, resolved);
     // Clear the whole previous page, not only its tail. A refused restore
     // then leaves empty rows instead of the previous file's symbols.
     |rside|::clear_expressions(resolved);
     |rside|::cover_expressions(resolved, binding.occurrence_count);
     restore_occurrences(binding, resolved, 0);
-    resolved.scalar_guarantee_owner = binding.scalar_guarantee_owner;
-    resolved.fact_syms = binding.fact_syms;
+}
+
+// Leave no page active and no rows from the last one.
+machine unload_binding(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    |rside|::clear_syntax(resolved);
+    |rside|::clear_expressions(resolved);
+    resolved.active_module = |rside|::ROOT_SYMBOL;
+}
+
+machine load_syntax_rows(
+    binding: @ResolvedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    let copied: bool8 = match binding.syntax_extent {
+        |rside|::SyntaxExtent::Unknown -> false,
+        |rside|::SyntaxExtent::Rows { rows } -> {
+            |rside|::clear_syntax(resolved);
+            |slice|::copy_range::<u32>(@binding.static_syms[..], @mutable resolved.static_syms[..], 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
+                @binding.type_syms[..],
+                @mutable resolved.type_syms[..],
+                0,
+                0,
+                rows.type_references
+            ) && |slice|::copy_range::<u32>(@binding.local_syms[..], @mutable resolved.local_syms[..], 0, 0, rows.statements) && |slice|::copy_range::<u32>(
+                @binding.scalar_guarantee_owner[..],
+                @mutable resolved.scalar_guarantee_owner[..],
+                0,
+                0,
+                rows.facts
+            ) && |slice|::copy_range::<u32>(@binding.fact_syms[..], @mutable resolved.fact_syms[..], 0, 0, rows.facts)
+        }
+    };
+    match copied {
+        true -> {},
+        false -> {
+            resolved.static_syms = binding.static_syms;
+            resolved.type_syms = binding.type_syms;
+            resolved.local_syms = binding.local_syms;
+            resolved.scalar_guarantee_owner = binding.scalar_guarantee_owner;
+            resolved.fact_syms = binding.fact_syms;
+        }
+    };
+    resolved.syntax_extent = binding.syntax_extent;
+}
+
+// The first save of a page copies every row, because the page's own extent
+// is unknown until then. Later saves replace only its known rows.
+machine save_syntax_rows(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    binding: @mutable ResolvedPage
+) {
+    let copied: bool8 = match resolved.syntax_extent {
+        |rside|::SyntaxExtent::Unknown -> false,
+        |rside|::SyntaxExtent::Rows { rows } ->
+            clear_saved_rows(binding) && |slice|::copy_range::<u32>(@resolved.static_syms[..], @mutable binding.static_syms[..], 0, 0, rows.static_arguments)
+                && |slice|::copy_range::<u32>(@resolved.type_syms[..], @mutable binding.type_syms[..], 0, 0, rows.type_references) && |slice|::copy_range::<u32>(
+                @resolved.local_syms[..],
+                @mutable binding.local_syms[..],
+                0,
+                0,
+                rows.statements
+            ) && |slice|::copy_range::<u32>(@resolved.scalar_guarantee_owner[..], @mutable binding.scalar_guarantee_owner[..], 0, 0, rows.facts)
+                && |slice|::copy_range::<u32>(@resolved.fact_syms[..], @mutable binding.fact_syms[..], 0, 0, rows.facts)
+    };
+    match copied {
+        true -> {},
+        false -> {
+            binding.static_syms = resolved.static_syms;
+            binding.type_syms = resolved.type_syms;
+            binding.local_syms = resolved.local_syms;
+            binding.scalar_guarantee_owner = resolved.scalar_guarantee_owner;
+            binding.fact_syms = resolved.fact_syms;
+        }
+    };
+    binding.syntax_extent = resolved.syntax_extent;
+
+    machine clear_saved_rows(
+        binding: @mutable ResolvedPage
+    ) -> bool8 {
+        match binding.syntax_extent {
+            |rside|::SyntaxExtent::Unknown -> false,
+            |rside|::SyntaxExtent::Rows { rows } ->
+                |rside|::clear_ids(@mutable binding.static_syms[..], rows.static_arguments) && |rside|::clear_ids(
+                    @mutable binding.type_syms[..],
+                    rows.type_references
+                ) && |rside|::clear_ids(@mutable binding.local_syms[..], rows.statements) && |rside|::clear_ids(
+                    @mutable binding.scalar_guarantee_owner[..],
+                    rows.facts
+                ) && |rside|::clear_ids(@mutable binding.fact_syms[..], rows.facts)
+        }
+    }
 }
 
 public machine save_binding(
@@ -949,9 +1052,7 @@ public machine save_binding(
     binding: @mutable ResolvedPage,
     expressions: u64
 ) {
-    binding.static_syms = resolved.static_syms;
-    binding.type_syms = resolved.type_syms;
-    binding.local_syms = resolved.local_syms;
+    save_syntax_rows(resolved, binding);
     |rside|::cover_expressions(resolved, expressions);
     let start: u64 = resolved.occurrence_count;
     match start <= resolved.occurrence_symbols.length && expressions <= resolved.occurrence_symbols.length - start && expressions <= resolved.expr_syms.length {
@@ -963,8 +1064,6 @@ public machine save_binding(
             retain_occurrences(binding, resolved, 0);
         }
     };
-    binding.scalar_guarantee_owner = resolved.scalar_guarantee_owner;
-    binding.fact_syms = resolved.fact_syms;
 }
 
 // Save uses with each page, including bodies resumed after the initial
@@ -1045,6 +1144,7 @@ machine visit_page(
                 // The installed Build vocabulary shares the entry scope.
                 |selected|::DeferredBodies::Imported -> binding.module_scope != |rside|::ROOT_SYMBOL || origin in PageOrigin::BuildPrelude
             };
+            |rside|::cover_syntax(resolved, syntax_extent(roots));
             index_roots(source, roots, @roots.members[0..used], 0, count, @mutable binding.root_syms[..], origin, deferred, resolved);
             match binding.module_scope == |rside|::ROOT_SYMBOL && resolved.has_file_selection {
                 true -> {
@@ -1058,6 +1158,7 @@ machine visit_page(
         _ -> {
             resolved.active_module = binding.module_scope;
             |rside|::cover_expressions(resolved, roots.tables.expressions.count);
+            |rside|::cover_syntax(resolved, syntax_extent(roots));
             resolve_roots(
                 source,
                 roots,
@@ -1073,9 +1174,7 @@ machine visit_page(
             );
             resolved.active_module = |rside|::ROOT_SYMBOL;
             save_resolved_page(resolved, binding, roots.tables.expressions.count);
-            let empty: ResolvedPage = ResolvedPage { .. };
-            load_binding(@empty, resolved);
-            resolved.active_module = |rside|::ROOT_SYMBOL;
+            unload_binding(resolved);
             true
         }
     }
@@ -1777,9 +1876,7 @@ public machine complete_deferred_bodies(
         _ -> {
             mutable scratch: |syntax|::ParsedText;
             let completed: ModuleResult = complete_bodies(bytes, pages, @mutable bindings[..count], resolved, @mutable scratch, |rside|::MAX_SYMBOLS);
-            let empty: ResolvedPage = ResolvedPage { .. };
-            load_binding(@empty, resolved);
-            resolved.active_module = |rside|::ROOT_SYMBOL;
+            unload_binding(resolved);
             completed
         }
     }
@@ -1831,6 +1928,7 @@ public machine complete_deferred_bodies(
                             true -> {
                                 load_binding(@bindings[index], resolved);
                                 |rside|::cover_expressions(resolved, restored.roots.tables.expressions.count);
+                                |rside|::cover_syntax(resolved, syntax_extent(@restored.roots));
                                 resume(@bytes[start..end], @restored.roots, @bindings[index].root_syms[..], resolved, 0);
                                 replace_occurrences(@mutable bindings[index], resolved, restored.roots.tables.expressions.count);
                                 resolved.active_module = |rside|::ROOT_SYMBOL;
@@ -2343,11 +2441,7 @@ machine replace_occurrences(
         false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         true -> {
             record_expression_references(resolved, expressions);
-            binding.static_syms = resolved.static_syms;
-            binding.type_syms = resolved.type_syms;
-            binding.local_syms = resolved.local_syms;
-            binding.scalar_guarantee_owner = resolved.scalar_guarantee_owner;
-            binding.fact_syms = resolved.fact_syms;
+            save_syntax_rows(resolved, binding);
             retain_occurrences(binding, resolved, 0)
         }
     }

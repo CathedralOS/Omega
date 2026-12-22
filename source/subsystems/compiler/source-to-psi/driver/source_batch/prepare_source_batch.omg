@@ -927,6 +927,7 @@ machine visit(
                     prepare_page(roots, resolved, typed, @binding.root_syms[..], phase, prepared, progress);
                     publish_expressions(prepared, page, count);
                     |typing|::clear_expressions(typed, count);
+                    |typing|::clear_fixed_rows(typed, types.syntax_extent);
                     transition |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
                         false -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal }

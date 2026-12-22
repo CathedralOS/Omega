@@ -1040,6 +1040,7 @@ machine visit(
             emit(pass, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, values, program, 0);
             |prepare|::clear_expressions(@mutable prepared.expr_const[..], @mutable prepared.calls[..], 0, count);
             |typing|::clear_expressions(typed, count);
+            |typing|::clear_fixed_rows(typed, types.syntax_extent);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
@@ -1277,6 +1278,7 @@ machine lower_records(
             |prepare|::load_page(facts, prepared);
             let empty: [u8; 0] = [];
             emit(Pass::Records, @empty[..], @empty[..], roots, @binding.root_syms[..], resolved, typed, prepared, values, program, 0);
+            |typing|::clear_fixed_rows(typed, types.syntax_extent);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }

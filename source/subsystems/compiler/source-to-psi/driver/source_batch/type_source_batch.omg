@@ -1,5 +1,6 @@
 // Shared Stage 03 declaration and body passes for one resolved module.
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
+use {omega}/language/core/collections/slice.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/packed_syntax.omg as packed;
@@ -1157,9 +1158,12 @@ public data TypedRange {
     fact_indices: [|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_targets: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
+    syntax_extent: |rside|::SyntaxExtent;
 }
 
 public data TypedPage {
+    // This covers the columns that are not indexed by an expression.
+    syntax_extent: |rside|::SyntaxExtent;
     // Only unpacked pages have a file-local expression prefix. A saved
     // workspace may contain facts at any index.
     expr_count: u64;
@@ -1228,6 +1232,7 @@ public machine restore_binding(
     resolved.local_syms = saved.local_syms;
     // The snapshot does not say how many of its rows are in use.
     resolved.expression_extent = |rside|::ExpressionExtent::Unknown;
+    resolved.syntax_extent = |rside|::SyntaxExtent::Unknown;
     resolved.result_owner = saved.result_owner;
     resolved.expr_syms = saved.expr_syms;
     resolved.call_routes = saved.call_routes;
@@ -1263,6 +1268,7 @@ public machine save_page(
     page: @mutable TypedPage
 ) {
     page.expr_count = page.expr_types.length;
+    page.syntax_extent = |rside|::SyntaxExtent::Unknown;
     page.static_types = typed.static_types;
     page.type_ref_types = typed.type_ref_types;
     page.expr_types = typed.expr_types;
@@ -1327,21 +1333,123 @@ machine load_fixed_rows(
     page: @TypedPage,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.static_types = page.static_types;
-    typed.type_ref_types = page.type_ref_types;
-    typed.fact_indices = page.fact_indices;
-    typed.fact_values = page.fact_values;
-    typed.fact_targets = page.fact_targets;
+    let copied: bool8 = match page.syntax_extent {
+        |rside|::SyntaxExtent::Unknown -> false,
+        |rside|::SyntaxExtent::Rows { rows } ->
+            |slice|::copy_range::<u32>(@page.static_types[..], @mutable typed.static_types[..], 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
+                @page.type_ref_types[..],
+                @mutable typed.type_ref_types[..],
+                0,
+                0,
+                rows.type_references
+            ) && |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], @mutable typed.fact_indices[..], 0, 0, rows.facts) && |slice|::copy_range::<|rel|::PageHandle>(
+                @page.fact_values[..],
+                @mutable typed.fact_values[..],
+                0,
+                0,
+                rows.facts
+            ) && |slice|::copy_range::<u32>(@page.fact_targets[..], @mutable typed.fact_targets[..], 0, 0, rows.facts)
+    };
+    match copied {
+        true -> {},
+        false -> {
+            typed.static_types = page.static_types;
+            typed.type_ref_types = page.type_ref_types;
+            typed.fact_indices = page.fact_indices;
+            typed.fact_values = page.fact_values;
+            typed.fact_targets = page.fact_targets;
+        }
+    };
 }
 
-machine clear_fixed_rows(
-    typed: @mutable |tside|::TypedSyntaxSideTable
+// Empty the rows one page could have used. An unknown extent empties all.
+public machine clear_fixed_rows(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    extent: |rside|::SyntaxExtent
 ) {
-    typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
-    typed.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
-    typed.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
-    typed.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
-    typed.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+    let cleared: bool8 = match extent {
+        |rside|::SyntaxExtent::Unknown -> false,
+        |rside|::SyntaxExtent::Rows { rows } ->
+            clear_rows(
+                @mutable typed.static_types[..],
+                @mutable typed.type_ref_types[..],
+                @mutable typed.fact_indices[..],
+                @mutable typed.fact_values[..],
+                @mutable typed.fact_targets[..],
+                rows
+            )
+    };
+    match cleared {
+        true -> {},
+        false -> {
+            typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+            typed.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
+            typed.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+            typed.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+            typed.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+        }
+    };
+}
+
+// A reused page starts empty and takes the extent of its next contents.
+machine reset_fixed_rows(
+    page: @mutable TypedPage,
+    extent: |rside|::SyntaxExtent
+) {
+    let cleared: bool8 = match page.syntax_extent {
+        |rside|::SyntaxExtent::Unknown -> false,
+        |rside|::SyntaxExtent::Rows { rows } ->
+            clear_rows(
+                @mutable page.static_types[..],
+                @mutable page.type_ref_types[..],
+                @mutable page.fact_indices[..],
+                @mutable page.fact_values[..],
+                @mutable page.fact_targets[..],
+                rows
+            )
+    };
+    match cleared {
+        true -> {},
+        false -> {
+            page.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+            page.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
+            page.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+            page.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+            page.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+        }
+    };
+    page.syntax_extent = extent;
+}
+
+machine clear_rows(
+    static_types: @mutable [u32],
+    type_references: @mutable [u32],
+    indices: @mutable [|rel|::PageHandleSpan],
+    values: @mutable [|rel|::PageHandle],
+    targets: @mutable [u32],
+    rows: |rside|::SyntaxRows
+) -> bool8 {
+    |rside|::clear_ids(static_types, rows.static_arguments) && |rside|::clear_ids(type_references, rows.type_references) && |rside|::clear_ids(
+        targets,
+        rows.facts
+    ) && clear_facts(indices, values, rows.facts)
+
+    machine clear_facts(
+        indices: @mutable [|rel|::PageHandleSpan],
+        values: @mutable [|rel|::PageHandle],
+        count: u64
+    ) -> bool8
+        terminates by count {
+        transition {
+            count == 0 -> true,
+            count > indices.length || count > values.length -> false,
+            _ -> {
+                indices[count - 1] = |rel|::PageHandleSpan { .. };
+                values[count - 1] = |rel|::PageHandle { .. };
+                clear_facts(indices, values, count - 1)
+            }
+        }
+    }
 }
 
 public machine load_expressions(
@@ -1385,12 +1493,42 @@ public machine publish_expressions(
     count: u64
 )
     requires count <= |tside|::MAX_EXPR_TYPES {
-    page.static_types = typed.static_types;
-    page.type_ref_types = typed.type_ref_types;
-    page.fact_indices = typed.fact_indices;
-    page.fact_values = typed.fact_values;
-    page.fact_targets = typed.fact_targets;
+    publish_fixed_rows(typed, page);
+    clear_fixed_rows(typed, page.syntax_extent);
     publish_expression_rows(typed, page, count);
+}
+
+machine publish_fixed_rows(
+    typed: @|tside|::TypedSyntaxSideTable,
+    page: @mutable TypedPage
+) {
+    let copied: bool8 = match page.syntax_extent {
+        |rside|::SyntaxExtent::Unknown -> false,
+        |rside|::SyntaxExtent::Rows { rows } ->
+            |slice|::copy_range::<u32>(@typed.static_types[..], @mutable page.static_types[..], 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
+                @typed.type_ref_types[..],
+                @mutable page.type_ref_types[..],
+                0,
+                0,
+                rows.type_references
+            ) && |slice|::copy_range::<|rel|::PageHandleSpan>(@typed.fact_indices[..], @mutable page.fact_indices[..], 0, 0, rows.facts) && |slice|::copy_range::<|rel|::PageHandle>(
+                @typed.fact_values[..],
+                @mutable page.fact_values[..],
+                0,
+                0,
+                rows.facts
+            ) && |slice|::copy_range::<u32>(@typed.fact_targets[..], @mutable page.fact_targets[..], 0, 0, rows.facts)
+    };
+    match copied {
+        true -> {},
+        false -> {
+            page.static_types = typed.static_types;
+            page.type_ref_types = typed.type_ref_types;
+            page.fact_indices = typed.fact_indices;
+            page.fact_values = typed.fact_values;
+            page.fact_targets = typed.fact_targets;
+        }
+    };
 }
 
 machine publish_expression_rows(
@@ -1548,7 +1686,7 @@ machine visit(
                 true -> {
                     // The first pass publishes this page without reading it.
                     resize_page(page, expressions);
-                    clear_fixed_rows(typed);
+                    reset_fixed_rows(page, |resolve_batch|::syntax_extent(roots));
                 },
                 false -> load_expressions(page, typed, expressions)
             };
@@ -1655,6 +1793,8 @@ machine type_imports(
             mutable scratch: |syntax|::ParsedText;
             mutable scratch_page: TypedPage;
             seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, @mutable scratch, bindings.length +| 1);
+            // Every visit leaves these rows empty for the next file.
+            clear_fixed_rows(typed, |rside|::SyntaxExtent::Unknown);
             let phases: [Pass; 5] = [
                 Pass::Aliases,
                 Pass::Members,
@@ -1976,14 +2116,99 @@ public machine unpack(
                     page.source_id = storage.ranges[slot].source_id;
                     page.generation = storage.ranges[slot].generation;
                     page.module_scope = storage.ranges[slot].module_scope;
+                    unpack_fixed_rows(storage, slot, page) && read_rows(blocks, page, start, count, 0)
+                }
+            }
+        }
+    }
+}
+
+machine unpack_fixed_rows(
+    storage: @TypedPage,
+    slot: u64,
+    page: @mutable TypedPage
+) -> bool8 {
+    transition slot < storage.ranges.length {
+        false -> false,
+        true -> {
+            reset_fixed_rows(page, storage.ranges[slot].syntax_extent);
+            let copied: bool8 = match storage.ranges[slot].syntax_extent {
+                |rside|::SyntaxExtent::Unknown -> false,
+                |rside|::SyntaxExtent::Rows { rows } ->
+                    |slice|::copy_range::<u32>(@storage.ranges[slot].static_types[..], @mutable page.static_types[..], 0, 0, rows.static_arguments)
+                        && |slice|::copy_range::<u32>(@storage.ranges[slot].type_ref_types[..], @mutable page.type_ref_types[..], 0, 0, rows.type_references)
+                        && |slice|::copy_range::<|rel|::PageHandleSpan>(
+                        @storage.ranges[slot].fact_indices[..],
+                        @mutable page.fact_indices[..],
+                        0,
+                        0,
+                        rows.facts
+                    ) && |slice|::copy_range::<|rel|::PageHandle>(@storage.ranges[slot].fact_values[..], @mutable page.fact_values[..], 0, 0, rows.facts)
+                        && |slice|::copy_range::<u32>(@storage.ranges[slot].fact_targets[..], @mutable page.fact_targets[..], 0, 0, rows.facts)
+            };
+            match copied {
+                true -> {},
+                false -> {
                     page.static_types = storage.ranges[slot].static_types;
                     page.type_ref_types = storage.ranges[slot].type_ref_types;
                     page.fact_indices = storage.ranges[slot].fact_indices;
                     page.fact_values = storage.ranges[slot].fact_values;
                     page.fact_targets = storage.ranges[slot].fact_targets;
-                    read_rows(blocks, page, start, count, 0)
                 }
-            }
+            };
+            true
+        }
+    }
+}
+
+// The first store of a range copies every row, because the range's own
+// extent is unknown until then.
+machine pack_fixed_rows(
+    page: @TypedPage,
+    storage: @mutable TypedPage,
+    slot: u64
+) -> bool8 {
+    transition slot < storage.ranges.length {
+        false -> false,
+        true -> {
+            let cleared: bool8 = match storage.ranges[slot].syntax_extent {
+                |rside|::SyntaxExtent::Unknown -> false,
+                |rside|::SyntaxExtent::Rows { rows } ->
+                    clear_rows(
+                        @mutable storage.ranges[slot].static_types[..],
+                        @mutable storage.ranges[slot].type_ref_types[..],
+                        @mutable storage.ranges[slot].fact_indices[..],
+                        @mutable storage.ranges[slot].fact_values[..],
+                        @mutable storage.ranges[slot].fact_targets[..],
+                        rows
+                    )
+            };
+            let copied: bool8 = match page.syntax_extent {
+                |rside|::SyntaxExtent::Unknown -> false,
+                |rside|::SyntaxExtent::Rows { rows } ->
+                    cleared && |slice|::copy_range::<u32>(@page.static_types[..], @mutable storage.ranges[slot].static_types[..], 0, 0, rows.static_arguments)
+                        && |slice|::copy_range::<u32>(@page.type_ref_types[..], @mutable storage.ranges[slot].type_ref_types[..], 0, 0, rows.type_references)
+                        && |slice|::copy_range::<|rel|::PageHandleSpan>(
+                        @page.fact_indices[..],
+                        @mutable storage.ranges[slot].fact_indices[..],
+                        0,
+                        0,
+                        rows.facts
+                    ) && |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], @mutable storage.ranges[slot].fact_values[..], 0, 0, rows.facts)
+                        && |slice|::copy_range::<u32>(@page.fact_targets[..], @mutable storage.ranges[slot].fact_targets[..], 0, 0, rows.facts)
+            };
+            match copied {
+                true -> {},
+                false -> {
+                    storage.ranges[slot].static_types = page.static_types;
+                    storage.ranges[slot].type_ref_types = page.type_ref_types;
+                    storage.ranges[slot].fact_indices = page.fact_indices;
+                    storage.ranges[slot].fact_values = page.fact_values;
+                    storage.ranges[slot].fact_targets = page.fact_targets;
+                }
+            };
+            storage.ranges[slot].syntax_extent = page.syntax_extent;
+            true
         }
     }
 }
@@ -2144,12 +2369,10 @@ machine visit_packed(
                     storage.ranges[slot].source_id = page.source_id;
                     storage.ranges[slot].generation = page.generation;
                     storage.ranges[slot].module_scope = page.module_scope;
-                    storage.ranges[slot].static_types = page.static_types;
-                    storage.ranges[slot].type_ref_types = page.type_ref_types;
-                    storage.ranges[slot].fact_indices = page.fact_indices;
-                    storage.ranges[slot].fact_values = page.fact_values;
-                    storage.ranges[slot].fact_targets = page.fact_targets;
-                    result
+                    transition pack_fixed_rows(page, storage, slot) {
+                        true -> result,
+                        false -> ModuleResult::Capacity
+                    }
                 }
             }
         }

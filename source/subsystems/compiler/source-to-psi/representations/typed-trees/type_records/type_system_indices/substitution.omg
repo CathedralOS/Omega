@@ -4,6 +4,7 @@
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use typed_syntax_side_table.omg as types;
+use type_rows.omg;
 
 public machine instantiate(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -33,14 +34,55 @@ machine instantiate_composite(
     receiver: u32,
     declared: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
-) -> u32
-    requires declared > 0 && (declared as u64) <= |types|::MAX_TYPES {
-    let root: u64 = declared as u64;
-    mutable ids: [u32; |types|::MAX_TYPES] = zero_value::<[u32; |types|::MAX_TYPES]>();
-    ids[root - 1] = declared;
-    transition walk(resolved, receiver, typed, @mutable ids[..], root, root, true) && walk(resolved, receiver, typed, @mutable ids[..], root, root, false) {
-        true -> ids[root - 1],
-        false -> |types|::TYPE_NONE
+) -> u32 {
+    mutable rows: [|type_rows|::TypeRow; |type_rows|::SMALL_TYPE_ROWS];
+    transition {
+        mark_types(resolved, receiver, declared, typed, @mutable rows[..]) -> rebuild_types(resolved, receiver, declared, typed, @mutable rows[..]),
+        // Marking interns nothing, so it can safely start again.
+        |type_rows|::is_full(@rows[..]) -> instantiate_large(resolved, receiver, declared, typed),
+        _ -> |types|::TYPE_NONE
+    }
+
+    // Every type has its own row here, so this table cannot fill up.
+    machine instantiate_large(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        receiver: u32,
+        declared: u32,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    ) -> u32 {
+        mutable rows: [|type_rows|::TypeRow; |types|::MAX_TYPES];
+        transition mark_types(resolved, receiver, declared, typed, @mutable rows[..]) {
+            true -> rebuild_types(resolved, receiver, declared, typed, @mutable rows[..]),
+            false -> |types|::TYPE_NONE
+        }
+    }
+
+    machine mark_types(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        receiver: u32,
+        declared: u32,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        rows: @mutable [|type_rows|::TypeRow]
+    ) -> bool8 {
+        transition |type_rows|::set_image(rows, declared, declared) {
+            true -> walk(resolved, receiver, typed, rows, declared, |types|::MAX_TYPES, true),
+            false -> false
+        }
+    }
+
+    // Types interned here have no rows, so the walk ends at the root.
+    machine rebuild_types(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        receiver: u32,
+        declared: u32,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        rows: @mutable [|type_rows|::TypeRow]
+    ) -> u32 {
+        let first: u32 = |type_rows|::next_higher(@rows[..], 0);
+        transition walk(resolved, receiver, typed, rows, first, |types|::MAX_TYPES, false) {
+            true -> |type_rows|::image(@rows[..], declared),
+            false -> |types|::TYPE_NONE
+        }
     }
 }
 
@@ -48,25 +90,23 @@ machine walk(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     receiver: u32,
     typed: @mutable |types|::TypedSyntaxSideTable,
-    ids: @mutable [u32],
-    limit: u64,
+    rows: @mutable [|type_rows|::TypeRow],
+    current: u32,
     remaining: u64,
     mark: bool8
 ) -> bool8
-    requires remaining <= limit && limit <= ids.length && limit <= |types|::MAX_TYPES
     terminates by remaining {
-    transition remaining == 0 {
-        true -> true,
-        false -> {
-            let slot: u64 = match mark {
-                true -> remaining - 1,
-                false -> limit - remaining
+    let slot: u64 = (current as u64) -| 1;
+    transition {
+        current == 0 -> true,
+        remaining == 0 || slot >= |types|::MAX_TYPES -> false,
+        !visit(resolved, receiver, typed, rows, slot, mark) -> false,
+        _ -> {
+            let next: u32 = match mark {
+                true -> |type_rows|::next_lower(@rows[..], current),
+                false -> |type_rows|::next_higher(@rows[..], current)
             };
-            transition {
-                slot >= ids.length || slot >= |types|::MAX_TYPES -> false,
-                ids[slot] != 0 && !visit(resolved, receiver, typed, ids, slot, mark) -> false,
-                _ -> walk(resolved, receiver, typed, ids, limit, remaining - 1, mark)
-            }
+            walk(resolved, receiver, typed, rows, next, remaining - 1, mark)
         }
     }
 }
@@ -111,23 +151,17 @@ machine parameter(
 }
 
 machine child(
-    ids: @mutable [u32],
+    rows: @mutable [|type_rows|::TypeRow],
     parent: u64,
     id: u32,
     mark: bool8
 ) -> u32 {
     let index: u64 = id as u64;
-    transition index > 0 && index <= parent && index <= ids.length {
-        false -> |types|::TYPE_NONE,
-        true -> {
-            match mark {
-                true -> {
-                    ids[index - 1] = id;
-                },
-                false -> {}
-            };
-            ids[index - 1]
-        }
+    transition {
+        index == 0 || index > parent -> |types|::TYPE_NONE,
+        !mark -> |type_rows|::image(@rows[..], id),
+        |type_rows|::set_image(rows, id, id) -> id,
+        _ -> |types|::TYPE_NONE
     }
 }
 
@@ -158,20 +192,20 @@ machine visit(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     receiver: u32,
     typed: @mutable |types|::TypedSyntaxSideTable,
-    ids: @mutable [u32],
+    rows: @mutable [|type_rows|::TypeRow],
     slot: u64,
     mark: bool8
 ) -> bool8
-    requires slot < ids.length && slot < |types|::MAX_TYPES {
+    requires slot < |types|::MAX_TYPES {
     let kind: u8 = typed.pool.kind[slot];
     let a: u32 = typed.pool.data_a[slot];
     let b: u32 = typed.pool.data_b[slot];
     let c: u32 = typed.pool.data_c[slot];
-    let original: u32 = ids[slot];
+    let original: u32 = (slot + 1) as u32;
     let result: u32 = match {
         kind == |types|::TY_KIND_GENERIC_PARAM && !mark -> parameter(resolved, @typed.pool, receiver, a, original),
         kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY -> {
-            let inner: u32 = child(ids, slot, a, mark);
+            let inner: u32 = child(rows, slot, a, mark);
             match {
                 inner == 0 -> |types|::TYPE_NONE,
                 kind == |types|::TY_KIND_ARRAY && !mark -> substitute_array(resolved, receiver, @mutable typed.pool, original, inner),
@@ -180,12 +214,11 @@ machine visit(
             }
         },
         kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_MACHINE -> {
-            substitute_application(resolved, typed, ids, slot, mark)
+            substitute_application(resolved, typed, rows, slot, mark)
         },
         _ -> original
     };
-    ids[slot] = result;
-    result != |types|::TYPE_NONE
+    result != |types|::TYPE_NONE && |type_rows|::set_image(rows, original, result)
 }
 
 // Instances and machine signatures share their argument storage. The
@@ -193,13 +226,13 @@ machine visit(
 machine substitute_application(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |types|::TypedSyntaxSideTable,
-    ids: @mutable [u32],
+    rows: @mutable [|type_rows|::TypeRow],
     slot: u64,
     mark: bool8
 ) -> u32
-    requires slot < ids.length && slot < |types|::MAX_TYPES {
+    requires slot < |types|::MAX_TYPES {
     let kind: u8 = typed.pool.kind[slot];
-    let original: u32 = ids[slot];
+    let original: u32 = (slot + 1) as u32;
     let callable: bool8 = kind == |types|::TY_KIND_MACHINE;
     let base: u32 = match callable {
         true -> typed.pool.data_a[slot],
@@ -210,12 +243,12 @@ machine substitute_application(
         false -> typed.pool.data_c[slot]
     };
     let result_or_owner: u32 = match callable {
-        true -> child(ids, slot, typed.pool.data_c[slot], mark),
+        true -> child(rows, slot, typed.pool.data_c[slot], mark),
         false -> typed.pool.data_a[slot]
     };
     let checkpoint: u32 = typed.pool.args_count;
     let type_count: u32 = typed.pool.count;
-    let mapping: ArgumentMapping = map_arguments(@typed.pool, ids, slot, mark, base as u64, count as u64);
+    let mapping: ArgumentMapping = map_arguments(@typed.pool, rows, slot, mark, base as u64, count as u64);
     let start: u32 = match mapping {
         ArgumentMapping::Changed -> checkpoint,
         _ -> base
@@ -223,7 +256,7 @@ machine substitute_application(
     let instance: u32 = match {
         result_or_owner == 0 || mapping in ArgumentMapping::Invalid -> |types|::TYPE_NONE,
         mark -> original,
-        mapping in ArgumentMapping::Changed && !append_arguments(@mutable typed.pool, ids, slot, base as u64, count as u64) -> |types|::TYPE_NONE,
+        mapping in ArgumentMapping::Changed && !append_arguments(@mutable typed.pool, rows, slot, base as u64, count as u64) -> |types|::TYPE_NONE,
         !callable && count == 1 && array_alias(resolved, typed, result_or_owner) -> expand_array_argument(typed, result_or_owner, start),
         mapping in ArgumentMapping::Unchanged && (!callable || result_or_owner == typed.pool.data_c[slot]) -> original,
         callable -> |types|::intern_type(@mutable typed.pool, kind, start, count, result_or_owner),
@@ -249,7 +282,7 @@ data ArgumentMapping [copy] {
 // us to materialize a new span. A changed result alone needs no space.
 machine map_arguments(
     pool: @|types|::TypePool,
-    ids: @mutable [u32],
+    rows: @mutable [|type_rows|::TypeRow],
     parent: u64,
     mark: bool8,
     at: u64,
@@ -261,11 +294,11 @@ machine map_arguments(
         at >= pool.args.length || at >= (pool.args_count as u64) -> ArgumentMapping::Invalid,
         _ -> {
             let original: u32 = pool.args[at];
-            let mapped: u32 = child(ids, parent, original, mark);
+            let mapped: u32 = child(rows, parent, original, mark);
             transition {
                 mapped == 0 -> ArgumentMapping::Invalid,
                 mapped != original -> ArgumentMapping::Changed,
-                _ -> map_arguments(pool, ids, parent, mark, at + 1, remaining - 1)
+                _ -> map_arguments(pool, rows, parent, mark, at + 1, remaining - 1)
             }
         }
     }
@@ -273,7 +306,7 @@ machine map_arguments(
 
 machine append_arguments(
     pool: @mutable |types|::TypePool,
-    ids: @mutable [u32],
+    rows: @mutable [|type_rows|::TypeRow],
     parent: u64,
     at: u64,
     remaining: u64
@@ -283,9 +316,9 @@ machine append_arguments(
         remaining == 0 -> true,
         at >= pool.args.length || at >= (pool.args_count as u64) -> false,
         _ -> {
-            let mapped: u32 = child(ids, parent, pool.args[at], false);
+            let mapped: u32 = child(rows, parent, pool.args[at], false);
             transition mapped != 0 && |types|::append_type_arg(pool, mapped) {
-                true -> append_arguments(pool, ids, parent, at + 1, remaining - 1),
+                true -> append_arguments(pool, rows, parent, at + 1, remaining - 1),
                 false -> false
             }
         }

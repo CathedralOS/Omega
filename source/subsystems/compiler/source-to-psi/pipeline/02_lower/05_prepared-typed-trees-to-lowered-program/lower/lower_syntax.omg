@@ -167,6 +167,8 @@ public data ExprValueMap {
     binding_count: u64;
     bindings: [PredicateBinding; WORKLIST_CAP];
     operands: [FieldOperand; |exprs|::STRUCT_FIELD_CAPACITY];
+    // This belongs to the root machine and outlives its instances.
+    nested: MachineLowerStack;
 }
 
 public machine begin_instance(
@@ -249,17 +251,15 @@ machine domain_symbol_from_type_ref(
     }
 }
 
-data MachineLowerItem [copy] {
+public data MachineLowerItem [copy] {
     machine_slot: u32;
     machine_sym: u32;
 }
 
-data MachineLowerPage {
-    items: [MachineLowerItem; |lpir|::MACHINE_PAGE_ROWS];
-}
-
-data MachineLowerStack {
-    pages: [MachineLowerPage; |lpir|::MAX_MACHINE_PAGES];
+// Each nested machine waits here at most once, under its one parent, so a
+// syntax page bounds the stack. Items at or above len are never read.
+public data MachineLowerStack {
+    items: [MachineLowerItem; |machines|::MACHINE_PAGE_CAPACITY];
     len: u64;
 }
 
@@ -2586,9 +2586,12 @@ machine specialized_result(
     };
     transition valid {
         true -> {
-            mutable bindings: |instance_types|::Substitution;
-            |instance_types|::bind_into(resolved, typed, prepared, spec, owner, @mutable bindings);
-            instance_type(@bindings, declared, program)
+            let applied: u32 = |instance_types|::applied_type(resolved, typed, prepared, spec, owner, declared);
+            match applied == |tside|::TYPE_NONE {
+                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared),
+                false -> {}
+            };
+            applied
         },
         false -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared);
@@ -4910,11 +4913,9 @@ machine enqueue_nested_lower(
                 match found_sym != |rside|::SYMBOL_NONE {
                     true -> {
                         let position: u64 = stack.len;
-                        let page: u64 = position / |lpir|::MACHINE_PAGE_ROWS;
-                        let offset_in_page: u64 = position % |lpir|::MACHINE_PAGE_ROWS;
-                        match position < |lpir|::MAX_LOWERED_MACHINES && page < stack.pages.length && offset_in_page < |lpir|::MACHINE_PAGE_ROWS {
+                        match position < stack.items.length {
                             true -> {
-                                stack.pages[page].items[offset_in_page] = MachineLowerItem { machine_slot: mslot, machine_sym: found_sym };
+                                stack.items[position] = MachineLowerItem { machine_slot: mslot, machine_sym: found_sym };
                                 stack.len = position + 1u64;
                             },
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, found_sym)
@@ -6030,24 +6031,10 @@ public machine lower_machine_with_core(
         true -> {},
         false -> {
             lower_single_machine(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, val_map, program);
-            mutable nested_stack: MachineLowerStack;
-            nested_stack.len = 0u64;
-            enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable nested_stack, program);
-            drain_nested(
-                core,
-                source,
-                decoded,
-                tables,
-                resolved,
-                typed,
-                prepared,
-                parameters,
-                clauses,
-                @mutable nested_stack,
-                val_map,
-                program,
-                |lpir|::MAX_LOWERED_MACHINES
-            );
+            // A refused root can leave siblings waiting. They end with it.
+            val_map.nested.len = 0;
+            enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable val_map.nested, program);
+            drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, val_map, program, |lpir|::MAX_LOWERED_MACHINES);
         }
     };
     |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, program);
@@ -6062,27 +6049,24 @@ public machine lower_machine_with_core(
         prepared: @|pside|::PreparedSyntaxSideTable,
         parameters: @|machines|::ParameterPage,
         clauses: @|machines|::ClausePage,
-        stack: @mutable MachineLowerStack,
         val_map: @mutable ExprValueMap,
         program: @mutable |lpir|::LoweredProgram,
         fuel: u64
     )
         terminates by fuel {
-        transition fuel == 0u64 || stack.len == 0u64 || !|lpir|::is_ok(program) {
+        transition fuel == 0u64 || val_map.nested.len == 0u64 || !|lpir|::is_ok(program) {
             true -> {
-                match fuel == 0u64 && stack.len > 0u64 && |lpir|::is_ok(program) {
+                match fuel == 0u64 && val_map.nested.len > 0u64 && |lpir|::is_ok(program) {
                     true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
                     false -> {}
                 };
             },
             false -> {
-                let top_idx: u64 = stack.len - 1u64;
-                stack.len = top_idx;
-                let page: u64 = top_idx / |lpir|::MACHINE_PAGE_ROWS;
-                let offset_in_page: u64 = top_idx % |lpir|::MACHINE_PAGE_ROWS;
-                match page < stack.pages.length && offset_in_page < |lpir|::MACHINE_PAGE_ROWS {
+                let position: u64 = val_map.nested.len - 1u64;
+                val_map.nested.len = position;
+                match position < val_map.nested.items.length {
                     true -> {
-                        let item: MachineLowerItem = stack.pages[page].items[offset_in_page];
+                        let item: MachineLowerItem = val_map.nested.items[position];
                         let mslot: u64 = item.machine_slot as u64;
                         match mslot < tables.nested_machines.items.length {
                             true -> {
@@ -6102,14 +6086,14 @@ public machine lower_machine_with_core(
                                     val_map,
                                     program
                                 );
-                                enqueue_nested_lower(tables, resolved, nested_decl.nested_machines, item.machine_sym, stack, program);
+                                enqueue_nested_lower(tables, resolved, nested_decl.nested_machines, item.machine_sym, @mutable val_map.nested, program);
                             },
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, item.machine_sym)
                         };
                     },
                     false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
                 };
-                drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, stack, val_map, program, fuel - 1u64)
+                drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, val_map, program, fuel - 1u64)
             }
         }
     }

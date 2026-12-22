@@ -4,6 +4,7 @@
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {typed_trees_type_system_indices}/type_rows.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 
 public data Substitution {
@@ -58,6 +59,222 @@ public machine bind_into(
 
 const MAX_INLINE_GENERIC_ARGS: u64 = 32;
 
+// Close one declared type under a selected specialization. This reads only
+// the types it reaches. A type that does not fit the small table, or that
+// the marker cannot describe, takes the image of a complete binding.
+public machine applied_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    spec_id: u32,
+    destination_id: u32,
+    declared: u32
+) -> u32 {
+    let destination: u64 = destination_id as u64;
+    let id: u64 = spec_id as u64;
+    let count: u64 = typed.pool.count as u64;
+    transition {
+        destination == 0 || destination > prepared.specs.count as u64 || destination > |pside|::MAX_SPECS || id == 0 || id > prepared.specs.count as u64 || id > |pside|::MAX_SPECS || count > |tside|::MAX_TYPES ->
+            |tside|::TYPE_NONE,
+        prepared.specs.arg_count[id - 1] == 0 -> declared,
+        declared == 0 || declared as u64 > count -> |tside|::TYPE_NONE,
+        _ -> {
+            mutable rows: [|type_rows|::TypeRow; |type_rows|::SMALL_TYPE_ROWS];
+            transition |type_rows|::set_image(@mutable rows[..], declared, declared) && mark(
+                    resolved,
+                    @typed.pool,
+                    @mutable rows[..],
+                    declared,
+                    |tside|::MAX_TYPES
+                ) {
+                true -> {
+                    let first: u32 = |type_rows|::next_higher(@rows[..], 0);
+                    close(resolved, typed, prepared, id - 1, destination - 1, count, @mutable rows[..], first, declared, |tside|::MAX_TYPES)
+                },
+                false -> bound_type(resolved, typed, prepared, spec_id, destination_id, declared)
+            }
+        }
+    }
+
+    machine bound_type(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        spec_id: u32,
+        destination_id: u32,
+        declared: u32
+    ) -> u32 {
+        mutable bindings: Substitution;
+        bind_into(resolved, typed, prepared, spec_id, destination_id, @mutable bindings);
+        lookup(@bindings, declared)
+    }
+
+    machine mark(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        pool: @|tside|::TypePool,
+        rows: @mutable [|type_rows|::TypeRow],
+        current: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let slot: u64 = (current as u64) -| 1;
+        transition {
+            current == 0 -> true,
+            remaining == 0 || slot >= |tside|::MAX_TYPES -> false,
+            is_wrapper(pool.kind[slot]) && !mark_child(rows, slot, pool.data_a[slot]) -> false,
+            applies_data(resolved, pool, slot) && (pool.data_c[slot] as u64 > MAX_INLINE_GENERIC_ARGS || !mark_arguments(pool, rows, slot, pool.data_b[slot] as u64, pool.data_c[slot] as u64)) ->
+                false,
+            _ -> {
+                let next: u32 = |type_rows|::next_lower(@rows[..], current);
+                mark(resolved, pool, rows, next, remaining - 1)
+            }
+        }
+    }
+
+    // A child precedes its parent. Any other order has no image.
+    machine mark_child(
+        rows: @mutable [|type_rows|::TypeRow],
+        parent: u64,
+        child: u32
+    ) -> bool8 {
+        transition child != 0 && child as u64 <= parent {
+            true -> |type_rows|::set_image(rows, child, child),
+            false -> false
+        }
+    }
+
+    machine mark_arguments(
+        pool: @|tside|::TypePool,
+        rows: @mutable [|type_rows|::TypeRow],
+        parent: u64,
+        index: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            index >= pool.args.length || index >= pool.args_count as u64 -> false,
+            !mark_child(rows, parent, pool.args[index]) -> false,
+            _ -> mark_arguments(pool, rows, parent, index + 1, remaining - 1)
+        }
+    }
+
+    machine close(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        spec: u64,
+        destination: u64,
+        limit: u64,
+        rows: @mutable [|type_rows|::TypeRow],
+        current: u32,
+        declared: u32,
+        remaining: u64
+    ) -> u32
+        requires limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+        terminates by remaining {
+        let slot: u64 = (current as u64) -| 1;
+        transition {
+            current == 0 -> |type_rows|::image(@rows[..], declared),
+            remaining == 0 || slot >= limit || slot >= |tside|::MAX_TYPES -> |tside|::TYPE_NONE,
+            _ -> {
+                let image: u32 = match {
+                    is_wrapper(typed.pool.kind[slot]) -> wrapper_image(@typed.pool, slot, |type_rows|::image(@rows[..], typed.pool.data_a[slot])),
+                    applies_data(resolved, @typed.pool, slot) -> close_data(resolved, @typed.pool, @rows[..], slot),
+                    _ -> childless_image(resolved, typed, prepared, spec, destination, slot, limit)
+                };
+                transition |type_rows|::set_image(rows, current, image) {
+                    true -> {
+                        let next: u32 = |type_rows|::next_higher(@rows[..], current);
+                        close(resolved, typed, prepared, spec, destination, limit, rows, next, declared, remaining - 1)
+                    },
+                    false -> |tside|::TYPE_NONE
+                }
+            }
+        }
+    }
+
+    machine close_data(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        pool: @|tside|::TypePool,
+        rows: @[|type_rows|::TypeRow],
+        slot: u64
+    ) -> u32
+        requires slot < |tside|::MAX_TYPES {
+        let declared: u64 = pool.data_b[slot] as u64;
+        let count: u64 = pool.data_c[slot] as u64;
+        transition {
+            count == 0 -> (slot + 1) as u32,
+            count > MAX_INLINE_GENERIC_ARGS || declared > pool.args.length || count > pool.args.length - declared -> |tside|::TYPE_NONE,
+            _ -> {
+                mutable mapped: [u32; MAX_INLINE_GENERIC_ARGS];
+                let outcome: MappedArgsOutcome = map_rows(pool, rows, declared, count, 0, true, @mutable mapped[..]);
+                mapped_instance(resolved, pool, pool.data_a[slot], (slot + 1) as u32, outcome, @mapped[0..count])
+            }
+        }
+    }
+
+    machine map_rows(
+        pool: @|tside|::TypePool,
+        rows: @[|type_rows|::TypeRow],
+        declared: u64,
+        count: u64,
+        offset: u64,
+        unchanged: bool8,
+        mapped: @mutable [u32]
+    ) -> MappedArgsOutcome
+        requires offset <= count && count <= mapped.length && declared <= pool.args.length && count <= pool.args.length - declared
+        terminates by count - offset {
+        transition offset < count {
+            false -> MappedArgsOutcome { valid: true, unchanged: unchanged },
+            true -> {
+                let argument: u32 = pool.args[declared + offset];
+                let image: u32 = |type_rows|::image(rows, argument);
+                transition image == |tside|::TYPE_NONE {
+                    true -> MappedArgsOutcome { valid: false, unchanged: false },
+                    false -> {
+                        mapped[offset] = image;
+                        map_rows(pool, rows, declared, count, offset + 1, unchanged && image == argument, mapped)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_wrapper(
+    kind: u8
+) -> bool8 {
+    kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY
+}
+
+machine wrapper_image(
+    pool: @|tside|::TypePool,
+    slot: u64,
+    child: u32
+) -> u32
+    requires slot < |tside|::MAX_TYPES {
+    transition {
+        child == |tside|::TYPE_NONE -> |tside|::TYPE_NONE,
+        child == pool.data_a[slot] -> (slot + 1) as u32,
+        _ -> |tside|::find_type(pool, pool.kind[slot], child, pool.data_b[slot], pool.data_c[slot])
+    }
+}
+
+machine applies_data(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    slot: u64
+) -> bool8
+    requires slot < |tside|::MAX_TYPES {
+    let owner: u64 = pool.data_a[slot] as u64;
+    transition {
+        pool.kind[slot] != |tside|::TY_KIND_GENERIC_INSTANCE -> false,
+        owner == 0 || owner > |rside|::MAX_SYMBOLS || owner > resolved.symbol_count as u64 -> false,
+        _ -> resolved.symbol_kind[owner - 1] == |rside|::KIND_DATA
+    }
+}
+
 // Pool rows refer to previously interned children. A zero image for an
 // unrelated owner stays local to that row. Only a use of it must refuse.
 machine project(
@@ -75,55 +292,61 @@ machine project(
     transition slot < limit {
         false -> {},
         true -> {
-            let kind: u8 = typed.pool.kind[slot];
-            let a: u32 = typed.pool.data_a[slot];
-            let original: u32 = (slot + 1) as u32;
+            let owner: u32 = typed.pool.data_a[slot];
             let image: u32 = match {
-                kind == |tside|::TY_KIND_GENERIC_PARAM ->
-                    |pside|::argument_type(@prepared.specs, argument_position(resolved, @prepared.specs, spec, a), @typed.sym_types[..]),
-                kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY -> {
-                    let child: u32 = lookup(bindings, a);
-                    match {
-                        child == |tside|::TYPE_NONE -> |tside|::TYPE_NONE,
-                        child == a -> original,
-                        _ -> |tside|::find_type(@typed.pool, kind, child, typed.pool.data_b[slot], typed.pool.data_c[slot])
-                    }
-                },
-                kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
-                    let owner: u64 = a as u64;
-                    match {
-                        owner == 0 || owner > |rside|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> |tside|::TYPE_NONE,
-                        |tside|::boolean_family(resolved, a) -> boolean_image(resolved, typed, prepared, spec, slot),
-                        resolved.symbol_kind[owner - 1] == |rside|::KIND_CONFORMANCE ->
-                            match resolved.type_parameters[owner - 1].count == typed.pool.data_c[slot] {
-                                true ->
-                                    implementation_image(
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        spec,
-                                        destination,
-                                        slot,
-                                        match spec == destination {
-                                            true -> slot,
-                                            false -> 0
-                                        },
-                                        limit
-                                    ),
-                                false -> |tside|::TYPE_NONE
-                            },
-                        resolved.symbol_kind[owner - 1] != |rside|::KIND_DATA -> |tside|::TYPE_NONE,
-                        _ -> project_generic_instance(resolved, @typed.pool, bindings, slot, a, original, limit)
-                    }
-                },
-                kind == |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT ->
-                    original,
-                _ -> |tside|::TYPE_NONE
+                is_wrapper(typed.pool.kind[slot]) -> wrapper_image(@typed.pool, slot, lookup(bindings, owner)),
+                applies_data(resolved, @typed.pool, slot) -> project_generic_instance(resolved, @typed.pool, bindings, slot, owner, (slot + 1) as u32, limit),
+                _ -> childless_image(resolved, typed, prepared, spec, destination, slot, limit)
             };
             bindings.ids[slot] = image;
             bindings.limit = slot + 1;
             project(resolved, typed, prepared, spec, destination, slot + 1, limit, bindings)
         }
+    }
+}
+
+// These images do not depend on the image of another pool row.
+machine childless_image(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    spec: u64,
+    destination: u64,
+    slot: u64,
+    limit: u64
+) -> u32
+    requires slot < limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS {
+    let kind: u8 = typed.pool.kind[slot];
+    let first: u32 = typed.pool.data_a[slot];
+    transition {
+        kind == |tside|::TY_KIND_GENERIC_PARAM ->
+            |pside|::argument_type(@prepared.specs, argument_position(resolved, @prepared.specs, spec, first), @typed.sym_types[..]),
+        kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
+            let owner: u64 = first as u64;
+            transition {
+                owner == 0 || owner > |rside|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> |tside|::TYPE_NONE,
+                |tside|::boolean_family(resolved, first) -> boolean_image(resolved, typed, prepared, spec, slot),
+                resolved.symbol_kind[owner - 1] != |rside|::KIND_CONFORMANCE || resolved.type_parameters[owner - 1].count != typed.pool.data_c[slot] ->
+                    |tside|::TYPE_NONE,
+                _ ->
+                    implementation_image(
+                        resolved,
+                        typed,
+                        prepared,
+                        spec,
+                        destination,
+                        slot,
+                        match spec == destination {
+                            true -> slot,
+                            false -> 0
+                        },
+                        limit
+                    )
+            }
+        },
+        kind == |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT ->
+            (slot + 1) as u32,
+        _ -> |tside|::TYPE_NONE
     }
 }
 
@@ -325,6 +548,28 @@ machine all_erased_data(
     }
 }
 
+// A record whose fields are all erased keeps its declared application when
+// the exact one was never interned.
+machine mapped_instance(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    owner: u32,
+    original: u32,
+    outcome: MappedArgsOutcome,
+    mapped: @[u32]
+) -> u32 {
+    let found: u32 = match {
+        !outcome.valid -> |tside|::TYPE_NONE,
+        outcome.unchanged -> original,
+        _ -> |tside|::find_generic_instance(pool, owner, mapped)
+    };
+    transition {
+        found != |tside|::TYPE_NONE -> found,
+        all_erased_data(resolved, owner) -> original,
+        _ -> |tside|::TYPE_NONE
+    }
+}
+
 machine project_generic_instance(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
@@ -358,25 +603,7 @@ machine project_generic_instance(
         _ -> {
             mutable mapped: [u32; MAX_INLINE_GENERIC_ARGS] = zero_value::<[u32; MAX_INLINE_GENERIC_ARGS]>();
             let outcome: MappedArgsOutcome = fill_mapped(pool, bindings, declared, count, 0u64, true, @mutable mapped[..]);
-            match {
-                !outcome.valid ->
-                    match all_erased_data(resolved, owner) {
-                        true -> original,
-                        false -> |tside|::TYPE_NONE
-                    },
-                outcome.unchanged -> original,
-                _ -> {
-                    let found: u32 = |tside|::find_generic_instance(pool, owner, @mapped[0u64..count]);
-                    match found != |tside|::TYPE_NONE {
-                        true -> found,
-                        false ->
-                            match all_erased_data(resolved, owner) {
-                                true -> original,
-                                false -> |tside|::TYPE_NONE
-                            }
-                    }
-                }
-            }
+            mapped_instance(resolved, pool, owner, original, outcome, @mapped[0u64..count])
         }
     }
 

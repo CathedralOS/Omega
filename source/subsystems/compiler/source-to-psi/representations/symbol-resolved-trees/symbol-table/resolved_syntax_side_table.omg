@@ -339,8 +339,24 @@ public data ExpressionExtent [copy] {
     case Rows(count: u64);
 }
 
+// These counts cover every other column indexed by a syntax handle.
+public data SyntaxRows [copy] {
+    static_arguments: u64;
+    type_references: u64;
+    statements: u64;
+    facts: u64;
+}
+
+// Rows at or after each count are empty. Unknown comes first for the same
+// reason as above, so a page without a proved extent is copied in full.
+public data SyntaxExtent [copy] {
+    case Unknown;
+    case Rows(rows: SyntaxRows);
+}
+
 public data ResolvedSyntaxSideTable {
     expression_extent: ExpressionExtent;
+    syntax_extent: SyntaxExtent;
     // Page-local occurrences share a dense module arena. Only the active
     // page uses the full parser limit during resolution.
     occurrence_count: u64;
@@ -2296,6 +2312,7 @@ public machine init_side_table(
     resolved.local_syms = zero_value::<[u32; MAX_LOCAL_SYMS]>();
     resolved.occurrence_count = 0;
     resolved.expression_extent = ExpressionExtent::Unknown;
+    resolved.syntax_extent = SyntaxExtent::Unknown;
     resolved.result_owner = zero_value::<[u32; MAX_EXPR_SYMS]>();
     resolved.expr_syms = zero_value::<[u32; MAX_EXPR_SYMS]>();
     resolved.call_routes = zero_value::<[CallRoute; MAX_EXPR_SYMS]>();
@@ -2311,6 +2328,98 @@ public machine init_side_table(
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Wrapping");
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Saturating");
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Trapping");
+}
+
+// Counts past a column's end cannot describe a prefix.
+public machine syntax_extent(
+    static_arguments: u64,
+    type_references: u64,
+    statements: u64,
+    facts: u64
+) -> SyntaxExtent {
+    transition static_arguments <= |values|::STATIC_ARGUMENT_CAPACITY && type_references <= MAX_TYPE_SYMS && statements <= MAX_LOCAL_SYMS && facts <= |machines|::CONTRACT_ROW_CAPACITY {
+        false -> SyntaxExtent::Unknown,
+        true ->
+            SyntaxExtent::Rows {
+                rows: SyntaxRows {
+                    static_arguments: static_arguments,
+                    type_references: type_references,
+                    statements: statements,
+                    facts: facts
+                }
+            }
+    }
+}
+
+// As with expressions, declare the rows before a page can write them.
+public machine cover_syntax(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    extent: SyntaxExtent
+) {
+    resolved.syntax_extent = match resolved.syntax_extent {
+        SyntaxExtent::Unknown -> SyntaxExtent::Unknown,
+        SyntaxExtent::Rows { rows as current } ->
+            match extent {
+                SyntaxExtent::Unknown -> SyntaxExtent::Unknown,
+                SyntaxExtent::Rows { rows as added } ->
+                    syntax_extent(
+                        larger(current.static_arguments, added.static_arguments),
+                        larger(current.type_references, added.type_references),
+                        larger(current.statements, added.statements),
+                        larger(current.facts, added.facts)
+                    )
+            }
+    };
+
+    machine larger(
+        left: u64,
+        right: u64
+    ) -> u64 {
+        match left < right {
+            true -> right,
+            false -> left
+        }
+    }
+}
+
+public machine clear_syntax(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let cleared: bool8 = match resolved.syntax_extent {
+        SyntaxExtent::Unknown -> false,
+        SyntaxExtent::Rows { rows } ->
+            clear_ids(@mutable resolved.static_syms[..], rows.static_arguments) && clear_ids(@mutable resolved.type_syms[..], rows.type_references)
+                && clear_ids(@mutable resolved.local_syms[..], rows.statements) && clear_ids(@mutable resolved.scalar_guarantee_owner[..], rows.facts)
+                && clear_ids(@mutable resolved.fact_syms[..], rows.facts)
+    };
+    match cleared {
+        true -> {},
+        false -> {
+            resolved.static_syms = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+            resolved.type_syms = zero_value::<[u32; MAX_TYPE_SYMS]>();
+            resolved.local_syms = zero_value::<[u32; MAX_LOCAL_SYMS]>();
+            resolved.scalar_guarantee_owner = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
+            resolved.fact_syms = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
+        }
+    };
+    resolved.syntax_extent = syntax_extent(0, 0, 0, 0);
+}
+
+// Empty the first count rows. A longer count clears nothing and returns
+// false, so the caller must clear the whole column.
+public machine clear_ids(
+    ids: @mutable [u32],
+    count: u64
+) -> bool8
+    terminates by count {
+    transition {
+        count == 0 -> true,
+        count > ids.length -> false,
+        _ -> {
+            ids[count - 1] = 0;
+            clear_ids(ids, count - 1)
+        }
+    }
 }
 
 // Record the rows a page may write before it writes them. The extent only
