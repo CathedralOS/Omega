@@ -120,9 +120,47 @@ fn finish_storage_inner(
     // @Robustness: `MAX_STORAGE_CONVERGENCE_ROUNDS = 16` bounds the fixpoint
     // loop so a pathological cleanup/reference-end cycle cannot spin forever.
     const MAX_STORAGE_CONVERGENCE_ROUNDS: usize = 16;
-    // A successful plan that made no edit has no work left unless its
-    // own body or one of its graph inputs changes. Keep only its read set
-    // so wave ordering and within-round invalidation still see every edge.
+    // Precompute once whether each machine can ever hold borrowed storage and
+    // whether the module tracks native addresses (`BorrowAt`). A machine with
+    // no borrowed storage cannot expose a newly dead stored reference when
+    // non-invoking `DiscardRoot`/`RetireHome` rosters are installed, and when
+    // the module also has no native-address tracking its descriptor rows and
+    // summaries are empty and invariant across those local roster edits.
+    let module_tracks_native_addresses = module.machines.iter().any(|body| {
+        body.operations()
+            .any(|operation| matches!(operation.kind, terminal_psi::OperationKind::BorrowAt { .. }))
+    });
+    let machine_has_borrowed_storage: IdTable<MachineId, bool> = {
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
+        let mut table = IdTable::default();
+        for machine in &module.machines {
+            let has_borrowed = machine
+                .structural_parameters
+                .iter()
+                .map(|parameter| parameter.structural_type)
+                .chain(machine.blocks.iter().flat_map(|block| {
+                    block
+                        .structural_parameters
+                        .iter()
+                        .map(|parameter| parameter.structural_type)
+                        .chain(block.operations.iter().filter_map(|operation| {
+                            operation
+                                .result
+                                .structural()
+                                .map(|result| result.structural_type)
+                        }))
+                }))
+                .any(|ty| type_index.has_borrowed_storage(ty));
+            table.push(has_borrowed);
+        }
+        table
+    };
+    // A successful plan that did not alter any caller-visible summary has no
+    // further local work unless follow-up reference-end installation edits the
+    // machine or one of its graph inputs changes. Keep only its read set so
+    // wave ordering and within-round invalidation still see every edge.
     let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = IdTable::default();
     for _ in 0..MAX_STORAGE_CONVERGENCE_ROUNDS {
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
@@ -155,14 +193,22 @@ fn finish_storage_inner(
                 },
                 |machine, plan| match plan? {
                     Ok(plan) => {
-                        let (outcome, changed_rosters) =
+                        let (mut outcome, changed_rosters) =
                             install_storage_plan_outcome(machine, &plan)?;
+                        let has_borrowed =
+                            machine_has_borrowed_storage.get(machine.id) != Some(&false);
                         if outcome == lower::machine_order::ApplyOutcome::AffectsCallers {
                             summary_changed_machines.push(machine.id);
                         } else if changed_rosters {
-                            rosters_changed_machines.push(machine.id);
+                            if has_borrowed {
+                                rosters_changed_machines.push(machine.id);
+                            } else if !module_tracks_native_addresses
+                                && outcome == lower::machine_order::ApplyOutcome::LocalOnly
+                            {
+                                outcome = lower::machine_order::ApplyOutcome::AnalysisInvariant;
+                            }
                         }
-                        if outcome == lower::machine_order::ApplyOutcome::Unchanged
+                        if outcome != lower::machine_order::ApplyOutcome::AffectsCallers
                             && let Some(reads) = unchanged.get_mut(machine.id)
                         {
                             *reads = Some(plan.graphed_machines);

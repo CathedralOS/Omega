@@ -1870,28 +1870,35 @@ pub(crate) fn apply_machine_qualifications(
     for (scalar_type, qualification) in lowered.control_scalar_uses.drain(..) {
         qualifications.scalar(id, scalar_type, qualification)?;
     }
-    qualify_contract_declarations(
-        qualifications,
-        id,
-        &lowered.value_qualifications,
-        &mut lowered.machine.contract,
-    )?;
-    for block in &mut lowered.machine.blocks {
-        for value in block
-            .parameters
-            .iter_mut()
-            .chain(&mut block.erased_scalar_formals)
-        {
-            qualify_declaration_value(qualifications, id, &lowered.value_qualifications, value)?;
-        }
-        for operation in &mut block.operations {
-            if let terminal_psi::OperationResult::Scalar(value) = &mut operation.result {
+    if !lowered.value_qualifications.is_empty() {
+        qualify_contract_declarations(
+            qualifications,
+            id,
+            &lowered.value_qualifications,
+            &mut lowered.machine.contract,
+        )?;
+        for block in &mut lowered.machine.blocks {
+            for value in block
+                .parameters
+                .iter_mut()
+                .chain(&mut block.erased_scalar_formals)
+            {
                 qualify_declaration_value(
                     qualifications,
                     id,
                     &lowered.value_qualifications,
                     value,
                 )?;
+            }
+            for operation in &mut block.operations {
+                if let terminal_psi::OperationResult::Scalar(value) = &mut operation.result {
+                    qualify_declaration_value(
+                        qualifications,
+                        id,
+                        &lowered.value_qualifications,
+                        value,
+                    )?;
+                }
             }
         }
     }

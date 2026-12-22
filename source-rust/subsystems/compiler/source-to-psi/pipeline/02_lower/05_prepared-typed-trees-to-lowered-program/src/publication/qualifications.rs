@@ -1485,6 +1485,14 @@ impl Qualifications {
             .coercions
             .get(coercions_start..)
             .ok_or_else(|| identity(machine.id, "qualification slice is outside its producer"))?;
+        if coercions.is_empty()
+            && machine
+                .result
+                .scalar_ref()
+                .is_none_or(|result| result.qualifications.is_empty())
+        {
+            return Ok(());
+        }
         let mut returns = Vec::new();
         if !coercions.is_empty() {
             let mut values: Vec<_> =
