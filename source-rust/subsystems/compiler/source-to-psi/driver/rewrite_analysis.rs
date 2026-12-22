@@ -83,7 +83,183 @@ pub fn analyze_source_rewrites(
     writable_root: &Path,
     timings: &mut CompileTimings,
 ) -> Result<SourceRewriteAnalysis, Vec<Diagnostic>> {
-    analyze_source_rewrites_from_side_tables(&source.parsed, query, writable_root, timings)
+    use semantic_vocabulary::InvocationSite;
+    use syntax_trees::item::Item;
+
+    let compiled = crate::compile_product::compile_product_via_side_tables(&source, None, timings)?;
+    let checked = compiled.summary.closure().elaboration();
+    let module = &checked.module;
+    let mut parsed = source.parsed;
+    let mut source_items = parsed.syntax.take_selected_items(&parsed.files)?;
+    parsed
+        .syntax
+        .materialize_deferred(&parsed.files, &mut source_items, timings)?;
+    let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+
+    // A spelling can name different machines in different files. Keep the
+    // checked declaration site and the invoked machine at each call site.
+    let mut declarations = MachineSites::default();
+    let mut calls = MachineSites::default();
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if let Some(span) = checked.names.get(machine.id).and_then(|row| row.declared) {
+            declarations.record(span, slot);
+        }
+        if !query.redundant_call_markers {
+            continue;
+        }
+        let Some(sources) = checked.sources.get(machine.id) else {
+            continue;
+        };
+        for call in machine.module_invocations() {
+            if call.inputs.required_contract.is_some() {
+                continue;
+            }
+            let origin = match call.site {
+                InvocationSite::Operation(op) => sources.operations.get(op),
+                InvocationSite::ExternalCompletion(edge) | InvocationSite::InvokeNoNormal(edge) => {
+                    sources.edges.get(edge)
+                }
+                InvocationSite::Cleanup { .. } => None,
+            };
+            if let Some(span) = origin.and_then(|row| row.authored_span())
+                && let Some(callee) = module.machine_position(call.inputs.callee)
+            {
+                calls.record(span, callee);
+            }
+        }
+    }
+    declarations.finish();
+    calls.finish();
+
+    let writable_root =
+        std::fs::canonicalize(writable_root).unwrap_or_else(|_| writable_root.to_path_buf());
+    let mut findings = Vec::new();
+    let mut snapshots = Vec::new();
+    let mut writable_sources = vec![false; parsed.files.len()];
+    let clauses_selected =
+        query.redundant_effect_clauses || query.redundant_terminates || query.redundant_invokes;
+    let mut editable_headers = Vec::with_capacity(if clauses_selected {
+        syntax.roots.items.len()
+    } else {
+        0
+    });
+    // The least fixed point may narrow only an editable opt-out. All
+    // other contracts remain requirements for callers, including those
+    // in other files or declared after their uses.
+    let mut effects: Vec<_> = module
+        .machines
+        .iter()
+        .map(MachineEffects::published_waits)
+        .collect();
+
+    if clauses_selected || query.redundant_call_markers {
+        for &handle in &syntax.roots.items {
+            let Item::Machine(machine) = syntax.root_item(handle) else {
+                continue;
+            };
+            if machine.boundary || machine.bodyless {
+                continue;
+            }
+            let source_span = machine.name.source_span();
+            let Some(file) = parsed.files.get(source_span.source_id) else {
+                continue;
+            };
+            if file.origin != SourceOrigin::User
+                || file.resolution_stratum != SourceResolutionStratum::Base
+            {
+                continue;
+            }
+            if !writable_sources[source_span.source_id.0] {
+                let file_canonical =
+                    std::fs::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone());
+                if !file_canonical.starts_with(&writable_root)
+                    && !file.path.starts_with(&writable_root)
+                {
+                    continue;
+                }
+                writable_sources[source_span.source_id.0] = true;
+                snapshots.push(SourceRewriteSnapshot {
+                    source_id: file.source_id,
+                    path: file.path.clone(),
+                    source: Arc::clone(&file.source),
+                });
+            }
+
+            if clauses_selected && can_rewrite_machine_clauses(&syntax, machine) {
+                let checked_slot = declarations.slot(source_span);
+                if query.redundant_effect_clauses
+                    && let Some(slot) = checked_slot
+                {
+                    effects[slot].exclude_editable_waits(machine);
+                }
+                editable_headers.push((machine, file, checked_slot));
+            }
+        }
+    }
+
+    propagate_machine_effects(module, &mut effects);
+    for (machine, file, checked_slot) in editable_headers {
+        collect_clause_findings(
+            &syntax,
+            machine,
+            file,
+            query,
+            checked_slot.map(|slot| effects[slot]),
+            &mut findings,
+        );
+    }
+
+    // Both clause and call decisions read the same solved requirements.
+    if query.redundant_call_markers {
+        for &handle in &syntax.roots.items {
+            let Item::Machine(machine) = syntax.root_item(handle) else {
+                continue;
+            };
+            let source_id = machine.name.source_span().source_id;
+            if machine.boundary
+                || machine.bodyless
+                || writable_sources.get(source_id.0) != Some(&true)
+            {
+                continue;
+            }
+            let Some(file) = parsed.files.get(source_id) else {
+                continue;
+            };
+            collect_call_markers(&syntax, machine, file, &effects, &calls, &mut findings);
+        }
+    }
+
+    Ok(SourceRewriteAnalysis {
+        findings,
+        snapshots,
+    })
+}
+
+// Multiple specializations can share an authored span. A rewrite needs
+// one unambiguous checked machine for that span.
+#[derive(Default)]
+struct MachineSites(Vec<((usize, usize, usize), usize)>);
+
+impl MachineSites {
+    fn key(span: SourceSpan) -> (usize, usize, usize) {
+        (span.source_id.0, span.span.start, span.span.end)
+    }
+
+    fn record(&mut self, span: SourceSpan, slot: usize) {
+        self.0.push((Self::key(span), slot));
+    }
+
+    fn finish(&mut self) {
+        self.0.sort_unstable();
+        self.0.dedup();
+    }
+
+    fn slot(&self, span: SourceSpan) -> Option<usize> {
+        let key = Self::key(span);
+        let start = self.0.partition_point(|(candidate, _)| *candidate < key);
+        let &(candidate, slot) = self.0.get(start)?;
+        (candidate == key && !self.0.get(start + 1).is_some_and(|row| row.0 == key)).then_some(slot)
+    }
 }
 
 /// Staged edited source bytes plus sorted non-overlapping byte-range edits
@@ -552,201 +728,12 @@ fn decide_call_marker_strip(site: &CallSiteAccum) -> Option<(bool, bool)> {
     (strip_suspend || strip_block).then_some((strip_suspend, strip_block))
 }
 
-pub fn analyze_source_rewrites_from_side_tables(
-    parsed: &crate::ParsedStageSources,
-    query: SourceRewriteQuery,
-    writable_root: &Path,
-    timings: &mut CompileTimings,
-) -> Result<SourceRewriteAnalysis, Vec<Diagnostic>> {
-    use syntax_trees::item::Item;
-
-    let mut syntax_copy = parsed.syntax.clone();
-    let mut source_items = syntax_copy.take_selected_items(&parsed.files)?;
-    syntax_copy.materialize_deferred(&parsed.files, &mut source_items, timings)?;
-    let syntax = Arc::unwrap_or_clone(syntax_copy.trees);
-
-    let mut request =
-        crate::driver::side_table_pipeline::SideTablePipelineRequest::from_syntax_trees(
-            syntax.clone(),
-        );
-    request.resolution.sources = Some(Arc::clone(&parsed.files));
-    request.resolution.top_level_bindings = parsed.imports.clone();
-    let user_entry_name = syntax.roots.items.iter().find_map(|&handle| {
-        let Item::Machine(machine) = syntax.root_item(handle) else {
-            return None;
-        };
-        let file = parsed.files.get(machine.name.source_span().source_id)?;
-        if file.origin != SourceOrigin::User
-            || file.resolution_stratum != SourceResolutionStratum::Base
-        {
-            return None;
-        }
-        let name = machine.name.as_str(&syntax);
-        (name == "main").then(|| name.to_owned())
-    });
-    if let Some(entry_name) = user_entry_name {
-        request.entry_machine_name = Some(entry_name);
-    }
-
-    let checked = crate::driver::side_table_pipeline::check_syntax_via_side_tables(request)?;
-    let module = &checked.checked.program().elaboration().module;
-    let names = &checked.checked.program().elaboration().names;
-
-    let matches_target_name = |candidate: &str, target_name: &str| -> bool {
-        let without_id = candidate
-            .split_once('@')
-            .map_or(candidate, |(head, _)| head);
-        let short_name = without_id
-            .rsplit_once("::")
-            .map_or(without_id, |(_, tail)| tail);
-        short_name == target_name
-    };
-
-    let find_unique_machine_slot = |target_name: &str| -> Option<usize> {
-        let mut matched_slot = None;
-        for (slot, term_machine) in module.machines.iter().enumerate() {
-            let name_matches = names
-                .get(term_machine.id)
-                .is_some_and(|row| matches_target_name(row.machine.as_str(), target_name))
-                || term_machine
-                    .contract
-                    .declaration
-                    .as_ref()
-                    .and_then(|declaration| module.identities.text(declaration.callable))
-                    .is_some_and(|callable| matches_target_name(callable, target_name));
-            if name_matches {
-                if matched_slot.is_some() {
-                    return None;
-                }
-                matched_slot = Some(slot);
-            }
-        }
-        matched_slot
-    };
-
-    let writable_root =
-        std::fs::canonicalize(writable_root).unwrap_or_else(|_| writable_root.to_path_buf());
-    let mut findings = Vec::new();
-    let mut snapshots = Vec::new();
-    let mut writable_sources = vec![false; parsed.files.len()];
-    let clauses_selected =
-        query.redundant_effect_clauses || query.redundant_terminates || query.redundant_invokes;
-    let mut editable_headers = Vec::with_capacity(if clauses_selected {
-        syntax.roots.items.len()
-    } else {
-        0
-    });
-    // The least fixed point may narrow only an editable opt-out. All
-    // other contracts remain requirements for callers, including those
-    // in other files or declared after their uses.
-    let mut effects: Vec<_> = module
-        .machines
-        .iter()
-        .map(MachineEffects::published_waits)
-        .collect();
-
-    if clauses_selected || query.redundant_call_markers {
-        for &handle in &syntax.roots.items {
-            let Item::Machine(machine) = syntax.root_item(handle) else {
-                continue;
-            };
-            if machine.boundary || machine.bodyless {
-                continue;
-            }
-            let machine_name = machine.name.as_str(&syntax);
-            let source_span = machine.name.source_span();
-            let Some(file) = parsed.files.get(source_span.source_id) else {
-                continue;
-            };
-            if file.origin != SourceOrigin::User
-                || file.resolution_stratum != SourceResolutionStratum::Base
-            {
-                continue;
-            }
-            if !writable_sources[source_span.source_id.0] {
-                let file_canonical =
-                    std::fs::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone());
-                if !file_canonical.starts_with(&writable_root)
-                    && !file.path.starts_with(&writable_root)
-                {
-                    continue;
-                }
-                writable_sources[source_span.source_id.0] = true;
-                snapshots.push(SourceRewriteSnapshot {
-                    source_id: file.source_id,
-                    path: file.path.clone(),
-                    source: Arc::clone(&file.source),
-                });
-            }
-
-            if clauses_selected && can_rewrite_machine_clauses(&syntax, machine) {
-                let checked_slot = find_unique_machine_slot(machine_name).filter(|&slot| {
-                    names
-                        .get(module.machines[slot].id)
-                        .and_then(|row| row.declared)
-                        == Some(source_span)
-                });
-                if query.redundant_effect_clauses
-                    && let Some(slot) = checked_slot
-                {
-                    effects[slot].exclude_editable_waits(machine);
-                }
-                editable_headers.push((machine, file, checked_slot));
-            }
-        }
-    }
-
-    propagate_machine_effects(module, &mut effects);
-    for (machine, file, checked_slot) in editable_headers {
-        collect_clause_findings(
-            &syntax,
-            machine,
-            file,
-            query,
-            checked_slot.map(|slot| effects[slot]),
-            &mut findings,
-        );
-    }
-
-    // Both clause and call decisions read the same solved requirements.
-    if query.redundant_call_markers {
-        for &handle in &syntax.roots.items {
-            let Item::Machine(machine) = syntax.root_item(handle) else {
-                continue;
-            };
-            let source_id = machine.name.source_span().source_id;
-            if machine.boundary
-                || machine.bodyless
-                || writable_sources.get(source_id.0) != Some(&true)
-            {
-                continue;
-            }
-            let Some(file) = parsed.files.get(source_id) else {
-                continue;
-            };
-            collect_call_markers(
-                &syntax,
-                machine,
-                file,
-                &effects,
-                &find_unique_machine_slot,
-                &mut findings,
-            );
-        }
-    }
-
-    Ok(SourceRewriteAnalysis {
-        findings,
-        snapshots,
-    })
-}
-
 fn collect_call_markers(
     syntax: &syntax_trees::SyntaxTrees,
     machine: &syntax_trees::item::Machine,
     file: &SourceFile,
     effects: &[MachineEffects],
-    find_unique_machine_slot: &impl Fn(&str) -> Option<usize>,
+    calls: &MachineSites,
     findings: &mut Vec<SourceRewriteFinding>,
 ) {
     use syntax_trees::expression::ExpressionNode;
@@ -764,7 +751,7 @@ fn collect_call_markers(
             return;
         }
         let callee_name = call.target.as_str(syntax);
-        let Some(callee_slot) = find_unique_machine_slot(callee_name) else {
+        let Some(callee_slot) = calls.slot(syntax.expressions.source_span(expression)) else {
             return;
         };
         let required = effects[callee_slot];
@@ -1261,8 +1248,11 @@ mod tests {
         let parsed =
             crate::ParsedStageSources::parse(Arc::new(sources), vec![source_id], Vec::new())
                 .expect("parse rewrite fixture");
-        analyze_source_rewrites_from_side_tables(
-            &parsed,
+        analyze_source_rewrites(
+            StageSource {
+                parsed: Box::new(parsed),
+                product: crate::driver::tests::standalone_product_inputs(),
+            },
             query,
             root,
             &mut CompileTimings::default(),

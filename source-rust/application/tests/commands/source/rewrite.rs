@@ -210,6 +210,43 @@ machine main()
 }
 
 #[test]
+fn call_markers_follow_the_checked_call_when_two_files_use_the_same_name() {
+    let directory = TemporaryDirectory::create("source-rewrite-same-name", false).unwrap();
+    let main = directory.path().join("main.omg");
+    let other = directory.path().join("other.omg");
+    let root = "\
+use other.omg as other;
+
+machine main() blocks? suspends? {
+    let first: u64 = suspends? blocks? read_count();
+    let second: u64 = suspends? |other|::read();
+}
+machine read_count() -> u64 blocks? { 10u64 }
+";
+    let imported = "\
+public machine read() -> u64 suspends? {
+    suspends? blocks? read_count()
+}
+machine read_count() -> u64 suspends? { 20u64 }
+";
+    fs::write(&main, root).unwrap();
+    fs::write(&other, imported).unwrap();
+    let applied = run_omega(
+        directory.path(),
+        &["source", "rewrite", "redundant-call-markers", "main.omg"],
+    );
+    assert!(applied.status.success(), "{applied:?}");
+    assert_eq!(
+        fs::read_to_string(main).unwrap(),
+        root.replace("suspends? blocks? read_count", "blocks? read_count"),
+    );
+    assert_eq!(
+        fs::read_to_string(other).unwrap(),
+        imported.replace("suspends? blocks? read_count", "suspends? read_count"),
+    );
+}
+
+#[test]
 fn call_markers_follow_the_clauses_that_remain_after_rewriting() {
     let directory = TemporaryDirectory::create("source-rewrite-waiting", false).unwrap();
     let path = directory.path().join("main.omg");
