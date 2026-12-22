@@ -587,9 +587,16 @@ machine direct_signature(
                         true -> {
                             typed.expr_types[head - 1] = signature;
                             typed.call_targets[slot] = symbol;
-                            match partial {
+                            let is_sealed_run: bool8 = |tside|::sealed_run_kind(typed, symbol) != |tside|::SEALED_RUN_NONE;
+                            match partial || is_sealed_run {
                                 true -> {
                                     typed.inferred_calls[slot] = receiver;
+                                },
+                                false -> {}
+                            };
+                            match is_sealed_run {
+                                true -> {
+                                    _ = |tside|::retain_boundary_application(typed, symbol, |tside|::TYPE_NONE, receiver, signature, start, end);
                                 },
                                 false -> {}
                             };

@@ -467,6 +467,39 @@ public machine field_selected(
     slot < MAX_TYPED_SYMBOLS && word < selection.words.length && selection.epoch != 0 && selection.epochs[word] == selection.epoch && (selection.words[word] & (1u64 << ((slot % 64) as u8))) != 0
 }
 
+public const SEALED_RUN_NONE: u8 = 0u8;
+public const SEALED_RUN_AS_SLICE: u8 = 1u8;
+public const SEALED_RUN_AS_MUT_SLICE: u8 = 2u8;
+public const SEALED_RUN_INIT_ZEROED_BYTES: u8 = 3u8;
+public const SEALED_RUN_RETIRE_BYTE_RUN: u8 = 4u8;
+public const SEALED_RUN_RETIRE_PLAIN: u8 = 5u8;
+public const SEALED_RUN_INIT_ZEROED: u8 = 6u8;
+
+public data SealedRunBindings [copy] {
+    as_slice: u32;
+    as_mut_slice: u32;
+    initialize_zeroed_bytes: u32;
+    retire_byte_run: u32;
+    retire_plain: u32;
+    initialize_zeroed: u32;
+}
+
+public machine sealed_run_kind(
+    typed: @TypedSyntaxSideTable,
+    symbol: u32
+) -> u8 {
+    transition {
+        symbol == 0u32 -> SEALED_RUN_NONE,
+        symbol == typed.sealed_run.as_slice -> SEALED_RUN_AS_SLICE,
+        symbol == typed.sealed_run.as_mut_slice -> SEALED_RUN_AS_MUT_SLICE,
+        symbol == typed.sealed_run.initialize_zeroed_bytes -> SEALED_RUN_INIT_ZEROED_BYTES,
+        symbol == typed.sealed_run.retire_byte_run -> SEALED_RUN_RETIRE_BYTE_RUN,
+        symbol == typed.sealed_run.retire_plain -> SEALED_RUN_RETIRE_PLAIN,
+        symbol == typed.sealed_run.initialize_zeroed -> SEALED_RUN_INIT_ZEROED,
+        _ -> SEALED_RUN_NONE
+    }
+}
+
 public data TypedSyntaxSideTable {
     selected_fields: FieldSelection;
     data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
@@ -516,6 +549,8 @@ public data TypedSyntaxSideTable {
     // Only ordinary, normally returning boundary signatures can use this lane.
     boundary_types: BoundaryTypes;
     boundary_owner: [u32; MAX_TYPED_SYMBOLS];
+    // Sealed compiler-builtin `Run::*` boundary machine symbols (no trait owner).
+    sealed_run: SealedRunBindings;
     // Bitmask of BOUNDARY_CRASH_* flags for boundary trait requirements checked by Stage 06.
     boundary_crashes: [u8; MAX_TYPED_SYMBOLS];
     // A nonzero owner identifies a variant. Its payload symbols immediately
@@ -1233,9 +1268,10 @@ public machine boundary_signature(
     symbol: u32
 ) -> u32 {
     let id: u64 = symbol as u64;
+    let is_sealed_run: bool8 = sealed_run_kind(typed, symbol) != SEALED_RUN_NONE;
     transition {
         id == 0 || id > MAX_TYPED_SYMBOLS -> TYPE_NONE,
-        typed.boundary_owner[id - 1] == 0 || (typed.boundary_owner[id - 1] as u64) > MAX_TYPED_SYMBOLS -> TYPE_NONE,
+        !is_sealed_run && (typed.boundary_owner[id - 1] == 0 || (typed.boundary_owner[id - 1] as u64) > MAX_TYPED_SYMBOLS) -> TYPE_NONE,
         _ -> {
             let signature: u32 = typed.sym_types[id - 1];
             let output: u32 = type_data_c(@typed.pool, signature);
@@ -1496,7 +1532,8 @@ public machine applied_boundary_signature(
                         ) == row.symbol && type_kind(@typed.pool, row.signature) == TY_KIND_MACHINE && type_data_b(@typed.pool, row.signature) == type_data_b(
                             @typed.pool,
                             declared
-                        ) && type_data_c(@typed.pool, row.signature) == type_data_c(@typed.pool, declared) {
+                        ) && ((sealed_run_kind(typed, row.symbol) != SEALED_RUN_NONE && type_data_c(@typed.pool, row.signature) != TYPE_NONE)
+                            || type_data_c(@typed.pool, row.signature) == type_data_c(@typed.pool, declared)) {
                         true -> row.signature,
                         false -> TYPE_NONE
                     },
@@ -2557,6 +2594,7 @@ public machine init_typed_side_table(
     typed: @mutable TypedSyntaxSideTable
 ) {
     typed.projection = ProjectionSymbols { .. };
+    typed.sealed_run = SealedRunBindings { .. };
     typed.policy_operators = zero_value::<[PolicyOperator; MAX_TYPED_SYMBOLS]>();
     typed.result_lifetime_deps = zero_value::<[ResultLifetimeDeps; MAX_TYPED_SYMBOLS]>();
     typed.numeric_policy_modules = zero_value::<[bool8; MAX_TYPED_SYMBOLS]>();

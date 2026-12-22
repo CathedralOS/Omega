@@ -909,3 +909,31 @@ public machine test_bodyless_primitive_service_symbols(
     require_true(|primitives|::owner(@bindings, 6) == 7);
     require_true(|primitives|::owner(@bindings, 7) == 0)
 }
+
+public machine test_sealed_run_primitive_bindings_and_refusals(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap {
+    mutable bindings: |primitives|::Bindings;
+    // Negative twin: wrong bundled file or unknown name records nothing.
+    |primitives|::index_run(@mutable bindings, |files|::BF_CORE_ALPHA_PRIMITIVES, "Run::as_mut_slice", 99);
+    |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::unknown", 98);
+    require_true(|primitives|::run_kind(@bindings, 99) == |primitives|::SEALED_RUN_NONE);
+    require_true(|primitives|::run_kind(@bindings, 98) == |primitives|::SEALED_RUN_NONE);
+    require_true(|primitives|::run_kind(@bindings, 0) == |primitives|::SEALED_RUN_NONE);
+
+    // Positive twins: all 6 sealed Run::* boundary machines map uniquely.
+    |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::as_slice", 11);
+    |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::as_mut_slice", 12);
+    |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::initialize_zeroed_bytes", 13);
+    |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::retire_byte_run", 14);
+    |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::retire_plain", 15);
+    |primitives|::index_run(@mutable bindings, |files|::BF_CORE_RUN, "Run::initialize_zeroed", 16);
+    require_true(|primitives|::run_kind(@bindings, 11) == |primitives|::SEALED_RUN_AS_SLICE);
+    require_true(|primitives|::run_kind(@bindings, 12) == |primitives|::SEALED_RUN_AS_MUT_SLICE);
+    require_true(|primitives|::run_kind(@bindings, 13) == |primitives|::SEALED_RUN_INIT_ZEROED_BYTES);
+    require_true(|primitives|::run_kind(@bindings, 14) == |primitives|::SEALED_RUN_RETIRE_BYTE_RUN);
+    require_true(|primitives|::run_kind(@bindings, 15) == |primitives|::SEALED_RUN_RETIRE_PLAIN);
+    require_true(|primitives|::run_kind(@bindings, 16) == |primitives|::SEALED_RUN_INIT_ZEROED);
+}

@@ -724,7 +724,7 @@
 1 source/subsystems/compiler/source-to-psi/driver/source_batch/entry/entry_storage.omg
 5 source/subsystems/compiler/source-to-psi/driver/source_batch/lower_source_batch.omg
 8 source/subsystems/compiler/source-to-psi/driver/source_batch/prepare_source_batch.omg
-7 source/subsystems/compiler/source-to-psi/driver/source_batch/resolve_source_batch.omg
+6 source/subsystems/compiler/source-to-psi/driver/source_batch/resolve_source_batch.omg
 1 source/subsystems/compiler/source-to-psi/driver/source_batch/semantics/natural_ranking.omg
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/semantics/trait_arguments.omg
 1 source/subsystems/compiler/source-to-psi/driver/source_batch/stream_source_batch.omg

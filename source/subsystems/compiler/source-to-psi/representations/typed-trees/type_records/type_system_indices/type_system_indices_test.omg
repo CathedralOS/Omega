@@ -742,3 +742,40 @@ public machine test_array_alias_closes_only_under_its_supplier_binder()
         |side|::intern_type(pool, |side|::TY_KIND_GENERIC_INSTANCE, owner, start, 1)
     }
 }
+
+public machine test_sealed_run_boundary_signature_and_applied_signature()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap {
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+
+    let run_sym: u32 = 42u32;
+    let non_run_sym: u32 = 43u32;
+    let declared_sig: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 1u32, |side|::TYPE_U64);
+    let inst_sig_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 1u32, |side|::TYPE_U32);
+    let inst_sig_bad_arity: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U32);
+    typed.sym_types[41u64] = declared_sig;
+    typed.sym_types[42u64] = declared_sig;
+
+    // Negative twin: non-sealed machine with boundary_owner == 0 is refused.
+    require_true(|side|::boundary_signature(@typed, non_run_sym) == |side|::TYPE_NONE);
+    require_true(|side|::retain_boundary_application(@mutable typed, non_run_sym, 0u32, 0u32, declared_sig, 0u64, 0u64) == 0u32);
+
+    // Positive twin: sealed Run::* machine accepts boundary_owner == 0 and instantiated return type.
+    typed.sealed_run.as_mut_slice = run_sym;
+    require_true(|side|::boundary_signature(@typed, run_sym) == declared_sig);
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
+    let member_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, run_sym, 0u32, 1u32);
+    let member_wrong_owner: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, non_run_sym, 0u32, 1u32);
+    let app_ok: u32 = |side|::retain_boundary_application(@mutable typed, run_sym, 0u32, member_ok, inst_sig_ok, 0u64, 0u64);
+    require_true(app_ok != 0u32 && |side|::applied_boundary_signature(@typed, app_ok) == inst_sig_ok);
+
+    // Negative twins: mismatched arity or member_arguments owner is refused.
+    let app_bad_arity: u32 = |side|::retain_boundary_application(@mutable typed, run_sym, 0u32, member_wrong_owner, inst_sig_bad_arity, 0u64, 0u64);
+    require_true(app_bad_arity != 0u32 && |side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
+    typed.boundary_applications[1u64].member_arguments = member_ok;
+    require_true(|side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
+    typed.boundary_applications[1u64].signature = inst_sig_ok;
+    typed.boundary_applications[1u64].member_arguments = member_wrong_owner;
+    require_true(|side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
+}

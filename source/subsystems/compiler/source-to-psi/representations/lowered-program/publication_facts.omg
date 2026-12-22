@@ -48,10 +48,44 @@ public data Primitive [copy] {
     primitive: u32;
 }
 
+public const SEALED_RUN_NONE: u8 = 0u8;
+public const SEALED_RUN_AS_SLICE: u8 = 1u8;
+public const SEALED_RUN_AS_MUT_SLICE: u8 = 2u8;
+public const SEALED_RUN_INIT_ZEROED_BYTES: u8 = 3u8;
+public const SEALED_RUN_RETIRE_BYTE_RUN: u8 = 4u8;
+public const SEALED_RUN_RETIRE_PLAIN: u8 = 5u8;
+public const SEALED_RUN_INIT_ZEROED: u8 = 6u8;
+
+public data RunPrimitives [copy] {
+    as_slice: u32;
+    as_mut_slice: u32;
+    initialize_zeroed_bytes: u32;
+    retire_byte_run: u32;
+    retire_plain: u32;
+    initialize_zeroed: u32;
+}
+
 public data Primitives [copy] {
     process_exit: Primitive;
     read_byte: Primitive;
     write_byte: Primitive;
+    run: RunPrimitives;
+}
+
+public machine run_kind(
+    bindings: @Primitives,
+    symbol: u32
+) -> u8 {
+    transition {
+        symbol == 0u32 -> SEALED_RUN_NONE,
+        symbol == bindings.run.as_slice -> SEALED_RUN_AS_SLICE,
+        symbol == bindings.run.as_mut_slice -> SEALED_RUN_AS_MUT_SLICE,
+        symbol == bindings.run.initialize_zeroed_bytes -> SEALED_RUN_INIT_ZEROED_BYTES,
+        symbol == bindings.run.retire_byte_run -> SEALED_RUN_RETIRE_BYTE_RUN,
+        symbol == bindings.run.retire_plain -> SEALED_RUN_RETIRE_PLAIN,
+        symbol == bindings.run.initialize_zeroed -> SEALED_RUN_INIT_ZEROED,
+        _ -> SEALED_RUN_NONE
+    }
 }
 
 public machine owner(
