@@ -45,7 +45,7 @@ public machine prepare_file_headers(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires roots.count <= roots.items.length {
-    |stage04_prepare|::init_prepared_side_table(prepared);
+    |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
     let empty_syms: [u32; 0] = [];
     mutable progress: |stage04_prepare|::ConstPassOutcome;
     prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Declarations, prepared, @mutable progress);
@@ -733,7 +733,7 @@ public machine prepare_typed_file(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
-    |stage04_prepare|::init_prepared_side_table(prepared);
+    |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
     let single: [u32; 0] = [];
     transition roots.count <= roots.items.length {
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -1015,7 +1015,7 @@ public machine prepare_forwarding_call(
         _ -> {
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
-            |stage04_prepare|::init_prepared_side_table(prepared);
+            |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
             // The caller's typed rows can extend past any of these pages.
             |typing|::clear_typed_page(typed);
             let empty: [|adapter_requests|::Request; 0] = [];
@@ -1167,7 +1167,7 @@ public machine prepare_with_scratch(
     scratch_types: @mutable |typing|::TypedPage,
     scratch_page: @mutable PreparedPage
 ) -> ModuleResult {
-    |stage04_prepare|::init_prepared_side_table(prepared);
+    |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> ModuleResult::TypingFailed,
         bindings.length != |packed|::length(additional) || pages.length == 0 || output.length == 0 -> ModuleResult::Capacity,
