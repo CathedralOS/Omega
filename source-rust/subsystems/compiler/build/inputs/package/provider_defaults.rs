@@ -1,7 +1,7 @@
 // Rejoins dependency-owned default provider selections from a completed `PackageBuildHandoff` after verifying source custody and deployment target match.
 
 use super::provider_selections::VerifiedSourceTable;
-use super::{PackageBuildHandoff, PackageCompilationInputs};
+use super::{PackageBuildHandoff, PackageCompilationInputs, SelectedPaths};
 use diagnostics::Diagnostic;
 use retained_product_selections::{
     RetainedOperatorFamily, RetainedProviderSelection, RetainedProviderSubject,
@@ -9,7 +9,6 @@ use retained_product_selections::{
 use source_admission::RetainedDeclaration;
 use source_admission::SourceFile;
 use source_admission::SourceResolutionStratum;
-use std::path::Path;
 
 pub(super) struct CompletedProviderDefaults<'a> {
     supplier: &'a PackageBuildHandoff, // Guaranteed to have non-empty `provider_selections` and a present `selection_observation`.
@@ -45,7 +44,7 @@ impl<'a> CompletedProviderDefaults<'a> {
         &self,
         inputs: &PackageCompilationInputs,
         package_sliced: bool,
-        selected_paths: Option<&[&Path]>,
+        selected_paths: Option<&SelectedPaths<'_>>,
         verified_sources: &mut VerifiedSourceTable,
         needed_sources: &mut Vec<source_text::SourceId>,
         seed_indices: &mut Vec<usize>,
@@ -66,9 +65,8 @@ impl<'a> CompletedProviderDefaults<'a> {
                 if verified_sources.admitted_stratum(entry_index) == SourceResolutionStratum::Base {
                     if is_subject && !subject_reached {
                         let path = verified_sources.admitted_path(entry_index);
-                        subject_reached = selected_paths.is_some_and(|selected| {
-                            super::lookup_sorted(selected, &path).is_some()
-                        });
+                        subject_reached =
+                            selected_paths.is_some_and(|selected| selected.contains(path));
                     }
                     seed_indices.push(entry_index);
                 }

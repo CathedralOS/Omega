@@ -1,7 +1,7 @@
 // Discovers source seeds and admits retained Product declarations and provider selections against immutable `SourceFileSystem` and Build handoff custody.
 
 use super::provider_defaults::CompletedProviderDefaults;
-use super::{PackageBuildHandoff, PackageCompilationInputs};
+use super::{PackageBuildHandoff, PackageCompilationInputs, SelectedPaths};
 use crate::build_declarations::DependencyPurpose;
 use diagnostics::Diagnostic;
 use retained_product_selections::{RetainedProductApplication, RetainedProviderSelection};
@@ -250,7 +250,7 @@ impl PackageCompilationInputs {
         &self,
         loaded_sources: Option<&SourceMap>,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
-        let mut selected_index: Option<Option<(Vec<PackageKeyIdentity>, Vec<&Path>)>> = None;
+        let mut selected_index: Option<Option<(Vec<PackageKeyIdentity>, SelectedPaths<'_>)>> = None;
         let mut verified_sources = VerifiedSourceTable::default();
         let mut seed_indices = Vec::new();
         let mut needed_sources = Vec::new();
@@ -280,13 +280,7 @@ impl PackageCompilationInputs {
                         }
                         selected_packages.dedup();
                     }
-                    if selected_paths.len() > 1 {
-                        if !selected_paths.is_sorted() {
-                            selected_paths.sort_unstable();
-                        }
-                        selected_paths.dedup();
-                    }
-                    (selected_packages, selected_paths)
+                    (selected_packages, SelectedPaths::new(selected_paths))
                 })
             });
             let package_sliced = selected.as_ref().is_some_and(|(selected_packages, _)| {
@@ -303,7 +297,7 @@ impl PackageCompilationInputs {
                     let reached = !package_sliced
                         || declaration.dependency_alias.is_some()
                         || selected.as_ref().is_none_or(|(_, selected_paths)| {
-                            super::lookup_sorted(selected_paths, &admitted_path).is_some()
+                            selected_paths.contains(admitted_path)
                         });
                     if reached {
                         seed_indices.push(entry_index);
@@ -347,9 +341,7 @@ impl PackageCompilationInputs {
                     )]
                 })?
             {
-                let selected_paths = selected
-                    .as_ref()
-                    .map(|(_, selected_paths)| selected_paths.as_slice());
+                let selected_paths = selected.as_ref().map(|(_, selected_paths)| selected_paths);
                 defaults.reached_source_seeds_into(
                     self,
                     package_sliced,

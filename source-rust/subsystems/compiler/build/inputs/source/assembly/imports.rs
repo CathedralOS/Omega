@@ -209,7 +209,7 @@ impl SourceRouting<'_> {
 }
 
 /// Parses admitted sources into the storage's forest. A file discovery
-/// already parsed (`take_retained_unit`) moves that parse in place when its
+/// already parsed (`SourceStorage::take_retained_unit`) moves that parse in place when its
 /// bytes are unchanged and uniquely owned, avoiding both re-parsing and
 /// deep-cloning `SyntaxTrees`. Fresh non-toolchain files parse directly into
 /// shared pages in `storage.syntax_trees`.
@@ -249,10 +249,7 @@ pub(super) fn parse_admitted(
         if slot.is_some() {
             continue;
         }
-        if let Some(unit) = crate::source::source_imports::take_retained_unit(
-            &mut storage.package_roots,
-            &file.path,
-        ) {
+        if let Some(unit) = storage.take_retained_unit(&file.path) {
             *slot = Some(unit);
         } else if let Some(entry) = &storage.entry
             && entry.path == file.path

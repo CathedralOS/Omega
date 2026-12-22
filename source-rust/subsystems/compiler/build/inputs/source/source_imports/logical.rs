@@ -739,7 +739,12 @@ impl LogicalSourceInventory {
         self.units[self.by_path[position] as usize].syntax.as_ref()
     }
 
-    fn take_retained(&mut self, path: &Path) -> Option<Arc<RetainedSourceParse>> {
+    pub(super) fn holds_retained(&self, path: &Path) -> bool {
+        self.find_path_position(path)
+            .is_some_and(|position| self.units[self.by_path[position] as usize].syntax.is_some())
+    }
+
+    pub(super) fn take_retained(&mut self, path: &Path) -> Option<Arc<RetainedSourceParse>> {
         let position = self.find_path_position(path)?;
         self.units[self.by_path[position] as usize].syntax.take()
     }
@@ -785,19 +790,6 @@ pub(crate) fn retained_unit<'a>(
         .filter(|owner| path.starts_with(&owner.root))
         .filter_map(|owner| owner.logical_inventory.as_ref())
         .find_map(|inventory| inventory.retained(path))
-}
-
-/// Moves the cached parse for `path` out of its owner's inventory so first
-/// admission can relocate `SyntaxTrees` in place without cloning.
-pub(crate) fn take_retained_unit(
-    owners: &mut [RegisteredPackageRoot],
-    path: &Path,
-) -> Option<Arc<RetainedSourceParse>> {
-    owners
-        .iter_mut()
-        .filter(|owner| owner.logical_inventory.is_some() && path.starts_with(&owner.root))
-        .filter_map(|owner| owner.logical_inventory.as_mut())
-        .find_map(|inventory| inventory.take_retained(path))
 }
 
 #[cfg(test)]
