@@ -329,57 +329,18 @@ public machine run_git(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096) {
-        |bytes|::BufferCreateOutcome::Failed -> fail_spawn(move stdout_buffer, move stderr_buffer),
-        |bytes|::BufferCreateOutcome::Ok { buffer as prog_buffer } ->
-            match |bytes|::buffer_allocate(4096) {
-                |bytes|::BufferCreateOutcome::Failed -> {
-                    |bytes|::buffer_release(move prog_buffer);
-                    fail_spawn(move stdout_buffer, move stderr_buffer)
-                },
-                |bytes|::BufferCreateOutcome::Ok { buffer as env_buffer } ->
-                    match blocks? |execution|::resolve_program_in_path("git", move prog_buffer, move env_buffer) {
-                        |execution|::PathResolveOutcome::NotFound { path_buffer as missed } -> {
-                            |bytes|::buffer_release(move missed);
-                            fail_spawn(move stdout_buffer, move stderr_buffer)
-                        },
-                        |execution|::PathResolveOutcome::Found { path_buffer as git_exe } -> {
-                            let raw_exe: @[u8] = |pages|::as_slice::<u8>(@git_exe.run);
-                            let git_path: @[u8] = @raw_exe[0..|bytes|::min_u64(git_exe.length, raw_exe.length)];
-                            let env_overrides: [@[u8]; 1] = ["GIT_TERMINAL_PROMPT=0"];
-                            let result: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
-                                git_path,
-                                git_args,
-                                repository_root,
-                                @env_overrides[..],
-                                |execution|::DEFAULT_TIMEOUT_MILLISECONDS,
-                                move stdout_buffer,
-                                move stderr_buffer
-                            );
-                            |bytes|::buffer_release(move git_exe);
-                            result
-                        }
-                    }
-            }
-    }
-
-    machine fail_spawn(
-        stdout_buffer: |bytes|::DynamicBytes,
-        stderr_buffer: |bytes|::DynamicBytes
-    ) -> |execution|::CommandOutput
-        reaches none {
-        |execution|::CommandOutput {
-            succeeded: false,
-            spawn_failed: true,
-            timed_out: false,
-            exit_code: 1,
-            elapsed_milliseconds: 0,
-            stdout_truncated: false,
-            stderr_truncated: false,
-            stdout: move stdout_buffer,
-            stderr: move stderr_buffer
-        }
-    }
+    // A nonempty environment replaces the entire host environment on Linux.
+    // Keep Git's transport and configuration available to the child.
+    let inherit: [@[u8]; 0] = [];
+    blocks? |execution|::run_command_with_timeout(
+        "git",
+        git_args,
+        repository_root,
+        @inherit[..],
+        |execution|::DEFAULT_TIMEOUT_MILLISECONDS,
+        move stdout_buffer,
+        move stderr_buffer
+    )
 }
 
 public machine common_git_directory(
@@ -625,7 +586,7 @@ machine run_git_fetch_inner(
                 "-c",
                 "gc.auto=0",
                 "-c",
-                "maintenance.auto=false",
+                "credential.interactive=false",
                 "-c",
                 "pack.threads=1",
                 "-c",

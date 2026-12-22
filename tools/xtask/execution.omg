@@ -282,7 +282,7 @@ public machine run_recorded(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |proc_auth|::ProcessArguments {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     transition timeout_milliseconds == 0u64 {
         true ->
@@ -1044,6 +1044,20 @@ public machine digest_bytes(
     _ = |bytes|::format_sha256_hex(@raw, output_hex);
 }
 
+machine has_path_separator(
+    program: @[u8]
+) -> bool8
+    reaches none {
+    match |bytes|::find_byte_from(program, 47, 0) {
+        |bytes|::FindOutcome::Found { index as _ } -> true,
+        |bytes|::FindOutcome::NotFound ->
+            match |bytes|::find_byte_from(program, 92, 0) {
+                |bytes|::FindOutcome::Found { index as _ } -> true,
+                |bytes|::FindOutcome::NotFound -> false
+            }
+    }
+}
+
 public machine resolve_program_in_path(
     program: @[u8],
     out_buffer: |bytes|::DynamicBytes,
@@ -1054,15 +1068,7 @@ public machine resolve_program_in_path(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    let has_separator: bool8 = match |bytes|::find_byte_from(program, 47, 0) {
-        |bytes|::FindOutcome::Found { index as _ } -> true,
-        |bytes|::FindOutcome::NotFound ->
-            match |bytes|::find_byte_from(program, 92, 0) {
-                |bytes|::FindOutcome::Found { index as _ } -> true,
-                |bytes|::FindOutcome::NotFound -> false
-            }
-    };
-    transition has_separator {
+    transition has_path_separator(program) {
         true -> {
             |bytes|::buffer_release(move env_buffer);
             mutable mut_out: |bytes|::DynamicBytes = move out_buffer;
@@ -1390,6 +1396,56 @@ public machine drain_pipe_to_eof(
     }
 }
 
+// The host launch service takes a path. Resolve bare command names once
+// for all stdio modes. Explicit paths remain relative to the child directory.
+machine spawn_command(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    environment: @[@[u8]],
+    stdio: |console_process|::StdioConfig
+) -> |console_process|::SpawnOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory {
+    transition has_path_separator(executable) {
+        true -> blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio),
+        false ->
+            match |bytes|::buffer_allocate(4096) {
+                |bytes|::BufferCreateOutcome::Failed -> |console_process|::SpawnOutcome::Error { kind: |console_process|::ProcessErrorKind::ResourceExhausted },
+                |bytes|::BufferCreateOutcome::Ok { buffer as program } ->
+                    match |bytes|::buffer_allocate(4096) {
+                        |bytes|::BufferCreateOutcome::Failed -> {
+                            |bytes|::buffer_release(move program);
+                            |console_process|::SpawnOutcome::Error { kind: |console_process|::ProcessErrorKind::ResourceExhausted }
+                        },
+                        |bytes|::BufferCreateOutcome::Ok { buffer as search } ->
+                            match blocks? resolve_program_in_path(executable, move program, move search) {
+                                PathResolveOutcome::NotFound { path_buffer } -> {
+                                    |bytes|::buffer_release(move path_buffer);
+                                    |console_process|::SpawnOutcome::Error { kind: |console_process|::ProcessErrorKind::NotFound }
+                                },
+                                PathResolveOutcome::Found { path_buffer } -> {
+                                    let raw: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
+                                    let path: @[u8] = @raw[..|bytes|::min_u64(path_buffer.length, raw.length)];
+                                    let result: |console_process|::SpawnOutcome = blocks? |console_process|::ConsoleProcessService::spawn(
+                                        path,
+                                        arguments,
+                                        working_directory,
+                                        environment,
+                                        stdio
+                                    );
+                                    |bytes|::buffer_release(move path_buffer);
+                                    result
+                                }
+                            }
+                    }
+            }
+    }
+}
+
 public machine run_command_with_timeout(
     executable: @[u8],
     arguments: @[@[u8]],
@@ -1403,7 +1459,7 @@ public machine run_command_with_timeout(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery {
     let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
     let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
     let deadline_ticks: u64 = compute_deadline_ticks(start_ticks, freq, timeout_milliseconds);
@@ -1412,7 +1468,7 @@ public machine run_command_with_timeout(
         stdout: |console_process|::StreamMode::Pipe,
         stderr: |console_process|::StreamMode::Pipe
     };
-    transition blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+    transition blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
         |console_process|::SpawnOutcome::Error { kind as _ } ->
             CommandOutput {
                 succeeded: false,
@@ -1723,13 +1779,15 @@ public machine run_command_inherited(
 ) -> i32
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch {
+    crashes? Trap
+    crashes? Abort
+    reaches |launch_auth|::ProgramLaunch + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
         stdin: |console_process|::StreamMode::Null,
         stdout: |console_process|::StreamMode::Inherit,
         stderr: |console_process|::StreamMode::Inherit
     };
-    transition blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+    transition blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
         |console_process|::SpawnOutcome::Error { kind as _ } -> 127i32,
         |console_process|::SpawnOutcome::Ok { child as spawned } -> {
             let |console_process|::SpawnedChild {
@@ -1758,13 +1816,15 @@ public machine run_inherited_with_stdin(
 ) -> InheritedStdinOutcome
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch {
+    crashes? Trap
+    crashes? Abort
+    reaches |launch_auth|::ProgramLaunch + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
         stdin: |console_process|::StreamMode::Pipe,
         stdout: |console_process|::StreamMode::Inherit,
         stderr: |console_process|::StreamMode::Inherit
     };
-    transition blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+    transition blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
         |console_process|::SpawnOutcome::Error { kind as _ } -> InheritedStdinOutcome::SpawnFailed,
         |console_process|::SpawnOutcome::Ok { child as spawned } -> {
             let |console_process|::SpawnedChild {
@@ -1811,7 +1871,7 @@ public machine run_command_with_stdin(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery {
     let ticks_per_second: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
     let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
     let deadline_ticks: u64 = compute_stdin_deadline(start_ticks, ticks_per_second, timeout_milliseconds);
@@ -1820,7 +1880,7 @@ public machine run_command_with_stdin(
         stdout: |console_process|::StreamMode::Pipe,
         stderr: |console_process|::StreamMode::Pipe
     };
-    transition blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+    transition blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
         |console_process|::SpawnOutcome::Error { kind as _ } ->
             CommandOutput {
                 succeeded: false,
