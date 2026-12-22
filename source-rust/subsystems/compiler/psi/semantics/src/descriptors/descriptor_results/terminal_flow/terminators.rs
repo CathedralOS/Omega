@@ -185,7 +185,8 @@ impl FlowAdapter<'_> {
             );
         }
 
-        if let Terminator::Conditional { condition, .. } = &block.terminator
+        if self.scalar_premises
+            && let Terminator::Conditional { condition, .. } = &block.terminator
             && let Some(term) = self.scalar_expression(*condition)
         {
             self.graph.payload_edge_predicates.insert(

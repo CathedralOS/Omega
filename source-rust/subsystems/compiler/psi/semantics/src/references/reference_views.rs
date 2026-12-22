@@ -59,8 +59,35 @@ pub fn successor_argument_carrier_matches(
     argument: &terminal_psi::StructuralArgument,
     parameter: &terminal_psi::StructuralParameterDeclaration,
 ) -> bool {
+    successor_argument_carrier_matches_in(types.iter(), types, tail, source, argument, parameter)
+}
+
+pub(crate) fn successor_argument_carrier_matches_indexed(
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    tail: Option<(
+        crate::calls::NominalTailCalls<'_>,
+        &terminal_psi::Terminator,
+    )>,
+    source: StructuralTypeId,
+    argument: &terminal_psi::StructuralArgument,
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+) -> bool {
+    successor_argument_carrier_matches_in(types, types.types(), tail, source, argument, parameter)
+}
+
+fn successor_argument_carrier_matches_in<'types>(
+    declarations: impl crate::StructuralDeclarations<'types>,
+    types: &'types [StructuralTypeDeclaration],
+    tail: Option<(
+        crate::calls::NominalTailCalls<'_>,
+        &terminal_psi::Terminator,
+    )>,
+    source: StructuralTypeId,
+    argument: &terminal_psi::StructuralArgument,
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+) -> bool {
     crate::borrowed_projection_type(
-        types.iter(),
+        declarations.clone(),
         source,
         &argument.path,
         Some(parameter.structural_type),
@@ -73,12 +100,13 @@ pub fn successor_argument_carrier_matches(
                 && argument.access == StructuralAccess::Owned
                 && parameter.access == StructuralAccess::Owned
                 && descriptor_value_transfer_matches(
-                    types.iter(),
+                    declarations.clone(),
                     actual,
                     parameter.structural_type,
                     parameter.multiplicity,
                 ))
-            || crate::structural_declaration(types.iter(), parameter.structural_type)
+            || declarations
+                .find_declaration(parameter.structural_type)
                 .is_some_and(|row| row.shape.is_canonical_view_descriptor())
                 && structural_actual_matches(
                     types,

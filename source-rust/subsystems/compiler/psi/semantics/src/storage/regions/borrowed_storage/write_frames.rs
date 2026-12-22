@@ -88,35 +88,57 @@ fn derive_write_frames(
     if !any_included {
         return Ok(frames);
     }
-    let mut graph = Vec::with_capacity(module.machines.len());
-    for row in write_frame_rows(module, analyses) {
-        match row {
-            Ok(body) => graph.push(body),
-            Err(
-                error @ (DescriptorGraphError::IncompleteMachine { .. }
-                | DescriptorGraphError::InexactReferenceBacking { .. }),
-            ) => unreadable(error)?,
-            Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
-                return Err(WriteFrameError::at(
-                    machine,
-                    "write frame has no unique machine",
-                ));
+    let can_reuse_shared_rows = analyses.is_some_and(|analyses| {
+        module.interfaces.external_providers.is_empty()
+            && module.interfaces.provider_candidates.is_empty()
+            && analyses.has_no_dynamic_calls()
+    });
+    let shared_rows = if can_reuse_shared_rows {
+        let analyses = analyses.expect("shared-row guard checked analyses");
+        Some(analyses.borrowed_storage_write_frame_rows(unreadable)?)
+    } else {
+        None
+    };
+    let mut owned_graph = Vec::new();
+    if shared_rows.is_none() {
+        owned_graph.reserve(module.machines.len());
+        for row in write_frame_rows(module, analyses) {
+            match row {
+                Ok(body) => owned_graph.push(body),
+                Err(
+                    error @ (DescriptorGraphError::IncompleteMachine { .. }
+                    | DescriptorGraphError::InexactReferenceBacking { .. }),
+                ) => unreadable(error)?,
+                Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
+                    return Err(WriteFrameError::at(
+                        machine,
+                        "write frame has no unique machine",
+                    ));
+                }
             }
         }
     }
-    if worker_budget::current_workers() <= 1 || graph.len() < 32 {
-        let mut analysis = match analyses {
-            Some(analyses) => DescriptorAnalysis::with_borrowed_storage_slots_indexed(
+    let graph_refs: Vec<&DescriptorMachine> = match &shared_rows {
+        Some(rows) => rows.iter().collect(),
+        None => owned_graph.iter().collect(),
+    };
+    if worker_budget::current_workers() <= 1 || graph_refs.len() < 32 {
+        let mut analysis = match (analyses, &shared_rows) {
+            (Some(analyses), Some(rows)) => analyses.analysis(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                rows,
+            ),
+            (Some(analyses), None) => DescriptorAnalysis::with_borrowed_storage_slots_indexed(
                 &module.types.structural_types,
                 analyses.types(),
-                &graph,
+                &owned_graph,
             ),
-            None => DescriptorAnalysis::with_borrowed_storage_slots(
+            (None, _) => DescriptorAnalysis::with_borrowed_storage_slots(
                 &module.types.structural_types,
-                &graph,
+                &owned_graph,
             ),
         };
-        for body in &graph {
+        for &body in &graph_refs {
             let machine = frame_owner(module, body.id)?;
             if !include(machine) {
                 continue;
@@ -148,16 +170,16 @@ fn derive_write_frames(
     }
 
     let mut slot_by_id = vec![None; module.machines.len() + 1];
-    for (slot, body) in graph.iter().enumerate() {
+    for (slot, body) in graph_refs.iter().enumerate() {
         let index = body.id.get() as usize;
         if let Some(entry) = slot_by_id.get_mut(index) {
             *entry = Some(slot);
         }
     }
-    let mut callee_offsets = Vec::with_capacity(graph.len() + 1);
+    let mut callee_offsets = Vec::with_capacity(graph_refs.len() + 1);
     let mut callee_values = Vec::new();
     callee_offsets.push(0);
-    for (slot, body) in graph.iter().enumerate() {
+    for (slot, body) in graph_refs.iter().enumerate() {
         let row_start = callee_values.len();
         let mut add_callee = |target: MachineId| {
             if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize)
@@ -211,9 +233,9 @@ fn derive_write_frames(
         values: callee_values,
     };
 
-    let mut needed = vec![false; graph.len()];
+    let mut needed = vec![false; graph_refs.len()];
     let mut worklist = Vec::new();
-    for (slot, body) in graph.iter().enumerate() {
+    for (slot, body) in graph_refs.iter().enumerate() {
         let machine = frame_owner(module, body.id)?;
         if include(machine) {
             needed[slot] = true;
@@ -233,7 +255,7 @@ fn derive_write_frames(
     // callee-first waves so every independent SCC (including callers above a
     // cycle) runs in parallel while borrowing completed callee summaries from
     // earlier waves.
-    let n = graph.len();
+    let n = graph_refs.len();
     let mut index_of = vec![u32::MAX; n];
     let mut lowlink = vec![0u32; n];
     let mut on_stack = vec![false; n];
@@ -357,41 +379,85 @@ fn derive_write_frames(
         .map(std::sync::atomic::AtomicUsize::new)
         .collect();
 
-    let type_index = crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
-        &module.types.structural_types,
-    );
-    let slice_rows = DescriptorAnalysis::index_rows(&graph);
-    let completed: Vec<std::sync::OnceLock<Option<std::sync::Arc<_>>>> =
+    let owned_type_index = analyses.is_none().then(|| {
+        crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        )
+    });
+    let type_index = analyses
+        .map(crate::module_analyses::ModuleAnalyses::types)
+        .unwrap_or_else(|| owned_type_index.as_ref().expect("owned type index built"));
+    let slice_rows = shared_rows
+        .is_none()
+        .then(|| DescriptorAnalysis::index_rows(&owned_graph));
+    let completed: Vec<
+        std::sync::OnceLock<Option<std::sync::Arc<crate::descriptors::dataflow::engine::Summary>>>,
+    > = if shared_rows.is_none() {
         (0..=module.machines.len())
             .map(|_| std::sync::OnceLock::new())
-            .collect();
+            .collect()
+    } else {
+        Vec::new()
+    };
     let validated_graphs: Vec<
         std::sync::OnceLock<
             Option<std::sync::Arc<crate::descriptors::dataflow::case_flow::ValidatedGraph>>,
         >,
-    > = (0..=module.machines.len())
-        .map(|_| std::sync::OnceLock::new())
-        .collect();
+    > = if shared_rows.is_none() {
+        (0..=module.machines.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let empty_interface_status: Vec<std::sync::atomic::AtomicU8> = if shared_rows.is_none() {
+        (0..=module.machines.len())
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let typed_storage_status: Vec<std::sync::atomic::AtomicU8> = if shared_rows.is_none() {
+        (0..=module.machines.len())
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let scc_results: Vec<
         std::sync::OnceLock<
             Result<Vec<(MachineId, Option<terminal_psi::PublishedWriteFrame>)>, WriteFrameError>,
         >,
     > = (0..scc_count).map(|_| std::sync::OnceLock::new()).collect();
 
-    fn run_scc_chain<'scope>(
+    #[derive(Clone, Copy)]
+    enum WorkerAnalysisSource<'scope, 'm> {
+        Shared {
+            analyses: &'scope crate::module_analyses::ModuleAnalyses<'m>,
+            rows: &'scope crate::module_analyses::DescriptorRows<'scope>,
+        },
+        Precomputed {
+            type_index: &'scope crate::descriptor_lifetimes::locations::StructuralTypeIndex<'scope>,
+            graph: &'scope [DescriptorMachine],
+            slice_rows: &'scope crate::descriptors::dataflow::engine::SliceRowsById<'scope>,
+            completed: &'scope [std::sync::OnceLock<
+                Option<std::sync::Arc<crate::descriptors::dataflow::engine::Summary>>,
+            >],
+            validated_graphs: &'scope [std::sync::OnceLock<
+                Option<std::sync::Arc<crate::descriptors::dataflow::case_flow::ValidatedGraph>>,
+            >],
+            empty_interface_status: &'scope [std::sync::atomic::AtomicU8],
+            typed_storage_status: &'scope [std::sync::atomic::AtomicU8],
+        },
+    }
+
+    fn run_scc_chain<'scope, 'm>(
         scope: &worker_budget::Scope<'scope>,
         start_scc: usize,
         module: &'scope terminal_psi::TerminalModule,
         include: &'scope (dyn Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
-        type_index: &'scope crate::descriptor_lifetimes::locations::StructuralTypeIndex<'scope>,
-        graph: &'scope [DescriptorMachine],
-        slice_rows: &'scope crate::descriptors::dataflow::engine::SliceRowsById<'scope>,
-        completed: &'scope [std::sync::OnceLock<
-            Option<std::sync::Arc<crate::descriptors::dataflow::engine::Summary>>,
-        >],
-        validated_graphs: &'scope [std::sync::OnceLock<
-            Option<std::sync::Arc<crate::descriptors::dataflow::case_flow::ValidatedGraph>>,
-        >],
+        graph_refs: &'scope [&'scope DescriptorMachine],
+        source: WorkerAnalysisSource<'scope, 'm>,
         sccs: &'scope FlatCsr,
         scc_callers: &'scope FlatCsr,
         remaining: &'scope [std::sync::atomic::AtomicUsize],
@@ -399,21 +465,37 @@ fn derive_write_frames(
             Result<Vec<(MachineId, Option<terminal_psi::PublishedWriteFrame>)>, WriteFrameError>,
         >],
     ) {
-        let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots_precomputed(
-            &module.types.structural_types,
-            type_index,
-            graph,
-            slice_rows,
-            completed,
-            validated_graphs,
-        );
+        let mut analysis = match source {
+            WorkerAnalysisSource::Shared { analyses, rows } => analyses.analysis(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                rows,
+            ),
+            WorkerAnalysisSource::Precomputed {
+                type_index,
+                graph,
+                slice_rows,
+                completed,
+                validated_graphs,
+                empty_interface_status,
+                typed_storage_status,
+            } => DescriptorAnalysis::with_borrowed_storage_slots_precomputed(
+                &module.types.structural_types,
+                type_index,
+                graph,
+                slice_rows,
+                completed,
+                validated_graphs,
+                empty_interface_status,
+                typed_storage_status,
+            ),
+        };
         let mut current = start_scc;
         loop {
             let members = sccs.slice(current);
             let mut out = Vec::with_capacity(members.len());
             let mut err = None;
             for &slot in members {
-                let body = &graph[slot];
+                let body = graph_refs[slot];
                 let machine = match frame_owner(module, body.id) {
                     Ok(machine) => machine,
                     Err(error) => {
@@ -437,7 +519,8 @@ fn derive_write_frames(
                     }
                     None
                 };
-                if let Some(summary) = analysis.summary_for(machine.id)
+                if let WorkerAnalysisSource::Precomputed { completed, .. } = source
+                    && let Some(summary) = analysis.summary_for(machine.id)
                     && let Some(slot) = completed.get(machine.id.get() as usize)
                 {
                     let _ = slot.set(summary);
@@ -461,11 +544,8 @@ fn derive_write_frames(
                                 caller_scc,
                                 module,
                                 include,
-                                type_index,
-                                graph,
-                                slice_rows,
-                                completed,
-                                validated_graphs,
+                                graph_refs,
+                                source,
                                 sccs,
                                 scc_callers,
                                 remaining,
@@ -482,11 +562,19 @@ fn derive_write_frames(
         }
     }
 
-    let type_index_ref = &type_index;
-    let graph_ref: &[DescriptorMachine] = &graph;
-    let slice_rows_ref = &slice_rows;
-    let completed_ref: &[_] = &completed;
-    let validated_graphs_ref: &[_] = &validated_graphs;
+    let source = match (analyses, &shared_rows) {
+        (Some(analyses), Some(rows)) => WorkerAnalysisSource::Shared { analyses, rows },
+        _ => WorkerAnalysisSource::Precomputed {
+            type_index,
+            graph: &owned_graph,
+            slice_rows: slice_rows.as_ref().expect("standalone slice rows indexed"),
+            completed: &completed,
+            validated_graphs: &validated_graphs,
+            empty_interface_status: &empty_interface_status,
+            typed_storage_status: &typed_storage_status,
+        },
+    };
+    let graph_refs_slice: &[&DescriptorMachine] = &graph_refs;
     let sccs_ref = &sccs;
     let scc_callers_ref = &scc_callers;
     let remaining_ref: &[_] = &remaining;
@@ -500,11 +588,8 @@ fn derive_write_frames(
                     scc_id,
                     module,
                     include,
-                    type_index_ref,
-                    graph_ref,
-                    slice_rows_ref,
-                    completed_ref,
-                    validated_graphs_ref,
+                    graph_refs_slice,
+                    source,
                     sccs_ref,
                     scc_callers_ref,
                     remaining_ref,
@@ -525,10 +610,13 @@ fn derive_write_frames(
             }
         }
     }
-    if worker_budget::current_workers() > 1 && graph.len() >= 256 {
+    drop(graph_refs);
+    drop(shared_rows);
+    drop(slice_rows);
+    if worker_budget::current_workers() > 1 && owned_graph.len() >= 256 {
         use worker_budget::prelude::*;
         worker_budget::join(
-            || graph.into_par_iter().for_each(drop),
+            || owned_graph.into_par_iter().for_each(drop),
             || {
                 worker_budget::join(
                     || completed.into_par_iter().for_each(drop),
@@ -1396,5 +1484,61 @@ mod tests {
             translate_native_formal(&machine, formal),
             Err("native write frame has an ambiguous scalar formal")
         );
+    }
+
+    #[test]
+    fn shared_and_precomputed_parallel_write_frames_agree_and_reject_tampering() {
+        use semantic_vocabulary::{BlockId, ContractId, EdgeId, MachineId};
+        use terminal_psi::{
+            Block, MachineContract, RegisterTargetApplicability, TerminalMachine, TerminalModule,
+            Terminator,
+        };
+
+        // 40 machines exceeds the 32-machine parallel SCC threshold, covering both
+        // WorkerAnalysisSource::Shared (inferred_published_write_frames_in) and
+        // WorkerAnalysisSource::Precomputed (inferred_published_write_frames & validate_write_frames).
+        let mut module = TerminalModule::declarations();
+        for ordinal in 1u64..=40 {
+            let machine_id = MachineId::new(ordinal).unwrap();
+            let contract_id = ContractId::new(ordinal).unwrap();
+            module.machines.push(TerminalMachine {
+                assembly_target_requirement: RegisterTargetApplicability::Any,
+                id: machine_id,
+                attachment: None,
+                ranked_scc: None,
+                structural_places: Vec::new(),
+                block_entry_claims: Vec::new(),
+                call_formations: Vec::new(),
+                loan_completions: Vec::new(),
+                content_identity_reshuffles: Vec::new(),
+                content_partition_compositions: Vec::new(),
+                entry: BlockId::new(1).unwrap(),
+                blocks: vec![Block::plain(
+                    BlockId::new(1).unwrap(),
+                    Vec::new(),
+                    Terminator::ReturnUnit {
+                        edge: EdgeId::new(1).unwrap(),
+                        cleanup_actions: Vec::new(),
+                    },
+                )],
+                contract: MachineContract::empty(contract_id),
+            });
+        }
+
+        let analyses = crate::module_analyses::ModuleAnalyses::new(&module).unwrap();
+        let shared = inferred_published_write_frames_in(&analyses, std::iter::empty()).unwrap();
+        let standalone = inferred_published_write_frames(&module, std::iter::empty()).unwrap();
+        assert_eq!(shared, standalone);
+
+        for machine in &mut module.machines {
+            machine.contract.published_writes = shared.get(machine.id).cloned().flatten();
+        }
+        assert!(validate_write_frames(&module).is_ok());
+
+        // Negative twin: tampering with a published frame must be refused.
+        module.machines[0].contract.published_writes = Some(vec![(0, Vec::new())]);
+        let error = validate_write_frames(&module).unwrap_err();
+        assert_eq!(error.machine, Some(MachineId::new(1).unwrap()));
+        assert_eq!(error.detail, "published write frame differs from its body");
     }
 }

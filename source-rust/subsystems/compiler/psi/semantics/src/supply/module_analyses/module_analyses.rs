@@ -1388,6 +1388,93 @@ impl<'m> ModuleAnalyses<'m> {
         })
     }
 
+    pub(crate) fn has_no_dynamic_calls(&self) -> bool {
+        self.dynamic_slots().is_empty()
+    }
+
+    /// Reuse (and lazily populate) the shared `BorrowedStorage` row family for
+    /// `derive_write_frames` when no external providers or provider candidates
+    /// are installed on the module (so `RowPurpose::WriteFrame` and
+    /// `DescriptorSlotKind::BorrowedStorage` produce identical write frames).
+    pub(crate) fn borrowed_storage_write_frame_rows(
+        &self,
+        unreadable: &dyn Fn(
+            DescriptorGraphError,
+        ) -> Result<(), crate::borrowed_storage::WriteFrameError>,
+    ) -> Result<DescriptorRows<'_>, crate::borrowed_storage::WriteFrameError> {
+        let kind = DescriptorSlotKind::BorrowedStorage;
+        let family = self.family(kind);
+        let machine_count = self.module.machines.len();
+        if worker_budget::current_workers() > 1 && machine_count >= 16 {
+            use worker_budget::prelude::*;
+            let pending: Vec<usize> = (0..machine_count)
+                .filter(|&slot| family.by_slot[slot].get().is_none())
+                .collect();
+            if !pending.is_empty() {
+                pending.par_iter().with_min_len(8).for_each(|&slot| {
+                    let _ = self.shared_row(kind, family, slot);
+                });
+            }
+        } else {
+            for slot in 0..machine_count {
+                let _ = self.shared_row(kind, family, slot);
+            }
+        }
+        let mut members = Vec::with_capacity(machine_count);
+        let mut missing: Option<MachineId> = None;
+        let max_id = machine_count as u64;
+        for slot in 0..machine_count {
+            match self.shared_row(kind, family, slot) {
+                Ok(shared) => {
+                    for (_, call) in shared.machine.known_invocations() {
+                        match &call.target {
+                            DescriptorInvocationTarget::Machine(id) => {
+                                if id.get() > max_id {
+                                    missing = Some(missing.map_or(*id, |old| old.min(*id)));
+                                }
+                            }
+                            DescriptorInvocationTarget::Public {
+                                effects_machine,
+                                realizations,
+                                ..
+                            } => {
+                                for id in effects_machine.iter().chain(realizations) {
+                                    if id.get() > max_id {
+                                        missing = Some(missing.map_or(*id, |old| old.min(*id)));
+                                    }
+                                }
+                            }
+                            DescriptorInvocationTarget::Provider { .. }
+                            | DescriptorInvocationTarget::PrepareWorker { .. } => {}
+                        }
+                    }
+                    members.push(slot);
+                }
+                Err(
+                    error @ (DescriptorGraphError::IncompleteMachine { .. }
+                    | DescriptorGraphError::InexactReferenceBacking { .. }),
+                ) => unreadable(*error)?,
+                Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
+                    return Err(crate::borrowed_storage::WriteFrameError {
+                        machine: Some(*machine),
+                        detail: "write frame has no unique machine",
+                    });
+                }
+            }
+        }
+        if let Some(id) = missing {
+            return Err(crate::borrowed_storage::WriteFrameError {
+                machine: Some(id),
+                detail: "write frame has no unique machine",
+            });
+        }
+        Ok(DescriptorRows::Shared {
+            family,
+            machine_slots: &self.machine_slots,
+            members,
+        })
+    }
+
     fn dynamic_slots(&self) -> &[usize] {
         self.dynamic_slots.get_or_init(|| {
             self.module

@@ -775,6 +775,9 @@ impl<'a> DefaultRequirements<'a> {
     }
 
     pub(super) fn type_has_borrowed_storage(&self, ty: StructuralTypeId) -> bool {
+        if let Some(index) = self.type_index {
+            return index.has_borrowed_storage(ty);
+        }
         terminal_psi::structural_type_has_borrowed_storage_by(
             |id| {
                 self.types
