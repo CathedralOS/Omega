@@ -6,13 +6,11 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "vector_promotion" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "addressing/address-cse" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "addressing/address-fold-and-state" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "addressing/address-mode-fold" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "addressing/pair-memory" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "addressing/pair-memory-and-cleanup" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "block-promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "block-state" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "cleanup" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/ccmp" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/flag-ccmp-addr-cse" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/flag-reuse" }));

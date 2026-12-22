@@ -17,7 +17,6 @@ use {cleanup_passes}/cleanup_passes.omg as clean_pass;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {native_selected_instructions}/shifted_alu.omg;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as scalar_imm;
-use {selected_address_fold_and_state}/address_fold.omg as addr_fold;
 use {selected_ccmp}/ccmp_model.omg as ccmp_mod;
 use {native_machine_forms}/aarch64_logical_immediate.omg as a64_imm;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength_red;
@@ -2519,15 +2518,6 @@ machine rewrite_call_arguments(
     }
 }
 
-machine address_admitted(
-    arch: u8,
-    offset: u32,
-    scale: u32
-) -> bool8
-    requires scale > 0 {
-    |addr_mode|::offset_admitted(arch, offset, scale, true) && |addr_fold|::admitted_offset(offset, scale, arch)
-}
-
 // Loads and stores use the same offset policy. Direct addressing is a
 // constraint even when this selection leaves the address unchanged.
 machine rewrite_memory(
@@ -2542,6 +2532,10 @@ machine rewrite_memory(
         true -> inst.memory_width_bytes as u32,
         false -> 1u32
     };
+    let form: |addr_mode|::OffsetUse = match inst.register_class == |selected_ir|::SEL_REG_CLASS_VEC128 {
+        true -> |addr_mode|::OffsetUse::Vector,
+        false -> |addr_mode|::OffsetUse::Scaled
+    };
     let base: u64 = inst.source_left_vreg;
     let offset: u64 = inst.memory_offset as u64;
     match constants.rules.addresses && base < MAX_REWRITE_VREGS && constants.has_imm_def[base] {
@@ -2553,7 +2547,7 @@ machine rewrite_memory(
                 op == |selected_ir|::SEL_OP_SUB_RI && imm <= offset -> offset - imm,
                 _ -> 4294967296u64
             };
-            match candidate <= 4294967295u64 && address_admitted(arch, candidate as u32, scale) {
+            match candidate <= 4294967295u64 && |addr_mode|::offset_admitted(arch, candidate as u32, scale, form) {
                 true -> {
                     program.instructions[cursor].source_left_vreg = constants.imm_def_src[base];
                     program.instructions[cursor].memory_offset = candidate as u32;
@@ -2564,7 +2558,7 @@ machine rewrite_memory(
         false -> {}
     };
     let final_offset: u32 = program.instructions[cursor].memory_offset;
-    let admitted: bool8 = address_admitted(arch, final_offset, scale);
+    let admitted: bool8 = |addr_mode|::offset_admitted(arch, final_offset, scale, form);
     match inst.memory_direct_offset_required && !admitted {
         true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET, cursor),
         false -> {

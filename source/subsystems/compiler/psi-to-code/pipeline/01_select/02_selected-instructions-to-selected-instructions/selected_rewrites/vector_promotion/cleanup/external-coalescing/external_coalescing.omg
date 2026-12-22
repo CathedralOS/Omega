@@ -1,6 +1,7 @@
 // 1:1 Omega port of the core external-store and 16/32-byte vector-copy
 // coalescing predicates from `vector_promotion/external_coalescing.rs`.
 
+use {address_mode_fold}/address_mode_fold.omg as mode;
 public const MAX_EXTERNAL_COALESCE_WINDOW: u64 = 12u64;
 
 public const EXT_SRC_ZERO: u32 = 0u32;
@@ -85,31 +86,13 @@ public machine no_coalesced_source(
     CoalescedVecSource { kind: COALESCED_NONE, vreg: 0u32, lane_bytes: 0u32 }
 }
 
-// Mirrors `vector_promotion::packed_mem_offset_supported`.
-public machine packed_mem_offset_supported(
-    is_arm64: bool8,
-    byte_offset: u32,
-    width: u32
-) -> bool8 {
-    match is_arm64 {
-        true ->
-            match width {
-                16u32 -> (byte_offset % 16u32) == 0u32 && byte_offset <= 65520u32,
-                8u32 -> (byte_offset % 8u32) == 0u32 && byte_offset <= 32760u32,
-                4u32 -> (byte_offset % 4u32) == 0u32 && byte_offset <= 16380u32,
-                _ -> false
-            },
-        _ -> byte_offset <= 2147483647u32
-    }
-}
-
 // Mirrors `external_coalescing.rs::coalesce_external_stores` 2x8-byte pair matching.
 public machine match_8byte_store_pair(
     a: ExtStoreInfo,
     b: ExtStoreInfo,
     has_broadcast_gpr: bool8,
     gpr_is_multi_def: bool8,
-    is_arm64: bool8
+    arch: u8
 ) -> PairCoalesceMatch {
     let no_match: PairCoalesceMatch = PairCoalesceMatch {
         matched: false,
@@ -129,7 +112,7 @@ public machine match_8byte_store_pair(
                         true -> a.offset,
                         _ -> b.offset
                     };
-                    match packed_mem_offset_supported(is_arm64, low_off, 16u32) {
+                    match |mode|::offset_admitted(arch, low_off, 16u32, |mode|::OffsetUse::Packed) {
                         false -> no_match,
                         _ -> {
                             let src: CoalescedVecSource = match a.source_kind == EXT_SRC_ZERO && b.source_kind == EXT_SRC_ZERO {
@@ -190,7 +173,7 @@ public machine match_4x4_store_group(
     low_off: u32,
     vec_src: CoalescedVecSource,
     barrier_mask: u64,
-    is_arm64: bool8
+    arch: u8
 ) -> QuadCoalesceMatch
     requires count <= stores.length && start_pos < count && count <= 64u64 {
     let no_match: QuadCoalesceMatch = QuadCoalesceMatch {
@@ -202,7 +185,7 @@ public machine match_4x4_store_group(
         low_offset: 0u32
     };
     let info0: ExtStoreInfo = stores[start_pos];
-    let ok0: bool8 = (barrier_mask & bit_u64(start_pos)) == 0u64 && packed_mem_offset_supported(is_arm64, low_off, 16u32) && info0.width == 4u32
+    let ok0: bool8 = (barrier_mask & bit_u64(start_pos)) == 0u64 && |mode|::offset_admitted(arch, low_off, 16u32, |mode|::OffsetUse::Packed) && info0.width == 4u32
         && !info0.has_obligations && info0.offset >= low_off;
     match ok0 {
         false -> no_match,
@@ -474,7 +457,7 @@ public machine can_coalesce_copy_half_vreg(
 public machine match_16byte_copy_quad(
     ha: CopyHalf,
     hb: CopyHalf,
-    is_arm64: bool8,
+    arch: u8,
     local_non_escaping: bool8,
     local_slot_size: u32
 ) -> CopyQuadCheck {
@@ -506,10 +489,11 @@ public machine match_16byte_copy_quad(
                         true -> hb,
                         _ -> ha
                     };
-                    let offsets_ok: bool8 = packed_mem_offset_supported(is_arm64, lo.load_off, 16u32) && packed_mem_offset_supported(
-                        is_arm64,
+                    let offsets_ok: bool8 = |mode|::offset_admitted(arch, lo.load_off, 16u32, |mode|::OffsetUse::Packed) && |mode|::offset_admitted(
+                        arch,
                         lo.store_off,
-                        16u32
+                        16u32,
+                        |mode|::OffsetUse::Packed
                     );
                     match offsets_ok {
                         false -> no_match,

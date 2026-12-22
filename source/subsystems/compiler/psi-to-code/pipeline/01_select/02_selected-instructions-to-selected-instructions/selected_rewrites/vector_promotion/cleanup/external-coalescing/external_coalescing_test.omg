@@ -1,3 +1,4 @@
+use {address_mode_fold}/address_mode_fold.omg as mode;
 use external_coalescing.omg as ec;
 use copy_oct_and_rewrite.omg as co;
 use slot_graph.omg as graph;
@@ -73,13 +74,13 @@ public machine test_8byte_and_4x4_external_store_coalescing()
         vec_off_or_lane_bytes: 0u32,
         has_obligations: false
     };
-    let m1: |ec|::PairCoalesceMatch = |ec|::match_8byte_store_pair(a, b, true, false, true);
+    let m1: |ec|::PairCoalesceMatch = |ec|::match_8byte_store_pair(a, b, true, false, |mode|::ARCH_AARCH64);
     assert_eq_bool(m1.matched, true);
     assert_eq_u32(m1.low_offset, 16u32);
     assert_eq_u32(m1.vec_src.kind, |ec|::COALESCED_EXISTING);
     assert_eq_u32(m1.vec_src.vreg, 7u32);
 
-    // Unaligned offset (8) rejected on ARM64 for 16-byte store, accepted on x86-64.
+    // AArch64 can use an unscaled store at byte offset 8.
     let u1: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
         inst_idx: 2u64,
         base_vreg: 10u32,
@@ -100,8 +101,8 @@ public machine test_8byte_and_4x4_external_store_coalescing()
         vec_off_or_lane_bytes: 0u32,
         has_obligations: false
     };
-    assert_eq_bool(|ec|::match_8byte_store_pair(u1, u2, true, false, true).matched, false);
-    let m2: |ec|::PairCoalesceMatch = |ec|::match_8byte_store_pair(u1, u2, true, false, false);
+    assert_eq_bool(|ec|::match_8byte_store_pair(u1, u2, true, false, |mode|::ARCH_AARCH64).matched, true);
+    let m2: |ec|::PairCoalesceMatch = |ec|::match_8byte_store_pair(u1, u2, true, false, |mode|::ARCH_X86_64);
     assert_eq_bool(m2.matched, true);
     assert_eq_u32(m2.low_offset, 8u32);
     assert_eq_u32(m2.vec_src.kind, |ec|::COALESCED_ZERO);
@@ -159,7 +160,7 @@ public machine test_8byte_and_4x4_external_store_coalescing()
     };
     let stores: [|ec|::ExtStoreInfo; 5] = [s0, s1, mid_pure, s2, s3];
     let vec_src: |ec|::CoalescedVecSource = |ec|::CoalescedVecSource { kind: |ec|::COALESCED_EXISTING, vreg: 9u32, lane_bytes: 0u32 };
-    let q_ok: |ec|::QuadCoalesceMatch = |ec|::match_4x4_store_group(@stores[..], 5u64, 0u64, 32u32, vec_src, 0u64, true);
+    let q_ok: |ec|::QuadCoalesceMatch = |ec|::match_4x4_store_group(@stores[..], 5u64, 0u64, 32u32, vec_src, 0u64, |mode|::ARCH_AARCH64);
     assert_eq_bool(q_ok.matched, true);
     assert_eq_u64(q_ok.slot0_idx, 11u64);
     assert_eq_u64(q_ok.slot1_idx, 14u64);
@@ -167,7 +168,7 @@ public machine test_8byte_and_4x4_external_store_coalescing()
     assert_eq_u64(q_ok.slot3_idx, 13u64);
 
     // Same sequence with barrier bit set at pos 2 must refuse.
-    let q_blocked: |ec|::QuadCoalesceMatch = |ec|::match_4x4_store_group(@stores[..], 5u64, 0u64, 32u32, vec_src, 4u64, true);
+    let q_blocked: |ec|::QuadCoalesceMatch = |ec|::match_4x4_store_group(@stores[..], 5u64, 0u64, 32u32, vec_src, 4u64, |mode|::ARCH_AARCH64);
     assert_eq_bool(q_blocked.matched, false);
 
     // 3. Packed dest copy op classification.
@@ -223,10 +224,10 @@ public machine test_16byte_copy_quad_matching()
         store_off: 24u32
     };
     // Escaping 64-byte slot with interleaved load/store must refuse.
-    let rej: |ec|::CopyQuadCheck = |ec|::match_16byte_copy_quad(ha, hb, true, false, 64u32);
+    let rej: |ec|::CopyQuadCheck = |ec|::match_16byte_copy_quad(ha, hb, |mode|::ARCH_AARCH64, false, 64u32);
     assert_eq_bool(rej.matched, false);
     // Exact 16-byte local slot at offset 0 (or non-escaping) is safe!
-    let ok16: |ec|::CopyQuadCheck = |ec|::match_16byte_copy_quad(ha, hb, true, false, 16u32);
+    let ok16: |ec|::CopyQuadCheck = |ec|::match_16byte_copy_quad(ha, hb, |mode|::ARCH_AARCH64, false, 16u32);
     assert_eq_bool(ok16.matched, true);
     assert_eq_bool(ok16.lo_is_a, true);
 }
@@ -451,7 +452,18 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         is_vec256: false
     };
 
-    let res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@insts[0u64..12u64], @quads[0u64..3u64], false, 100u32, 50u32);
+    // The lower quad is second. Test the packed displacement at the
+    // oct's width on both sides of the copy, independent of address order.
+    quads[1u64].lo.load_off = 272u32;
+    require_true(!|co|::match_32byte_copy_oct(quads[0u64], quads[1u64], @insts[0u64..12u64], |mode|::ARCH_AARCH64).matched);
+    quads[1u64].lo.load_off = 131040u32;
+    require_true(|co|::match_32byte_copy_oct(quads[0u64], quads[1u64], @insts[0u64..12u64], |mode|::ARCH_AARCH64).matched);
+    quads[1u64].lo.store_off = 131072u32;
+    require_true(!|co|::match_32byte_copy_oct(quads[0u64], quads[1u64], @insts[0u64..12u64], |mode|::ARCH_AARCH64).matched);
+    quads[1u64].lo.load_off = 0u32;
+    quads[1u64].lo.store_off = 0u32;
+
+    let res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@insts[0u64..12u64], @quads[0u64..3u64], |mode|::ARCH_X86_64, 100u32, 50u32);
     // 12 instructions compacted to 4: [0] Load256, [1] Store256, [2] Load128, [3] Store128.
     assert_eq_bool(res.changed, true);
     assert_eq_u64(res.oct_count, 1u64);
@@ -478,7 +490,7 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
     };
     mutable q0_hazard: |co|::CopyQuad = quads[0u64];
     q0_hazard.hi.store_idx = 12u64;
-    let blocked: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q0_hazard, quads[1u64], @hazard_insts[0u64..13u64], false);
+    let blocked: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q0_hazard, quads[1u64], @hazard_insts[0u64..13u64], |mode|::ARCH_X86_64);
     assert_eq_bool(blocked.matched, false);
 }
 
@@ -692,7 +704,7 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
     };
     let bad_stores: [|ec|::ExtStoreInfo; 4] = [bad_s0, s1, s2, s3];
     let vec_src: |ec|::CoalescedVecSource = |ec|::CoalescedVecSource { kind: |ec|::COALESCED_EXISTING, vreg: 9u32, lane_bytes: 0u32 };
-    assert_eq_bool(|ec|::match_4x4_store_group(@bad_stores[..], 4u64, 0u64, 32u32, vec_src, 0u64, true).matched, false);
+    assert_eq_bool(|ec|::match_4x4_store_group(@bad_stores[..], 4u64, 0u64, 32u32, vec_src, 0u64, |mode|::ARCH_AARCH64).matched, false);
 
     // 2. match_16byte_copy_quad rejects reversed wide window (ha at 30..31, hb at 0..1).
     let ha_far: |ec|::CopyHalf = |ec|::CopyHalf {
@@ -711,7 +723,7 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
         load_off: 8u32,
         store_off: 8u32
     };
-    assert_eq_bool(|ec|::match_16byte_copy_quad(ha_far, hb_near, false, true, 32u32).matched, false);
+    assert_eq_bool(|ec|::match_16byte_copy_quad(ha_far, hb_near, |mode|::ARCH_X86_64, true, 32u32).matched, false);
 
     // 3. match_32byte_copy_oct rejects interleaved overlapping memmove ([0..32] -> [16..48]) in same slot.
     mutable insts: [|co|::CopyBlockInst; 16];
@@ -757,7 +769,7 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
         store_ptr: 10u32,
         is_vec256: true
     };
-    assert_eq_bool(|co|::match_32byte_copy_oct(q0_overlap, q1_overlap, @insts[0u64..8u64], false).matched, false);
+    assert_eq_bool(|co|::match_32byte_copy_oct(q0_overlap, q1_overlap, @insts[0u64..8u64], |mode|::ARCH_X86_64).matched, false);
 
     // 4. plan_and_rewrite_copy_block skips rewrite cleanly when instruction_id would overflow u32.
     mutable quads: [|co|::CopyQuad; 8];
@@ -782,7 +794,13 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
         store_ptr: 11u32,
         is_vec256: false
     };
-    let ov_res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@insts[0u64..4u64], @quads[0u64..1u64], false, 4294967294u32, 50u32);
+    let ov_res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @insts[0u64..4u64],
+        @quads[0u64..1u64],
+        |mode|::ARCH_X86_64,
+        4294967294u32,
+        50u32
+    );
     assert_eq_bool(ov_res.changed, false);
     assert_eq_u64(ov_res.quad128_count, 0u64);
     assert_eq_u64(ov_res.instruction_count, 4u64);
@@ -942,7 +960,7 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
     let res: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into(
         @insts[..],
         @quads[..],
-        false,
+        |mode|::ARCH_X86_64,
         200u32,
         80u32,
         @mutable working[..],
@@ -965,7 +983,7 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
     let ov: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into(
         @insts[..],
         @quads[..],
-        false,
+        |mode|::ARCH_X86_64,
         200u32,
         80u32,
         @mutable working[..],
@@ -1047,7 +1065,7 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     let neg: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into_guarded(
         @insts[..],
         @quads[..],
-        false,
+        |mode|::ARCH_X86_64,
         true,
         100u32,
         50u32,
@@ -1066,7 +1084,7 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     let pos: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into_guarded(
         @insts[..],
         @quads[..],
-        false,
+        |mode|::ARCH_X86_64,
         false,
         100u32,
         50u32,
@@ -1342,8 +1360,8 @@ public machine test_copy_width_and_offset_guards()
     crashes? Trap {
     require_true(|ec|::ranges_disjoint_16(0u32, 16u32));
     require_true(!|ec|::ranges_disjoint_16(0u32, 8u32));
-    require_true(|ec|::packed_mem_offset_supported(false, 0u32, 16u32));
-    require_true(!|ec|::packed_mem_offset_supported(true, 3u32, 16u32));
+    require_true(|mode|::offset_admitted(|mode|::ARCH_X86_64, 0u32, 16u32, |mode|::OffsetUse::Packed));
+    require_true(|mode|::offset_admitted(|mode|::ARCH_AARCH64, 3u32, 16u32, |mode|::OffsetUse::Packed));
 
     let addr: |ec|::CopyAddr = |ec|::CopyAddr {
         is_frame: false,
@@ -1367,7 +1385,7 @@ public machine test_copy_width_and_offset_guards()
         is_vec256: false
     };
     let no_insts: [|co|::CopyBlockInst; 0] = [];
-    let oct: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q, q, @no_insts[..], false);
+    let oct: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q, q, @no_insts[..], |mode|::ARCH_X86_64);
     require_true(!oct.matched);
 }
 

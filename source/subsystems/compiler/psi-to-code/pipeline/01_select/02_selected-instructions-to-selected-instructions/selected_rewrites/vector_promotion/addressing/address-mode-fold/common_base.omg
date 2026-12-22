@@ -109,7 +109,7 @@ machine make_candidate(
                 true -> {
                     let offset: u32 = bytes as u32;
                     Candidate {
-                        valid: |amf|::offset_admitted(|amf|::ARCH_AARCH64, offset, width, false),
+                        valid: |amf|::offset_admitted(|amf|::ARCH_AARCH64, offset, width, |amf|::OffsetUse::Scaled),
                         base: inst.base,
                         index: original.index,
                         scale: inst.scale,

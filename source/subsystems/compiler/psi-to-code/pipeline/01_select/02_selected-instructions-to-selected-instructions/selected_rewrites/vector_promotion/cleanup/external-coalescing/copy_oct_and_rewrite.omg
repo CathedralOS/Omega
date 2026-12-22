@@ -3,6 +3,7 @@
 // widening (`8 -> 16` / `8 -> 32`) from
 // `selected_rewrites/vector_promotion/external_coalescing.rs`.
 
+use {address_mode_fold}/address_mode_fold.omg as mode;
 use external_coalescing.omg as ec;
 
 public const MAX_BLOCK_INSTS: u64 = 16u64;
@@ -186,7 +187,7 @@ public machine match_32byte_copy_oct(
     qa: CopyQuad,
     qb: CopyQuad,
     insts: @[CopyBlockInst],
-    is_arm64: bool8
+    arch: u8
 ) -> CopyOctMatchResult {
     let no_match: CopyOctMatchResult = CopyOctMatchResult { matched: false, q0_is_a: false };
     let asc: bool8 = |ec|::copy_addrs_contiguous(qa.lo.src, qb.lo.src, 16u32) && |ec|::copy_addrs_contiguous(qa.lo.dst, qb.lo.dst, 16u32);
@@ -202,10 +203,11 @@ public machine match_32byte_copy_oct(
                 true -> qb,
                 false -> qa
             };
-            let offsets_ok: bool8 = |ec|::packed_mem_offset_supported(is_arm64, q0.lo.load_off, 16u32) && |ec|::packed_mem_offset_supported(
-                is_arm64,
+            let offsets_ok: bool8 = |mode|::offset_admitted(arch, q0.lo.load_off, 32u32, |mode|::OffsetUse::Packed) && |mode|::offset_admitted(
+                arch,
                 q0.lo.store_off,
-                16u32
+                32u32,
+                |mode|::OffsetUse::Packed
             );
             match !offsets_ok {
                 true -> no_match,
@@ -255,7 +257,7 @@ machine find_oct_partner_loop(
     b_idx: u64,
     quad_used: @[bool8],
     insts: @[CopyBlockInst],
-    is_arm64: bool8
+    arch: u8
 ) -> OctPartnerFound
     requires a_idx < quads.length && b_idx <= quads.length && quads.length <= quad_used.length
     ensures !result.found || result.partner_idx < quads.length
@@ -263,12 +265,12 @@ machine find_oct_partner_loop(
     transition b_idx < quads.length {
         true -> {
             match quad_used[b_idx] || !quads[b_idx].is_vec256 {
-                true -> find_oct_partner_loop(quads, a_idx, b_idx + 1u64, quad_used, insts, is_arm64),
+                true -> find_oct_partner_loop(quads, a_idx, b_idx + 1u64, quad_used, insts, arch),
                 false -> {
-                    let check: CopyOctMatchResult = match_32byte_copy_oct(quads[a_idx], quads[b_idx], insts, is_arm64);
+                    let check: CopyOctMatchResult = match_32byte_copy_oct(quads[a_idx], quads[b_idx], insts, arch);
                     match check.matched {
                         true -> OctPartnerFound { found: true, partner_idx: b_idx, q0_is_a: check.q0_is_a },
-                        false -> find_oct_partner_loop(quads, a_idx, b_idx + 1u64, quad_used, insts, is_arm64)
+                        false -> find_oct_partner_loop(quads, a_idx, b_idx + 1u64, quad_used, insts, arch)
                     }
                 }
             }
@@ -282,7 +284,7 @@ machine pair_vec256_octs_loop(
     a_idx: u64,
     quad_used: @mutable [bool8],
     insts: @[CopyBlockInst],
-    is_arm64: bool8,
+    arch: u8,
     octs_out: @mutable [CopyOct],
     oct_count: u64
 ) -> u64
@@ -292,9 +294,9 @@ machine pair_vec256_octs_loop(
     transition a_idx < quads.length {
         true -> {
             match quad_used[a_idx] || !quads[a_idx].is_vec256 || oct_count >= octs_out.length {
-                true -> pair_vec256_octs_loop(quads, a_idx + 1u64, quad_used, insts, is_arm64, octs_out, oct_count),
+                true -> pair_vec256_octs_loop(quads, a_idx + 1u64, quad_used, insts, arch, octs_out, oct_count),
                 false -> {
-                    let partner: OctPartnerFound = find_oct_partner_loop(quads, a_idx, a_idx + 1u64, quad_used, insts, is_arm64);
+                    let partner: OctPartnerFound = find_oct_partner_loop(quads, a_idx, a_idx + 1u64, quad_used, insts, arch);
                     match partner.found && partner.partner_idx < quads.length {
                         true -> {
                             let p_idx: u64 = partner.partner_idx;
@@ -309,9 +311,9 @@ machine pair_vec256_octs_loop(
                             octs_out[oct_count] = CopyOct { q0: q0, q1: q1 };
                             quad_used[a_idx] = true;
                             quad_used[p_idx] = true;
-                            pair_vec256_octs_loop(quads, a_idx + 1u64, quad_used, insts, is_arm64, octs_out, oct_count + 1u64)
+                            pair_vec256_octs_loop(quads, a_idx + 1u64, quad_used, insts, arch, octs_out, oct_count + 1u64)
                         },
-                        false -> pair_vec256_octs_loop(quads, a_idx + 1u64, quad_used, insts, is_arm64, octs_out, oct_count)
+                        false -> pair_vec256_octs_loop(quads, a_idx + 1u64, quad_used, insts, arch, octs_out, oct_count)
                     }
                 }
             }
@@ -621,7 +623,7 @@ machine copy_block_insts_loop(
 public machine plan_and_rewrite_copy_block_into_guarded(
     input_insts: @[CopyBlockInst],
     quads: @[CopyQuad],
-    is_arm64: bool8,
+    arch: u8,
     block_has_settlement: bool8,
     next_instruction_id: u32,
     next_vreg_id: u32,
@@ -665,7 +667,7 @@ public machine plan_and_rewrite_copy_block_into_guarded(
                     clear_bool_prefix(inst_removed, 0u64, inst_count);
                     clear_bool_prefix(inst_touched, 0u64, inst_count);
                     copy_block_insts_loop(input_insts, 0u64, working_insts);
-                    let oct_count: u64 = pair_vec256_octs_loop(quads, 0u64, quad_used, input_insts, is_arm64, octs_scratch, 0u64);
+                    let oct_count: u64 = pair_vec256_octs_loop(quads, 0u64, quad_used, input_insts, arch, octs_scratch, 0u64);
                     let after_octs: ApplyOctsOutcome = apply_octs_loop(
                         octs_scratch,
                         oct_count,
@@ -708,7 +710,7 @@ public machine plan_and_rewrite_copy_block_into_guarded(
 public machine plan_and_rewrite_copy_block_into(
     input_insts: @[CopyBlockInst],
     quads: @[CopyQuad],
-    is_arm64: bool8,
+    arch: u8,
     next_instruction_id: u32,
     next_vreg_id: u32,
     working_insts: @mutable [CopyBlockInst],
@@ -721,7 +723,7 @@ public machine plan_and_rewrite_copy_block_into(
     plan_and_rewrite_copy_block_into_guarded(
         input_insts,
         quads,
-        is_arm64,
+        arch,
         false,
         next_instruction_id,
         next_vreg_id,
@@ -737,7 +739,7 @@ public machine plan_and_rewrite_copy_block_into(
 public machine plan_and_rewrite_copy_block(
     input_insts: @[CopyBlockInst],
     quads: @[CopyQuad],
-    is_arm64: bool8,
+    arch: u8,
     next_instruction_id: u32,
     next_vreg_id: u32
 ) -> CopyBlockRewriteResult
@@ -751,7 +753,7 @@ public machine plan_and_rewrite_copy_block(
     let summary: CopyBlockSliceRewriteResult = plan_and_rewrite_copy_block_into(
         input_insts,
         quads,
-        is_arm64,
+        arch,
         next_instruction_id,
         next_vreg_id,
         @mutable working[..],

@@ -56,21 +56,27 @@ public data FlagEffect [copy] {
     writes_or_clobbers_flags: bool8;
 }
 
-// Mirrors `offset_admitted` in `fold_load_store_addressing_modes_with_policy`.
+// Direct address folds require a scaled displacement. Vector memory may
+// use an unscaled byte displacement. Packed copy planning also tests
+// widths beyond a single 128-bit register before instruction lowering.
+public data OffsetUse [copy] {
+    case Scaled;
+    case Vector;
+    case Packed;
+}
+
 public machine offset_admitted(
     arch: u8,
     combined: u32,
     scale: u32,
-    allow_unscaled_255: bool8
-) -> bool8
-    requires scale > 0u32 {
-    match arch == ARCH_AARCH64 {
-        true -> ((combined % scale == 0u32) && (combined / scale <= 4095u32)) || (allow_unscaled_255 && combined <= 255u32),
-        _ ->
-            match arch == ARCH_X86_64 {
-                true -> combined <= I32_MAX_U32,
-                _ -> false
-            }
+    form: OffsetUse
+) -> bool8 {
+    match {
+        scale == 0u32 -> false,
+        arch == ARCH_X86_64 -> combined <= I32_MAX_U32,
+        arch != ARCH_AARCH64 -> false,
+        scale > 16u32 && !(form in OffsetUse::Packed) -> false,
+        _ -> (!(form in OffsetUse::Scaled) && combined <= 255u32) || (combined % scale == 0u32 && combined / scale <= 4095u32)
     }
 }
 

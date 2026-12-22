@@ -1,51 +1,9 @@
-// Target addressing and edge-copy predicates. See cfg.omg for
+// Edge-copy predicates. See cfg.omg for
 // block analysis and chunk_liveness.omg for packed slot propagation.
 // movemask.omg plans and emits bitwise fusions.
 
-public const ARCH_X86_64: u32 = 1u32;
-public const ARCH_AARCH64: u32 = 2u32;
-public const ARCH_WASM32: u32 = 3u32;
-public const ARCH_WASM64: u32 = 4u32;
-
-public const MAX_I32_U64: u64 = 2147483647u64;
-public const MAX_I32_U32: u32 = 2147483647u32;
 public const NO_INDEX: u64 = 18446744073709551615u64;
 
-public machine external_offset_supported(
-    arch: u32,
-    offset: u64
-) -> bool8 {
-    match arch == ARCH_X86_64 {
-        true -> offset <= MAX_I32_U64,
-        _ ->
-            match arch == ARCH_AARCH64 {
-                true -> offset <= 255u64 || ((offset % 8u64) == 0u64 && offset <= 32760u64),
-                _ -> false
-            }
-    }
-}
-
-/// 1:1 port of `vector_promotion::packed_mem_offset_supported`.
-public machine packed_mem_offset_supported(
-    arch: u32,
-    offset: u32,
-    width: u32
-) -> bool8 {
-    match width == 0u32 {
-        true -> false,
-        false ->
-            match arch == ARCH_X86_64 {
-                true -> offset <= MAX_I32_U32,
-                _ ->
-                    match arch == ARCH_AARCH64 {
-                        true -> ((offset % width) == 0u32 && (offset / width) <= 4095u32) || offset <= 255u32,
-                        _ -> false
-                    }
-            }
-    }
-}
-
-/// Bitset fixed-point reachability over a 64-block CFG adjacency bitmask array.
 public machine edge_arg_needs_copy(
     dup_other_chunk: bool8,
     is_param_mismatch: bool8,
