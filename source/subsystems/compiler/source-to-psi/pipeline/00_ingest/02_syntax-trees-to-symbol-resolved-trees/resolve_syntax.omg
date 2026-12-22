@@ -100,6 +100,7 @@ const WORK_CALLEE: u8 = 12u8;
 const WORK_CONST_ARG: u8 = 13u8;
 const WORK_WITNESS_SLOT: u8 = 14u8;
 const WORK_VALUE_PATTERN: u8 = 15u8;
+const WORK_PROVIDER_ARGUMENTS: u8 = 16u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -3811,8 +3812,7 @@ machine enqueue_application(
                                         // The provider is selected in the conformance namespace.
                                         // Its type arguments still belong to the caller's scope.
                                         match tables.type_references.nodes[id - 1] {
-                                            |types|::TypeReferenceNode::Generic { arguments,.. } ->
-                                                enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved),
+                                            |types|::TypeReferenceNode::Generic { .. } -> push_work(stack, WORK_PROVIDER_ARGUMENTS, handle, scope, resolved),
                                             |types|::TypeReferenceNode::Named { .. } -> {},
                                             _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, selected)
                                         };
@@ -4720,7 +4720,7 @@ machine drain_worklist(
                             false -> {}
                         };
                         match {
-                            item.kind == WORK_TYPE || item.kind == WORK_SHARED_REFEREE || item.kind == WORK_CONST_ARG || item.kind == WORK_WITNESS_SLOT ->
+                            item.kind == WORK_TYPE || item.kind == WORK_SHARED_REFEREE || item.kind == WORK_CONST_ARG || item.kind == WORK_WITNESS_SLOT || item.kind == WORK_PROVIDER_ARGUMENTS ->
                                 process_type_item(source, tables, signatures, parameters, item.handle, item.scope_symbol, item.kind, stack, resolved),
                             item.kind == WORK_STATIC_ARGUMENT -> resolve_static_argument(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_STATIC_TYPE -> {
@@ -4863,6 +4863,10 @@ machine drain_worklist(
                                     }
                                 };
                             },
+                            // Reuse the selected conformance without resolving its name
+                            // in the type namespace. Its own binders determine argument roles.
+                            |types|::TypeReferenceNode::Generic { arguments,.. } if work_kind == WORK_PROVIDER_ARGUMENTS ->
+                                enqueue_application(source, tables, resolved.type_syms[slot], arguments, scope_symbol, stack, resolved),
                             |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
                                 let fixed: u32 = match lifetime_arguments.count == 0 {
                                     true -> |spelled_integers|::literal_application(source, tables, base_name, arguments, resolved),

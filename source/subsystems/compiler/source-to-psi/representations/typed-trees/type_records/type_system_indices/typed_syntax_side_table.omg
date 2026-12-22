@@ -1981,7 +1981,15 @@ public machine intern_u64_argument(
     pool: @mutable TypePool,
     value: u64
 ) -> u32 {
-    intern_type(pool, TY_KIND_CONST_INTEGER, TYPE_U64, (value & 4294967295u64) as u32, (value >> 32u64) as u32)
+    intern_integer_argument(pool, TYPE_U64, value)
+}
+
+public machine intern_integer_argument(
+    pool: @mutable TypePool,
+    carrier: u32,
+    value: u64
+) -> u32 {
+    intern_type(pool, TY_KIND_CONST_INTEGER, carrier, (value & 4294967295u64) as u32, (value >> 32u64) as u32)
 }
 
 public machine argument_extent(
