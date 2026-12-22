@@ -1168,8 +1168,6 @@ edge	rewrite_selected_pipeline	native_machine_forms	native_machine_forms
 edge	rewrite_selected_pipeline	native_selected_instructions	native_selected_instructions
 edge	rewrite_selected_pipeline	scalar_immediates	scalar_immediates
 edge	rewrite_selected_pipeline	selected_analyses_dataflow	selected_analyses_dataflow
-edge	rewrite_selected_pipeline	selected_ccmp	selected_ccmp
-edge	rewrite_selected_pipeline	selected_constant_condition_rewrites	selected_constant_condition_rewrites
 edge	rewrite_selected_pipeline	strength_reduce_and_cleanup	strength_reduce_and_cleanup
 edge	rewrite_selected_pipeline	wire	wire
 edge	scalar_immediates	backend_target	backend_target
@@ -1906,8 +1904,6 @@ package	selected_analyses_dataflow	source/subsystems/compiler/psi-to-code/repres
 package	selected_analyses_live_ranges	source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/live-ranges
 package	selected_analyses_precolored	source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/precolored
 package	selected_analyses_recovery	source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/recovery
-package	selected_ccmp	source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/control_flow/ccmp
-package	selected_constant_condition_rewrites	source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/constant-condition-rewrites
 package	selected_instruction_operations	source/subsystems/compiler/psi-to-code/representations/selected-instructions/operations
 package	selected_instruction_program	source/subsystems/compiler/psi-to-code/representations/selected-instructions/program
 package	selected_liveness_flow	source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/liveness-flow

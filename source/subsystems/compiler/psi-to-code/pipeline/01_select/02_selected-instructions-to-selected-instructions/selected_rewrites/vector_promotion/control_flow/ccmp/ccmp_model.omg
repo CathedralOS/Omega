@@ -4,25 +4,13 @@
 // `ccmp_form_for`, `nzcv_live_after`, and `combine_uniform_op` from
 // `source-rust/.../src/selected_rewrites/vector_promotion/ccmp.rs`.
 
+use {native_selected_instructions}/conditions.omg;
 public const EMPTY_IDX: u64 = 18446744073709551615u64;
 
 // BoolCombineOp tags
 public const OP_NONE: u8 = 0u8;
 public const OP_OR: u8 = 1u8;
 public const OP_AND: u8 = 2u8;
-
-// SelectI64Condition tags
-public const COND_NONE: u8 = 255u8;
-public const COND_EQ: u8 = 0u8;
-public const COND_NE: u8 = 1u8;
-public const COND_ULT: u8 = 2u8;
-public const COND_ILT: u8 = 3u8;
-public const COND_UGE: u8 = 4u8;
-public const COND_IGE: u8 = 5u8;
-public const COND_ULE: u8 = 6u8;
-public const COND_ILE: u8 = 7u8;
-public const COND_UGT: u8 = 8u8;
-public const COND_IGT: u8 = 9u8;
 
 // Instruction kind tags
 public const INST_OTHER: u8 = 0u8;
@@ -74,7 +62,7 @@ public machine inst_empty(
     InstRec {
         id: 0u64,
         kind: INST_OTHER,
-        cond: COND_NONE,
+        cond: |conditions|::NONE,
         nzcv: 0u8,
         imm_val: 0u64,
         op_count: 0u8,
@@ -117,47 +105,11 @@ public data CcmpFormMatch [copy] {
     eff_cond: u8;
 }
 
-public machine cond_invert(
-    cond: u8
-) -> u8 {
-    transition cond {
-        0u8 -> COND_NE,
-        1u8 -> COND_EQ,
-        2u8 -> COND_UGE,
-        3u8 -> COND_IGE,
-        4u8 -> COND_ULT,
-        5u8 -> COND_ILT,
-        6u8 -> COND_UGT,
-        7u8 -> COND_IGT,
-        8u8 -> COND_ULE,
-        9u8 -> COND_ILE,
-        _ -> COND_NONE
-    }
-}
-
-public machine cond_swap_operands(
-    cond: u8
-) -> u8 {
-    transition cond {
-        0u8 -> COND_EQ,
-        1u8 -> COND_NE,
-        2u8 -> COND_UGT,
-        3u8 -> COND_IGT,
-        4u8 -> COND_ULE,
-        5u8 -> COND_ILE,
-        6u8 -> COND_UGE,
-        7u8 -> COND_IGE,
-        8u8 -> COND_ULT,
-        9u8 -> COND_ILT,
-        _ -> COND_NONE
-    }
-}
-
 // Mirrors `materialize_boolean_kind(cond).is_some()` in ccmp.rs.
 public machine cond_can_materialize_boolean(
     cond: u8
 ) -> bool8 {
-    cond == COND_EQ || cond == COND_ULT || cond == COND_ILT || cond == COND_ULE || cond == COND_ILE
+    cond == |conditions|::EQ || cond == |conditions|::ULT || cond == |conditions|::ILT || cond == |conditions|::ULE || cond == |conditions|::ILE
 }
 
 // Four-bit AArch64 NZCV value (N=8, Z=4, C=2, V=1) for which `cond` evaluates true.
@@ -182,13 +134,7 @@ public machine cond_aarch64_nzcv_true(
 public machine cond_aarch64_nzcv_false(
     cond: u8
 ) -> u8 {
-    cond_aarch64_nzcv_true(cond_invert(cond))
-}
-
-public machine is_valid_cond(
-    cond: u8
-) -> bool8 {
-    cond <= COND_IGT
+    cond_aarch64_nzcv_true(|conditions|::encoding(cond).inverse)
 }
 
 public machine is_valid_combine_op(
@@ -225,12 +171,12 @@ public machine ccmp_form_for(
     cond: u8,
     allow_swap: bool8
 ) -> CcmpFormMatch {
-    transition !is_valid_cond(cond) {
+    transition !|conditions|::valid(cond) {
         true -> CcmpFormMatch {
                 form_kind: FORM_NONE,
                 imm5: 0u8,
                 swap: false,
-                eff_cond: COND_NONE
+                eff_cond: |conditions|::NONE
             },
         false -> {
             transition ins.kind == INST_CMP_ZERO && ins.op_count == 1u8 && ins.op0_access == ACCESS_USE {
@@ -249,7 +195,7 @@ public machine ccmp_form_for(
                                     transition cond_can_materialize_boolean(cond) {
                                         true -> CcmpFormMatch { form_kind: FORM_REG, imm5: 0u8, swap: false, eff_cond: cond },
                                         false -> {
-                                            let swapped: u8 = cond_swap_operands(cond);
+                                            let swapped: u8 = |conditions|::encoding(cond).swapped;
                                             transition allow_swap && cond_can_materialize_boolean(swapped) {
                                                 true -> CcmpFormMatch {
                                                         form_kind: FORM_REG,
@@ -266,7 +212,7 @@ public machine ccmp_form_for(
                                         form_kind: FORM_NONE,
                                         imm5: 0u8,
                                         swap: false,
-                                        eff_cond: COND_NONE
+                                        eff_cond: |conditions|::NONE
                                     }
                             }
                         }

@@ -1,0 +1,113 @@
+// SelectI64Condition is shared by the selected flag consumers. Branch
+// kinds and materialized boolean operands have distinct encodings.
+public const NONE: u8 = 255;
+public const EQ: u8 = 0;
+public const NE: u8 = 1;
+public const ULT: u8 = 2;
+public const ILT: u8 = 3;
+public const UGE: u8 = 4;
+public const IGE: u8 = 5;
+public const ULE: u8 = 6;
+public const ILE: u8 = 7;
+public const UGT: u8 = 8;
+public const IGT: u8 = 9;
+
+public data Encoding [copy] {
+    branch: u64;
+    auxiliary: u8;
+    inverse: u8;
+    swapped: u8;
+}
+
+public machine encoding(
+    condition: u8
+) -> Encoding {
+    match {
+        condition == EQ -> Encoding { branch: 3, auxiliary: 0, inverse: NE, swapped: EQ },
+        condition == NE -> Encoding { branch: 2, auxiliary: 5, inverse: EQ, swapped: NE },
+        condition == ULT -> Encoding { branch: 4, auxiliary: 2, inverse: UGE, swapped: UGT },
+        condition == ILT -> Encoding { branch: 5, auxiliary: 1, inverse: IGE, swapped: IGT },
+        condition == UGE -> Encoding { branch: 6, auxiliary: 7, inverse: ULT, swapped: ULE },
+        condition == IGE -> Encoding { branch: 7, auxiliary: 6, inverse: ILT, swapped: ILE },
+        condition == ULE -> Encoding { branch: 8, auxiliary: 4, inverse: UGT, swapped: UGE },
+        condition == ILE -> Encoding { branch: 10, auxiliary: 3, inverse: IGT, swapped: IGE },
+        condition == UGT -> Encoding { branch: 9, auxiliary: 9, inverse: ULE, swapped: ULT },
+        condition == IGT -> Encoding { branch: 11, auxiliary: 8, inverse: ILE, swapped: ILT },
+        _ -> Encoding { branch: 0, auxiliary: NONE, inverse: NONE, swapped: NONE }
+    }
+}
+
+public machine oriented(
+    condition: u8,
+    invert: bool8
+) -> Encoding {
+    let row: Encoding = encoding(condition);
+    match invert {
+        true -> encoding(row.inverse),
+        false -> row
+    }
+}
+
+public machine valid(
+    condition: u8
+) -> bool8 {
+    condition <= IGT
+}
+
+public machine from_branch(
+    kind: u64
+) -> u8 {
+    match kind {
+        2 -> NE,
+        3 -> EQ,
+        4 -> ULT,
+        5 -> ILT,
+        6 -> UGE,
+        7 -> IGE,
+        8 -> ULE,
+        9 -> UGT,
+        10 -> ILE,
+        11 -> IGT,
+        _ -> NONE
+    }
+}
+
+public machine from_boolean(
+    auxiliary: u8
+) -> u8 {
+    match auxiliary {
+        0 -> EQ,
+        1 -> ILT,
+        2 -> ULT,
+        3 -> ILE,
+        4 -> ULE,
+        5 -> NE,
+        6 -> IGE,
+        7 -> UGE,
+        8 -> IGT,
+        9 -> UGT,
+        _ -> NONE
+    }
+}
+
+public machine evaluate(
+    condition: u8,
+    left: u64,
+    right: u64
+) -> bool8 {
+    let sl: u64 = left ^ 9223372036854775808u64;
+    let sr: u64 = right ^ 9223372036854775808u64;
+    match {
+        condition == EQ -> left == right,
+        condition == NE -> left != right,
+        condition == ULT -> left < right,
+        condition == ILT -> sl < sr,
+        condition == UGE -> left >= right,
+        condition == IGE -> sl >= sr,
+        condition == ULE -> left <= right,
+        condition == ILE -> sl <= sr,
+        condition == UGT -> left > right,
+        condition == IGT -> sl > sr,
+        _ -> false
+    }
+}

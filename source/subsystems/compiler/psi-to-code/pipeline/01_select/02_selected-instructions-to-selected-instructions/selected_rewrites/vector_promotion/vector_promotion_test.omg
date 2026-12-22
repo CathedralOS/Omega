@@ -12,15 +12,12 @@ use {address_mode_fold}/x86_memory_alu_fold.omg as addr_x86;
 use {block_promotion}/block_promotion.omg as bp;
 use {block_state}/block_state.omg as bs;
 use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as enc_spec;
-use {flag_ccmp_addr_cse}/flag_reuse_and_ccmp.omg as flag_ccmp;
 use {if_convert}/if_convert.omg as if_conv;
 use {packed_inst_promotion}/packed_inst_promotion.omg as packed_prom;
 use {pair_memory_and_cleanup}/pair_memory.omg as pair_cl;
 use {scalar_float_promotion}/scalar_float_promotion.omg as fp_prom;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as sc_imm;
 use {selected_address_cse}/same_block_cse.omg as addr_cse;
-use {selected_ccmp}/ccmp_model.omg as ccmp_mod;
-use {selected_flag_reuse}/flag_state.omg as flag_st;
 use {selected_pair_memory}/pair_model.omg as pair_mod;
 use {selected_strength_reduce}/analysis/mul_div_model.omg as sr_mod;
 use {selected_strength_reduce}/analysis/range_and_shift.omg as sr_rs;
@@ -825,16 +822,6 @@ public machine test_scalar_addressing_and_vector_rewrites()
     // addressing/pair-memory-and-cleanup
     require_true(|pair_cl|::is_pair_candidate_kind(1u8));
     require_true(!|pair_cl|::is_pair_candidate_kind(0u8));
-
-    // control_flow/ccmp
-    require_true(|ccmp_mod|::cond_invert(0u8) != 0u8);
-
-    // control_flow/flag-ccmp-addr-cse
-    require_true(|flag_ccmp|::invert_condition(0u8) == 1u8);
-    require_true(|flag_ccmp|::invert_condition(1u8) == 0u8);
-
-    // control_flow/flag-reuse
-    require_true(|flag_st|::cond_invert(0u8) != 0u8);
 
     // control_flow/if-convert
     require_true(|if_conv|::invert_select_condition(0u8) != 0u8);
