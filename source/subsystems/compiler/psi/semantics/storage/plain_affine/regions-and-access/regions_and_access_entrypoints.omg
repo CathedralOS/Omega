@@ -17,6 +17,14 @@ public machine raa_classify_unavailable_at(
     |acc|::classify_unavailable_at(tracked, has_region, initializing, available)
 }
 
+public machine raa_classify_erased_component_disposition(
+    is_erased_relevance: bool8,
+    field_type_kind: u8
+) -> u8
+    reaches none {
+    |acc|::classify_erased_component_disposition(is_erased_relevance, field_type_kind)
+}
+
 // 2. region_tree_and_meet.omg
 public machine raa_region_new(
     available: bool8

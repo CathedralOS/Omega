@@ -949,3 +949,10 @@ public machine identity_graph_find_path(
         cached_failure: res.cached_failure
     }
 }
+
+// Mirrors `bounded_denotation.rs::required_integer_theory_tier` for
+// `ProofRule::IntegerMathRemainderZero` (`IntegerTheoryTier::Standard`).
+public machine math_remainder_zero_required_tier(
+) -> IntegerTheoryTier {
+    IntegerTheoryTier::Standard
+}

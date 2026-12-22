@@ -280,3 +280,29 @@ public machine opaque_call_skips_slot_overwrite(
     actual_access == |storage_writes|::ACCESS_SHARED_BORROW || (actual_access != |storage_writes|::ACCESS_OWNED && (indexes_behind_view || (slot_kind_tracks_views
         && (root_is_borrowed_view || (path_is_empty && formal_matches_borrowed_view)))))
 }
+
+// Mirrors `FlowAdapter::adapt_boundary_call` sealed borrowed-view origination
+// branch in `terminal_flow/calls.rs` (`9c5499220b`, `33530268d7`, `5dac112bc0`, `3921e43d68`).
+public machine boundary_call_originates_borrowed_access_view(
+    slot_kind_is_access_origins: bool8,
+    execution_kind: u8,
+    sub_op: u8,
+    result_is_reference: bool8
+) -> bool8
+    reaches none {
+    match slot_kind_is_access_origins && result_is_reference {
+        false -> false,
+        true ->
+            match execution_kind {
+                2u8 -> sub_op == |storage_writes|::ACT_OP_LEASE_GET || sub_op == |storage_writes|::ACT_OP_LEASE_GET_MUTABLE,
+                3u8 ->
+                    sub_op == |storage_writes|::CORE_RESIDENT_BORROW_SHARED || sub_op == |storage_writes|::CORE_RESIDENT_BORROW_MUT || sub_op == |storage_writes|::CORE_RESIDENT_PINNED_AS_REF
+                        || sub_op == |storage_writes|::CORE_RESIDENT_BORROW_SLICE || sub_op == |storage_writes|::CORE_RESIDENT_BORROW_SLICE_MUT,
+                4u8 -> true,
+                5u8 ->
+                    sub_op == |storage_writes|::CORE_EACH_BORROW_ONE || sub_op == |storage_writes|::CORE_EACH_BORROW_ONE_MUT || sub_op == |storage_writes|::CORE_EACH_SPARSE_BORROW_ONE
+                        || sub_op == |storage_writes|::CORE_EACH_SPARSE_BORROW_ONE_MUT,
+                _ -> false
+            }
+    }
+}

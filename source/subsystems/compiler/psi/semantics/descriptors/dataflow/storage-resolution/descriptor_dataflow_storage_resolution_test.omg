@@ -264,3 +264,48 @@ public machine test_wired_all_storage_resolution_entrypoints()
     let dsum: |re|::StorageAlternativesSummary = |ep|::dedup_storage_alternatives(@mutable vals[..], false);
     assert_true(dsum.kind == |re|::StorageResolutionKind::Alternatives && dsum.unique_count == 2u64);
 }
+
+public machine test_access_view_provider_formation()
+    satisfies DescriptorDataflowStorageResolutionTests::run
+    crashes? Trap {
+    // Reference type unwraps to referent_type; direct carrier uses reference_or_carrier_type.
+    let ref_formed: |re|::AccessViewFormationResult = |ep|::access_view_provider_formation(
+        true,
+        true,
+        |re|::INVOC_OWNER_OPERATION,
+        42u64,
+        7u64,
+        11u64,
+        100u64,
+        true,
+        200u64
+    );
+    assert_true(ref_formed.formed && ref_formed.machine_id == 7u64 && ref_formed.operation_id == 42u64 && ref_formed.place_id == 11u64 && ref_formed.carrier_type == 200u64);
+
+    let carrier_formed: |re|::AccessViewFormationResult = |ep|::access_view_provider_formation(
+        true,
+        true,
+        |re|::INVOC_OWNER_OPERATION,
+        42u64,
+        7u64,
+        11u64,
+        100u64,
+        false,
+        0u64
+    );
+    assert_true(carrier_formed.formed && carrier_formed.carrier_type == 100u64);
+
+    // Negative twins: non-access-view provider, InvokeNoNormal/Cleanup owner, missing invocation, zero carrier all fail closed.
+    assert_true(!|ep|::access_view_provider_formation(false, true, |re|::INVOC_OWNER_OPERATION, 42u64, 7u64, 11u64, 100u64, false, 0u64).formed);
+    assert_true(!|ep|::access_view_provider_formation(true, false, |re|::INVOC_OWNER_OPERATION, 42u64, 7u64, 11u64, 100u64, false, 0u64).formed);
+    assert_true(!|ep|::access_view_provider_formation(true, true, |re|::INVOC_OWNER_INVOKE_NO_NORMAL, 42u64, 7u64, 11u64, 100u64, false, 0u64).formed);
+    assert_true(!|ep|::access_view_provider_formation(true, true, |re|::INVOC_OWNER_CLEANUP, 42u64, 7u64, 11u64, 100u64, false, 0u64).formed);
+    assert_true(!|ep|::access_view_provider_formation(true, true, |re|::INVOC_OWNER_OPERATION, 42u64, 7u64, 11u64, 100u64, true, 0u64).formed);
+
+    // Provider origin availability check.
+    assert_true(|ep|::origin_supports_captured_address_account(|re|::ORIGIN_KIND_PROVIDER, true));
+    assert_true(!|ep|::origin_supports_captured_address_account(|re|::ORIGIN_KIND_PROVIDER, false));
+    assert_true(|ep|::origin_supports_captured_address_account(|re|::ORIGIN_KIND_BACKING_SUPPORTED, false));
+    assert_true(|ep|::origin_supports_captured_address_account(|re|::ORIGIN_KIND_CAPTURED_STORAGE, false));
+    assert_true(!|ep|::origin_supports_captured_address_account(9u8, true));
+}

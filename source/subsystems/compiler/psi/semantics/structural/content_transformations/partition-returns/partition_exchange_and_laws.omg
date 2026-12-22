@@ -290,3 +290,95 @@ public machine partition_inputs_distinct(
 ) -> bool8 {
     (!has_dup_u64_loop(input_places, 0u64)) && (!has_dup_u64_loop(claims, 0u64))
 }
+
+// Mirrors `partition::checked_return` cross-carrier conservation gate (`24a933b061`):
+// pure same-domain partitioning (`split`/`merge`) needs no issuer route, while
+// transferring conserved measure into a differing sealed output domain requires
+// a machine declaration and an authorized issuer route on the output domain.
+public data PartitionOutputDomainRow [copy] {
+    domain_id: u64;
+    has_establishment_routes: bool8;
+    issuer_route_authorizes_any: bool8;
+}
+
+machine any_input_domain_invalid_loop(
+    input_domains: @[u64],
+    domain_index: u64
+) -> bool8
+    requires domain_index <= input_domains.length
+    reaches none
+    terminates by input_domains.length - domain_index {
+    match domain_index == input_domains.length {
+        true -> false,
+        false ->
+            match input_domains[domain_index] == 0u64 {
+                true -> true,
+                false -> any_input_domain_invalid_loop(input_domains, domain_index + 1u64)
+            }
+    }
+}
+
+machine any_input_domain_differs_loop(
+    input_domains: @[u64],
+    output_domain: u64,
+    domain_index: u64
+) -> bool8
+    requires domain_index <= input_domains.length
+    reaches none
+    terminates by input_domains.length - domain_index {
+    match domain_index == input_domains.length {
+        true -> false,
+        false ->
+            match input_domains[domain_index] != output_domain {
+                true -> true,
+                false -> any_input_domain_differs_loop(input_domains, output_domain, domain_index + 1u64)
+            }
+    }
+}
+
+public machine cross_carrier_conservation_authorized(
+    input_domains: @[u64],
+    output: PartitionOutputDomainRow,
+    machine_has_declaration: bool8
+) -> bool8
+    reaches none {
+    match input_domains.length == 0u64 || output.domain_id == 0u64 || any_input_domain_invalid_loop(input_domains, 0u64) {
+        true -> false,
+        false ->
+            match !output.has_establishment_routes || !any_input_domain_differs_loop(input_domains, output.domain_id, 0u64) {
+                true -> true,
+                false -> machine_has_declaration && output.issuer_route_authorizes_any
+            }
+    }
+}
+
+machine check_partition_outputs_authorization_loop(
+    input_domains: @[u64],
+    outputs: @[PartitionOutputDomainRow],
+    machine_has_declaration: bool8,
+    output_index: u64
+) -> bool8
+    requires output_index <= outputs.length
+    reaches none
+    terminates by outputs.length - output_index {
+    match output_index == outputs.length {
+        true -> true,
+        false ->
+            match cross_carrier_conservation_authorized(input_domains, outputs[output_index], machine_has_declaration) {
+                false -> false,
+                true -> check_partition_outputs_authorization_loop(input_domains, outputs, machine_has_declaration, output_index + 1u64)
+            }
+    }
+}
+
+public machine validate_cross_carrier_partition_outputs(
+    input_domains: @[u64],
+    outputs: @[PartitionOutputDomainRow],
+    machine_has_declaration: bool8
+) -> bool8
+    reaches none {
+    match input_domains.length == 0u64 || outputs.length == 0u64 {
+        true -> false,
+        false -> check_partition_outputs_authorization_loop(input_domains, outputs, machine_has_declaration, 0u64)
+    }
+}

@@ -266,3 +266,62 @@ public machine test_plain_affine_walk_unbounded_csr_slices()
         }
     }
 }
+
+public machine test_erased_component_field_disposition()
+    satisfies PlainAffineWalkTests::run
+    crashes? Trap {
+    let valid_fields: [|paw|::ComponentFieldSpec; 3] = [
+        |paw|::ComponentFieldSpec {
+            field_id: 10u64,
+            is_erased_relevance: false,
+            field_type_kind: |paw|::COMPONENT_FIELD_SCALAR
+        },
+        |paw|::ComponentFieldSpec {
+            field_id: 20u64,
+            is_erased_relevance: true,
+            field_type_kind: |paw|::COMPONENT_FIELD_ERASED
+        },
+        |paw|::ComponentFieldSpec {
+            field_id: 30u64,
+            is_erased_relevance: false,
+            field_type_kind: |paw|::COMPONENT_FIELD_STRUCTURAL
+        }
+    ];
+    mutable cleanup_order: [u64; 3] = zero_value::<[u64; 3]>();
+    let cleanup: |paw|::ComponentWalkOutcome = |paw|::plan_reverse_field_cleanup(@valid_fields[..], @mutable cleanup_order[..]);
+    assert_true(cleanup.ok && cleanup.processed_count == 2u64 && cleanup.skipped_erased_count == 1u64);
+    assert_true(cleanup_order[0u64] == 30u64 && cleanup_order[1u64] == 10u64);
+
+    let resolved: |paw|::ComponentWalkOutcome = |paw|::resolve_component_fields(@valid_fields[..]);
+    assert_true(resolved.ok && resolved.processed_count == 2u64 && resolved.skipped_erased_count == 1u64);
+
+    // Negative twin: erased relevance with non-Erased structural field type fails closed.
+    let bad_erased_fields: [|paw|::ComponentFieldSpec; 2] = [
+        |paw|::ComponentFieldSpec {
+            field_id: 10u64,
+            is_erased_relevance: false,
+            field_type_kind: |paw|::COMPONENT_FIELD_SCALAR
+        },
+        |paw|::ComponentFieldSpec {
+            field_id: 20u64,
+            is_erased_relevance: true,
+            field_type_kind: |paw|::COMPONENT_FIELD_STRUCTURAL
+        }
+    ];
+    assert_true(!|paw|::plan_reverse_field_cleanup(@bad_erased_fields[..], @mutable cleanup_order[..]).ok);
+    assert_true(!|paw|::resolve_component_fields(@bad_erased_fields[..]).ok);
+
+    // Fail closed on non-erased relevance with Erased type or unknown type tag.
+    let mismatch_field: |paw|::ComponentFieldSpec = |paw|::ComponentFieldSpec {
+        field_id: 40u64,
+        is_erased_relevance: false,
+        field_type_kind: |paw|::COMPONENT_FIELD_ERASED
+    };
+    let unknown_field: |paw|::ComponentFieldSpec = |paw|::ComponentFieldSpec {
+        field_id: 50u64,
+        is_erased_relevance: true,
+        field_type_kind: 9u8
+    };
+    assert_true(|paw|::classify_component_field_disposition(mismatch_field) == |paw|::FIELD_DISPOSITION_UNSUPPORTED);
+    assert_true(|paw|::classify_component_field_disposition(unknown_field) == |paw|::FIELD_DISPOSITION_UNSUPPORTED);
+}

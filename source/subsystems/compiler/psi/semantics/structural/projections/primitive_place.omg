@@ -4,6 +4,7 @@ use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
 use {psi_access_capabilities}/capabilities.omg;
 use static_path.omg as path;
+use record_field_and_storage.omg as rfs;
 
 // Which comparisons remain for a fixed-width selector? The caller owns
 // the operand and the extent. Only the projection rules interpret the
@@ -155,5 +156,54 @@ public machine measured_index_goal(
                 }
             }
         }
+    }
+}
+
+public data PrimitiveReadTypeResult [copy] {
+    found: bool8;
+    scalar_type_id: u32;
+}
+
+// Mirrors `primitive_place::canonical_primitive_read_type` leaf extraction:
+// extracts scalar types from represented scalar fields, primitive-scalar structural
+// children, and `StructuralFieldType::Erased { scalar: Some(...) }` contract fields.
+public machine canonical_primitive_field_read_type(
+    field: |rfs|::ContractFieldDeclaration,
+    child_is_primitive_scalar: bool8,
+    child_scalar_type_id: u32
+) -> PrimitiveReadTypeResult
+    reaches none {
+    match field.field_type_kind {
+        0u8 ->
+            match !field.is_erased_relevance && field.has_scalar_type && field.scalar_type_id != 0u32 {
+                true -> PrimitiveReadTypeResult { found: true, scalar_type_id: field.scalar_type_id },
+                false -> PrimitiveReadTypeResult { found: false, scalar_type_id: 0u32 }
+            },
+        1u8 ->
+            match !field.is_erased_relevance && child_is_primitive_scalar && child_scalar_type_id != 0u32 {
+                true -> PrimitiveReadTypeResult { found: true, scalar_type_id: child_scalar_type_id },
+                false -> PrimitiveReadTypeResult { found: false, scalar_type_id: 0u32 }
+            },
+        2u8 ->
+            match field.has_scalar_type && field.scalar_type_id != 0u32 {
+                true -> PrimitiveReadTypeResult { found: true, scalar_type_id: field.scalar_type_id },
+                false -> PrimitiveReadTypeResult { found: false, scalar_type_id: 0u32 }
+            },
+        _ -> PrimitiveReadTypeResult { found: false, scalar_type_id: 0u32 }
+    }
+}
+
+public machine canonical_primitive_read_type_from_fields(
+    container_is_record_or_case: bool8,
+    fields: @[|rfs|::ContractFieldDeclaration],
+    target_field_id: u64,
+    child_is_primitive_scalar: bool8,
+    child_scalar_type_id: u32
+) -> PrimitiveReadTypeResult
+    reaches none {
+    let lookup: |rfs|::ContractFieldLookup = |rfs|::observed_contract_field_declaration(container_is_record_or_case, fields, target_field_id);
+    match lookup.found {
+        false -> PrimitiveReadTypeResult { found: false, scalar_type_id: 0u32 },
+        true -> canonical_primitive_field_read_type(lookup.field, child_is_primitive_scalar, child_scalar_type_id)
     }
 }

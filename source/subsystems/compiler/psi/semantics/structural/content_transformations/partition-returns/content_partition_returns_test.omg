@@ -607,3 +607,60 @@ public machine test_unbounded_partition_quantities_disposal_chain_and_bitset()
         }
     }
 }
+
+public machine test_erased_partition_fields_and_cross_carrier_conservation()
+    satisfies ContentPartitionReturnsTests::run
+    crashes? Trap {
+    // Built record without explicit initializer falls back to origin field path iff erased integer.
+    assert_true(|pre|::pr_resolve_partition_record_field_slot(true, true, |ret|::PARTITION_FIELD_REPRESENTED_INT) == |ret|::PARTITION_SLOT_BUILT_INIT);
+    assert_true(|pre|::pr_resolve_partition_record_field_slot(true, false, |ret|::PARTITION_FIELD_ERASED_INT) == |ret|::PARTITION_SLOT_ERASED_ORIGIN_INT);
+    assert_true(|pre|::pr_resolve_partition_record_field_slot(true, false, |ret|::PARTITION_FIELD_REPRESENTED_INT) == |ret|::PARTITION_SLOT_MISSING);
+    assert_true(|pre|::pr_resolve_partition_record_field_slot(true, false, |ret|::PARTITION_FIELD_OTHER) == |ret|::PARTITION_SLOT_MISSING);
+
+    // Stored record resolves represented integer, erased integer, and nested structural child; rejects other/unknown.
+    assert_true(|pre|::pr_resolve_partition_record_field_slot(false, false, |ret|::PARTITION_FIELD_REPRESENTED_INT) == |ret|::PARTITION_SLOT_STORED_INT);
+    assert_true(|pre|::pr_resolve_partition_record_field_slot(false, false, |ret|::PARTITION_FIELD_ERASED_INT) == |ret|::PARTITION_SLOT_STORED_INT);
+    assert_true(|pre|::pr_resolve_partition_record_field_slot(false, false, |ret|::PARTITION_FIELD_STRUCTURAL) == |ret|::PARTITION_SLOT_STORED_RECORD);
+    assert_true(|pre|::pr_resolve_partition_record_field_slot(false, false, |ret|::PARTITION_FIELD_OTHER) == |ret|::PARTITION_SLOT_MISSING);
+    assert_true(|pre|::pr_resolve_partition_record_field_slot(false, false, 9u8) == |ret|::PARTITION_SLOT_MISSING);
+
+    // Entry scalar term normalization and nesting budget guard.
+    let norm_entry: |ret|::NormalizedVersionResult = |ret|::normalize_entry_integer_field_version(|ret|::PLACE_VERSION_ENTRY, 4u64);
+    assert_true(norm_entry.ok && norm_entry.version == |ret|::PLACE_VERSION_CURRENT);
+    assert_true(!|ret|::normalize_entry_integer_field_version(|ret|::PLACE_VERSION_ENTRY, 129u64).ok);
+    assert_true(!|ret|::normalize_entry_integer_field_version(5u8, 0u64).ok);
+
+    // Built arrival counts erased integer direct fields.
+    let field_kinds: [u8; 3] = [
+        |ret|::PARTITION_FIELD_REPRESENTED_INT,
+        |ret|::PARTITION_FIELD_ERASED_INT,
+        |ret|::PARTITION_FIELD_ERASED_INT
+    ];
+    assert_true(|ret|::count_built_arrival_erased_int_aliases(true, @field_kinds[..]) == 2u64);
+    assert_true(|ret|::count_built_arrival_erased_int_aliases(false, @field_kinds[..]) == 0u64);
+
+    // Cross-carrier conservation: same-domain split needs no issuer route.
+    let inputs_rw: [u64; 1] = [10u64];
+    let same_domain_out: [|part|::PartitionOutputDomainRow; 2] = [
+        |part|::PartitionOutputDomainRow {
+            domain_id: 10u64,
+            has_establishment_routes: true,
+            issuer_route_authorizes_any: false
+        },
+        |part|::PartitionOutputDomainRow {
+            domain_id: 10u64,
+            has_establishment_routes: true,
+            issuer_route_authorizes_any: false
+        }
+    ];
+    assert_true(|pre|::pr_validate_cross_carrier_partition_outputs(@inputs_rw[..], @same_domain_out[..], false));
+
+    // Attenuation into differing sealed output domain succeeds when issuer route authorizes.
+    let auth_cross_out: [|part|::PartitionOutputDomainRow; 1] = [|part|::PartitionOutputDomainRow { domain_id: 20u64, has_establishment_routes: true, issuer_route_authorizes_any: true }];
+    assert_true(|pre|::pr_validate_cross_carrier_partition_outputs(@inputs_rw[..], @auth_cross_out[..], true));
+
+    // Negative twin: differing sealed output domain without authorization or without declaration fails closed.
+    let unauth_cross_out: [|part|::PartitionOutputDomainRow; 1] = [|part|::PartitionOutputDomainRow { domain_id: 20u64, has_establishment_routes: true, issuer_route_authorizes_any: false }];
+    assert_true(!|pre|::pr_validate_cross_carrier_partition_outputs(@inputs_rw[..], @unauth_cross_out[..], true));
+    assert_true(!|pre|::pr_validate_cross_carrier_partition_outputs(@inputs_rw[..], @auth_cross_out[..], false));
+}

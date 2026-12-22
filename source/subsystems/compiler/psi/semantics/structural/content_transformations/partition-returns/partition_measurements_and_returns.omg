@@ -721,3 +721,99 @@ public machine partition_visited_words_insert(
         }
     }
 }
+
+// Mirrors `returns.rs::Record::field` (`51d150b4db`):
+// resolves projected field slots for `Built` and `Stored` records, supporting
+// `StructuralFieldType::Erased { scalar: Some(ScalarType::Integer(_)), .. }`.
+public const PARTITION_FIELD_REPRESENTED_INT: u8 = 0u8;
+public const PARTITION_FIELD_ERASED_INT: u8 = 1u8;
+public const PARTITION_FIELD_STRUCTURAL: u8 = 2u8;
+public const PARTITION_FIELD_OTHER: u8 = 3u8;
+
+public const PARTITION_SLOT_MISSING: u8 = 0u8;
+public const PARTITION_SLOT_BUILT_INIT: u8 = 1u8;
+public const PARTITION_SLOT_ERASED_ORIGIN_INT: u8 = 2u8;
+public const PARTITION_SLOT_STORED_INT: u8 = 3u8;
+public const PARTITION_SLOT_STORED_RECORD: u8 = 4u8;
+
+public machine resolve_partition_record_field_slot(
+    is_built: bool8,
+    has_built_initializer: bool8,
+    field_kind: u8
+) -> u8
+    reaches none {
+    match is_built {
+        true ->
+            match has_built_initializer {
+                true -> PARTITION_SLOT_BUILT_INIT,
+                false ->
+                    match field_kind == PARTITION_FIELD_ERASED_INT {
+                        true -> PARTITION_SLOT_ERASED_ORIGIN_INT,
+                        false -> PARTITION_SLOT_MISSING
+                    }
+            },
+        false ->
+            match field_kind {
+                0u8 -> PARTITION_SLOT_STORED_INT,
+                1u8 -> PARTITION_SLOT_STORED_INT,
+                2u8 -> PARTITION_SLOT_STORED_RECORD,
+                _ -> PARTITION_SLOT_MISSING
+            }
+    }
+}
+
+// Mirrors `normalize_entry_scalar_term` / `normalize_entry_math_term` nesting check:
+// `ContentPlaceVersion::Entry` (0) normalizes to `Current` (1) within depth <= 128.
+public const PLACE_VERSION_ENTRY: u8 = 0u8;
+public const PLACE_VERSION_CURRENT: u8 = 1u8;
+public const MAX_PARTITION_PRECONDITION_DEPTH: u64 = 128u64;
+
+public data NormalizedVersionResult [copy] {
+    ok: bool8;
+    version: u8;
+}
+
+public machine normalize_entry_integer_field_version(
+    version: u8,
+    nesting_depth: u64
+) -> NormalizedVersionResult
+    reaches none {
+    match nesting_depth > MAX_PARTITION_PRECONDITION_DEPTH {
+        true -> NormalizedVersionResult { ok: false, version: 0u8 },
+        false ->
+            match version {
+                0u8 -> NormalizedVersionResult { ok: true, version: PLACE_VERSION_CURRENT },
+                1u8 -> NormalizedVersionResult { ok: true, version: PLACE_VERSION_CURRENT },
+                _ -> NormalizedVersionResult { ok: false, version: 0u8 }
+            }
+    }
+}
+
+// Mirrors built-record formal arrival erased-integer field aliasing in `returns::check`:
+// counts how many direct `Erased { scalar: Some(Integer) }` fields bind `origin == formal`.
+machine count_arrival_erased_int_fields_loop(
+    field_kinds: @[u8],
+    field_index: u64,
+    erased_count: u64
+) -> u64
+    requires field_index <= field_kinds.length
+    requires erased_count <= field_index
+    reaches none
+    terminates by field_kinds.length - field_index {
+    transition {
+        field_index >= field_kinds.length || erased_count >= field_kinds.length -> erased_count,
+        field_kinds[field_index] == PARTITION_FIELD_ERASED_INT -> count_arrival_erased_int_fields_loop(field_kinds, field_index + 1u64, erased_count + 1u64),
+        _ -> count_arrival_erased_int_fields_loop(field_kinds, field_index + 1u64, erased_count)
+    }
+}
+
+public machine count_built_arrival_erased_int_aliases(
+    is_built_record: bool8,
+    field_kinds: @[u8]
+) -> u64
+    reaches none {
+    match is_built_record {
+        false -> 0u64,
+        true -> count_arrival_erased_int_fields_loop(field_kinds, 0u64, 0u64)
+    }
+}

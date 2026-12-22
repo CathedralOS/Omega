@@ -59,6 +59,148 @@ public machine resident_access_admitted(
     |caps|::is_reading_borrow(source_access) && |caps|::is_reading_borrow(requested_access) && |caps|::access_admits(requested_access, source_access)
 }
 
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public data BackingRangeFieldSpec [copy] {
+    field_identity: u64;
+    is_scalar: bool8;
+    is_structural: bool8;
+    child_type_id: u64;
+    child_owns_linear_claim: bool8;
+    child_is_zero_byte_record: bool8;
+}
+
+public data BackingRangeRegionField [copy] {
+    found: bool8;
+    region_field_identity: u64;
+    region_structural_type: u64;
+}
+
+public data ProjectedFieldDomainRow [copy] {
+    path_len: u64;
+    first_field_identity: u64;
+    domain: u64;
+}
+
+// Mirrors `resident_references::backing_range_region_field` (`aeb5fc202f`):
+// detects a linear backing-range record (`BackedRange`) whose linear custody is
+// held by a single zero-byte structural linear field (such as `region [erased]: Region`).
+public machine backing_range_region_field(
+    is_record: bool8,
+    multiplicity: u8,
+    owns_linear_claim: bool8,
+    fields: @[BackingRangeFieldSpec]
+) -> BackingRangeRegionField
+    reaches none {
+    let absent: BackingRangeRegionField = BackingRangeRegionField {
+        found: false,
+        region_field_identity: 0u64,
+        region_structural_type: 0u64
+    };
+    match !is_record || owns_linear_claim || multiplicity != MULTIPLICITY_LINEAR {
+        true -> absent,
+        false -> scan_backing_fields(fields, 0u64, false, 0u64, 0u64)
+    }
+
+    machine scan_backing_fields(
+        fields: @[BackingRangeFieldSpec],
+        field_index: u64,
+        found_region: bool8,
+        region_identity: u64,
+        region_type: u64
+    ) -> BackingRangeRegionField
+        reaches none
+        requires field_index <= fields.length
+        terminates by fields.length - field_index {
+        match field_index == fields.length {
+            true -> BackingRangeRegionField {
+                    found: found_region,
+                    region_field_identity: region_identity,
+                    region_structural_type: region_type
+                },
+            false -> {
+                let candidate: BackingRangeFieldSpec = fields[field_index];
+                match candidate.is_scalar {
+                    true -> scan_backing_fields(fields, field_index + 1u64, found_region, region_identity, region_type),
+                    false -> {
+                        let valid_region: bool8 = candidate.is_structural && candidate.field_identity != 0u64 && candidate.child_type_id != 0u64
+                            && candidate.child_owns_linear_claim && candidate.child_is_zero_byte_record && !found_region;
+                        match valid_region {
+                            false -> BackingRangeRegionField {
+                                    found: false,
+                                    region_field_identity: 0u64,
+                                    region_structural_type: 0u64
+                                },
+                            true -> scan_backing_fields(fields, field_index + 1u64, true, candidate.field_identity, candidate.child_type_id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine root_domains_contain_loop(
+    qualifications: @[u64],
+    granted: u64,
+    qual_index: u64
+) -> bool8
+    reaches none
+    requires qual_index <= qualifications.length
+    terminates by qualifications.length - qual_index {
+    match qual_index == qualifications.length {
+        true -> false,
+        false ->
+            match qualifications[qual_index] == granted {
+                true -> true,
+                false -> root_domains_contain_loop(qualifications, granted, qual_index + 1u64)
+            }
+    }
+}
+
+machine projected_region_domains_contain_loop(
+    projected: @[ProjectedFieldDomainRow],
+    region_identity: u64,
+    granted: u64,
+    row_index: u64
+) -> bool8
+    reaches none
+    requires row_index <= projected.length
+    terminates by projected.length - row_index {
+    match row_index == projected.length {
+        true -> false,
+        false -> {
+            let row: ProjectedFieldDomainRow = projected[row_index];
+            match row.path_len == 1u64 && row.first_field_identity == region_identity && row.domain == granted {
+                true -> true,
+                false -> projected_region_domains_contain_loop(projected, region_identity, granted, row_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `resident_references::backing_has_granted_domain` (`aeb5fc202f`):
+// checks whether `granted` is carried on the zero-byte linear `region` field
+// (`BackedRange`) or directly at root (`Extent`).
+public machine backing_has_granted_domain(
+    region_field: BackingRangeRegionField,
+    granted: u64,
+    root_qualifications: @[u64],
+    projected_qualifications: @[ProjectedFieldDomainRow]
+) -> bool8
+    reaches none {
+    match granted == 0u64 {
+        true -> false,
+        false ->
+            match region_field.found {
+                true -> projected_region_domains_contain_loop(projected_qualifications, region_field.region_field_identity, granted, 0u64),
+                false -> root_domains_contain_loop(root_qualifications, granted, 0u64)
+            }
+    }
+}
+
 public machine validate_resident_owner_fields(
     owner: ResidentOwner,
     base: u64,
@@ -66,9 +208,20 @@ public machine validate_resident_owner_fields(
     fields: @[ResidentFieldSpec]
 ) -> u8
     reaches none {
+    validate_resident_owner_fields_with_custody(owner, owner.owns_linear_claim, base, length, fields)
+}
+
+public machine validate_resident_owner_fields_with_custody(
+    owner: ResidentOwner,
+    has_linear_custody: bool8,
+    base: u64,
+    length: u64,
+    fields: @[ResidentFieldSpec]
+) -> u8
+    reaches none {
     transition {
         owner.id == 0u64 || !owner.is_record -> RESIDENT_STATUS_NOT_RECORD,
-        !owner.owns_linear_claim || base == 0u64 || length == 0u64 || base == length -> RESIDENT_STATUS_LOST_LINEAR_OR_DISTINCT_FIELDS,
+        !has_linear_custody || base == 0u64 || length == 0u64 || base == length -> RESIDENT_STATUS_LOST_LINEAR_OR_DISTINCT_FIELDS,
         _ -> walk_fields(fields, 0u64, base, length)
     }
 

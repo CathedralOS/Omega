@@ -23,6 +23,7 @@ public const PROP_EQUAL: u8 = 1u8;
 public const PROP_IMPLICATION: u8 = 2u8;
 public const PROP_CONJUNCTION: u8 = 3u8;
 public const PROP_DISJUNCTION: u8 = 4u8;
+public const PROP_INT_MATH_REMAINDER_ZERO: u8 = 5u8;
 
 public const RULE_ASSUMPTION: u8 = 0u8;
 public const RULE_SEMANTIC_AXIOM: u8 = 1u8;
@@ -35,6 +36,7 @@ public const RULE_IMPLICATION_INTRO: u8 = 7u8;
 public const RULE_IMPLICATION_ELIM: u8 = 8u8;
 public const RULE_EQUALITY_SYMMETRY: u8 = 9u8;
 public const RULE_EQUALITY_TRANSITIVITY: u8 = 10u8;
+public const RULE_INT_MATH_REMAINDER_ZERO: u8 = 11u8;
 
 public const TERM_VAR: u8 = 0u8;
 public const TERM_TWO_ZERO: u8 = 1u8;
@@ -50,6 +52,7 @@ public const TERM_PRIMITIVE: u8 = 10u8;
 public const TERM_SYM: u8 = 11u8;
 public const TERM_TRANS: u8 = 12u8;
 public const TERM_SHIFT: u8 = 13u8;
+public const TERM_MATH_REMAINDER_ZERO: u8 = 14u8;
 
 public const ELAB_OK: u8 = 0u8;
 public const ELAB_ERR_DEPTH_LIMIT: u8 = 1u8;
@@ -241,7 +244,7 @@ machine props_equal_loop(
             let b: u32 = stack_b[next_top];
             match a == b {
                 true ->
-                    match (a as u64) < props.length && props[a as u64].kind <= PROP_DISJUNCTION {
+                    match (a as u64) < props.length && props[a as u64].kind <= PROP_INT_MATH_REMAINDER_ZERO {
                         true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
                         _ -> PropsEqualResult { ok: true, equal: false }
                     },
@@ -264,6 +267,11 @@ machine props_equal_loop(
                                             },
                                         1u8 ->
                                             match pa.lhs == pb.lhs && pa.rhs == pb.rhs {
+                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                                                _ -> PropsEqualResult { ok: true, equal: false }
+                                            },
+                                        5u8 ->
+                                            match pa.lhs == pb.lhs && pa.rhs == pb.rhs && pa.slice_start == pb.slice_start {
                                                 true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
                                                 _ -> PropsEqualResult { ok: true, equal: false }
                                             },
@@ -332,7 +340,7 @@ public machine props_equal_slice(
     match a == b {
         true -> PropsEqualResult {
                 ok: true,
-                equal: (a as u64) < props.length && props[a as u64].kind <= PROP_DISJUNCTION
+                equal: (a as u64) < props.length && props[a as u64].kind <= PROP_INT_MATH_REMAINDER_ZERO
             },
         _ ->
             match stack_a.length == 0u64 || stack_b.length == 0u64 {
@@ -677,6 +685,7 @@ machine regular_child_count(
         8u8 -> 2u32,
         9u8 -> 1u32,
         10u8 -> 2u32,
+        11u8 -> node.child_slice_len,
         _ -> 0u32
     }
 }
@@ -687,7 +696,7 @@ machine regular_child_at(
     cursor: u32
 ) -> u32
     reaches none {
-    match node.rule == RULE_CONJUNCTION_INTRO {
+    match node.rule == RULE_CONJUNCTION_INTRO || node.rule == RULE_INT_MATH_REMAINDER_ZERO {
         true -> {
             let idx: u64 = (node.child_slice_start as u64) + (cursor as u64);
             match idx < child_lists.length {
@@ -800,6 +809,186 @@ machine check_disjunction_branches(
                                     ),
                                 _ -> false
                             }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_math_remainder_children_valid(
+    props: @[PropDesc],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    child_start: u32,
+    child_len: u32,
+    offset: u32
+) -> bool8
+    requires offset <= child_len
+    reaches none
+    terminates by child_len - offset {
+    transition offset == child_len {
+        true -> true,
+        false -> {
+            let list_slot: u64 = (child_start as u64) + (offset as u64);
+            transition list_slot >= child_lists.length {
+                true -> false,
+                false -> {
+                    let child_id: u64 = child_lists[list_slot] as u64;
+                    transition child_id >= nodes.length || (nodes[child_id].conclusion as u64) >= props.length {
+                        true -> false,
+                        false -> check_math_remainder_children_valid(props, nodes, child_lists, child_start, child_len, offset + 1u32)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine premise_proves_remainder_zero(
+    props: @[PropDesc],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    child_start: u32,
+    child_len: u32,
+    dividend: u32,
+    goal_divisor: u32,
+    offset: u32
+) -> bool8
+    requires goal_divisor > 0u32 && offset <= child_len
+    reaches none
+    terminates by child_len - offset {
+    transition offset == child_len {
+        true -> false,
+        false -> {
+            let list_slot: u64 = (child_start as u64) + (offset as u64);
+            transition list_slot >= child_lists.length {
+                true -> false,
+                false -> {
+                    let child_id: u64 = child_lists[list_slot] as u64;
+                    transition child_id >= nodes.length || (nodes[child_id].conclusion as u64) >= props.length {
+                        true -> false,
+                        false -> {
+                            let prem: PropDesc = props[nodes[child_id].conclusion as u64];
+                            let matches_div: bool8 = prem.kind == PROP_INT_MATH_REMAINDER_ZERO && prem.lhs == dividend && prem.rhs > 0u32 && (prem.rhs % goal_divisor) == 0u32;
+                            transition matches_div {
+                                true -> true,
+                                false -> premise_proves_remainder_zero(props, nodes, child_lists, child_start, child_len, dividend, goal_divisor, offset + 1u32)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine premise_transports_remainder_zero(
+    props: @[PropDesc],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    child_start: u32,
+    child_len: u32,
+    dividend: u32,
+    goal_divisor: u32,
+    offset: u32
+) -> bool8
+    requires goal_divisor > 0u32 && offset <= child_len
+    reaches none
+    terminates by child_len - offset {
+    transition offset == child_len {
+        true -> false,
+        false -> {
+            let list_slot: u64 = (child_start as u64) + (offset as u64);
+            transition list_slot >= child_lists.length {
+                true -> false,
+                false -> {
+                    let child_id: u64 = child_lists[list_slot] as u64;
+                    transition child_id >= nodes.length || (nodes[child_id].conclusion as u64) >= props.length {
+                        true -> false,
+                        false -> {
+                            let prem: PropDesc = props[nodes[child_id].conclusion as u64];
+                            let has_other: bool8 = prem.kind == PROP_EQUAL && (prem.lhs == dividend || prem.rhs == dividend);
+                            let other_dividend: u32 = match prem.lhs == dividend {
+                                true -> prem.rhs,
+                                false -> prem.lhs
+                            };
+                            transition has_other && premise_proves_remainder_zero(
+                                    props,
+                                    nodes,
+                                    child_lists,
+                                    child_start,
+                                    child_len,
+                                    other_dividend,
+                                    goal_divisor,
+                                    0u32
+                                ) {
+                                true -> true,
+                                false ->
+                                    premise_transports_remainder_zero(props, nodes, child_lists, child_start, child_len, dividend, goal_divisor, offset + 1u32)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_math_remainder_zero_node(
+    props: @[PropDesc],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    node: ProofNodeDesc,
+    ev0: u32,
+    out_term: @mutable [u32]
+) -> u8
+    requires term_count.length >= 1u64 && out_term.length >= 1u64
+    reaches none {
+    let conclusion_slot: u64 = node.conclusion as u64;
+    transition conclusion_slot >= props.length {
+        true -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+        false -> {
+            let goal: PropDesc = props[conclusion_slot];
+            transition {
+                goal.kind != PROP_INT_MATH_REMAINDER_ZERO || goal.slice_start > 1u32 -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+                goal.rhs == 0u32 -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                !check_math_remainder_children_valid(props, nodes, child_lists, node.child_slice_start, node.child_slice_len, 0u32) ->
+                    ELAB_ERR_RULE_PREMISE_MISMATCH,
+                _ -> {
+                    let covered: bool8 = (goal.lhs % goal.rhs) == 0u32 || premise_proves_remainder_zero(
+                        props,
+                        nodes,
+                        child_lists,
+                        node.child_slice_start,
+                        node.child_slice_len,
+                        goal.lhs,
+                        goal.rhs,
+                        0u32
+                    ) || premise_transports_remainder_zero(props, nodes, child_lists, node.child_slice_start, node.child_slice_len, goal.lhs, goal.rhs, 0u32);
+                    transition !covered {
+                        true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                        false -> {
+                            let built: u32 = alloc_term(
+                                terms,
+                                term_count,
+                                TermNode {
+                                    kind: TERM_MATH_REMAINDER_ZERO,
+                                    a: node.conclusion,
+                                    b: node.child_slice_len,
+                                    c: ev0
+                                }
+                            );
+                            transition built == INVALID_TERM {
+                                true -> ELAB_ERR_POOL_OVERFLOW,
+                                false -> {
+                                    out_term[0u64] = built;
+                                    ELAB_OK
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1236,6 +1425,7 @@ machine finish_regular_node(
                 }
             }
         },
+        11u8 -> finish_math_remainder_zero_node(props, nodes, child_lists, terms, term_count, node, ev0, out_term),
         _ -> ELAB_ERR_RULE_CONCLUSION_MISMATCH
     }
 }

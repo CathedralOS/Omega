@@ -79,3 +79,35 @@ public machine test_numeral_ring_fast_paths()
     assert_true(|mr|::numeral_mul_route(9i64, 1i64) == |mr|::MUL_ROUTE_ONE_RIGHT);
     assert_true(|mr|::numeral_mul_route(9i64, 4i64) == |mr|::MUL_ROUTE_BINARY_EVAL);
 }
+
+public machine test_math_remainder_zero_alignment_and_divisor_refinement()
+    satisfies BoundedArithmeticMultipleRemainderTests::run
+    crashes? Trap {
+    // Positive: `(base + k * 16) % 8 == 0` under `base % 8 == 0`.
+    assert_true(|mr|::linear_alignment_congruence(0u64, 1u64, 8i64, 16i64, 2u64, 8i64));
+
+    // Positive: divisor refinement `base % 8 == 0 |- (base + k * 16) % 4 == 0`.
+    let refine_pos: |mr|::DivisorRefinement = |mr|::divisor_refinement(8i64, 4i64);
+    assert_true(refine_pos.ok && !refine_pos.exact_match && refine_pos.quotient == 2i64 && refine_pos.sign_route == |mr|::REM_ZERO_SIGN_POS);
+    assert_true(|mr|::linear_alignment_congruence(0u64, 1u64, 8i64, 16i64, 2u64, 4i64));
+
+    // Positive: negative alignment `-4` routes to `REM_ZERO_SIGN_NEG`.
+    let refine_neg: |mr|::DivisorRefinement = |mr|::divisor_refinement(8i64, -4i64);
+    assert_true(refine_neg.ok && !refine_neg.exact_match && refine_neg.quotient == -2i64 && refine_neg.sign_route == |mr|::REM_ZERO_SIGN_NEG);
+    assert_true(|mr|::linear_alignment_congruence(0u64, 1u64, 8i64, 16i64, 2u64, -4i64));
+
+    // Negative twin 1: non-multiple stride `(base + k * 6) % 8 == 0` must reject.
+    assert_true(!|mr|::linear_alignment_congruence(0u64, 1u64, 8i64, 6i64, 2u64, 8i64));
+
+    // Negative twin 2: non-refining base divisor (`base % 6 == 0` for `align = 4`) must reject.
+    assert_true(!|mr|::divisor_refinement(6i64, 4i64).ok);
+    assert_true(!|mr|::linear_alignment_congruence(0u64, 1u64, 6i64, 16i64, 2u64, 4i64));
+
+    // Negative twin 3: bad modulus (`align = 0`, `base_divisor = 0`, `i64::MIN / -1`) must reject.
+    assert_true(|mr|::math_remainder_zero_sign_route(0i64) == |mr|::REM_ZERO_SIGN_INVALID);
+    assert_true(!|mr|::divisor_refinement(8i64, 0i64).ok);
+    assert_true(!|mr|::divisor_refinement(0i64, 8i64).ok);
+    assert_true(!|mr|::divisor_refinement(-9223372036854775807i64 - 1i64, -1i64).ok);
+    assert_true(!|mr|::linear_alignment_congruence(0u64, 1u64, 8i64, 16i64, 2u64, 0i64));
+    assert_true(!|mr|::linear_alignment_congruence(0u64, 1u64, 0i64, 16i64, 2u64, 8i64));
+}

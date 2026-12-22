@@ -698,3 +698,341 @@ public machine test_elaboration_driver_unbounded_slices()
     );
     require_true(step_fail.status == |ed|::ELAB_ERR_DEPTH_LIMIT);
 }
+
+public machine test_math_remainder_zero_elaboration_and_refusals()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap {
+    // Props:
+    // 0: PROP_INT_MATH_REMAINDER_ZERO (base=11 % 8 == 0, right-zero)
+    // 1: PROP_EQUAL (slot=13 == base=11)
+    // 2: PROP_INT_MATH_REMAINDER_ZERO (0 == slot=13 % 4, left-zero, refined 8 -> 4 via equality!)
+    // 3: PROP_INT_MATH_REMAINDER_ZERO (16 % 8 == 0, 0-premise constant multiple)
+    // 4: PROP_INT_MATH_REMAINDER_ZERO (base=11 % 0 == 0, bad zero modulus)
+    // 5: PROP_INT_MATH_REMAINDER_ZERO (base=11 % 6 == 0, non-refining for 8 or 4)
+    // 6: PROP_INT_MATH_REMAINDER_ZERO (base=11 % 4 == 0)
+    // 7: PROP_ATOM (wrong conclusion kind)
+    // 8: PROP_IMPLICATION (7 -> 2)
+    // 9: PROP_CONJUNCTION (2, 8) -> tests ambient reuse of node 2 inside ImplicationIntro!
+    let props: [|ed|::PropDesc; 10] = [
+        |ed|::PropDesc {
+            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+            lhs: 11u32,
+            rhs: 8u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_EQUAL,
+            lhs: 13u32,
+            rhs: 11u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+            lhs: 13u32,
+            rhs: 4u32,
+            slice_start: 1u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+            lhs: 16u32,
+            rhs: 8u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+            lhs: 11u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+            lhs: 11u32,
+            rhs: 6u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+            lhs: 11u32,
+            rhs: 4u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_ATOM,
+            lhs: 42u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_IMPLICATION,
+            lhs: 7u32,
+            rhs: 2u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_CONJUNCTION,
+            lhs: 0u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 2u32
+        }
+    ];
+    let prop_lists: [u32; 2] = [2u32, 8u32];
+
+    // Nodes:
+    // 0: Assumption(0) -> prop 0 (base % 8 == 0)
+    // 1: Assumption(1) -> prop 1 (slot == base)
+    // 2: RULE_INT_MATH_REMAINDER_ZERO([0, 1]) -> prop 2 (0 == slot % 4)
+    // 3: RULE_INT_MATH_REMAINDER_ZERO([]) -> prop 3 (16 % 8 == 0)
+    // 4: ImplicationIntro(body=2) -> prop 8 (Atom -> 0 == slot % 4)
+    // 5: ConjIntro([2, 4]) -> prop 9 (reuses ambient node 2 inside ImplicationIntro!)
+    // 6: RULE_INT_MATH_REMAINDER_ZERO([0]) -> prop 4 (bad zero modulus!)
+    // 7: Assumption(2) -> prop 5 (base % 6 == 0)
+    // 8: RULE_INT_MATH_REMAINDER_ZERO([7]) -> prop 6 (6 % 4 != 0 -> non-refining!)
+    // 9: RULE_INT_MATH_REMAINDER_ZERO([0]) -> prop 7 (wrong conclusion kind!)
+    // 10: RULE_INT_MATH_REMAINDER_ZERO([]) -> prop 6 (11 % 4 != 0 -> non-multiple!)
+    let nodes: [|ed|::ProofNodeDesc; 11] = [
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_ASSUMPTION,
+            conclusion: 0u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_ASSUMPTION,
+            conclusion: 1u32,
+            index_param: 1u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+            conclusion: 2u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 2u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+            conclusion: 3u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_IMPLICATION_INTRO,
+            conclusion: 8u32,
+            index_param: 0u32,
+            child0: 2u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_CONJUNCTION_INTRO,
+            conclusion: 9u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 2u32,
+            child_slice_len: 2u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+            conclusion: 4u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 1u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_ASSUMPTION,
+            conclusion: 5u32,
+            index_param: 2u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+            conclusion: 6u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 4u32,
+            child_slice_len: 1u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+            conclusion: 7u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 1u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+            conclusion: 6u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        }
+    ];
+    let child_lists: [u32; 5] = [0u32, 1u32, 2u32, 4u32, 7u32];
+    let ambient_assumptions: [u32; 3] = [0u32, 1u32, 5u32];
+    let no_axioms: [u32; 0] = [];
+
+    mutable terms: [|ed|::TermNode; 32];
+    mutable pending: [|ed|::PendingFrame; 16];
+    mutable local_roster: [u32; 8];
+    mutable local_positions: [u32; 8];
+    mutable scoped_cache: [|ed|::ScopedCacheRow; 32];
+    mutable ambient_cache: [|ed|::AmbientCacheRow; 16];
+
+    // Positive 1: 0-premise constant multiple `16 % 8 == 0` elaborates to TERM_MATH_REMAINDER_ZERO.
+    let closed_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @no_axioms[..],
+        3u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..]
+    );
+    require_true(closed_out.status == |ed|::ELAB_OK);
+    let root_idx: u64 = closed_out.root_term as u64;
+    let root_is_math_rem_zero: bool8 = match root_idx < 32u64 {
+        true -> terms[root_idx].kind == |ed|::TERM_MATH_REMAINDER_ZERO,
+        false -> false
+    };
+    require_true(root_is_math_rem_zero);
+
+    // Positive 2: multi-premise divisor refinement + equality transport + ambient cache shift reuse!
+    let reuse_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @no_axioms[..],
+        5u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..]
+    );
+    require_true(reuse_out.status == |ed|::ELAB_OK && reuse_out.ambient_hits == 1u32);
+
+    // Negative twin 1: bad zero modulus fails closed.
+    let zero_mod_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @no_axioms[..],
+        6u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..]
+    );
+    require_true(zero_mod_out.status == |ed|::ELAB_ERR_RULE_PREMISE_MISMATCH);
+
+    // Negative twin 2: non-refining divisor (`base % 6 == 0 |- base % 4 == 0`) fails closed.
+    let non_ref_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @no_axioms[..],
+        8u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..]
+    );
+    require_true(non_ref_out.status == |ed|::ELAB_ERR_RULE_PREMISE_MISMATCH);
+
+    // Negative twin 3: wrong conclusion kind fails closed.
+    let bad_conc_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @no_axioms[..],
+        9u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..]
+    );
+    require_true(bad_conc_out.status == |ed|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+
+    // Negative twin 4: non-multiple without premise (`11 % 4 == 0`) fails closed.
+    let non_mul_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @no_axioms[..],
+        10u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..]
+    );
+    require_true(non_mul_out.status == |ed|::ELAB_ERR_RULE_PREMISE_MISMATCH);
+}

@@ -267,3 +267,24 @@ public machine test_incoming_views_and_contents_targets()
     let c3: |rls|::ContentsClassification = |rls|::classify_contents_targets(@all_inc[..]);
     assert_true(c3.status == |rls|::CONTENTS_RES_INCOMING_FALLBACK);
 }
+
+public machine test_core_resident_and_core_each_provider_loan_access()
+    satisfies ReferenceLoanSourcesTests::run
+    crashes? Trap {
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_ACCESS_VIEW, 0u8));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_OWNED_ACTIVATION, |rls|::ACT_LEASE_GET_MUTABLE));
+    assert_true(!|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_OWNED_ACTIVATION, 10u8));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_RESIDENT, |rls|::CORE_RESIDENT_BORROW_SHARED));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_RESIDENT, |rls|::CORE_RESIDENT_BORROW_MUT));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_RESIDENT, |rls|::CORE_RESIDENT_PINNED_AS_REF));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_RESIDENT, |rls|::CORE_RESIDENT_BORROW_SLICE));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_RESIDENT, |rls|::CORE_RESIDENT_BORROW_SLICE_MUT));
+    assert_true(!|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_RESIDENT, 6u8));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_EACH, |rls|::CORE_EACH_BORROW_ONE));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_EACH, |rls|::CORE_EACH_BORROW_ONE_MUT));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_EACH, |rls|::CORE_EACH_SPARSE_BORROW_ONE));
+    assert_true(|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_EACH, |rls|::CORE_EACH_SPARSE_BORROW_ONE_MUT));
+    assert_true(!|rls|::provider_loan_access_is_access_view(|rls|::LOAN_EXEC_CORE_EACH, 10u8));
+    assert_true(!|rls|::provider_loan_access_is_access_view(9u8, 0u8));
+}

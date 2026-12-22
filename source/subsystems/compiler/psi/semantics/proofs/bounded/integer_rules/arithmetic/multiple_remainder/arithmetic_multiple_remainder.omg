@@ -195,3 +195,110 @@ public machine numeral_mul_route(
         }
     }
 }
+
+public const REM_ZERO_SIGN_INVALID: u64 = 0u64;
+public const REM_ZERO_SIGN_POS: u64 = 1u64;
+public const REM_ZERO_SIGN_NEG: u64 = 2u64;
+
+const I64_MIN_128: i128 = -9223372036854775808i128;
+const I64_MAX_128: i128 = 9223372036854775807i128;
+
+public data DivisorRefinement [copy] {
+    ok: bool8;
+    exact_match: bool8;
+    quotient: i64;
+    sign_route: u64;
+}
+
+public machine math_remainder_zero_sign_route(
+    divisor: i64
+) -> u64 {
+    transition {
+        divisor > 0i64 -> REM_ZERO_SIGN_POS,
+        divisor < 0i64 -> REM_ZERO_SIGN_NEG,
+        _ -> REM_ZERO_SIGN_INVALID
+    }
+}
+
+// Mirrors Phase 5B divisor refinement (`premise_divisor % goal_divisor == 0`)
+// in `multiple_remainder.rs::math_remainder_zero_evidence`.
+public machine divisor_refinement(
+    premise_divisor: i64,
+    goal_divisor: i64
+) -> DivisorRefinement {
+    transition {
+        premise_divisor == 0i64 || goal_divisor == 0i64 ->
+            DivisorRefinement {
+                ok: false,
+                exact_match: false,
+                quotient: 0i64,
+                sign_route: REM_ZERO_SIGN_INVALID
+            },
+        _ -> {
+            let premise_wide: i128 = premise_divisor as i128;
+            let goal_wide: i128 = goal_divisor as i128;
+            let remainder_wide: i128 = premise_wide % goal_wide;
+            transition remainder_wide != 0i128 {
+                true -> DivisorRefinement {
+                        ok: false,
+                        exact_match: false,
+                        quotient: 0i64,
+                        sign_route: REM_ZERO_SIGN_INVALID
+                    },
+                false -> {
+                    let quotient_wide: i128 = premise_wide / goal_wide;
+                    transition quotient_wide < I64_MIN_128 || quotient_wide > I64_MAX_128 {
+                        true -> DivisorRefinement {
+                                ok: false,
+                                exact_match: false,
+                                quotient: 0i64,
+                                sign_route: REM_ZERO_SIGN_INVALID
+                            },
+                        false ->
+                            DivisorRefinement {
+                                ok: true,
+                                exact_match: premise_divisor == goal_divisor,
+                                quotient: quotient_wide as i64,
+                                sign_route: math_remainder_zero_sign_route(goal_divisor)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine known_divisible_insert_refined(
+    known_mask: u64,
+    variable_id: u64,
+    premise_divisor: i64,
+    goal_divisor: i64
+) -> u64 {
+    let refinement: DivisorRefinement = divisor_refinement(premise_divisor, goal_divisor);
+    transition refinement.ok {
+        true -> known_divisible_insert(known_mask, variable_id),
+        false -> known_mask
+    }
+}
+
+// Checks modular alignment congruence `(base + index * stride) % align == 0`
+// given `base % base_divisor == 0` (including divisor refinement `base_divisor % align == 0`).
+public machine linear_alignment_congruence(
+    base_known_mask: u64,
+    base_variable_id: u64,
+    base_divisor: i64,
+    stride: i64,
+    index_variable_id: u64,
+    alignment: i64
+) -> bool8 {
+    transition alignment == 0i64 {
+        true -> false,
+        false -> {
+            let refined_mask: u64 = known_divisible_insert_refined(base_known_mask, base_variable_id, base_divisor, alignment);
+            let base_term: PolyTerm = PolyTerm { v0: base_variable_id, v1: NO_VAR, coeff: 1i64 };
+            let stride_term: PolyTerm = PolyTerm { v0: index_variable_id, v1: NO_VAR, coeff: stride };
+            let zero_term: PolyTerm = PolyTerm { v0: NO_VAR, v1: NO_VAR, coeff: 0i64 };
+            poly3_is_multiple(base_term, stride_term, zero_term, alignment, refined_mask)
+        }
+    }
+}

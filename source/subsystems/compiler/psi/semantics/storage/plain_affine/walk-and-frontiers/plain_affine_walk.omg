@@ -717,3 +717,131 @@ public machine compute_must_execute_effect_mask(
         }
     }
 }
+
+// Mirrors `storage/plain_affine/walk/operations.rs` erased component field handling
+// during reverse field cleanup (`dispose`) and forward component resolution.
+public const COMPONENT_FIELD_SCALAR: u8 = 0u8;
+public const COMPONENT_FIELD_STRUCTURAL: u8 = 1u8;
+public const COMPONENT_FIELD_ERASED: u8 = 2u8;
+
+public const FIELD_DISPOSITION_PROCESS: u8 = 0u8;
+public const FIELD_DISPOSITION_SKIP_ERASED: u8 = 1u8;
+public const FIELD_DISPOSITION_UNSUPPORTED: u8 = 2u8;
+
+public data ComponentFieldSpec [copy] {
+    field_id: u64;
+    is_erased_relevance: bool8;
+    field_type_kind: u8;
+}
+
+public data ComponentWalkOutcome [copy] {
+    ok: bool8;
+    processed_count: u64;
+    skipped_erased_count: u64;
+}
+
+// Classify one component field during reverse cleanup or forward component resolution.
+// Only `StructuralFieldType::Erased` fields are skipped when erased; any other erased
+// field type or unknown field type tag fails closed as unsupported.
+public machine classify_component_field_disposition(
+    field: ComponentFieldSpec
+) -> u8
+    reaches none {
+    match field.field_type_kind {
+        0u8 ->
+            match field.is_erased_relevance {
+                true -> FIELD_DISPOSITION_UNSUPPORTED,
+                false -> FIELD_DISPOSITION_PROCESS
+            },
+        1u8 ->
+            match field.is_erased_relevance {
+                true -> FIELD_DISPOSITION_UNSUPPORTED,
+                false -> FIELD_DISPOSITION_PROCESS
+            },
+        2u8 ->
+            match field.is_erased_relevance {
+                true -> FIELD_DISPOSITION_SKIP_ERASED,
+                false -> FIELD_DISPOSITION_UNSUPPORTED
+            },
+        _ -> FIELD_DISPOSITION_UNSUPPORTED
+    }
+}
+
+machine walk_reverse_cleanup_loop(
+    fields: @[ComponentFieldSpec],
+    remaining: u64,
+    processed_count: u64,
+    skipped_erased_count: u64,
+    out_order: @mutable [u64]
+) -> ComponentWalkOutcome
+    requires remaining <= fields.length
+    requires processed_count <= out_order.length
+    reaches none
+    terminates by remaining {
+    match remaining == 0u64 {
+        true -> ComponentWalkOutcome {
+                ok: true,
+                processed_count: processed_count,
+                skipped_erased_count: skipped_erased_count
+            },
+        false -> {
+            let field_index: u64 = remaining - 1u64;
+            let field: ComponentFieldSpec = fields[field_index];
+            match classify_component_field_disposition(field) {
+                0u8 ->
+                    match processed_count < out_order.length {
+                        false -> ComponentWalkOutcome { ok: false, processed_count: 0u64, skipped_erased_count: 0u64 },
+                        true -> {
+                            out_order[processed_count] = field.field_id;
+                            walk_reverse_cleanup_loop(fields, field_index, processed_count + 1u64, skipped_erased_count, out_order)
+                        }
+                    },
+                1u8 -> walk_reverse_cleanup_loop(fields, field_index, processed_count, skipped_erased_count +| 1u64, out_order),
+                _ -> ComponentWalkOutcome { ok: false, processed_count: 0u64, skipped_erased_count: 0u64 }
+            }
+        }
+    }
+}
+
+// Plan reverse-order field cleanup, skipping `StructuralFieldType::Erased` fields
+// and failing closed on unsupported erased components or undersized output buffers.
+public machine plan_reverse_field_cleanup(
+    fields: @[ComponentFieldSpec],
+    out_order: @mutable [u64]
+) -> ComponentWalkOutcome
+    reaches none {
+    walk_reverse_cleanup_loop(fields, fields.length, 0u64, 0u64, out_order)
+}
+
+machine walk_component_resolution_loop(
+    fields: @[ComponentFieldSpec],
+    field_index: u64,
+    processed_count: u64,
+    skipped_erased_count: u64
+) -> ComponentWalkOutcome
+    requires field_index <= fields.length
+    reaches none
+    terminates by fields.length - field_index {
+    match field_index == fields.length {
+        true -> ComponentWalkOutcome {
+                ok: true,
+                processed_count: processed_count,
+                skipped_erased_count: skipped_erased_count
+            },
+        false ->
+            match classify_component_field_disposition(fields[field_index]) {
+                0u8 -> walk_component_resolution_loop(fields, field_index + 1u64, processed_count +| 1u64, skipped_erased_count),
+                1u8 -> walk_component_resolution_loop(fields, field_index + 1u64, processed_count, skipped_erased_count +| 1u64),
+                _ -> ComponentWalkOutcome { ok: false, processed_count: 0u64, skipped_erased_count: 0u64 }
+            }
+    }
+}
+
+// Forward component resolution walk, skipping `StructuralFieldType::Erased` fields
+// and failing closed on any other erased component field.
+public machine resolve_component_fields(
+    fields: @[ComponentFieldSpec]
+) -> ComponentWalkOutcome
+    reaches none {
+    walk_component_resolution_loop(fields, 0u64, 0u64, 0u64)
+}

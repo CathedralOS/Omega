@@ -637,3 +637,47 @@ public machine test_unbounded_isolated_exposure_and_visit_tables_past_32()
     // Even multiples of 4 (0, 4, ..., 76 -> 20 items) are removed, leaving 20 items (2, 6, ..., 78).
     assert_true(rem_helpers == 20u64 && helpers40[0u64] == 2u64 && helpers40[19u64] == 78u64);
 }
+
+public machine test_core_resident_and_core_each_boundary_permissions()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap {
+    // 1. Read-only compiler primitive admission (`boundary_access_rules.omg`).
+    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_ACCESS_VIEW, 0u8, false));
+    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_CORE_RESIDENT, 0u8, false));
+    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_CORE_RESIDENT, 15u8, false));
+    assert_true(!|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_CORE_RESIDENT, 16u8, false));
+    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, false));
+    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_CORE_EACH, 0u8, false));
+    assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_CORE_EACH, 24u8, false));
+    assert_true(!|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_CORE_EACH, 25u8, false));
+    assert_true(!|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_CORE_RESIDENT, 4u8, true));
+    assert_true(!|entry|::boundary_access_is_read_only_compiler_primitive_boundary(9u8, 0u8, false));
+
+    // 2. Borrowed-provider permission access (`operation_permission_checks.omg`).
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_ACCESS_VIEW, 0u8, true, |opc|::OP_PERM_BORROW_MUTABLE) == |opc|::OP_PERM_BORROW_MUTABLE);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(
+        |opc|::OP_PERM_EXEC_ACCESS_VIEW,
+        0u8,
+        false,
+        |opc|::OP_PERM_BORROW_MUTABLE
+    ) == |opc|::OP_PERM_BORROW_NONE);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_RESIDENT, 4u8, false, 0u8) == |opc|::OP_PERM_BORROW_SHARED);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_RESIDENT, 10u8, false, 0u8) == |opc|::OP_PERM_BORROW_SHARED);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_RESIDENT, 6u8, false, 0u8) == |opc|::OP_PERM_BORROW_MUTABLE);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_RESIDENT, 11u8, false, 0u8) == |opc|::OP_PERM_BORROW_MUTABLE);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_RESIDENT, 15u8, false, 0u8) == |opc|::OP_PERM_BORROW_NONE);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, false, 0u8) == |opc|::OP_PERM_BORROW_MUTABLE);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_EACH, 14u8, false, 0u8) == |opc|::OP_PERM_BORROW_SHARED);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_EACH, 23u8, false, 0u8) == |opc|::OP_PERM_BORROW_SHARED);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_EACH, 15u8, false, 0u8) == |opc|::OP_PERM_BORROW_MUTABLE);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_EACH, 24u8, false, 0u8) == |opc|::OP_PERM_BORROW_MUTABLE);
+    assert_true(|entry|::boundary_access_classify_borrowed_provider_permission_access(|opc|::OP_PERM_EXEC_CORE_EACH, 22u8, false, 0u8) == |opc|::OP_PERM_BORROW_NONE);
+
+    // 3. Sealed borrow-view permission predicate.
+    assert_true(|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|opc|::OP_PERM_EXEC_CORE_RESIDENT, 10u8));
+    assert_true(|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|opc|::OP_PERM_EXEC_CORE_RESIDENT, 11u8));
+    assert_true(!|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|opc|::OP_PERM_EXEC_CORE_RESIDENT, 6u8));
+    assert_true(|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|opc|::OP_PERM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8));
+    assert_true(|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|opc|::OP_PERM_EXEC_CORE_EACH, 24u8));
+    assert_true(!|entry|::boundary_access_is_sealed_borrow_view_permission_execution(|opc|::OP_PERM_EXEC_CORE_EACH, 10u8));
+}

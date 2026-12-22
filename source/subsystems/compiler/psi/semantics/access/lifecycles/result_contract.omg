@@ -10,9 +10,6 @@ public const RC_ACCESS_SHARED_BORROW: u8 = 1u8;
 public const RC_ACCESS_MUTABLE_BORROW: u8 = 2u8;
 
 public const RC_OP_VIEW: u8 = 0u8;
-public const RC_OP_INITIALIZE: u8 = 1u8;
-public const RC_OP_MOVE_OUT: u8 = 2u8;
-public const RC_OP_RELOCATE: u8 = 3u8;
 
 public data RcTypeRow [copy] {
     type_id: u32;
@@ -267,7 +264,7 @@ public machine validate_storage_qualifications(
     }
 }
 
-// Mirrors structural case/field/ownership shape checks of `access_result_contract`.
+// Mirrors structural case/field/ownership shape checks of `access_result_contract` (View-only).
 public machine validate_result_contract_shape(
     op: u8,
     multiplicity_is_affine: bool8,
@@ -279,29 +276,17 @@ public machine validate_result_contract_shape(
     storage_access: u8,
     returned_empty_non_linear: bool8,
     projected_quals_empty: bool8,
-    failures_ok: bool8,
-    is_run_owner: bool8
+    failures_ok: bool8
 ) -> bool8 {
-    transition !multiplicity_is_affine || !root_quals_empty {
+    match !multiplicity_is_affine || !root_quals_empty {
         true -> false,
-        false -> {
-            transition op {
-                0u8 -> {
+        false ->
+            match op {
+                0u8 ->
                     case_count == 2u64 && ready_field_count == 1u64 && rejected_field_count == 2u64 && (ready_ref_access == RC_ACCESS_SHARED_BORROW
                         || ready_ref_access == RC_ACCESS_MUTABLE_BORROW) && ready_ref_access == storage_access && returned_empty_non_linear && projected_quals_empty
-                        && failures_ok
-                },
-                1u8 -> {
-                    case_count == 2u64 && ready_field_count == 1u64 && rejected_field_count == 2u64 && failures_ok
-                },
-                2u8 -> {
-                    case_count == 1u64 && ready_field_count == 2u64
-                },
-                3u8 -> {
-                    is_run_owner && case_count == 2u64 && ready_field_count == 1u64 && rejected_field_count == 2u64 && failures_ok
-                },
+                        && failures_ok,
                 _ -> false
             }
-        }
     }
 }

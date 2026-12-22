@@ -1,5 +1,6 @@
 use discreteness_and_power_of_two.omg as dp;
 use transitivity_and_substitution.omg as ts;
+use math_remainder_zero.omg as mrz;
 use integer_order_rules_entrypoints.omg as entry;
 
 public trait IntegerOrderRulesTests {
@@ -205,4 +206,245 @@ public machine test_integer_order_rules_entrypoints_wiring()
     require_true(|entry|::terms_equal(lower, lower) && !|entry|::terms_equal(lower, upper));
 
     require_true(valid(|entry|::check_order_weakening(less_than(lower, upper), at_most(lower, upper))));
+}
+
+machine math_lit(
+    value: i64
+) -> |mrz|::MathTermNode {
+    |mrz|::MathTermNode {
+        kind: |mrz|::MathTermKind::IntegerLiteral,
+        carrier_id: 0u32,
+        value_id: 0u32,
+        literal_value: value,
+        left_index: 0u32,
+        right_index: 0u32
+    }
+}
+
+machine math_var(
+    carrier_id: u32,
+    value_id: u32
+) -> |mrz|::MathTermNode {
+    |mrz|::MathTermNode {
+        kind: |mrz|::MathTermKind::MathValue,
+        carrier_id: carrier_id,
+        value_id: value_id,
+        literal_value: 0i64,
+        left_index: 0u32,
+        right_index: 0u32
+    }
+}
+
+machine math_bin(
+    kind: |mrz|::MathTermKind,
+    left_index: u32,
+    right_index: u32
+) -> |mrz|::MathTermNode {
+    |mrz|::MathTermNode {
+        kind: kind,
+        carrier_id: 0u32,
+        value_id: 0u32,
+        literal_value: 0i64,
+        left_index: left_index,
+        right_index: right_index
+    }
+}
+
+machine scalar_var(
+    carrier_id: u32,
+    value_id: u32
+) -> |mrz|::ScalarTermNode {
+    |mrz|::ScalarTermNode {
+        kind: |mrz|::ScalarTermKind::Value,
+        carrier_id: carrier_id,
+        source_carrier_id: 0u32,
+        value_id: value_id,
+        literal_value: 0i64,
+        left_index: 0u32,
+        right_index: 0u32,
+        is_integer_carrier: true,
+        can_widen: false,
+        can_exact_cast: false
+    }
+}
+
+machine scalar_lit(
+    carrier_id: u32,
+    value: i64
+) -> |mrz|::ScalarTermNode {
+    |mrz|::ScalarTermNode {
+        kind: |mrz|::ScalarTermKind::IntegerLiteral,
+        carrier_id: carrier_id,
+        source_carrier_id: 0u32,
+        value_id: 0u32,
+        literal_value: value,
+        left_index: 0u32,
+        right_index: 0u32,
+        is_integer_carrier: true,
+        can_widen: false,
+        can_exact_cast: false
+    }
+}
+
+machine verdict_tag(
+    verdict: |mrz|::MathRemainderVerdict
+) -> u8 {
+    match verdict {
+        |mrz|::MathRemainderVerdict::Valid -> 0u8,
+        |mrz|::MathRemainderVerdict::ConclusionMismatch -> 1u8,
+        |mrz|::MathRemainderVerdict::DivisorMismatch -> 2u8,
+        |mrz|::MathRemainderVerdict::PolynomialMismatch -> 3u8,
+        |mrz|::MathRemainderVerdict::DivisibilityMismatch -> 4u8
+    }
+}
+
+public machine test_math_remainder_zero_alignment_and_refusals()
+    satisfies IntegerOrderRulesTests::run
+    crashes? Trap {
+    let addr_carrier: u32 = 1u32;
+    let u64_carrier: u32 = 2u32;
+    let math_terms: [|mrz|::MathTermNode; 22] = [
+        math_lit(0i64),
+        math_lit(8i64),
+        math_lit(4i64),
+        math_lit(3i64),
+        math_lit(-4i64),
+        math_var(addr_carrier, 1u32),
+        math_var(u64_carrier, 3u32),
+        math_var(addr_carrier, 4u32),
+        math_bin(|mrz|::MathTermKind::Add, 5u32, 6u32),
+        math_bin(|mrz|::MathTermKind::Remainder, 5u32, 1u32),
+        math_bin(|mrz|::MathTermKind::Remainder, 7u32, 1u32),
+        math_bin(|mrz|::MathTermKind::Remainder, 7u32, 2u32),
+        math_bin(|mrz|::MathTermKind::Remainder, 7u32, 4u32),
+        math_bin(|mrz|::MathTermKind::Add, 5u32, 3u32),
+        math_bin(|mrz|::MathTermKind::Remainder, 13u32, 1u32),
+        math_bin(|mrz|::MathTermKind::Remainder, 5u32, 0u32),
+        math_var(u64_carrier, 9u32),
+        math_bin(|mrz|::MathTermKind::Remainder, 7u32, 16u32),
+        math_bin(|mrz|::MathTermKind::ShiftLeft, 5u32, 2u32),
+        math_bin(|mrz|::MathTermKind::Remainder, 18u32, 1u32),
+        math_lit(6i64),
+        math_bin(|mrz|::MathTermKind::Remainder, 5u32, 20u32)
+    ];
+    let scalar_terms: [|mrz|::ScalarTermNode; 4] = [
+        scalar_var(u64_carrier, 2u32),
+        scalar_var(u64_carrier, 3u32),
+        scalar_lit(u64_carrier, 16i64),
+        |mrz|::ScalarTermNode {
+            kind: |mrz|::ScalarTermKind::ExactIntegerMultiply,
+            carrier_id: u64_carrier,
+            source_carrier_id: 0u32,
+            value_id: 0u32,
+            literal_value: 0i64,
+            left_index: 0u32,
+            right_index: 2u32,
+            is_integer_carrier: true,
+            can_widen: false,
+            can_exact_cast: false
+        }
+    ];
+    // Premises: base % 8 == 0, offset == idx * 16, slot == base + offset.
+    let premises: [|mrz|::MathProp; 3] = [
+        |mrz|::MathProp {
+            kind: |mrz|::MathPropKind::IntegerMathEqual,
+            left_index: 9u32,
+            right_index: 0u32
+        },
+        |mrz|::MathProp {
+            kind: |mrz|::MathPropKind::ScalarEqual,
+            left_index: 1u32,
+            right_index: 3u32
+        },
+        |mrz|::MathProp {
+            kind: |mrz|::MathPropKind::IntegerMathEqual,
+            left_index: 7u32,
+            right_index: 8u32
+        }
+    ];
+
+    // 1. Positive: `0 == slot % 8` (left-zero orientation, wired through package entrypoint).
+    let goal_8: |mrz|::MathProp = |mrz|::MathProp {
+        kind: |mrz|::MathPropKind::IntegerMathEqual,
+        left_index: 0u32,
+        right_index: 10u32
+    };
+    require_true(verdict_tag(|entry|::check_math_remainder_zero(@math_terms[..], @scalar_terms[..], goal_8, @premises[..])) == 0u8);
+
+    // 2. Positive: divisor refinement `slot % 4 == 0` and negative divisor `slot % -4 == 0`.
+    let goal_4: |mrz|::MathProp = |mrz|::MathProp {
+        kind: |mrz|::MathPropKind::IntegerMathEqual,
+        left_index: 11u32,
+        right_index: 0u32
+    };
+    let goal_neg4: |mrz|::MathProp = |mrz|::MathProp {
+        kind: |mrz|::MathPropKind::IntegerMathEqual,
+        left_index: 12u32,
+        right_index: 0u32
+    };
+    require_true(verdict_tag(|entry|::check_math_remainder_zero(@math_terms[..], @scalar_terms[..], goal_4, @premises[..])) == 0u8);
+    require_true(verdict_tag(|entry|::check_math_remainder_zero(@math_terms[..], @scalar_terms[..], goal_neg4, @premises[..])) == 0u8);
+
+    // 3. Positive: premise-resolved divisor `dyn_div == 8` with `slot % dyn_div == 0`.
+    let resolved_premises: [|mrz|::MathProp; 4] = [
+        premises[0u64],
+        premises[1u64],
+        premises[2u64],
+        |mrz|::MathProp {
+            kind: |mrz|::MathPropKind::IntegerMathEqual,
+            left_index: 16u32,
+            right_index: 1u32
+        }
+    ];
+    let goal_dyn: |mrz|::MathProp = |mrz|::MathProp {
+        kind: |mrz|::MathPropKind::IntegerMathEqual,
+        left_index: 17u32,
+        right_index: 0u32
+    };
+    require_true(verdict_tag(|entry|::check_math_remainder_zero(@math_terms[..], @scalar_terms[..], goal_dyn, @resolved_premises[..])) == 0u8);
+
+    // 4. Negative twin: non-multiple `(base + 3) % 8 == 0` fails divisibility.
+    let bad_non_multiple: |mrz|::MathProp = |mrz|::MathProp {
+        kind: |mrz|::MathPropKind::IntegerMathEqual,
+        left_index: 14u32,
+        right_index: 0u32
+    };
+    require_true(verdict_tag(|entry|::check_math_remainder_zero(@math_terms[..], @scalar_terms[..], bad_non_multiple, @premises[..])) == 4u8);
+
+    // 5. Negative twin: non-refining premise `base % 6 == 0` cannot prove `slot % 4 == 0`.
+    let bad_refinement_premises: [|mrz|::MathProp; 3] = [
+        |mrz|::MathProp {
+            kind: |mrz|::MathPropKind::IntegerMathEqual,
+            left_index: 21u32,
+            right_index: 0u32
+        },
+        premises[1u64],
+        premises[2u64]
+    ];
+    require_true(verdict_tag(|entry|::check_math_remainder_zero(@math_terms[..], @scalar_terms[..], goal_4, @bad_refinement_premises[..])) == 4u8);
+
+    // 6. Negative twins: zero modulus and unresolved divisor variable fail DivisorMismatch.
+    let bad_zero_mod: |mrz|::MathProp = |mrz|::MathProp {
+        kind: |mrz|::MathPropKind::IntegerMathEqual,
+        left_index: 15u32,
+        right_index: 0u32
+    };
+    require_true(verdict_tag(|entry|::check_math_remainder_zero(@math_terms[..], @scalar_terms[..], bad_zero_mod, @premises[..])) == 2u8);
+    require_true(verdict_tag(|entry|::check_math_remainder_zero(@math_terms[..], @scalar_terms[..], goal_dyn, @premises[..])) == 2u8);
+
+    // 7. Negative twin: non-remainder-zero conclusion fails ConclusionMismatch.
+    let bad_conclusion: |mrz|::MathProp = |mrz|::MathProp {
+        kind: |mrz|::MathPropKind::IntegerMathEqual,
+        left_index: 7u32,
+        right_index: 8u32
+    };
+    require_true(verdict_tag(|entry|::check_math_remainder_zero(@math_terms[..], @scalar_terms[..], bad_conclusion, @premises[..])) == 1u8);
+
+    // 8. Negative twin: unsupported `ShiftLeft` in dividend fails PolynomialMismatch.
+    let bad_poly: |mrz|::MathProp = |mrz|::MathProp {
+        kind: |mrz|::MathPropKind::IntegerMathEqual,
+        left_index: 19u32,
+        right_index: 0u32
+    };
+    require_true(verdict_tag(|entry|::check_math_remainder_zero(@math_terms[..], @scalar_terms[..], bad_poly, @premises[..])) == 3u8);
 }

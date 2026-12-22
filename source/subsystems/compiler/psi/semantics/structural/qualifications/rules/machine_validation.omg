@@ -379,6 +379,29 @@ public machine validate_change(
     }
 }
 
+// Mirrors `machine_validation::validate_change` referent cast denial (`aeb5fc202f`):
+// reports `DeniedEstablishment` (rather than an ICE) when `membership == Some(false)`
+// OR (`membership.is_none() && subject == DisplayedSubject::Referent`) on a domain
+// whose establishment routes (or explicit empty issuance) exclude the current machine.
+public const MEMBERSHIP_ABSENT: u8 = 0u8;
+public const MEMBERSHIP_FALSE: u8 = 1u8;
+public const MEMBERSHIP_TRUE: u8 = 2u8;
+
+public machine cast_requires_denied_establishment(
+    membership_state: u8,
+    subject: u8,
+    has_routes_or_explicitly_empty: bool8,
+    excludes_current_machine: bool8
+) -> bool8
+    reaches none {
+    match membership_state > MEMBERSHIP_TRUE || subject > SUBJ_ALL_ELEMENTS {
+        true -> true,
+        false ->
+            (membership_state == MEMBERSHIP_FALSE || (membership_state == MEMBERSHIP_ABSENT && subject == SUBJ_REFERENT)) && has_routes_or_explicitly_empty
+                && excludes_current_machine
+    }
+}
+
 machine mask_for_pos(
     required_masks: @[u64],
     pos: u64

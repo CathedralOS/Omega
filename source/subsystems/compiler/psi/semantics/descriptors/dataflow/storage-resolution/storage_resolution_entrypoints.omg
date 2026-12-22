@@ -65,3 +65,36 @@ public machine dedup_storage_alternatives(
     ensures result.unique_count <= origins.length {
     |re|::dedup_storage_alternatives(origins, has_unavailable_reason)
 }
+
+public machine access_view_provider_formation(
+    provider_is_access_view: bool8,
+    has_first_invocation: bool8,
+    first_invocation_owner_kind: u8,
+    first_invocation_operation_id: u64,
+    machine_id: u64,
+    place_id: u64,
+    reference_or_carrier_type: u64,
+    is_reference_type: bool8,
+    referent_type: u64
+) -> |re|::AccessViewFormationResult
+    reaches none {
+    |re|::access_view_provider_formation(
+        provider_is_access_view,
+        has_first_invocation,
+        first_invocation_owner_kind,
+        first_invocation_operation_id,
+        machine_id,
+        place_id,
+        reference_or_carrier_type,
+        is_reference_type,
+        referent_type
+    )
+}
+
+public machine origin_supports_captured_address_account(
+    origin_kind: u8,
+    provider_is_access_view: bool8
+) -> bool8
+    reaches none {
+    |re|::origin_supports_captured_address_account(origin_kind, provider_is_access_view)
+}

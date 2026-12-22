@@ -37,66 +37,54 @@ public machine lifecycle_ordering_signatures_and_target_storage_test()
     ];
     assert_true(!|access_lifecycles|::validate_plan_ordering(@dup[..]));
 
-    // Signatures for Relocate, View, Initialize, MoveOut.
-    assert_true(|access_lifecycles|::validate_operation_signature(
-        |access_lifecycles|::OP_RELOCATE,
-        true,
-        4u64,
-        |access_lifecycles|::ACCESS_OWNED,
-        |access_lifecycles|::ACCESS_OWNED,
-        |access_lifecycles|::ACCESS_SHARED_BORROW,
-        |access_lifecycles|::ACCESS_SHARED_BORROW,
-        true,
-        false,
-        true
-    ));
-    assert_true(!|access_lifecycles|::validate_operation_signature(
-        |access_lifecycles|::OP_RELOCATE,
-        true,
-        4u64,
-        |access_lifecycles|::ACCESS_OWNED,
-        |access_lifecycles|::ACCESS_OWNED,
-        |access_lifecycles|::ACCESS_SHARED_BORROW,
-        |access_lifecycles|::ACCESS_SHARED_BORROW,
-        false,
-        false,
-        true
-    ));
+    // View signature succeeds; retired legacy ops (1=Initialize, 2=MoveOut, 3=Relocate) fail closed.
     assert_true(|access_lifecycles|::validate_operation_signature(
         |access_lifecycles|::OP_VIEW,
         true,
         2u64,
         |access_lifecycles|::ACCESS_MUTABLE_BORROW,
         |access_lifecycles|::ACCESS_SHARED_BORROW,
-        0u8,
-        0u8,
-        false,
-        false,
         true
     ));
     assert_true(|access_lifecycles|::validate_operation_signature(
-        |access_lifecycles|::OP_INITIALIZE,
-        false,
+        |access_lifecycles|::OP_VIEW,
+        true,
+        2u64,
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        true
+    ));
+    assert_true(!|access_lifecycles|::validate_operation_signature(
+        |access_lifecycles|::OP_VIEW,
+        true,
         2u64,
         |access_lifecycles|::ACCESS_OWNED,
-        |access_lifecycles|::ACCESS_OWNED,
-        0u8,
-        0u8,
-        false,
-        true,
-        false
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        true
     ));
-    assert_true(|access_lifecycles|::validate_operation_signature(
-        |access_lifecycles|::OP_MOVE_OUT,
-        false,
-        1u64,
-        |access_lifecycles|::ACCESS_OWNED,
-        0u8,
-        0u8,
-        0u8,
-        false,
-        false,
-        false
+    assert_true(!|access_lifecycles|::validate_operation_signature(
+        1u8,
+        true,
+        2u64,
+        |access_lifecycles|::ACCESS_MUTABLE_BORROW,
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        true
+    ));
+    assert_true(!|access_lifecycles|::validate_operation_signature(
+        2u8,
+        true,
+        2u64,
+        |access_lifecycles|::ACCESS_MUTABLE_BORROW,
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        true
+    ));
+    assert_true(!|access_lifecycles|::validate_operation_signature(
+        3u8,
+        true,
+        2u64,
+        |access_lifecycles|::ACCESS_MUTABLE_BORROW,
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        true
     ));
 
     // Target realizations: exact match and target-agnostic agreement.
@@ -258,65 +246,47 @@ public machine view_content_dfs_and_storage_roles_test()
         |access_lifecycles|::DomainDeclRow { domain_id: 12u32, carrier: 200u32 },
         |access_lifecycles|::DomainDeclRow { domain_id: 13u32, carrier: 200u32 }
     ];
-    assert_true(|access_lifecycles|::validate_storage_roles(
-        |access_lifecycles|::OP_VIEW,
-        false,
-        false,
-        0u32,
-        10u32,
-        false,
-        0u32,
-        false,
-        0u32,
-        100u32,
-        100u32,
-        @domains[..]
-    ));
-    assert_true(|access_lifecycles|::validate_storage_roles(
-        |access_lifecycles|::OP_INITIALIZE,
-        true,
-        true,
-        13u32,
-        10u32,
-        true,
-        11u32,
-        true,
-        12u32,
-        100u32,
-        200u32,
-        @domains[..]
-    ));
-    // Aliased granted == vacant must fail.
-    assert_true(!|access_lifecycles|::validate_storage_roles(
-        |access_lifecycles|::OP_INITIALIZE,
-        true,
-        true,
-        13u32,
-        10u32,
-        true,
-        10u32,
-        true,
-        12u32,
-        100u32,
-        200u32,
-        @domains[..]
-    ));
-    // Run owner on View must fail; unknown op >= 4 must fail closed.
-    assert_true(!|access_lifecycles|::validate_storage_roles(
-        |access_lifecycles|::OP_VIEW,
-        true,
-        false,
-        0u32,
-        10u32,
-        false,
-        0u32,
-        false,
-        0u32,
-        100u32,
-        200u32,
-        @domains[..]
-    ));
-    assert_true(!|access_lifecycles|::validate_storage_roles(4u8, false, false, 0u32, 10u32, true, 11u32, true, 12u32, 100u32, 200u32, @domains[..]));
+    // Direct Extent carrier (has_region_field == false) checks `granted` on storage_carrier.
+    assert_true(|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 10u32, 100u32, false, 0u32, @domains[..]));
+    assert_true(!|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 12u32, 100u32, false, 0u32, @domains[..]));
+    // BackedRange carrier (has_region_field == true) checks `granted` on region_carrier (200u32).
+    assert_true(|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 12u32, 100u32, true, 200u32, @domains[..]));
+    assert_true(!|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 10u32, 100u32, true, 200u32, @domains[..]));
+    assert_true(!|access_lifecycles|::validate_storage_roles(|access_lifecycles|::OP_VIEW, 12u32, 100u32, true, 0u32, @domains[..]));
+    // Retired legacy ops (1, 2, 3) and unknown ops fail closed.
+    assert_true(!|access_lifecycles|::validate_storage_roles(1u8, 10u32, 100u32, false, 0u32, @domains[..]));
+    assert_true(!|access_lifecycles|::validate_storage_roles(2u8, 10u32, 100u32, false, 0u32, @domains[..]));
+    assert_true(!|access_lifecycles|::validate_storage_roles(3u8, 10u32, 100u32, false, 0u32, @domains[..]));
+    assert_true(!|access_lifecycles|::validate_storage_roles(4u8, 10u32, 100u32, false, 0u32, @domains[..]));
+
+    // Backing path qualification selection with `region` projected-qualification segment.
+    let root_quals: [u32; 1] = [10u32];
+    let proj_quals: [|access_lifecycles|::StorageProjectedQualRow; 3] = [
+        |access_lifecycles|::StorageProjectedQualRow {
+            path_len: 1u64,
+            seg0_field_identity: 55u64,
+            seg1_field_identity: 0u64,
+            domain_id: 12u32
+        },
+        |access_lifecycles|::StorageProjectedQualRow {
+            path_len: 1u64,
+            seg0_field_identity: 44u64,
+            seg1_field_identity: 0u64,
+            domain_id: 11u32
+        },
+        |access_lifecycles|::StorageProjectedQualRow {
+            path_len: 2u64,
+            seg0_field_identity: 44u64,
+            seg1_field_identity: 55u64,
+            domain_id: 13u32
+        }
+    ];
+    assert_true(|ep|::validate_storage_backing_qualification(false, 0u64, false, 0u64, 10u32, @root_quals[..], @proj_quals[..]));
+    assert_true(|ep|::validate_storage_backing_qualification(false, 0u64, true, 55u64, 12u32, @root_quals[..], @proj_quals[..]));
+    assert_true(!|ep|::validate_storage_backing_qualification(false, 0u64, true, 55u64, 10u32, @root_quals[..], @proj_quals[..]));
+    assert_true(|ep|::validate_storage_backing_qualification(true, 44u64, false, 0u64, 11u32, @root_quals[..], @proj_quals[..]));
+    assert_true(|ep|::validate_storage_backing_qualification(true, 44u64, true, 55u64, 13u32, @root_quals[..], @proj_quals[..]));
+    assert_true(!|ep|::validate_storage_backing_qualification(true, 44u64, true, 55u64, 12u32, @root_quals[..], @proj_quals[..]));
 }
 
 public machine result_contract_and_view_slot_test()
@@ -426,23 +396,12 @@ public machine result_contract_and_view_slot_test()
         |result_contract|::RC_ACCESS_SHARED_BORROW,
         true,
         true,
-        true,
-        false
+        true
     ));
-    assert_true(|result_contract|::validate_result_contract_shape(
-        |result_contract|::RC_OP_MOVE_OUT,
-        true,
-        true,
-        1u64,
-        2u64,
-        0u64,
-        0u8,
-        0u8,
-        false,
-        false,
-        false,
-        false
-    ));
+    // Retired ops (1=Initialize, 2=MoveOut, 3=Relocate) fail closed.
+    assert_true(!|result_contract|::validate_result_contract_shape(1u8, true, true, 2u64, 1u64, 2u64, 0u8, 0u8, true, true, true));
+    assert_true(!|result_contract|::validate_result_contract_shape(2u8, true, true, 1u64, 2u64, 0u64, 0u8, 0u8, false, false, false));
+    assert_true(!|result_contract|::validate_result_contract_shape(3u8, true, true, 2u64, 1u64, 2u64, 0u8, 0u8, true, true, true));
 }
 
 public machine test_wired_all_access_lifecycles_entrypoints()
@@ -467,7 +426,7 @@ public machine test_wired_all_access_lifecycles_entrypoints()
     let quals_bad: [u32; 1] = [99u32];
     assert_true(|ep|::validate_storage_qualifications(@quals_ok[..], 0u64, 10u32, 20u32));
     assert_true(!|ep|::validate_storage_qualifications(@quals_bad[..], 0u64, 10u32, 20u32));
-    assert_true(!|ep|::validate_result_contract_shape(|result_contract|::RC_OP_VIEW, false, false, 1u64, 0u64, 0u64, 0u8, 0u8, false, false, false, false));
+    assert_true(!|ep|::validate_result_contract_shape(|result_contract|::RC_OP_VIEW, false, false, 1u64, 0u64, 0u64, 0u8, 0u8, false, false, false));
 
     let empty_types: [|result_contract|::RcTypeRow; 0] = [];
     let empty_cases: [|result_contract|::RcCaseRow; 0] = [];

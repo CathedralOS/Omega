@@ -799,3 +799,64 @@ public machine validate_normal_returns(
         }
     }
 }
+
+public machine status_non_record_decomposition(
+) -> CleanupStatus {
+    CleanupStatus { code: 9u64 }
+}
+
+public machine status_unsupported_erased_component(
+) -> CleanupStatus {
+    CleanupStatus { code: 10u64 }
+}
+
+public const DECOMP_FIELD_SCALAR: u8 = 0u8;
+public const DECOMP_FIELD_STRUCTURAL: u8 = 1u8;
+public const DECOMP_FIELD_ERASED: u8 = 2u8;
+
+public data DecompositionFieldSpec [copy] {
+    is_erased_relevance: bool8;
+    field_type_kind: u8;
+}
+
+machine decomposition_fields_allowed_loop(
+    fields: @[DecompositionFieldSpec],
+    field_index: u64
+) -> bool8
+    requires field_index <= fields.length
+    reaches none
+    terminates by fields.length - field_index {
+    match field_index == fields.length {
+        true -> true,
+        false -> {
+            let field: DecompositionFieldSpec = fields[field_index];
+            let allowed: bool8 = match field.field_type_kind {
+                0u8 -> !field.is_erased_relevance,
+                1u8 -> !field.is_erased_relevance,
+                2u8 -> field.is_erased_relevance,
+                _ -> false
+            };
+            match allowed {
+                false -> false,
+                true -> decomposition_fields_allowed_loop(fields, field_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `nominal_cleanup::decomposition` record & erased-field gate:
+// records whose erased fields have `StructuralFieldType::Erased` may decompose;
+// non-records and erased non-`Erased` components fail closed.
+public machine validate_decomposition_record_fields(
+    is_record: bool8,
+    fields: @[DecompositionFieldSpec]
+) -> CleanupStatus {
+    match is_record {
+        false -> status_non_record_decomposition(),
+        true ->
+            match decomposition_fields_allowed_loop(fields, 0u64) {
+                true -> status_ok(),
+                false -> status_unsupported_erased_component()
+            }
+    }
+}
