@@ -877,6 +877,15 @@ pub(crate) fn reseat(
         .iter()
         .find(|(place, _)| *place == *value)
         .map(|(_, pointer)| *pointer);
+    if home.is_none()
+        && !*streaming
+        && builder
+            .transport
+            .place_aliasing
+            .is_direct_zero_store(row.operation, *value)
+    {
+        return super::super::zero_fill::zero_copy_end(builder, row, destination, shape.byte_size);
+    }
     let Some(home) = home else {
         return copy_from_fragments(source, row, value, destination, 0, *shape, &[], builder);
     };
