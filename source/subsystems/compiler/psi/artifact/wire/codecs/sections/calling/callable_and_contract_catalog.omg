@@ -8,7 +8,7 @@
 // zero-allocation, and return zero counts and the original offset on any refusal.
 
 use verification/proof_system.omg;
-use codecs/proofs/crash_routes.omg as routes;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use {psi_callable_encoding}/machine_declarations.omg as declarations;
 use {psi_callable_encoding}/result_and_proof_evidence.omg as rules;
 use {psi_declaration_encoding}/wire.omg;

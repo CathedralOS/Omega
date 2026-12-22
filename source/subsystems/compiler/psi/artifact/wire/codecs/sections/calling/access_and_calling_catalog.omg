@@ -10,7 +10,7 @@
 //   7. `calling_abi_signatures` (`module_wire/calls/calling_signature_wire.rs`)
 //   8. `calling_policy_requests` (`module_wire/calls/calling_signature_wire.rs`)
 
-use codecs/proofs/crash_routes.omg as routes;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_declaration_encoding}/terms/proposition_table.omg as propositions;

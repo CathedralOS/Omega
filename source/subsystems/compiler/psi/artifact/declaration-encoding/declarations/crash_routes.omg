@@ -1,355 +1,305 @@
-/*
-1:1 Omega port of `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/crash_routes.rs`.
-Canonical crash cause/guard ordering checks and wire round-trip codecs with exact
-wire tags (`1 => Trap`, `2 => Abort`; `0 => Truth`, `1 => Predicate`).
-*/
+// CrashRouteBucket lists in callable, machine and operation contracts.
+// Retain the previous proposition in the original bytes. Every predicate
+// goes through the same postorder table reader as a contract clause.
+use terms/order.omg;
+use wire.omg;
+use tags.omg;
+use error.omg as codec;
+use {wire}/record_views.omg as views;
+use terms/proposition_table.omg as propositions;
 
-use error.omg as err;
-use wire.omg as w;
-
-public const CRASH_CAUSE_TRAP: u8 = 1u8;
-public const CRASH_CAUSE_ABORT: u8 = 2u8;
-
-public const GUARD_TRUTH: u8 = 0u8;
-public const GUARD_PREDICATE: u8 = 1u8;
-
-public const CR_MAX_BUCKETS: u64 = 4u64;
-public const CR_MAX_GUARDS: u64 = 16u64;
-
-public data CrashGuardSpec [copy] {
-    tag: u8;
-    predicate_key: u64;
+// Each conditional bucket consumes its predicates, in order, from the
+// concatenated terminal proposition tables supplied to write. Truth is
+// an alternative on its own, never an empty list of predicates.
+public data Alternatives [copy] {
+    case Truth;
+    case Predicates(count: u32);
 }
 
-public data CrashBucketSpec [copy] {
+public data Bucket [copy] {
     cause: u8;
-    guards_start: u32;
-    guards_len: u32;
+    alternatives: Alternatives;
 }
 
-public data CrashRouteTable {
-    buckets: [CrashBucketSpec; 4];
-    buckets_len: u64;
-    guards: [CrashGuardSpec; 16];
-    guards_len: u64;
-}
+public machine write(
+    writer: @mutable |wire|::WireWriter,
+    out: @mutable [u8],
+    routes: @[Bucket],
+    predicates: @[u8]
+) -> u8 {
+    let status: u8 = |wire|::write_len(writer, out, routes.length);
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    match status == |codec|::CODEC_OK {
+        false -> status,
+        true -> emit(writer, out, routes, @mutable reader, predicates, 0, 0)
+    }
 
-machine cr_guard_lt(
-    left: CrashGuardSpec,
-    right: CrashGuardSpec
-) -> bool8
-    reaches none {
-    transition left.tag != right.tag {
-        true -> {
-            left.tag < right.tag
-        },
-        _ -> {
-            left.predicate_key < right.predicate_key
+    machine emit(
+        writer: @mutable |wire|::WireWriter,
+        out: @mutable [u8],
+        routes: @[Bucket],
+        reader: @mutable |wire|::WireReader,
+        predicates: @[u8],
+        i: u64,
+        previous: u8
+    ) -> u8
+        requires i <= routes.length
+        terminates by routes.length - i {
+        transition i < routes.length {
+            false ->
+                match reader.offset == predicates.length {
+                    true -> |codec|::CODEC_OK,
+                    false -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER
+                },
+            true -> {
+                let bucket: Bucket = routes[i];
+                let cause: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(bucket.cause);
+                transition {
+                    cause.status != |codec|::CODEC_OK -> cause.status,
+                    cause.value <= previous -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                    _ -> {
+                        let written: u8 = |wire|::write_u8(writer, out, cause.value);
+                        let status: u8 = match written == |codec|::CODEC_OK {
+                            false -> written,
+                            true -> write_alternatives(writer, out, bucket.alternatives, reader, predicates)
+                        };
+                        transition status == |codec|::CODEC_OK {
+                            false -> status,
+                            true -> emit(writer, out, routes, reader, predicates, i + 1, cause.value)
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-machine cr_guards_strictly_inc(
-    tbl: @CrashRouteTable,
-    guard_index: u64,
-    guard_end: u64,
-    has_previous: bool8,
-    previous: CrashGuardSpec
-) -> bool8
-    requires guard_index <= guard_end && guard_end <= CR_MAX_GUARDS
-    reaches none
-    terminates by guard_end - guard_index {
-    transition guard_index < guard_end {
-        true -> {
-            let current: CrashGuardSpec = tbl.guards[guard_index];
-            let valid_tag: bool8 = current.tag == GUARD_TRUTH || current.tag == GUARD_PREDICATE;
-            transition !valid_tag || (has_previous && !cr_guard_lt(previous, current)) {
-                true -> false,
-                _ -> cr_guards_strictly_inc(tbl, guard_index + 1u64, guard_end, true, current)
+machine write_alternatives(
+    writer: @mutable |wire|::WireWriter,
+    out: @mutable [u8],
+    alternatives: Alternatives,
+    reader: @mutable |wire|::WireReader,
+    predicates: @[u8]
+) -> u8 {
+    match alternatives {
+        Alternatives::Truth -> {
+            let status: u8 = |wire|::write_u32(writer, out, 1);
+            match status == |codec|::CODEC_OK {
+                false -> status,
+                true -> |wire|::write_u8(writer, out, |tags|::CRASH_GUARD_TRUTH)
             }
         },
-        _ -> true
-    }
-}
-
-machine cr_check_buckets(
-    tbl: @CrashRouteTable,
-    bucket_count: u64,
-    bucket_index: u64,
-    has_previous: bool8,
-    previous_cause: u8
-) -> bool8
-    requires bucket_count <= CR_MAX_BUCKETS && tbl.guards_len <= CR_MAX_GUARDS && bucket_index <= bucket_count
-    reaches none
-    terminates by bucket_count - bucket_index {
-    transition bucket_index < bucket_count {
-        true -> {
-            let bucket: CrashBucketSpec = tbl.buckets[bucket_index];
-            let valid_cause: bool8 = bucket.cause == CRASH_CAUSE_TRAP || bucket.cause == CRASH_CAUSE_ABORT;
-            let guard_start: u64 = bucket.guards_start as u64;
-            let guard_count: u64 = bucket.guards_len as u64;
-            let guard_end: u64 = guard_start + guard_count;
-            transition !valid_cause || (has_previous && bucket.cause <= previous_cause) || guard_count == 0u64 || guard_start >= CR_MAX_GUARDS
-                    || guard_end > tbl.guards_len {
-                true -> false,
-                _ -> {
-                    let first_guard: CrashGuardSpec = tbl.guards[guard_start];
-                    let truth_rule_ok: bool8 = first_guard.tag != GUARD_TRUTH || guard_count == 1u64;
-                    transition truth_rule_ok && cr_guards_strictly_inc(tbl, guard_start, guard_end, false, first_guard) {
-                        true -> cr_check_buckets(tbl, bucket_count, bucket_index + 1u64, true, bucket.cause),
-                        _ -> false
+        Alternatives::Predicates { count } ->
+            match count == 0 {
+                true -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                false -> {
+                    let status: u8 = |wire|::write_u32(writer, out, count);
+                    match status == |codec|::CODEC_OK {
+                        false -> status,
+                        true -> write_predicates(writer, out, reader, predicates, count, |propositions|::Statement { .. })
                     }
                 }
             }
-        },
-        _ -> true
     }
 }
 
-public machine crash_routes_are_canonical(
-    tbl: @CrashRouteTable
-) -> bool8
-    reaches none {
-    transition tbl.buckets_len > CR_MAX_BUCKETS || tbl.guards_len > CR_MAX_GUARDS {
-        true -> false,
-        _ -> cr_check_buckets(tbl, tbl.buckets_len, 0u64, false, 0u8)
-    }
-}
-
-machine cr_encode_guards(
-    tbl: @CrashRouteTable,
-    writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
-    guard_index: u64,
-    guard_end: u64
+machine write_predicates(
+    writer: @mutable |wire|::WireWriter,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    predicates: @[u8],
+    remaining: u32,
+    previous: |propositions|::Statement
 ) -> u8
-    requires guard_index <= guard_end && guard_end <= CR_MAX_GUARDS
-    reaches none
-    terminates by guard_end - guard_index {
-    transition guard_index < guard_end {
-        true -> {
-            let guard_spec: CrashGuardSpec = tbl.guards[guard_index];
-            let st1: u8 = |w|::write_u8(writer, buf, guard_spec.tag);
-            transition st1 != |err|::CODEC_OK {
-                true -> st1,
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let start: u64 = reader.offset;
+            let current: |propositions|::Statement = read_predicate(reader, predicates, previous);
+            let end: u64 = reader.offset;
+            transition {
+                current.status != |codec|::CODEC_OK -> current.status,
+                end <= start || end > predicates.length -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
-                    transition guard_spec.tag == GUARD_PREDICATE {
-                        true -> {
-                            let st2: u8 = |w|::write_u64(writer, buf, guard_spec.predicate_key);
-                            transition st2 != |err|::CODEC_OK {
-                                true -> st2,
-                                _ -> cr_encode_guards(tbl, writer, buf, guard_index + 1u64, guard_end)
-                            }
-                        },
-                        _ -> cr_encode_guards(tbl, writer, buf, guard_index + 1u64, guard_end)
+                    let tag: u8 = |wire|::write_u8(writer, out, |tags|::CRASH_GUARD_PREDICATE);
+                    let status: u8 = match tag == |codec|::CODEC_OK {
+                        false -> tag,
+                        true -> |wire|::write_bytes(writer, out, @predicates[start..end])
+                    };
+                    transition status == |codec|::CODEC_OK {
+                        false -> status,
+                        true -> write_predicates(writer, out, reader, predicates, remaining - 1, current)
                     }
                 }
             }
-        },
-        _ -> |err|::CODEC_OK
+        }
     }
 }
 
-machine cr_encode_buckets(
-    tbl: @CrashRouteTable,
-    writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
-    bucket_count: u64,
-    bucket_index: u64
-) -> u8
-    requires bucket_count <= CR_MAX_BUCKETS && tbl.guards_len <= CR_MAX_GUARDS && bucket_index <= bucket_count
-    reaches none
-    terminates by bucket_count - bucket_index {
-    transition bucket_index < bucket_count {
+machine read_predicate(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    previous: |propositions|::Statement
+) -> |propositions|::Statement {
+    let predicate: |propositions|::Statement = |propositions|::read(reader, bytes);
+    let status: u8 = |order|::validate(bytes, predicate);
+    match {
+        status != |codec|::CODEC_OK -> |propositions|::Statement { status: status, .. },
+        previous.rows != 0 && !ordered(bytes, previous, predicate) -> |propositions|::Statement { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, .. },
+        _ -> predicate
+    }
+}
+
+public machine read(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadU64Result {
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
+    match count.status == |codec|::CODEC_OK {
+        false -> count,
         true -> {
-            let bucket: CrashBucketSpec = tbl.buckets[bucket_index];
-            let guard_start: u64 = bucket.guards_start as u64;
-            let guard_count: u64 = bucket.guards_len as u64;
-            let guard_end: u64 = guard_start + guard_count;
-            transition guard_start <= guard_end && guard_end <= tbl.guards_len {
-                true -> {
-                    let st1: u8 = |w|::write_u8(writer, buf, bucket.cause);
-                    transition st1 != |err|::CODEC_OK {
-                        true -> st1,
+            let status: u8 = buckets(reader, bytes, count.value, 0);
+            match status == |codec|::CODEC_OK {
+                true -> count,
+                false -> |wire|::ReadU64Result { status: status, value: 0 }
+            }
+        }
+    }
+}
+
+machine buckets(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64,
+    previous: u8
+) -> u8
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let cause: |wire|::ReadU8Result = read_bucket(reader, bytes);
+            transition {
+                cause.status != |codec|::CODEC_OK -> cause.status,
+                cause.value <= previous -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> buckets(reader, bytes, remaining - 1, cause.value)
+            }
+        }
+    }
+}
+
+public machine read_bucket(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadU8Result {
+    let raw_cause: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match raw_cause.status != |codec|::CODEC_OK {
+        true -> raw_cause,
+        false -> {
+            let cause: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(raw_cause.value);
+            transition {
+                cause.status != |codec|::CODEC_OK -> cause,
+                _ -> {
+                    let guard_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+                    transition {
+                        guard_count.status != |codec|::CODEC_OK -> |wire|::ReadU8Result { status: guard_count.status, value: 0u8 },
+                        guard_count.value == 0u64 -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u8 },
                         _ -> {
-                            let st2: u8 = |w|::write_len(writer, buf, guard_count);
-                            transition st2 != |err|::CODEC_OK {
-                                true -> st2,
-                                _ -> {
-                                    let st3: u8 = cr_encode_guards(tbl, writer, buf, guard_start, guard_end);
-                                    transition st3 != |err|::CODEC_OK {
-                                        true -> st3,
-                                        _ -> cr_encode_buckets(tbl, writer, buf, bucket_count, bucket_index + 1u64)
-                                    }
-                                }
-                            }
+                            let guards_status: u8 = guards(reader, bytes, guard_count.value, |propositions|::Statement { .. });
+                            |wire|::ReadU8Result { status: guards_status, value: cause.value }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine guards(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64,
+    previous: |propositions|::Statement
+) -> u8
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let guard: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                guard.status != |codec|::CODEC_OK -> guard.status,
+                guard.value == |tags|::CRASH_GUARD_TRUTH ->
+                    match remaining == 1 && previous.rows == 0 {
+                        true -> |codec|::CODEC_OK,
+                        false -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER
+                    },
+                guard.value == |tags|::CRASH_GUARD_PREDICATE -> {
+                    let predicate: |propositions|::Statement = read_predicate(reader, bytes, previous);
+                    transition {
+                        predicate.status != |codec|::CODEC_OK -> predicate.status,
+                        _ -> guards(reader, bytes, remaining - 1, predicate)
                     }
                 },
-                _ -> |err|::CODEC_ERR_NON_CANONICAL_ORDER
-            }
-        },
-        _ -> |err|::CODEC_OK
-    }
-}
-
-public machine encode_crash_route_buckets(
-    tbl: @CrashRouteTable,
-    writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8]
-) -> u8
-    reaches none {
-    transition !crash_routes_are_canonical(tbl) {
-        true -> |err|::CODEC_ERR_NON_CANONICAL_ORDER,
-        _ -> {
-            transition tbl.buckets_len <= CR_MAX_BUCKETS && tbl.guards_len <= CR_MAX_GUARDS {
-                true -> {
-                    let st0: u8 = |w|::write_len(writer, buf, tbl.buckets_len);
-                    transition st0 != |err|::CODEC_OK {
-                        true -> st0,
-                        _ -> cr_encode_buckets(tbl, writer, buf, tbl.buckets_len, 0u64)
-                    }
-                },
-                _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }
     }
 }
 
-machine cr_decode_guards(
-    reader: @mutable |w|::WireReader,
-    bytes: @[u8],
-    out: @mutable CrashRouteTable,
-    remaining_guards: u64
-) -> u8
-    requires out.guards_len <= CR_MAX_GUARDS
-    reaches none
-    terminates by remaining_guards {
-    transition remaining_guards > 0u64 {
-        true -> {
-            let r_tag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-            transition r_tag.status != |err|::CODEC_OK {
-                true -> r_tag.status,
-                _ -> {
-                    let guard_slot: u64 = out.guards_len;
-                    transition guard_slot < CR_MAX_GUARDS {
-                        true -> {
-                            transition r_tag.value == GUARD_TRUTH {
-                                true -> {
-                                    out.guards[guard_slot] = CrashGuardSpec { tag: GUARD_TRUTH, predicate_key: 0u64 };
-                                    out.guards_len = guard_slot + 1u64;
-                                    cr_decode_guards(reader, bytes, out, remaining_guards - 1u64)
-                                },
-                                _ -> {
-                                    transition r_tag.value == GUARD_PREDICATE {
-                                        true -> {
-                                            let r_pred: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
-                                            transition r_pred.status != |err|::CODEC_OK {
-                                                true -> r_pred.status,
-                                                _ -> {
-                                                    out.guards[guard_slot] = CrashGuardSpec { tag: GUARD_PREDICATE, predicate_key: r_pred.value };
-                                                    out.guards_len = guard_slot + 1u64;
-                                                    cr_decode_guards(reader, bytes, out, remaining_guards - 1u64)
-                                                }
-                                            }
-                                        },
-                                        _ -> |err|::CODEC_ERR_INVALID_TAG
-                                    }
-                                }
-                            }
-                        },
-                        _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
-                    }
-                }
-            }
-        },
-        _ -> |err|::CODEC_OK
+// The semantic record's Proposition order differs from its wire tags.
+// The table reader has already rejected unassigned tags.
+machine rank(
+    tag: u8
+) -> u8 {
+    match tag {
+        1 -> 0,
+        2 -> 1,
+        3 -> 2,
+        4 -> 3,
+        5 -> 4,
+        6 -> 5,
+        14 -> 6,
+        15 -> 7,
+        16 -> 8,
+        11 -> 9,
+        17 -> 10,
+        13 -> 11,
+        7 -> 12,
+        10 -> 13,
+        8 -> 14,
+        9 -> 15,
+        20 -> 16,
+        21 -> 17,
+        22 -> 18,
+        23 -> 19,
+        24 -> 20,
+        26 -> 21,
+        27 -> 22,
+        25 -> 23,
+        28 -> 24,
+        29 -> 25,
+        30 -> 26,
+        _ -> 255
     }
 }
 
-machine cr_decode_buckets(
-    reader: @mutable |w|::WireReader,
+machine ordered(
     bytes: @[u8],
-    out: @mutable CrashRouteTable,
-    remaining_buckets: u64
-) -> u8
-    requires out.buckets_len <= CR_MAX_BUCKETS && out.guards_len <= CR_MAX_GUARDS
-    reaches none
-    terminates by remaining_buckets {
-    transition remaining_buckets > 0u64 {
-        true -> {
-            let r_cause: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-            transition r_cause.status != |err|::CODEC_OK {
-                true -> r_cause.status,
-                _ -> {
-                    transition r_cause.value != CRASH_CAUSE_TRAP && r_cause.value != CRASH_CAUSE_ABORT {
-                        true -> |err|::CODEC_ERR_INVALID_TAG,
-                        _ -> {
-                            let r_glen: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
-                            transition r_glen.status != |err|::CODEC_OK {
-                                true -> r_glen.status,
-                                _ -> {
-                                    let bucket_slot: u64 = out.buckets_len;
-                                    let guard_start: u32 = out.guards_len as u32;
-                                    transition bucket_slot < CR_MAX_BUCKETS && r_glen.value <= CR_MAX_GUARDS {
-                                        true -> {
-                                            let st_g: u8 = cr_decode_guards(reader, bytes, out, r_glen.value);
-                                            transition st_g != |err|::CODEC_OK {
-                                                true -> st_g,
-                                                _ -> {
-                                                    out.buckets[bucket_slot] = CrashBucketSpec {
-                                                        cause: r_cause.value,
-                                                        guards_start: guard_start,
-                                                        guards_len: r_glen.value as u32
-                                                    };
-                                                    out.buckets_len = bucket_slot + 1u64;
-                                                    transition out.guards_len <= CR_MAX_GUARDS {
-                                                        true -> cr_decode_buckets(reader, bytes, out, remaining_buckets - 1u64),
-                                                        _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    left: |propositions|::Statement,
+    right: |propositions|::Statement
+) -> bool8 {
+    match {
+        left.tag != right.tag -> rank(left.tag) < rank(right.tag),
+        left.start >= left.end || right.start >= right.end || left.end > bytes.length || right.end > bytes.length -> false,
+        left.tag == 3 -> {
+            mutable a: |wire|::WireReader = |wire|::WireReader { offset: left.start + 1 };
+            mutable b: |wire|::WireReader = |wire|::WireReader { offset: right.start + 1 };
+            let first: |wire|::ReadU64Result = |wire|::read_id(@mutable a, bytes);
+            let second: |wire|::ReadU64Result = |wire|::read_id(@mutable b, bytes);
+            first.status == |codec|::CODEC_OK && second.status == |codec|::CODEC_OK && first.value < second.value
         },
-        _ -> |err|::CODEC_OK
-    }
-}
-
-public machine decode_crash_route_buckets(
-    bytes: @[u8],
-    out: @mutable CrashRouteTable
-) -> u8
-    reaches none {
-    out.buckets_len = 0u64;
-    out.guards_len = 0u64;
-    mutable reader: |w|::WireReader = |w|::reader_new();
-    let r_count: |w|::ReadU64Result = |w|::read_bounded_count(@mutable reader, bytes, 2u64);
-    transition r_count.status != |err|::CODEC_OK {
-        true -> r_count.status,
-        _ -> {
-            let st: u8 = cr_decode_buckets(@mutable reader, bytes, out, r_count.value);
-            transition st != |err|::CODEC_OK {
-                true -> st,
-                _ -> {
-                    transition |w|::reader_remaining(@reader, bytes) != 0u64 {
-                        true -> |err|::CODEC_ERR_TRAILING_BYTES,
-                        _ -> {
-                            transition crash_routes_are_canonical(out) {
-                                true -> |err|::CODEC_OK,
-                                _ -> |err|::CODEC_ERR_NON_CANONICAL_ORDER
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        // Compound propositions additionally require semantic operand
+        // ordering. Framing can reject repeated tables without rebuilding them.
+        _ -> !|views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: left.start, length: left.end - left.start }, @bytes[right.start..right.end])
     }
 }

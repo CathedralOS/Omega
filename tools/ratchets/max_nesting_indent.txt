@@ -745,7 +745,6 @@
 56 source/subsystems/compiler/psi/artifact/codec/publication/machine_signatures.omg
 60 source/subsystems/compiler/psi/artifact/codec/publication/service_sections.omg
 88 source/subsystems/compiler/psi/artifact/codec/publication/synchronization.omg
-56 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/crash_routes.omg
 124 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/invocations.omg
 60 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/places.omg
 92 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/results_dispatch.omg

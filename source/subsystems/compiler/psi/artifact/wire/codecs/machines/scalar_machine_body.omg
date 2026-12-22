@@ -653,14 +653,6 @@ public machine write_integer_constant(
     |row_writer|::write_integer_constant(out, offset, op)
 }
 
-public machine write_crash_routes(
-    out: @mutable [u8],
-    start: |codec_bytes|::WriteResult,
-    crash_mask: u8
-) -> |codec_bytes|::WriteResult {
-    |row_writer|::write_crash_routes(out, start, crash_mask)
-}
-
 // Erased arguments are empty. Unit calls also carry empty structural
 // argument and claim transfer lists before the requirement IDs.
 public machine write_call_tail(

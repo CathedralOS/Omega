@@ -11,7 +11,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
-use {psi_artifact_wire}/codecs/proofs/crash_routes.omg as routes;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;

@@ -21,7 +21,7 @@ use {interpreter_host_imports}/hosted_entry_and_execution.omg as hosted;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {interpreter_scalar_array_init_loans}/ieee_binary16.omg as f16;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {psi_artifact_wire}/codecs/proofs/crash_routes.omg as routes;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;

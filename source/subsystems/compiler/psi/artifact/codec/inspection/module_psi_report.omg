@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use publication/canonical_publish.omg as canon;
 // Pure byte-buffer inspection report formatter for validated Terminal Psi
 // modules (`module_inspection::ModuleSummary` + `ModuleCatalogTables`).
@@ -3107,89 +3108,6 @@ machine skip_structural_parameters_list(
     }
 }
 
-machine skip_crash_route_guards_loop(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    guard_idx: u64,
-    guard_count: u64
-) -> u8
-    requires guard_idx <= guard_count
-    terminates by guard_count - guard_idx {
-    match guard_idx == guard_count {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                tag.status != |codec|::CODEC_OK -> tag.status,
-                tag.value == |tags|::CRASH_GUARD_TRUTH ->
-                    match guard_idx == 0u64 && guard_count == 1u64 {
-                        true -> |codec|::CODEC_OK,
-                        false -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER
-                    },
-                tag.value == |tags|::CRASH_GUARD_PREDICATE -> {
-                    let pred_s: u8 = |callable_contract|::decode_proposition_stream(reader, bytes);
-                    match pred_s != |codec|::CODEC_OK {
-                        true -> pred_s,
-                        false -> skip_crash_route_guards_loop(reader, bytes, guard_idx + 1u64, guard_count)
-                    }
-                },
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
-            }
-        }
-    }
-}
-
-machine skip_crash_route_buckets_loop(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining: u64,
-    has_previous: bool8,
-    previous_cause: u8
-) -> u8
-    terminates by remaining {
-    match remaining == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let raw_cause: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            match raw_cause.status != |codec|::CODEC_OK {
-                true -> raw_cause.status,
-                false -> {
-                    let cause: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(raw_cause.value);
-                    transition {
-                        cause.status != |codec|::CODEC_OK -> cause.status,
-                        has_previous && cause.value <= previous_cause -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                        _ -> {
-                            let guard_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                            transition {
-                                guard_count.status != |codec|::CODEC_OK -> guard_count.status,
-                                guard_count.value == 0u64 -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                                _ -> {
-                                    let gs: u8 = skip_crash_route_guards_loop(reader, bytes, 0u64, guard_count.value);
-                                    match gs != |codec|::CODEC_OK {
-                                        true -> gs,
-                                        false -> skip_crash_route_buckets_loop(reader, bytes, remaining - 1u64, true, cause.value)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine skip_crash_routes_list(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match count.status != |codec|::CODEC_OK {
-        true -> count.status,
-        false -> skip_crash_route_buckets_loop(reader, bytes, count.value, false, 0u8)
-    }
-}
-
 machine skip_optional_crash_routes_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
@@ -3198,7 +3116,7 @@ machine skip_optional_crash_routes_list(
     transition {
         flag.status != |codec|::CODEC_OK -> flag.status,
         !flag.value -> |codec|::CODEC_OK,
-        _ -> skip_crash_routes_list(reader, bytes)
+        _ -> |routes|::read(reader, bytes).status
     }
 }
 
@@ -4296,7 +4214,7 @@ machine scan_contract_report_offsets(
                                             };
                                             // 26. crash_routes
                                             let cr_s: u8 = match cec_s == |codec|::CODEC_OK {
-                                                true -> skip_crash_routes_list(@mutable reader, bytes),
+                                                true -> |routes|::read(@mutable reader, bytes).status,
                                                 false -> cec_s
                                             };
                                             match cr_s != |codec|::CODEC_OK {
@@ -7476,7 +7394,7 @@ machine write_single_operation(
                                 false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
                             };
                             let cr_s: u8 = match req_s == |codec|::CODEC_OK {
-                                true -> skip_crash_routes_list(reader, bytes),
+                                true -> |routes|::read(reader, bytes).status,
                                 false -> req_s
                             };
                             match cr_s == |codec|::CODEC_OK {

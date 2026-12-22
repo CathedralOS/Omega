@@ -2,7 +2,7 @@
 // of `module_wire.rs` lines 218-232 (positive non-empty rows, empty fast paths,
 // exact offset framing, and negative rejections).
 
-use codecs/proofs/crash_routes.omg as routes;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use codecs/sections/contracts/proof_and_crash_catalog.omg as catalog;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
