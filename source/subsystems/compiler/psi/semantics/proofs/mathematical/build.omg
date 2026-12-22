@@ -1,3 +1,4 @@
+use typing/integer_signatures_test.omg as integer_tests;
 use typing/inductive_blocks_test.omg as block_tests;
 use {omega}/build/dependency.omg;
 use term/quotient_and_levels/quotient_and_levels_test.omg as quotient_tests;
@@ -16,12 +17,12 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/binary" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "term/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/bitwise_and_binary_bridge" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/division_and_remainder" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/ieee_and_bitwise_arithmetic" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/integer_arithmetic" }));
     _ = builder.tests.group::<|quotient_tests|::QuotientAndLevelsTests::run>();
     _ = builder.tests.group::<|remap_tests|::TermRemapTests::run>();
     _ = builder.tests.group::<|block_tests|::InductiveBlockTests::run>();
+    _ = builder.tests.group::<|integer_tests|::IntegerSignatureTests::run>();
     _ = builder.tests.group::<|mtest|::PsiMathematicalKernelTests::run>();
     _ = builder.tests.group::<|sttest|::SignatureTablesTests::run>();
     _ = builder.tests.group::<|seqtest|::StructuralEqualityTests::run>();

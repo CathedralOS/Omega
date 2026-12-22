@@ -1,0 +1,214 @@
+use {psi_mathematical_integer_arithmetic}/integer_theory.omg as theory;
+use proof_evidence/signature_and_proof_evidence.omg as spe;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as ints;
+use {psi_mathematical_term_arena}/levels.omg as lv;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use typing/typing_and_conversion.omg as tc;
+use typing/inductive_blocks_test.omg as blocks;
+
+public trait IntegerSignatureTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    value: bool8
+)
+    crashes? Trap {
+    transition value {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_verify_division_laws_and_signed_examples()
+    satisfies IntegerSignatureTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 184];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_integer_wrap_laws(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(|theory|::ensure_integer_floor_div_laws(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    let core: |ints|::IntegerCore = theory.core;
+    let ops: |ints|::IntegerDivOps = theory.div_ops;
+    let integer: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_type);
+    let zero: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_zero);
+    let one: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_one);
+    let minus_one: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_neg_one);
+    let minus_two: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_neg_two);
+    let two: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, one);
+    let three: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, two);
+    let minus_three: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_pred, minus_two);
+    // Non-exact division in each sign quadrant and the total zero-divisor rule.
+    pair(@mutable arena, @mutable terms[..], @mutable decls[..], ops, integer, three, two, one, one);
+    pair(@mutable arena, @mutable terms[..], @mutable decls[..], ops, integer, minus_three, two, minus_one, minus_one);
+    pair(@mutable arena, @mutable terms[..], @mutable decls[..], ops, integer, three, minus_two, minus_one, one);
+    pair(@mutable arena, @mutable terms[..], @mutable decls[..], ops, integer, minus_three, minus_two, one, minus_one);
+    pair(@mutable arena, @mutable terms[..], @mutable decls[..], ops, integer, minus_three, zero, zero, minus_three);
+    let floor_value: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], ops.int_floor_div, minus_three, two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, floor_value, minus_two);
+    let range: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], ops.int_wrap_range, zero, two);
+    let wrapped: u32 = |ints|::term_apply(@mutable arena, @mutable terms[..], range, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, wrapped, one);
+    mutable levels: [|lv|::LevelNode; 1024];
+    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    levels[0] = initial[0];
+    levels[1] = initial[1];
+    levels[2] = initial[2];
+    mutable checked_entries: [|tw|::SignatureEntry; 184];
+    let n: u64 = arena.term_count;
+    transition n <= 131072 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let len: u32 = n as u32;
+            require_true(arena.declaration_count == 184);
+            let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                len,
+                @decls[..184],
+                0,
+                @mutable levels[..],
+                3,
+                @mutable checked_entries[..]
+            );
+            require_true(all.status == |tc|::TYPE_OK);
+            // The previous equation proves a different result. Recheck only
+            // the final declaration against the verified prefix.
+            decls[183].body = decls[182].body;
+            let forged: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                all.term_len,
+                @decls[..],
+                183,
+                @mutable levels[..],
+                all.level_len,
+                @mutable checked_entries[..]
+            );
+            require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 183);
+        }
+    }
+
+    machine pair(
+        arena: @mutable |ints|::IntegerProofState,
+        terms: @mutable [|tw|::TermNode],
+        decls: @mutable [|tw|::Declaration],
+        ops: |ints|::IntegerDivOps,
+        integer: u32,
+        x: u32,
+        d: u32,
+        q: u32,
+        r: u32
+    ) {
+        let quotient: u32 = |ints|::term_apply2(arena, terms, ops.int_quot, x, d);
+        let remainder: u32 = |ints|::term_apply2(arena, terms, ops.int_rem, x, d);
+        equation(arena, terms, decls, integer, quotient, q);
+        equation(arena, terms, decls, integer, remainder, r)
+    }
+
+    machine equation(
+        arena: @mutable |ints|::IntegerProofState,
+        terms: @mutable [|tw|::TermNode],
+        decls: @mutable [|tw|::Declaration],
+        integer: u32,
+        actual: u32,
+        expected: u32
+    ) {
+        let statement: u32 = |ints|::term_id(arena, terms, integer, actual, expected);
+        let proof: u32 = |ints|::term_refl(arena, terms, integer, expected);
+        _ = |ints|::arena_push_declaration(
+            arena,
+            decls,
+            |tw|::Declaration {
+                ty: statement,
+                has_body: true,
+                body: proof,
+                kind: |tw|::DeclarationKind::Ordinary,
+                ..
+            }
+        );
+    }
+}
+
+public machine test_verify_integer_theory()
+    satisfies IntegerSignatureTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 168];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_standard_integer_theory(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    mutable levels: [|lv|::LevelNode; 1024];
+    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    levels[0] = initial[0];
+    levels[1] = initial[1];
+    levels[2] = initial[2];
+    mutable checked_entries: [|tw|::SignatureEntry; 168];
+    let n: u64 = arena.term_count;
+    transition n <= 131072 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let len: u32 = n as u32;
+            require_true(arena.declaration_count == 168);
+            let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                len,
+                @decls[..168],
+                0,
+                @mutable levels[..],
+                3,
+                @mutable checked_entries[..]
+            );
+            require_true(all.status == |tc|::TYPE_OK);
+            // A closed, in-scope term is no substitute for a proof. Use
+            // the theorem statement as its own evidence at the first law.
+            decls[28].body = decls[28].ty;
+            let forged: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                len,
+                @decls[..29],
+                0,
+                @mutable levels[..],
+                3,
+                @mutable checked_entries[..]
+            );
+            require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 28);
+        }
+    }
+}

@@ -1,4 +1,3 @@
-use {psi_mathematical_integer_arithmetic}/integer_theory.omg as theory;
 use {psi_mathematical_term_arena}/builder.omg as b;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use proof_evidence/signature_and_proof_evidence.omg as spe;
@@ -420,7 +419,7 @@ public machine test_integer_recursor_types()
     }
 }
 
-machine verify_signature(
+public machine verify_signature(
     terms: @mutable [|tw|::TermNode],
     len: u32,
     decls: @[|tw|::Declaration],
@@ -690,66 +689,6 @@ public machine test_indexed_mutual_recursion_under_a_function()
                 @mutable signature[..]
             );
             require_true(bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && bad.failed_decl == 6);
-        }
-    }
-}
-
-public machine test_verify_integer_theory()
-    satisfies InductiveBlockTests::run
-    crashes? Trap {
-    mutable terms: [|tw|::TermNode; 131072];
-    mutable decls: [|tw|::Declaration; 168];
-    mutable slots: [|rm|::RemapSlot; 512];
-    mutable work: [|tw|::RemapFrame; 320];
-    mutable arena: |ints|::IntegerProofState;
-    mutable theory: |ints|::IntegerTheory;
-    |ints|::integer_arena_init(@mutable arena, terms.length);
-    |ints|::integer_theory_reset(@mutable theory);
-    require_true(|theory|::ensure_standard_integer_theory(
-        @mutable arena,
-        @mutable terms[..],
-        @mutable slots[..],
-        @mutable work[..],
-        @mutable decls[..],
-        @mutable theory
-    ));
-    mutable levels: [|lv|::LevelNode; 1024];
-    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
-    levels[0] = initial[0];
-    levels[1] = initial[1];
-    levels[2] = initial[2];
-    mutable checked_entries: [|tw|::SignatureEntry; 168];
-    let n: u64 = arena.term_count;
-    transition n <= 131072 {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            let len: u32 = n as u32;
-            require_true(arena.declaration_count == 168);
-            let all: |spe|::SignatureCheckResult = verify_signature(
-                @mutable terms[..],
-                len,
-                @decls[..168],
-                0,
-                @mutable levels[..],
-                3,
-                @mutable checked_entries[..]
-            );
-            require_true(all.status == |tc|::TYPE_OK);
-            // A closed, in-scope term is no substitute for a proof. Use
-            // the theorem statement as its own evidence at the first law.
-            decls[28].body = decls[28].ty;
-            let forged: |spe|::SignatureCheckResult = verify_signature(
-                @mutable terms[..],
-                len,
-                @decls[..29],
-                0,
-                @mutable levels[..],
-                3,
-                @mutable checked_entries[..]
-            );
-            require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 28);
         }
     }
 }

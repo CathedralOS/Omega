@@ -1,0 +1,94 @@
+// Evidence for the two signs of an integer.
+use integer_core_and_order.omg as ico;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+
+machine nonneg_ne_negsucc(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    core: |ico|::IntegerCore,
+    a: u32,
+    neg_b: u32,
+    eq: u32
+) -> u32 {
+    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
+    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
+    let irec1: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ONE);
+    let empty_type: u32 = |ico|::term_empty(arena, terms);
+    let box_empty: u32 = |ico|::term_box(arena, terms, empty_type);
+    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
+    let sort_type: u32 = |ico|::term_sort_type(arena, terms, 0);
+    let m: u32 = |ico|::term_lambda(arena, terms, integer, sort_type);
+    let two_type: u32 = |ico|::term_two(arena, terms);
+    let ok: u32 = |ico|::term_lambda(arena, terms, natural, two_type);
+    let bad: u32 = |ico|::term_lambda(arena, terms, natural, box_empty);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec1, m, ok, bad, bound_0);
+    let is_nonneg_prop: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
+    let na: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, a);
+    let nb: u32 = |ico|::term_apply1(arena, terms, core.int_negsucc, neg_b);
+    let two_zero: u32 = |ico|::term_two_zero(arena, terms);
+    let boxed_absurd: u32 = |ico|::proof_transport(arena, terms, memo, work, integer, is_nonneg_prop, na, nb, eq, two_zero);
+    let box_motive: u32 = |ico|::term_lambda(arena, terms, box_empty, empty_type);
+    let box_body: u32 = |ico|::term_lambda(arena, terms, empty_type, bound_0);
+    let box_elim: u32 = |ico|::term_box_elim(arena, terms, box_motive, box_body, boxed_absurd);
+    box_elim
+}
+
+public machine zero_le_negsucc_absurd(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    core: |ico|::IntegerCore,
+    order: |ico|::IntegerOrderLaws,
+    k: u32,
+    h: u32
+) -> u32 {
+    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
+    let z: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let w: u32 = |ico|::term_fst(arena, terms, h);
+    let equality: u32 = |ico|::term_snd(arena, terms, h);
+    let nw: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, w);
+    let add_zw: u32 = |ico|::term_apply2(arena, terms, core.int_add, z, nw);
+    let nk: u32 = |ico|::term_apply1(arena, terms, core.int_negsucc, k);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, nw);
+    let e1: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, add_zw, nw, apply1);
+    let nw_eq_nk: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, nw, add_zw, nk, e1, equality);
+    let derived: u32 = nonneg_ne_negsucc(arena, terms, memo, work, core, w, k, nw_eq_nk);
+    derived
+}
+
+public machine zero_le_nonneg(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    core: |ico|::IntegerCore,
+    order: |ico|::IntegerOrderLaws,
+    k: u32
+) -> u32 {
+    let z: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let nk: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, k);
+    let equality: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, nk);
+    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, nk);
+    let pair: u32 = |ico|::term_pair(arena, terms, k, equality);
+    let ascribe: u32 = |ico|::term_ascribe(arena, terms, apply2, pair);
+    ascribe
+}
+
+public machine neg_nonneg_le_zero(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    core: |ico|::IntegerCore,
+    order: |ico|::IntegerOrderLaws,
+    k: u32
+) -> u32 {
+    let z: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let nk: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, k);
+    let neg_nk: u32 = |ico|::term_apply1(arena, terms, core.int_neg, nk);
+    let equality: u32 = |ico|::term_apply1(arena, terms, order.int_add_neg_left, nk);
+    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, neg_nk, z);
+    let pair: u32 = |ico|::term_pair(arena, terms, k, equality);
+    let ascribe: u32 = |ico|::term_ascribe(arena, terms, apply2, pair);
+    ascribe
+}

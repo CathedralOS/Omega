@@ -239,11 +239,75 @@ public data IntegerPow2Laws [copy] {
 }
 
 // Lazily-emitted checked integer theory mirroring `arithmetic.rs::IntegerTheory`.
+public data IntegerDivOps [copy] {
+    nat_rem: u32;
+    nat_div: u32;
+    int_abs_nat: u32;
+    int_quot: u32;
+    int_rem: u32;
+    int_euc_mod_adjust: u32;
+    int_wrap_range: u32;
+    int_floor_div: u32;
+}
+
+public data IntegerDivLaws [copy] {
+    nat_add_zero_right: u32;
+    nat_add_succ_right: u32;
+    nat_add_comm: u32;
+    nat_div_rem_spec: u32;
+    int_quot_rem_eq: u32;
+    int_rem_nonneg: u32;
+    int_rem_nonpos: u32;
+    nat_rem_le_dividend: u32;
+    int_rem_le_upper: u32;
+    int_rem_ge_lower: u32;
+    nat_div_le_dividend: u32;
+    int_quot_le_dividend: u32;
+    int_quot_lt_dividend: u32;
+    int_div_bound_nonneg: u32;
+    int_div_bound_nonpos: u32;
+    nat_rem_lt: u32;
+    int_rem_lt_pos: u32;
+    int_rem_gt_neg_pos: u32;
+    int_rem_neg_divisor: u32;
+    int_quot_bound_pos_upper: u32;
+    int_quot_bound_pos_lower: u32;
+    int_quot_bound_neg_upper: u32;
+    int_quot_bound_neg_lower: u32;
+    int_rem_mul_zero_pos: u32;
+    int_rem_mul_zero_neg: u32;
+    int_quot_bound_pos_upper_strict: u32;
+    int_quot_bound_pos_lower_strict: u32;
+    int_quot_bound_neg_upper_strict: u32;
+    int_quot_bound_neg_lower_strict: u32;
+}
+
+public data IntegerWrapLaws [copy] {
+    int_rem_small: u32;
+    int_euc_mod_adjust_of_nonneg: u32;
+    int_wrap_range_id: u32;
+}
+
+public data IntegerFloorDivLaws [copy] {
+    int_floor_div_mul_le: u32;
+    int_floor_div_lt_succ_mul: u32;
+    int_floor_div_lower: u32;
+    int_floor_div_upper: u32;
+}
+
 public data IntegerTheory [copy] {
     has_core: bool8;
     core: IntegerCore;
     has_order_laws: bool8;
     order_laws: IntegerOrderLaws;
+    has_div_laws: bool8;
+    div_laws: IntegerDivLaws;
+    has_wrap_laws: bool8;
+    wrap_laws: IntegerWrapLaws;
+    has_floor_div_laws: bool8;
+    floor_div_laws: IntegerFloorDivLaws;
+    has_div_ops: bool8;
+    div_ops: IntegerDivOps;
     has_compare_ops: bool8;
     compare_ops: IntegerCompareOps;
     has_compare_laws: bool8;
@@ -314,6 +378,10 @@ public machine integer_theory_reset(
     theory.has_core = false;
     theory.has_order_laws = false;
     theory.has_compare_ops = false;
+    theory.has_div_laws = false;
+    theory.has_wrap_laws = false;
+    theory.has_floor_div_laws = false;
+    theory.has_div_ops = false;
     theory.has_compare_laws = false;
     theory.has_clamp_laws = false;
     theory.has_mul_laws = false;
