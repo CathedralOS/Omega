@@ -20,12 +20,52 @@ pub(crate) fn establish(
         .transport
         .place_aliasing
         .is_deferred_establish(row.operation, established.place)
+        || builder
+            .transport
+            .place_aliasing
+            .is_direct_zero_store_establish(row.operation, established.place)
     {
         builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
             .work
             .extend(row.work.iter().cloned());
+        return Ok(());
+    }
+    if builder
+        .transport
+        .place_aliasing
+        .is_direct_indirect_return_record(row.operation, established.place)
+        && let Some(result_pointer) = builder.transport.result_pointer
+        && let Some(destination) = source
+            .structural
+            .as_ref()
+            .and_then(|signature| signature.result.as_ref())
+            .map(|returned| returned.place)
+    {
+        let before = builder.instructions.len();
+        if shape.byte_size != 0 {
+            zero_home(
+                source,
+                row,
+                builder,
+                established,
+                destination,
+                result_pointer,
+                shape.byte_size,
+            )?;
+        }
+        if builder.instructions.len() == before {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+        }
+        builder
+            .transport
+            .pointers
+            .push((established.place, result_pointer));
         return Ok(());
     }
     let slot = builder.transport.push_structural_local_slot(
@@ -41,49 +81,69 @@ pub(crate) fn establish(
             .place_aliasing
             .is_overwritten_before_read(row.operation, established.place)
     {
-        let max_width = super::super::zero_fill::vector_zero_max_width(builder);
-        let (inline_max_bytes, inline_max_stores) = if max_width >= 16 {
-            (
-                super::super::zero_fill::INLINE_HOME_MAX_BYTES,
-                super::super::zero_fill::INLINE_VECTOR_MAX_STORES,
-            )
-        } else {
-            (extent_copy::INLINE_MAX_BYTES, INLINE_MAX_LEAF_STORES)
-        };
-        let leaf_stores = (shape.byte_size <= inline_max_bytes)
-            .then(|| {
-                crate::instruction_selection::selection::zeroed_structural_input::storage(
-                    source,
-                    established,
-                )
-                .map(|stores| coalesce_leaf_stores_with_max(stores, max_width))
-            })
-            .flatten()
-            .filter(|stores| stores.len() <= inline_max_stores);
-        match leaf_stores {
-            Some(stores) => super::super::zero_fill::emit_zero_chunks(
-                builder,
-                row,
-                established.place,
-                pointer,
-                &stores,
-                SelectedMemoryAccessRole::WritePlace,
-            )?,
-            None => super::super::zero_fill::whole_home(
-                builder,
-                row,
-                established.place,
-                pointer,
-                shape.byte_size,
-                SelectedMemoryAccessRole::WritePlace,
-            )?,
-        }
+        zero_home(
+            source,
+            row,
+            builder,
+            established,
+            established.place,
+            pointer,
+            shape.byte_size,
+        )?;
     }
     builder
         .transport
         .pointers
         .push((established.place, pointer));
     Ok(())
+}
+
+fn zero_home(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+    established: &terminal_psi::StructuralOperationResult,
+    destination: semantic_vocabulary::PlaceId,
+    pointer: selected_instructions::VirtualRegisterId,
+    byte_size: u32,
+) -> Result<(), SelectedInstructionError> {
+    let max_width = super::super::zero_fill::vector_zero_max_width(builder);
+    let (inline_max_bytes, inline_max_stores) = if max_width >= 16 {
+        (
+            super::super::zero_fill::INLINE_HOME_MAX_BYTES,
+            super::super::zero_fill::INLINE_VECTOR_MAX_STORES,
+        )
+    } else {
+        (extent_copy::INLINE_MAX_BYTES, INLINE_MAX_LEAF_STORES)
+    };
+    let leaf_stores = (byte_size <= inline_max_bytes)
+        .then(|| {
+            crate::instruction_selection::selection::zeroed_structural_input::storage(
+                source,
+                established,
+            )
+            .map(|stores| coalesce_leaf_stores_with_max(stores, max_width))
+        })
+        .flatten()
+        .filter(|stores| stores.len() <= inline_max_stores);
+    match leaf_stores {
+        Some(stores) => super::super::zero_fill::emit_zero_chunks(
+            builder,
+            row,
+            destination,
+            pointer,
+            &stores,
+            SelectedMemoryAccessRole::WritePlace,
+        ),
+        None => super::super::zero_fill::whole_home(
+            builder,
+            row,
+            destination,
+            pointer,
+            byte_size,
+            SelectedMemoryAccessRole::WritePlace,
+        ),
+    }
 }
 
 // Coalesce contiguous leaf zero writes into 16/8/4/2/1-byte chunks (or 8/4/2/1
@@ -583,5 +643,207 @@ mod tests {
                 .count(),
             4
         );
+    }
+
+    #[test]
+    fn direct_zero_store_elides_stack_slot_and_zeroes_parameter_in_place() {
+        let target = NativeTarget::host();
+        with_builder(target, |builder, _| {
+            let block_id = BlockId::new(1).unwrap();
+            builder.open_block = Some(OpenBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(block_id),
+                start: 0,
+            });
+            builder.next_block = 1;
+            let mut names = TerminalIdentityTableBuilder::default();
+            let u32_ty = StructuralTypeId::new(1).unwrap();
+            let arr_ty = StructuralTypeId::new(2).unwrap();
+            let u32_scalar =
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+            let types = vec![
+                StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: u32_ty,
+                    identity: names.intern("u32"),
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::PrimitiveScalar(u32_scalar),
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                },
+                StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: arr_ty,
+                    identity: names.intern("[u32; 1024]"),
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::FixedArray {
+                        element: u32_ty,
+                        length: ArrayExtent::Literal(1024),
+                    },
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                },
+            ];
+            let shape = ValueShape::integer(4096, 4);
+            let param_place = PlaceId::new(1).unwrap();
+            let zero_place = PlaceId::new(2).unwrap();
+            let param_decl = terminal_psi::StructuralParameterDeclaration {
+                position: 0,
+                place: param_place,
+                structural_type: arr_ty,
+                access: terminal_psi::StructuralAccess::MutableBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            };
+            let establish_row = LegalizedScalarInstruction {
+                operation: OperationId::new(10).unwrap(),
+                result: None,
+                kind: LegalizedScalarInstructionKind::EstablishZeroedStructural {
+                    result: StructuralOperationResult {
+                        place: zero_place,
+                        structural_type: arr_ty,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                        qualification_establishments: Vec::new(),
+                        claims: Vec::new(),
+                    },
+                    shape,
+                },
+                work: Vec::new(),
+                effect: EffectLink {
+                    input: 0,
+                    output: 1,
+                },
+                ownership: Vec::new(),
+            };
+            let store_row = LegalizedScalarInstruction {
+                operation: OperationId::new(11).unwrap(),
+                result: None,
+                kind: LegalizedScalarInstructionKind::StoreStructuralField {
+                    streaming: false,
+                    destination:
+                        operation_operands::structural_stores::StructuralWindowRoot::Parameter(
+                            param_decl.clone(),
+                        ),
+                    path: Vec::new(),
+                    field: None,
+                    value: zero_place,
+                    byte_offset: 0,
+                    shape,
+                    indices: Vec::new(),
+                },
+                work: Vec::new(),
+                effect: EffectLink {
+                    input: 1,
+                    output: 2,
+                },
+                ownership: Vec::new(),
+            };
+            let call_plan = evaluate_call_plan(
+                CallingPolicy::native_for_target(target),
+                &CallSignature {
+                    parameters: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap();
+            let function = LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan,
+                parameters: Vec::new(),
+                entry_block: block_id,
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: types.into(),
+                    parameters: Vec::new(),
+                    structural_places: Vec::new(),
+                    entry_claims: Vec::new(),
+                    block_entry_claims: Vec::new(),
+                    published_service_ceiling: Vec::new(),
+                }),
+                blocks: vec![LegalizedScalarBlock {
+                    id: block_id,
+                    parameters: Vec::new(),
+                    structural_parameters: std::sync::Arc::from([param_decl]),
+                    instructions: vec![establish_row.clone(), store_row.clone()],
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(1).unwrap(),
+                        value: LegalizedScalarReturnValue::Unit,
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 2,
+                            output: 3,
+                        },
+                        ownership: Vec::new(),
+                    }),
+                }],
+            };
+            let geometries =
+                NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
+                    .unwrap();
+            let (decl, inputs) = function.native_layout_inputs();
+            let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+            builder.transport.place_aliasing =
+                crate::instruction_selection::selection::structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(&source);
+            let param_ptr =
+                crate::instruction_selection::selection::structural::transport_register(
+                    builder,
+                    param_place,
+                    0,
+                )
+                .unwrap();
+            builder.transport.pointers.push((param_place, param_ptr));
+            establish(&source, &establish_row, builder).unwrap();
+            assert!(
+                builder.transport.local_slots.is_empty(),
+                "direct zero store must not allocate a temporary stack slot"
+            );
+            crate::instruction_selection::selection::structural::leaf_copy::reseat(
+                &source, &store_row, builder,
+            )
+            .unwrap();
+            assert!(
+                builder.transport.local_slots.is_empty(),
+                "reseat direct zero store must not allocate a temporary stack slot"
+            );
+            assert!(
+                builder
+                    .instructions
+                    .iter()
+                    .any(|inst| inst.kind == SelectedInstructionKind::ZeroBytes),
+                "expected direct ZeroBytes into parameter: {:?}",
+                builder.instructions
+            );
+            assert!(
+                !builder
+                    .instructions
+                    .iter()
+                    .any(|inst| inst.kind == SelectedInstructionKind::CopyBytes),
+                "direct zero store must not emit CopyBytes: {:?}",
+                builder.instructions
+            );
+            assert!(
+                builder.pending_provenance.is_empty(),
+                "elided establish provenance must flush onto emitted zero-store instructions"
+            );
+        });
     }
 }

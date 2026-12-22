@@ -20,6 +20,13 @@ struct DeferredLocalAlias {
     source: PlaceId,       // Immutable pointer-backed place whose address `dest` aliases.
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DirectZeroStore {
+    zeroed_place: PlaceId, // All-zero temporary place whose stack home is elided.
+    establish_op: OperationId, // `EstablishZeroedStructural` or empty `EstablishRecord` skipped at lowering.
+    store_op: OperationId, // Sole same-block `StoreStructuralField` that zeroes its destination directly.
+}
+
 // Sentinel `inst_idx` in `PlaceMentionIndex` so terminator mentions sort after all real instruction indices in a block.
 const TERMINATOR_MENTION_SITE: u32 = u32::MAX;
 
@@ -87,10 +94,15 @@ pub(crate) struct PlaceAliasingFacts {
     /// `dest` along straight-line single-predecessor blocks, so pre-store zero-fill
     /// is dead.
     overwritten_before_read: Vec<(OperationId, PlaceId)>,
-    /// `(establish_op, result_place)` pairs for `EstablishRecord` whose value flows
-    /// exclusively (optionally through deferred-local stores) into an indirect
-    /// `Return`, so it can construct directly into `result_pointer` without a local
-    /// stack copy.
+    /// Single-use all-zero temporary homes (`EstablishZeroedStructural` or empty
+    /// `EstablishRecord`) consumed exclusively by one non-streaming same-block
+    /// `StoreStructuralField`, allowing the store to zero its destination directly
+    /// in place with zero stack temporary.
+    direct_zero_stores: Vec<DirectZeroStore>,
+    /// `(establish_op, result_place)` pairs for `EstablishRecord` /
+    /// `EstablishZeroedStructural` whose value flows exclusively (optionally
+    /// through deferred-local stores) into an indirect `Return`, so it can
+    /// construct directly into `result_pointer` without a local stack copy.
     direct_indirect_return_records: Vec<(OperationId, PlaceId)>,
     /// `(copy_op, result_place)` pairs for `StructuralLeafCopy` whose unmutated
     /// result never escapes its defining block and has no memory-mutating
@@ -112,7 +124,9 @@ impl PlaceAliasingFacts {
         let mut stored_places: Vec<PlaceId> = Vec::new();
         let mut other_mutated: Vec<PlaceId> = Vec::new();
         let mut has_local_establish = false;
+        let mut has_establish_zeroed = false;
         let mut has_establish_record = false;
+        let mut has_empty_record = false;
         let mut has_leaf_copy = false;
         let mut has_packed_op = false;
 
@@ -278,6 +292,9 @@ impl PlaceAliasingFacts {
                     }
                     Kind::EstablishRecord { result, fields, .. } => {
                         has_establish_record = true;
+                        if fields.is_empty() {
+                            has_empty_record = true;
+                        }
                         for field in fields {
                             if let RecordFieldValue::Structural(arg) = &field.value
                                 && (arg.access != StructuralAccess::Owned || !arg.path.is_empty())
@@ -321,8 +338,13 @@ impl PlaceAliasingFacts {
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
-                    Kind::EstablishZeroedStructural { result, .. }
-                    | Kind::EstablishStructuralLocal { result, .. } => {
+                    Kind::EstablishZeroedStructural { result, .. } => {
+                        has_local_establish = true;
+                        has_establish_zeroed = true;
+                        pointer_backed.push((result.place, result.structural_type));
+                        mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::EstablishStructuralLocal { result, .. } => {
                         has_local_establish = true;
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
@@ -1114,7 +1136,9 @@ impl PlaceAliasingFacts {
 
         // Build one flat sorted mention index when any downstream step or packed
         // query inspects place mentions across blocks.
-        let indirect_return_eligible = has_establish_record
+        let direct_zero_store_eligible =
+            (has_establish_zeroed || has_empty_record) && !stored_places.is_empty();
+        let indirect_return_eligible = (has_establish_record || has_establish_zeroed)
             && source
                 .call_plan
                 .result
@@ -1131,15 +1155,136 @@ impl PlaceAliasingFacts {
                 .as_ref()
                 .and_then(|signature| signature.result.as_ref())
                 .is_some();
-        let mention_index = if indirect_return_eligible || has_leaf_copy || has_packed_op {
+        let mention_index = if indirect_return_eligible
+            || direct_zero_store_eligible
+            || has_leaf_copy
+            || has_packed_op
+        {
             PlaceMentionIndex::build(source)
         } else {
             PlaceMentionIndex::default()
         };
 
-        // 6. Identify `EstablishRecord` operations that flow exclusively
-        //    (optionally through deferred-local stores) into an indirect `Return`,
-        //    allowing direct construction into the caller-supplied return buffer.
+        // 5b. Identify single-use all-zero temporary homes (`EstablishZeroedStructural`
+        //     or empty `EstablishRecord`) whose sole consumer across the entire function
+        //     is one non-streaming same-block `StoreStructuralField` not already owned by
+        //     `deferred_locals`, so the store can zero its destination directly in place.
+        let mut direct_zero_stores = Vec::new();
+        if direct_zero_store_eligible && mention_index.opaque_sites.is_empty() {
+            for (block_idx, block) in source.blocks.iter().enumerate() {
+                let block_u32 = block_idx as u32;
+                for (inst_idx, row) in block.instructions.iter().enumerate() {
+                    let (result, zero_shape) = if let Kind::EstablishZeroedStructural {
+                        result,
+                        shape,
+                    } = &row.kind
+                    {
+                        if crate::instruction_selection::selection::zeroed_structural_input::home(
+                            source, row,
+                        )
+                        .is_none()
+                        {
+                            continue;
+                        }
+                        (result, *shape)
+                    } else if let Kind::EstablishRecord {
+                        result,
+                        fields,
+                        shape,
+                        ..
+                    } = &row.kind
+                    {
+                        if !fields.is_empty()
+                            || source.structural.is_none()
+                            || !terminal_semantics::zeroed_structural_shape(
+                                source.geometry().iter(),
+                                result.structural_type,
+                            )
+                        {
+                            continue;
+                        }
+                        (result, *shape)
+                    } else {
+                        continue;
+                    };
+                    let zeroed_place = result.place;
+                    if zero_shape.byte_size == 0
+                        || !result.claims.is_empty()
+                        || !result.qualification_establishments.is_empty()
+                        || !matches!(
+                            result.multiplicity,
+                            StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                        )
+                        || is_view_descriptor(source, result.structural_type)
+                        || mutated.binary_search(&zeroed_place).is_ok()
+                        || deferred_locals
+                            .binary_search_by_key(&zeroed_place, |entry| entry.dest)
+                            .is_ok()
+                        || deferred_locals
+                            .iter()
+                            .any(|entry| entry.source == zeroed_place)
+                        || overwritten_before_read
+                            .binary_search(&(row.operation, zeroed_place))
+                            .is_ok()
+                    {
+                        continue;
+                    }
+                    let inst_u32 = inst_idx as u32;
+                    let mut sole_store_idx: Option<usize> = None;
+                    let mut eligible = true;
+                    for &(_, mention_block, mention_inst) in mention_index.mentions_of(zeroed_place)
+                    {
+                        if mention_block == block_u32 && mention_inst == inst_u32 {
+                            continue;
+                        }
+                        if mention_block != block_u32
+                            || mention_inst == TERMINATOR_MENTION_SITE
+                            || mention_inst <= inst_u32
+                            || sole_store_idx.is_some()
+                        {
+                            eligible = false;
+                            break;
+                        }
+                        sole_store_idx = Some(mention_inst as usize);
+                    }
+                    if !eligible {
+                        continue;
+                    }
+                    let Some(store_idx) = sole_store_idx else {
+                        continue;
+                    };
+                    let store_row = &block.instructions[store_idx];
+                    if let Kind::StoreStructuralField {
+                        streaming: false,
+                        destination,
+                        value,
+                        shape: store_shape,
+                        ..
+                    } = &store_row.kind
+                        && *value == zeroed_place
+                        && destination.place() != zeroed_place
+                        && store_shape.byte_size == zero_shape.byte_size
+                        && !deferred_locals
+                            .iter()
+                            .any(|entry| entry.store_op == store_row.operation)
+                    {
+                        direct_zero_stores.push(DirectZeroStore {
+                            zeroed_place,
+                            establish_op: row.operation,
+                            store_op: store_row.operation,
+                        });
+                    }
+                }
+            }
+            if !direct_zero_stores.is_sorted_by_key(|entry| entry.zeroed_place) {
+                direct_zero_stores.sort_unstable_by_key(|entry| entry.zeroed_place);
+            }
+        }
+
+        // 6. Identify `EstablishRecord` / `EstablishZeroedStructural` operations that
+        //    flow exclusively (optionally through deferred-local stores) into an
+        //    indirect `Return`, allowing direct construction into the caller-supplied
+        //    return buffer.
         let mut direct_indirect_return_records = Vec::new();
         if indirect_return_eligible && let Some(result_placement) = source.call_plan.result.as_ref()
         {
@@ -1159,10 +1304,23 @@ impl PlaceAliasingFacts {
                 };
                 let owner_block_u32 = block_idx as u32;
                 for row in &block.instructions {
-                    let Kind::EstablishRecord { result, shape, .. } = &row.kind else {
+                    let (result, shape) = if let Kind::EstablishRecord { result, shape, .. } =
+                        &row.kind
+                    {
+                        (result, *shape)
+                    } else if let Kind::EstablishZeroedStructural { result, shape } = &row.kind {
+                        if crate::instruction_selection::selection::zeroed_structural_input::home(
+                            source, row,
+                        )
+                        .is_none()
+                        {
+                            continue;
+                        }
+                        (result, *shape)
+                    } else {
                         continue;
                     };
-                    if *shape != result_placement.shape
+                    if shape != result_placement.shape
                         || !result.claims.is_empty()
                         || !result.qualification_establishments.is_empty()
                         || !matches!(
@@ -1171,6 +1329,9 @@ impl PlaceAliasingFacts {
                         )
                         || is_view_descriptor(source, result.structural_type)
                         || mutated.binary_search(&result.place).is_ok()
+                        || direct_zero_stores
+                            .binary_search_by_key(&result.place, |entry| entry.zeroed_place)
+                            .is_ok()
                     {
                         continue;
                     }
@@ -1398,6 +1559,7 @@ impl PlaceAliasingFacts {
             needs_memory_home,
             deferred_locals,
             overwritten_before_read,
+            direct_zero_stores,
             direct_indirect_return_records,
             same_block_unmutated_leaf_copies,
             mention_index: if has_packed_op {
@@ -1465,6 +1627,18 @@ impl PlaceAliasingFacts {
                 let entry = self.deferred_locals[idx];
                 entry.store_op == op && entry.source == src
             })
+    }
+
+    pub(crate) fn is_direct_zero_store_establish(&self, op: OperationId, place: PlaceId) -> bool {
+        self.direct_zero_stores
+            .binary_search_by_key(&place, |entry| entry.zeroed_place)
+            .is_ok_and(|idx| self.direct_zero_stores[idx].establish_op == op)
+    }
+
+    pub(crate) fn is_direct_zero_store(&self, store_op: OperationId, value: PlaceId) -> bool {
+        self.direct_zero_stores
+            .binary_search_by_key(&value, |entry| entry.zeroed_place)
+            .is_ok_and(|idx| self.direct_zero_stores[idx].store_op == store_op)
     }
 
     /// True when a 4-, 8-, or 16-byte packed result flows exclusively through

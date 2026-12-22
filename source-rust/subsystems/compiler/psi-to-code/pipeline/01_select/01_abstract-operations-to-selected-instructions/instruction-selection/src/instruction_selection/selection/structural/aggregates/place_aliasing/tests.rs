@@ -1778,3 +1778,185 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
     );
     assert!(!facts.is_same_block_unmutated_leaf_copy(op_copy, copy_place));
 }
+
+#[test]
+fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or_deferred() {
+    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let arr_ty = StructuralTypeId::new(2).unwrap();
+    let shape = ValueShape::integer(4096, 4);
+    let b1 = BlockId::new(1).unwrap();
+    let param_place = PlaceId::new(1).unwrap();
+    let zero_place = PlaceId::new(2).unwrap();
+    let local_place = PlaceId::new(3).unwrap();
+    let op_zero = OperationId::new(1).unwrap();
+    let op_store = OperationId::new(2).unwrap();
+    let op_extra = OperationId::new(3).unwrap();
+
+    let mut names = TerminalIdentityTableBuilder::default();
+    let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let types = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: elem_ty,
+            identity: names.intern("u32"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(u32_scalar),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: arr_ty,
+            identity: names.intern("[u32; 1024]"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::FixedArray {
+                element: elem_ty,
+                length: ArrayExtent::Literal(1024),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+    ];
+    let param_decl = StructuralParameterDeclaration {
+        position: 0,
+        place: param_place,
+        structural_type: arr_ty,
+        access: StructuralAccess::MutableBorrow,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(NativeTarget::host()),
+        &CallSignature {
+            parameters: Vec::new(),
+            result: None,
+        },
+    )
+    .unwrap();
+
+    let analyze_case = |instructions: Vec<LegalizedScalarInstruction>| {
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: call_plan.clone(),
+            parameters: Vec::new(),
+            entry_block: b1,
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: types.clone().into(),
+                parameters: Vec::new(),
+                structural_places: Vec::new(),
+                entry_claims: Vec::new(),
+                block_entry_claims: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            }),
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([param_decl.clone()]),
+                instructions,
+                terminator: ret_unit(1),
+            }],
+        };
+        let geometries = NativeGeometries::new(
+            std::iter::once(function.native_layout_inputs()),
+            NativeTarget::host(),
+        )
+        .unwrap();
+        let (decl, inputs) = function.native_layout_inputs();
+        let src = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+        PlaceAliasingFacts::analyze(&src)
+    };
+
+    let establish_zero = test_instruction(
+        op_zero.get(),
+        Kind::EstablishZeroedStructural {
+            result: test_result(zero_place, arr_ty, StructuralMultiplicity::Unrestricted),
+            shape,
+        },
+    );
+    let store_to_param = |op: OperationId, streaming: bool| {
+        test_instruction(
+            op.get(),
+            Kind::StoreStructuralField {
+                streaming,
+                destination: StructuralWindowRoot::Parameter(param_decl.clone()),
+                path: Vec::new(),
+                field: None,
+                value: zero_place,
+                byte_offset: 0,
+                shape,
+                indices: Vec::new(),
+            },
+        )
+    };
+
+    // Positive: single-use EstablishZeroedStructural stored into @mutable parameter.
+    let positive = analyze_case(vec![
+        establish_zero.clone(),
+        store_to_param(op_store, false),
+    ]);
+    assert!(positive.is_direct_zero_store_establish(op_zero, zero_place));
+    assert!(positive.is_direct_zero_store(op_store, zero_place));
+
+    // Negative 1: streaming store stays on the streaming copy path.
+    let streaming_case = analyze_case(vec![establish_zero.clone(), store_to_param(op_store, true)]);
+    assert!(!streaming_case.is_direct_zero_store_establish(op_zero, zero_place));
+    assert!(!streaming_case.is_direct_zero_store(op_store, zero_place));
+
+    // Negative 2: zeroed temporary reused by a second store must keep its home.
+    let multi_use = analyze_case(vec![
+        establish_zero.clone(),
+        store_to_param(op_store, false),
+        store_to_param(op_extra, false),
+    ]);
+    assert!(!multi_use.is_direct_zero_store_establish(op_zero, zero_place));
+    assert!(!multi_use.is_direct_zero_store(op_store, zero_place));
+
+    // Negative 3: zeroed temporary consumed by a deferred local alias must keep its home.
+    let deferred_case = analyze_case(vec![
+        establish_zero,
+        test_instruction(
+            op_extra.get(),
+            Kind::EstablishStructuralLocal {
+                result: test_result(local_place, arr_ty, StructuralMultiplicity::Unrestricted),
+                shape,
+            },
+        ),
+        test_instruction(
+            op_store.get(),
+            Kind::StoreStructuralField {
+                streaming: false,
+                destination: StructuralWindowRoot::OwnedResult {
+                    producer: op_extra,
+                    result: test_result(local_place, arr_ty, StructuralMultiplicity::Unrestricted),
+                },
+                path: Vec::new(),
+                field: None,
+                value: zero_place,
+                byte_offset: 0,
+                shape,
+                indices: Vec::new(),
+            },
+        ),
+    ]);
+    assert!(deferred_case.is_deferred_establish(op_extra, local_place));
+    assert!(deferred_case.is_deferred_store(op_store, local_place, zero_place));
+    assert!(!deferred_case.is_direct_zero_store_establish(op_zero, zero_place));
+    assert!(!deferred_case.is_direct_zero_store(op_store, zero_place));
+}
