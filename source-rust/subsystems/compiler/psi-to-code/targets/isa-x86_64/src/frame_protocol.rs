@@ -59,6 +59,9 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
             remaining_frame_bytes,
             true,
         )?;
+    } else if probe.touches >= 4 {
+        // Four inline touches need at least 41 bytes. The loop needs 39.
+        append_probe_loop(&mut prologue, &mut prologue_steps, frame_size_bytes)?;
     } else {
         let mut remaining = frame_size_bytes;
         loop {
@@ -164,6 +167,40 @@ pub fn encode_system_v_amd64_frame_protocol(
         model,
         &plan_system_v_amd64_frame_protocol(model, frame_size_bytes, probe, slots)?,
     )
+}
+
+// Keep RSP fixed across the back edge so every instruction has a single
+// unwind state. RCX may carry an argument. Save it in the first word of
+// the frame, restore it before committing the balance, then touch the exact
+// frame bottom. The loop covers only page boundaries strictly above it.
+fn append_probe_loop(
+    bytes: &mut Vec<u8>,
+    steps: &mut FrameProtocolSteps,
+    frame_size: u64,
+) -> Result<(), X86_64FrameProtocolError> {
+    let interval = X86_64_STACK_PROBE_INTERVAL_BYTES;
+    let last = (frame_size - 1) / interval * interval;
+    let limit = -i32::try_from(last).map_err(|_| X86_64FrameProtocolError::InvalidFrameSize)?;
+    bytes.push(0x51); // push rcx
+    record(steps, bytes, FrameProtocolEffect::AdjustStack { bytes: 8 })?;
+    let unchanged = FrameProtocolEffect::Unchanged;
+    bytes.extend_from_slice(&[0x31, 0xc9]); // xor ecx, ecx
+    record(steps, bytes, unchanged)?;
+    bytes.extend_from_slice(&[0x48, 0x81, 0xe9]); // sub rcx, 4096
+    crate::codec_bytes::push_encoded(bytes, (interval as u32).to_le_bytes());
+    record(steps, bytes, unchanged)?;
+    bytes.extend_from_slice(&[0x80, 0x7c, 0x0c, 8, 0]); // cmp byte [rsp + rcx + 8], 0
+    record(steps, bytes, unchanged)?;
+    bytes.extend_from_slice(&[0x48, 0x81, 0xf9]); // cmp rcx, limit
+    crate::codec_bytes::push_encoded(bytes, limit.to_le_bytes());
+    record(steps, bytes, unchanged)?;
+    bytes.extend_from_slice(&[0x75, 0xeb]); // jne to sub rcx
+    record(steps, bytes, unchanged)?;
+    bytes.extend_from_slice(&[0x48, 0x8b, 0x0c, 0x24]); // mov rcx, [rsp]
+    record(steps, bytes, unchanged)?;
+    append_stack_adjust(bytes, steps, frame_size - 8, true)?;
+    bytes.extend_from_slice(&[0x80, 0x3c, 0x24, 0]); // cmp byte [rsp], 0
+    record(steps, bytes, unchanged)
 }
 
 fn record(
