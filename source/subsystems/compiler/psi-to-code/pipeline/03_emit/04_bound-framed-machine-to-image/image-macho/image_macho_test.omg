@@ -33,8 +33,7 @@ public data MachoTestBufs {
     trie_buf: [u8; 512];
     export_pool: [u8; 128];
     export_entries: [|mexp|::ExportEntry; 4];
-    trie_scratch: |mexp|::ExportTrieScratch;
-    val_scratch: |mexp|::ExportValidateScratch;
+    trie: ExportTrieTestBufs;
     dylib_roster: [|mimp|::TextSpan; 15];
     import_libs: [|mimp|::TextSpan; 16];
     import_thunks: [|mimp|::MachoImportThunkSpec; 2];
@@ -535,17 +534,33 @@ public machine test_macho_export_trie_encode_and_validate(
     let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
         @bufs.export_pool[..],
         @bufs.export_entries[0..3],
-        @mutable bufs.trie_scratch,
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
         @mutable bufs.trie_buf[..]
     );
     assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written > 0u64 && enc.bytes_written < 512u64);
 
-    let val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@bufs.trie_buf[0..enc.bytes_written], @mutable bufs.val_scratch);
+    let val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+        @bufs.trie_buf[0..enc.bytes_written],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    );
     assert_true(val.status == |mexp|::EXPORT_OK && val.terminal_count == 3u64);
 
     // Trailing unreachable byte must be rejected.
     bufs.trie_buf[enc.bytes_written] = 0u8;
-    let trailing: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@bufs.trie_buf[0..enc.bytes_written + 1u64], @mutable bufs.val_scratch);
+    let trailing: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+        @bufs.trie_buf[0..enc.bytes_written + 1u64],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    );
     assert_true(trailing.status == |mexp|::EXPORT_ERR_BAD_COVERAGE);
 
     // Duplicate exported name must be rejected by encoder.
@@ -553,14 +568,24 @@ public machine test_macho_export_trie_encode_and_validate(
     let dup_enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
         @bufs.export_pool[..],
         @bufs.export_entries[0..4],
-        @mutable bufs.trie_scratch,
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
         @mutable bufs.trie_buf[..]
     );
     assert_true(dup_enc.status == |mexp|::EXPORT_ERR_DUPLICATE_NAME);
 
     // Self-referential cycle trie [0x00, 0x01, 'a', 0x00, 0x00] must be rejected.
     let cycle_trie: [u8; 5] = [0x00u8, 0x01u8, 0x61u8, 0x00u8, 0x00u8];
-    assert_true(|mexp|::validate_export_trie_structure(@cycle_trie[..], @mutable bufs.val_scratch).status == |mexp|::EXPORT_ERR_CYCLE_OR_SHARED);
+    assert_true(|mexp|::validate_export_trie_structure(
+        @cycle_trie[..],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    ).status == |mexp|::EXPORT_ERR_CYCLE_OR_SHARED);
 
     // Noncanonical ULEB128 [0x80, 0x00] must be rejected.
     let bad_uleb: [u8; 2] = [0x80u8, 0x00u8];
@@ -1203,7 +1228,11 @@ public machine test_macho_shared_component_dylib_emission_and_export_validation(
     let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
         @bufs.export_pool[..],
         @bufs.export_entries[0..2],
-        @mutable bufs.trie_scratch,
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
         @mutable bufs.trie_buf[..]
     );
     assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written > 0u64);
@@ -1233,7 +1262,20 @@ public machine test_macho_shared_component_dylib_emission_and_export_validation(
     assert_true(read_le_u32_test(@bufs.emit_out[..], 12u64) == |mlc|::MH_DYLIB);
 
     // 4. Verify the emitted LC_DYLD_EXPORTS_TRIE LINKEDIT interval and replay the trie!
-    let interval: |msc|::ExportIntervalResult = |msc|::validate_macho_export_trie_interval(@bufs.emit_out[0..dylib.bytes_written], @mutable bufs.val_scratch);
+    let interval: |msc|::ExportIntervalResult = |msc|::validate_macho_export_trie_interval(
+        @bufs.emit_out[0..dylib.bytes_written],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    );
+    assert_true(|msc|::validate_macho_export_trie_interval(
+        @bufs.emit_out[..dylib.bytes_written],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..0u64],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    ).status == |msc|::SC_ERR_BUFFER_TOO_SMALL);
     assert_true(interval.status == |msc|::SC_OK && interval.terminal_count == 2u64);
 
     // 5. Verify embedded CodeDirectory identifier equals the BLAKE3 label.
@@ -1251,7 +1293,13 @@ public machine test_macho_shared_component_dylib_emission_and_export_validation(
     match exp_end < dylib.plan.code_signature_offset && exp_end < dylib.bytes_written && exp_end < 16384u64 {
         true -> {
             bufs.emit_out[exp_end] = 0x55u8;
-            assert_true(|msc|::validate_macho_export_trie_interval(@bufs.emit_out[0..dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_ERR_INVALID);
+            assert_true(|msc|::validate_macho_export_trie_interval(
+                @bufs.emit_out[0..dylib.bytes_written],
+                @mutable bufs.trie.visited[..],
+                @mutable bufs.trie.stack[..],
+                @mutable bufs.trie.extents[..],
+                @mutable bufs.trie.first_bytes[..]
+            ).status == |msc|::SC_ERR_INVALID);
         },
         false -> {
             crash Trap;
@@ -1535,7 +1583,11 @@ public machine test_arm64_16k_code_signature_and_emission(
     let enc_a64: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
         @bufs.export_pool[..],
         @bufs.export_entries[0..1],
-        @mutable bufs.trie_scratch,
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
         @mutable bufs.trie_buf[..]
     );
     assert_true(enc_a64.status == |mexp|::EXPORT_OK && enc_a64.bytes_written >= 1u64 && enc_a64.bytes_written <= 512u64);
@@ -1564,7 +1616,10 @@ public machine test_arm64_16k_code_signature_and_emission(
     assert_true(read_le_u32_test(@bufs.arm64_out[..], 12u64) == |mlc|::MH_DYLIB);
     let dy_interval: |msc|::ExportIntervalResult = |msc|::validate_macho_export_trie_interval(
         @bufs.arm64_out[0..dylib_a64.bytes_written],
-        @mutable bufs.val_scratch
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
     );
     assert_true(dy_interval.status == |msc|::SC_OK && dy_interval.terminal_count == 1u64);
     let dy_id: |cs|::IdentifierSpanResult = |cs|::parse_code_signature_identifier(@bufs.arm64_out[0..dylib_a64.bytes_written]);
@@ -1588,7 +1643,7 @@ public machine test_arm64_16k_code_signature_and_emission(
     }
 }
 
-public machine test_macho_export_trie_large_capacity_and_cap_refusal(
+public machine test_macho_export_trie_exact_buffer_sizes(
     bufs: @mutable MachoTestBufs
 )
     crashes? Trap {
@@ -1599,28 +1654,70 @@ public machine test_macho_export_trie_large_capacity_and_cap_refusal(
     fill_entries(@mutable pool[..], @mutable entries[..], 0u64);
 
     mutable big_trie: [u8; 4096];
-    let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@pool[..], @entries[..], @mutable bufs.trie_scratch, @mutable big_trie[..]);
+    let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @pool[..],
+        @entries[..],
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
+        @mutable big_trie[..]
+    );
     assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written > 512u64 && enc.bytes_written <= 4096u64);
 
-    let val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@big_trie[0..enc.bytes_written], @mutable bufs.val_scratch);
+    let val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+        @big_trie[0..enc.bytes_written],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    );
     assert_true(val.status == |mexp|::EXPORT_OK && val.terminal_count == 24u64);
 
     // Exact-fit output buffer must succeed and pass structure validation without sentinel collision.
     let exact_len: u64 = enc.bytes_written;
-    let enc_exact: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@pool[..], @entries[..], @mutable bufs.trie_scratch, @mutable big_trie[0..exact_len]);
+    let enc_exact: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @pool[..],
+        @entries[..],
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
+        @mutable big_trie[0..exact_len]
+    );
     assert_true(enc_exact.status == |mexp|::EXPORT_OK && enc_exact.bytes_written == exact_len);
-    let val_exact: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@big_trie[0..exact_len], @mutable bufs.val_scratch);
+    let val_exact: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+        @big_trie[0..exact_len],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    );
     assert_true(val_exact.status == |mexp|::EXPORT_OK && val_exact.terminal_count == 24u64);
 
     // Negative twin 1: output buffer 1 byte shorter than required fails with EXPORT_ERR_CAPACITY.
     let short_len: u64 = enc.bytes_written - 1u64;
-    let enc_short: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@pool[..], @entries[..], @mutable bufs.trie_scratch, @mutable big_trie[0..short_len]);
+    let enc_short: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @pool[..],
+        @entries[..],
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
+        @mutable big_trie[0..short_len]
+    );
     assert_true(enc_short.status == |mexp|::EXPORT_ERR_CAPACITY && enc_short.bytes_written == 0u64);
 
-    // Negative twin 2: validator rejects input larger than EXPORT_TRIE_MAX_BYTES (4096).
+    // A short visitation map cannot cover even a well-formed input.
     let over_val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
-        @bufs.code[..], // 4097 bytes
-        @mutable bufs.val_scratch
+        @big_trie[..exact_len],
+        @mutable bufs.trie.visited[..short_len],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
     );
     assert_true(over_val.status == |mexp|::EXPORT_ERR_CAPACITY && over_val.terminal_count == 0u64);
 
@@ -1704,7 +1801,11 @@ public machine test_macho_shared_component_and_loader_mapping_fail_closed(
     let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
         @bufs.export_pool[..],
         @bufs.export_entries[0..1],
-        @mutable bufs.trie_scratch,
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
         @mutable bufs.trie_buf[..]
     );
     assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written >= 1u64 && enc.bytes_written <= 512u64);
@@ -1772,18 +1873,42 @@ public machine test_macho_shared_component_and_loader_mapping_fail_closed(
         @mutable bufs.arm64_out[..]
     );
     assert_true(ok_dylib.status == |memit|::EMIT_OK && ok_dylib.bytes_written > 0u64 && ok_dylib.bytes_written <= 65536u64);
-    assert_true(|msc|::validate_macho_export_trie_interval(@bufs.arm64_out[0..ok_dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_OK);
+    assert_true(|msc|::validate_macho_export_trie_interval(
+        @bufs.arm64_out[0..ok_dylib.bytes_written],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    ).status == |msc|::SC_OK);
     // Corrupt Mach-O magic byte 0 -> must reject!
     let saved_b0: u8 = bufs.arm64_out[0];
     bufs.arm64_out[0] = 0u8;
-    assert_true(|msc|::validate_macho_export_trie_interval(@bufs.arm64_out[0..ok_dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_ERR_INVALID);
+    assert_true(|msc|::validate_macho_export_trie_interval(
+        @bufs.arm64_out[0..ok_dylib.bytes_written],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    ).status == |msc|::SC_ERR_INVALID);
     bufs.arm64_out[0] = saved_b0;
     // Corrupt filetype from MH_DYLIB to MH_EXECUTE -> must reject!
     let saved_ft: u8 = bufs.arm64_out[12];
     bufs.arm64_out[12] = 2u8;
-    assert_true(|msc|::validate_macho_export_trie_interval(@bufs.arm64_out[0..ok_dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_ERR_INVALID);
+    assert_true(|msc|::validate_macho_export_trie_interval(
+        @bufs.arm64_out[0..ok_dylib.bytes_written],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    ).status == |msc|::SC_ERR_INVALID);
     bufs.arm64_out[12] = saved_ft;
-    assert_true(|msc|::validate_macho_export_trie_interval(@bufs.arm64_out[0..ok_dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_OK);
+    assert_true(|msc|::validate_macho_export_trie_interval(
+        @bufs.arm64_out[0..ok_dylib.bytes_written],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    ).status == |msc|::SC_OK);
 }
 
 public machine test_emit_macho_and_imports_fail_closed(
@@ -2308,7 +2433,11 @@ public machine test_wired_all_image_macho_entrypoints(
     let trie_enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
         foreign_pool,
         @bufs.export_entries[0u64..2u64],
-        @mutable bufs.trie_scratch,
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
         @mutable bufs.trie_buf[..]
     );
     assert_true(trie_enc.status == |mexp|::EXPORT_OK && trie_enc.bytes_written > 0u64);
@@ -2389,9 +2518,24 @@ public machine test_macho_large_rebase_and_export_heapsorts(
     mutable exp_pool: [u8; 64];
     mutable exp_entries: [|mexp|::ExportEntry; 48];
     fill_rev_exports(@mutable exp_pool[..], @mutable exp_entries[..], 0u64);
-    let enc48: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@exp_pool[..], @exp_entries[..], @mutable bufs.trie_scratch, @mutable bufs.trie_buf[..]);
+    let enc48: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @exp_pool[..],
+        @exp_entries[..],
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
+        @mutable bufs.trie_buf[..]
+    );
     assert_true(enc48.status == |mexp|::EXPORT_OK && enc48.bytes_written > 0u64);
-    let val48: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@bufs.trie_buf[0u64..enc48.bytes_written], @mutable bufs.val_scratch);
+    let val48: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+        @bufs.trie_buf[0u64..enc48.bytes_written],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
+    );
     assert_true(val48.status == |mexp|::EXPORT_OK && val48.terminal_count == 48u64);
 
     machine fill_rev_relocs(
@@ -2474,7 +2618,7 @@ public machine test_image_macho_cases(
     with_macho_bufs::<test_macho_end_to_end_executable_emission_and_loader_mapping>();
     with_macho_bufs::<test_macho_shared_component_dylib_emission_and_export_validation>();
     with_macho_bufs::<test_arm64_16k_code_signature_and_emission>();
-    with_macho_bufs::<test_macho_export_trie_large_capacity_and_cap_refusal>();
+    with_macho_bufs::<test_macho_export_trie_exact_buffer_sizes>();
     with_macho_bufs::<test_macho_shared_component_and_loader_mapping_fail_closed>();
     with_macho_bufs::<test_emit_macho_and_imports_fail_closed>();
     with_macho_bufs::<test_x64_code_signature_page_hashes>();
@@ -2482,7 +2626,7 @@ public machine test_image_macho_cases(
     with_macho_bufs::<test_wired_all_image_macho_entrypoints>();
 }
 
-data ExportTrieSliceTestBufs {
+data ExportTrieTestBufs {
     pool: [u8; 1320];
     entries: [|mexp|::ExportEntry; 220];
     nodes: [|mexp|::TrieNode; 1200];
@@ -2492,107 +2636,132 @@ data ExportTrieSliceTestBufs {
     sorted_edges: [|mexp|::TrieEdge; 255];
     trie_out: [u8; 9000];
     visited: [bool8; 9000];
-    stack_off: [u64; 1200];
-    stack_prefix_len: [u64; 1200];
+    stack: [|mexp|::TrieVisit; 1200];
     extents: [|mexp|::TrieExtent; 1200];
     first_bytes: [bool8; 256];
 }
 
-public machine test_macho_export_trie_unbounded_slices(
+public machine test_macho_export_trie_shared_prefixes_and_storage(
     bufs: @mutable MachoTestBufs
 )
     satisfies ImageMachoTests::run
     crashes? Trap {
-    mutable st: ExportTrieSliceTestBufs;
-    fill_220_exports(@mutable st.pool[..], @mutable st.entries[..], 0u64);
+    fill_220_exports(@mutable bufs.trie.pool[..], @mutable bufs.trie.entries[..], 0u64);
 
-    // 220 six-byte names create 1 + 9 + 220 + 880 = 1110 trie nodes (> 1024 legacy cap)
-    // and > 6000 encoded bytes (> 4096 legacy cap).
-    let legacy_enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@st.pool[..], @st.entries[..], @mutable bufs.trie_scratch, @mutable st.trie_out[..]);
-    assert_true(legacy_enc.status == |mexp|::EXPORT_ERR_CAPACITY && legacy_enc.bytes_written == 0u64);
-
-    let slice_enc: |mexp|::ExportEncodeResult = |m_ep|::macho_encode_export_trie_slice(
-        @st.pool[..],
-        @st.entries[..],
-        @mutable st.nodes[..],
-        @mutable st.edges[..],
-        @mutable st.offsets[..],
-        @mutable st.next_offsets[..],
-        @mutable st.sorted_edges[..],
-        @mutable st.trie_out[..]
+    // 220 six-byte names share the first nine branches and occupy 1110 nodes.
+    let encoded: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @bufs.trie.pool[..],
+        @bufs.trie.entries[..],
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
+        @mutable bufs.trie.trie_out[..]
     );
-    assert_true(slice_enc.status == |mexp|::EXPORT_OK && slice_enc.bytes_written > |mexp|::EXPORT_TRIE_MAX_BYTES && slice_enc.bytes_written <= 9000u64);
+    assert_true(encoded.status == |mexp|::EXPORT_OK && encoded.bytes_written > 4096u64 && encoded.bytes_written <= 9000u64);
 
-    // Legacy 4096-byte validator refuses the >4096-byte trie; slice validator succeeds over 1110 nodes & O(N log N) extent sort.
-    let trie_len: u64 = slice_enc.bytes_written;
-    let legacy_val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@st.trie_out[0u64..trie_len], @mutable bufs.val_scratch);
-    assert_true(legacy_val.status == |mexp|::EXPORT_ERR_CAPACITY);
-
-    let slice_val: |mexp|::ExportValidateResult = |m_ep|::macho_validate_export_trie_structure_slice(
-        @st.trie_out[0u64..trie_len],
-        @mutable st.visited[..],
-        @mutable st.stack_off[..],
-        @mutable st.stack_prefix_len[..],
-        @mutable st.extents[..],
-        @mutable st.first_bytes[..]
+    let trie_len: u64 = encoded.bytes_written;
+    let decoded: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+        @bufs.trie.trie_out[0u64..trie_len],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
     );
-    assert_true(slice_val.status == |mexp|::EXPORT_OK && slice_val.terminal_count == 220u64);
+    assert_true(decoded.status == |mexp|::EXPORT_OK && decoded.terminal_count == 220u64);
+
+    // Exercise the same storage through the load-command interval check.
+    // The entire trie is larger than a page and has 1110 distinct nodes.
+    let system: @[u8] = "/usr/lib/libSystem.B.dylib";
+    bufs.dylib_roster[0] = |mimp|::TextSpan { start: 0u64, len: system.length };
+    let image: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.arm64_code[..8192u64],
+        @bufs.data_bytes[..0u64],
+        0u64,
+        1u64,
+        @bufs.rebase_bytes[..0u64],
+        @bufs.bind_bytes[..0u64],
+        0u64,
+        system,
+        @bufs.dylib_roster[..1u64],
+        "@rpath/exports.dylib",
+        @bufs.trie.trie_out[..trie_len],
+        "exports",
+        |misa|::MACHO_ISA_X86_64,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(image.status == |memit|::EMIT_OK && image.bytes_written > 0u64);
+    let interval: |msc|::ExportIntervalResult = |msc|::validate_macho_export_trie_interval(
+        @bufs.arm64_out[..image.bytes_written],
+        @mutable bufs.trie.visited[..trie_len],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..1110u64],
+        @mutable bufs.trie.first_bytes[..]
+    );
+    assert_true(interval.status == |msc|::SC_OK && interval.terminal_count == decoded.terminal_count);
+    assert_true(|msc|::validate_macho_export_trie_interval(
+        @bufs.arm64_out[..image.bytes_written],
+        @mutable bufs.trie.visited[..trie_len],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..1109u64],
+        @mutable bufs.trie.first_bytes[..]
+    ).status == |msc|::SC_ERR_BUFFER_TOO_SMALL);
 
     // Fail-closed undersized scratch checks for both encoder and validator.
-    assert_true(|m_ep|::macho_encode_export_trie_slice(
-        @st.pool[..],
-        @st.entries[..],
-        @mutable st.nodes[0u64..1109u64],
-        @mutable st.edges[..],
-        @mutable st.offsets[..],
-        @mutable st.next_offsets[..],
-        @mutable st.sorted_edges[..],
-        @mutable st.trie_out[..]
+    assert_true(|mexp|::encode_export_trie(
+        @bufs.trie.pool[..],
+        @bufs.trie.entries[..],
+        @mutable bufs.trie.nodes[0u64..1109u64],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
+        @mutable bufs.trie.trie_out[..]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
-    assert_true(|m_ep|::macho_encode_export_trie_slice(
-        @st.pool[..],
-        @st.entries[..],
-        @mutable st.nodes[..],
-        @mutable st.edges[0u64..1108u64],
-        @mutable st.offsets[..],
-        @mutable st.next_offsets[..],
-        @mutable st.sorted_edges[..],
-        @mutable st.trie_out[..]
+    assert_true(|mexp|::encode_export_trie(
+        @bufs.trie.pool[..],
+        @bufs.trie.entries[..],
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[0u64..1108u64],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
+        @mutable bufs.trie.trie_out[..]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
-    assert_true(|m_ep|::macho_encode_export_trie_slice(
-        @st.pool[..],
-        @st.entries[..],
-        @mutable st.nodes[..],
-        @mutable st.edges[..],
-        @mutable st.offsets[..],
-        @mutable st.next_offsets[..],
-        @mutable st.sorted_edges[0u64..254u64],
-        @mutable st.trie_out[..]
+    assert_true(|mexp|::encode_export_trie(
+        @bufs.trie.pool[..],
+        @bufs.trie.entries[..],
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[0u64..254u64],
+        @mutable bufs.trie.trie_out[..]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
 
-    assert_true(|m_ep|::macho_validate_export_trie_structure_slice(
-        @st.trie_out[0u64..trie_len],
-        @mutable st.visited[0u64..(trie_len - 1u64)],
-        @mutable st.stack_off[..],
-        @mutable st.stack_prefix_len[..],
-        @mutable st.extents[..],
-        @mutable st.first_bytes[..]
+    assert_true(|mexp|::validate_export_trie_structure(
+        @bufs.trie.trie_out[0u64..trie_len],
+        @mutable bufs.trie.visited[0u64..(trie_len - 1u64)],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[..]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
-    assert_true(|m_ep|::macho_validate_export_trie_structure_slice(
-        @st.trie_out[0u64..trie_len],
-        @mutable st.visited[..],
-        @mutable st.stack_off[..],
-        @mutable st.stack_prefix_len[..],
-        @mutable st.extents[0u64..1109u64],
-        @mutable st.first_bytes[..]
+    assert_true(|mexp|::validate_export_trie_structure(
+        @bufs.trie.trie_out[0u64..trie_len],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[0u64..1109u64],
+        @mutable bufs.trie.first_bytes[..]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
-    assert_true(|m_ep|::macho_validate_export_trie_structure_slice(
-        @st.trie_out[0u64..trie_len],
-        @mutable st.visited[..],
-        @mutable st.stack_off[..],
-        @mutable st.stack_prefix_len[..],
-        @mutable st.extents[..],
-        @mutable st.first_bytes[0u64..255u64]
+    assert_true(|mexp|::validate_export_trie_structure(
+        @bufs.trie.trie_out[0u64..trie_len],
+        @mutable bufs.trie.visited[..],
+        @mutable bufs.trie.stack[..],
+        @mutable bufs.trie.extents[..],
+        @mutable bufs.trie.first_bytes[0u64..255u64]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
 
     machine fill_220_exports(
@@ -2616,7 +2785,7 @@ public machine test_macho_export_trie_unbounded_slices(
                 dst[idx] = |mexp|::ExportEntry {
                     name_start: base,
                     name_len: 6u64,
-                    address: 0x10000u64 + rev * 16u64
+                    address: 0x1000u64 + rev * 16u64
                 };
                 fill_220_exports(pool, dst, idx + 1u64)
             },
@@ -2685,7 +2854,11 @@ public machine test_macho_lifted_4096_path_install_and_ident_caps(
     let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
         @bufs.export_pool[..],
         @bufs.export_entries[0u64..1u64],
-        @mutable bufs.trie_scratch,
+        @mutable bufs.trie.nodes[..],
+        @mutable bufs.trie.edges[..],
+        @mutable bufs.trie.offsets[..],
+        @mutable bufs.trie.next_offsets[..],
+        @mutable bufs.trie.sorted_edges[..],
         @mutable bufs.trie_buf[..]
     );
     assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written >= 1u64 && enc.bytes_written <= 512u64);

@@ -136,27 +136,13 @@ public machine read_canonical_uleb128(
     }
 }
 
-public const EXPORT_TRIE_MAX_NODES: u64 = 1024u64;
-public const EXPORT_TRIE_MAX_BYTES: u64 = 4096u64;
-public const EXPORT_TRIE_UNBOUNDED_NODE_LIMIT: u64 = 1048576u64;
-public const EXPORT_TRIE_UNBOUNDED_BYTE_LIMIT: u64 = 67108864u64;
+// The child count is a byte. The load command records datasize as u32.
 const EXPORT_TRIE_MAX_NODE_EDGES: u64 = 255u64;
-const EXPORT_TRIE_MAX_TOTAL_BYTES: u64 = 4294967296u64;
+const EXPORT_TRIE_MAX_TOTAL_BYTES: u64 = 4294967295u64;
 const EDGE_NONE: u64 = 0xffffffffffffffffu64;
 
-public data ExportTrieScratch {
-    nodes: [TrieNode; 1024];
-    edges: [TrieEdge; 1024];
-    offsets: [u64; 1024];
-    next_offsets: [u64; 1024];
-    sorted_edges: [TrieEdge; 255];
-}
-
-// Encodes `exports` (names stored in `name_pool`) into a canonical Mach-O
-// export trie inside `out` using caller-owned scratch slices (removing the
-// legacy 1024-node / 1024-edge fixed caps), zero-allocation ULEB128 layout
-// convergence, and single-pass emission.
-public machine encode_export_trie_slice(
+// Compute the canonical ULEB128 layout in caller storage, then emit once.
+public machine encode_export_trie(
     name_pool: @[u8],
     exports: @[ExportEntry],
     nodes: @mutable [TrieNode],
@@ -172,12 +158,17 @@ public machine encode_export_trie_slice(
         true -> offsets.length,
         false -> next_offsets.length
     };
-    let node_cap: u64 = match nodes.length <= off_cap {
+    let available: u64 = match nodes.length <= off_cap {
         true -> nodes.length,
         false -> off_cap
     };
+    // Even an empty node needs a terminal size and a child count.
+    let node_cap: u64 = match available <= EXPORT_TRIE_MAX_TOTAL_BYTES / 2u64 {
+        true -> available,
+        false -> EXPORT_TRIE_MAX_TOTAL_BYTES / 2u64
+    };
     let edge_cap: u64 = edges.length;
-    match node_cap == 0u64 || node_cap > EXPORT_TRIE_UNBOUNDED_NODE_LIMIT || edge_cap > EXPORT_TRIE_UNBOUNDED_NODE_LIMIT || sorted_edges.length < EXPORT_TRIE_MAX_NODE_EDGES {
+    match node_cap == 0u64 || sorted_edges.length < EXPORT_TRIE_MAX_NODE_EDGES {
         true -> ExportEncodeResult { status: EXPORT_ERR_CAPACITY, bytes_written: 0u64 },
         false -> {
             nodes[0] = TrieNode {
@@ -795,27 +786,6 @@ public machine encode_export_trie_slice(
     }
 }
 
-// Legacy fixed-capacity wrapper delegating directly to `encode_export_trie_slice`.
-public machine encode_export_trie(
-    name_pool: @[u8],
-    exports: @[ExportEntry],
-    scratch: @mutable ExportTrieScratch,
-    out: @mutable [u8]
-) -> ExportEncodeResult
-    ensures result.bytes_written <= out.length
-    reaches none {
-    encode_export_trie_slice(
-        name_pool,
-        exports,
-        @mutable scratch.nodes[..],
-        @mutable scratch.edges[..],
-        @mutable scratch.offsets[..],
-        @mutable scratch.next_offsets[..],
-        @mutable scratch.sorted_edges[..],
-        out
-    )
-}
-
 data BuildState [copy] {
     status: u8;
     node_count: u64;
@@ -845,12 +815,9 @@ data CoverageResult [copy] {
 
 // --- Structural Export Trie Validator ---------------------------------------
 
-public data ExportValidateScratch {
-    visited: [bool8; 4096];
-    stack_off: [u64; 1024];
-    stack_prefix_len: [u64; 1024];
-    extents: [TrieExtent; 1024];
-    first_bytes: [bool8; 256];
+public data TrieVisit [copy] {
+    offset: u64;
+    prefix_len: u64;
 }
 
 public data ExportValidateResult [copy] {
@@ -858,34 +825,25 @@ public data ExportValidateResult [copy] {
     terminal_count: u64;
 }
 
-// Validates structural integrity of a Mach-O export trie over caller-owned
-// slices (removing the legacy 4096-byte and 1024-node fixed caps), with O(N)
-// already-sorted fast path and O(N log N) in-place heapsort extent coverage check.
-public machine validate_export_trie_structure_slice(
+// Check node coverage in place. Sort extents only when the walk discovered them out of order.
+public machine validate_export_trie_structure(
     bytes: @[u8],
     visited: @mutable [bool8],
-    stack_off: @mutable [u64],
-    stack_prefix_len: @mutable [u64],
+    stack: @mutable [TrieVisit],
     extents: @mutable [TrieExtent],
     first_bytes: @mutable [bool8]
 ) -> ExportValidateResult
     reaches none {
-    let stack_cap: u64 = match stack_off.length <= stack_prefix_len.length {
-        true -> stack_off.length,
-        false -> stack_prefix_len.length
-    };
-    let ext_cap: u64 = extents.length;
     match bytes.length == 0u64 {
         true -> ExportValidateResult { status: EXPORT_ERR_MISSING_ROOT, terminal_count: 0u64 },
         false ->
-            match bytes.length > visited.length || bytes.length > EXPORT_TRIE_UNBOUNDED_BYTE_LIMIT || stack_cap == 0u64 || ext_cap == 0u64 || ext_cap > EXPORT_TRIE_UNBOUNDED_NODE_LIMIT
+            match bytes.length > visited.length || bytes.length > EXPORT_TRIE_MAX_TOTAL_BYTES || stack.length == 0u64 || extents.length == 0u64
                     || first_bytes.length < 256u64 {
                 true -> ExportValidateResult { status: EXPORT_ERR_CAPACITY, terminal_count: 0u64 },
                 false -> {
                     clear_bools(visited, bytes.length, 0u64);
-                    stack_off[0] = 0u64;
-                    stack_prefix_len[0] = 0u64;
-                    let w: WalkResult = walk(bytes, visited, stack_off, stack_prefix_len, extents, first_bytes, stack_cap, ext_cap, 1u64, 0u64, 0u64);
+                    stack[0] = TrieVisit { .. };
+                    let w: WalkResult = walk(bytes, visited, stack, extents, first_bytes, 1u64, 0u64, 0u64);
                     match w.status != EXPORT_OK {
                         true -> ExportValidateResult { status: w.status, terminal_count: 0u64 },
                         false -> {
@@ -941,22 +899,15 @@ public machine validate_export_trie_structure_slice(
 
     machine parse_edges(
         bytes: @[u8],
-        stack_off: @mutable [u64],
-        stack_prefix_len: @mutable [u64],
+        stack: @mutable [TrieVisit],
         first_bytes: @mutable [bool8],
-        stack_cap: u64,
         prefix_len: u64,
         remaining: u64,
         cur: u64,
         sp: u64
     ) -> EdgeParseResult
-        requires bytes.length <= EXPORT_TRIE_UNBOUNDED_BYTE_LIMIT
-            && stack_cap <= stack_off.length
-            && stack_cap <= stack_prefix_len.length
-            && first_bytes.length >= 256u64
-            && cur <= bytes.length
-            && sp <= stack_cap
-        ensures result.next_cursor <= bytes.length && result.next_sp <= stack_cap
+        requires bytes.length <= EXPORT_TRIE_MAX_TOTAL_BYTES && first_bytes.length >= 256u64 && cur <= bytes.length && sp <= stack.length
+        ensures result.next_cursor <= bytes.length && result.next_sp <= stack.length
         reaches none
         terminates by remaining {
         transition remaining > 0u64 {
@@ -983,26 +934,15 @@ public machine validate_export_trie_structure_slice(
                                                     next_sp: sp
                                                 },
                                             false ->
-                                                match sp >= stack_cap {
+                                                match sp >= stack.length {
                                                     true -> EdgeParseResult {
                                                             status: EXPORT_ERR_CAPACITY,
                                                             next_cursor: child_r.next_cursor,
                                                             next_sp: sp
                                                         },
                                                     false -> {
-                                                        stack_off[sp] = child_r.value;
-                                                        stack_prefix_len[sp] = prefix_len + edge_len;
-                                                        parse_edges(
-                                                            bytes,
-                                                            stack_off,
-                                                            stack_prefix_len,
-                                                            first_bytes,
-                                                            stack_cap,
-                                                            prefix_len,
-                                                            remaining - 1u64,
-                                                            child_r.next_cursor,
-                                                            sp + 1u64
-                                                        )
+                                                        stack[sp] = TrieVisit { offset: child_r.value, prefix_len: prefix_len + edge_len };
+                                                        parse_edges(bytes, stack, first_bytes, prefix_len, remaining - 1u64, child_r.next_cursor, sp + 1u64)
                                                     }
                                                 }
                                         }
@@ -1019,27 +959,21 @@ public machine validate_export_trie_structure_slice(
     machine walk(
         bytes: @[u8],
         visited: @mutable [bool8],
-        stack_off: @mutable [u64],
-        stack_prefix_len: @mutable [u64],
+        stack: @mutable [TrieVisit],
         extents: @mutable [TrieExtent],
         first_bytes: @mutable [bool8],
-        stack_cap: u64,
-        ext_cap: u64,
         sp: u64,
         ext_count: u64,
         terminals: u64
     ) -> WalkResult
         requires bytes.length <= visited.length
-            && bytes.length <= EXPORT_TRIE_UNBOUNDED_BYTE_LIMIT
-            && stack_cap <= stack_off.length
-            && stack_cap <= stack_prefix_len.length
-            && ext_cap <= extents.length
+            && bytes.length <= EXPORT_TRIE_MAX_TOTAL_BYTES
             && first_bytes.length >= 256u64
-            && sp <= stack_cap
-            && ext_count <= ext_cap
-        ensures result.extent_count <= ext_cap
+            && sp <= stack.length
+            && ext_count <= extents.length
+        ensures result.extent_count <= extents.length
         reaches none
-        terminates by ext_cap - ext_count {
+        terminates by extents.length - ext_count {
         transition sp > 0u64 {
             false -> WalkResult {
                     status: EXPORT_OK,
@@ -1048,8 +982,8 @@ public machine validate_export_trie_structure_slice(
                 },
             true -> {
                 let top: u64 = sp - 1u64;
-                let off: u64 = stack_off[top];
-                let prefix_len: u64 = stack_prefix_len[top];
+                let off: u64 = stack[top].offset;
+                let prefix_len: u64 = stack[top].prefix_len;
                 match off >= bytes.length {
                     true -> WalkResult {
                             status: EXPORT_ERR_OUT_OF_BOUNDS,
@@ -1120,10 +1054,8 @@ public machine validate_export_trie_structure_slice(
                                                                 clear_bools(first_bytes, 256u64, 0u64);
                                                                 let er: EdgeParseResult = parse_edges(
                                                                     bytes,
-                                                                    stack_off,
-                                                                    stack_prefix_len,
+                                                                    stack,
                                                                     first_bytes,
-                                                                    stack_cap,
                                                                     prefix_len,
                                                                     child_count,
                                                                     term_end + 1u64,
@@ -1136,7 +1068,7 @@ public machine validate_export_trie_structure_slice(
                                                                             terminals: terminals
                                                                         },
                                                                     false ->
-                                                                        match ext_count >= ext_cap {
+                                                                        match ext_count >= extents.length {
                                                                             true ->
                                                                                 WalkResult {
                                                                                     status: EXPORT_ERR_CAPACITY,
@@ -1145,19 +1077,16 @@ public machine validate_export_trie_structure_slice(
                                                                                 },
                                                                             false -> {
                                                                                 extents[ext_count] = TrieExtent { start: off, end: er.next_cursor };
-                                                                                let next_terms: u64 = match term_sz_r.value != 0u64 && terminals < ext_cap {
+                                                                                let next_terms: u64 = match term_sz_r.value != 0u64 && terminals < extents.length {
                                                                                     true -> terminals + 1u64,
                                                                                     false -> terminals
                                                                                 };
                                                                                 walk(
                                                                                     bytes,
                                                                                     visited,
-                                                                                    stack_off,
-                                                                                    stack_prefix_len,
+                                                                                    stack,
                                                                                     extents,
                                                                                     first_bytes,
-                                                                                    stack_cap,
-                                                                                    ext_cap,
                                                                                     er.next_sp,
                                                                                     ext_count + 1u64,
                                                                                     next_terms
@@ -1304,22 +1233,6 @@ public machine validate_export_trie_structure_slice(
                 }
         }
     }
-}
-
-// Legacy fixed-capacity wrapper delegating directly to `validate_export_trie_structure_slice`.
-public machine validate_export_trie_structure(
-    bytes: @[u8],
-    scratch: @mutable ExportValidateScratch
-) -> ExportValidateResult
-    reaches none {
-    validate_export_trie_structure_slice(
-        bytes,
-        @mutable scratch.visited[..],
-        @mutable scratch.stack_off[..],
-        @mutable scratch.stack_prefix_len[..],
-        @mutable scratch.extents[..],
-        @mutable scratch.first_bytes[..]
-    )
 }
 
 data EdgeParseResult [copy] {
