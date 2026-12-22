@@ -120,10 +120,11 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
             _ -> owned_field(root)
         }
     }
-    // A fixed field of an immutable owned local has no restoration debt.
-    // Borrowed storage and unknown layouts still require ordinary admission.
+    // A fixed field of a readable owned local (immutable or mutable) has no
+    // restoration debt; borrowed storage and write-only places still require
+    // ordinary admission.
     machine owned_field(root: i32) {
-        transition (root >= 262144) && (self.place_writable[expression] == 0) &&
+        transition (root >= 262144) && (self.place_writable[expression] < 2) &&
             (self.affine_record(self.cell_types[root]) == 1) &&
             (self.place_fields[expression] >= 0) && (self.place_extent[expression] > 0) {
             true -> owned_move_available()
