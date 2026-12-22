@@ -43,6 +43,10 @@ impl DeclaredBuildSource {
         self.custody.key().identity()
     }
 
+    pub(crate) fn key(&self) -> &crate::declarations::PackageKey {
+        self.custody.key()
+    }
+
     fn is_empty_backing(backing: &project_build::build_execution::DependencyBacking) -> bool {
         backing.frozen.is_none()
             && backing.programs.is_empty()
@@ -365,6 +369,50 @@ impl ResolvedBuildSources {
             .find(|custody| custody.key().identity() == root)
             .ok_or("requested package does not belong to the resolved Build source graph")?;
         self.compilation_inputs_for_key(custody.key())
+    }
+
+    /// Exact, zero-allocation fast check that `self` induces the identical
+    /// `PackageCompilationSourceInputs` at `settled_root` as `settled_graph`.
+    /// Returns `true` only when `settled_root` has the same role in both
+    /// closures and every package in `settled_graph` has identical custody and
+    /// outgoing dependency edges in `self`.
+    pub(crate) fn agrees_with_settled_graph(
+        &self,
+        settled_root: &crate::declarations::PackageKey,
+        settled_graph: &Self,
+    ) -> bool {
+        if settled_graph.closure.graph().root() != settled_root {
+            return false;
+        }
+        let outer_role = if settled_root == self.closure.graph().root() {
+            self.closure.root_role()
+        } else {
+            crate::declarations::BuildDeclarationKind::Package
+        };
+        if outer_role != settled_graph.closure.root_role() {
+            return false;
+        }
+        let outer_custodies = self.closure.custodies();
+        let outer_packages = self.closure.graph().packages();
+        let inner_custodies = settled_graph.closure.custodies();
+        let inner_packages = settled_graph.closure.graph().packages();
+        if inner_custodies.len() != inner_packages.len()
+            || outer_custodies.len() != outer_packages.len()
+        {
+            return false;
+        }
+        for (inner_custody, inner_node) in inner_custodies.iter().zip(inner_packages.iter()) {
+            let Some(outer_slot) = self.closure.graph().package_position(inner_custody.key())
+            else {
+                return false;
+            };
+            if outer_custodies[outer_slot] != *inner_custody
+                || outer_packages[outer_slot] != *inner_node
+            {
+                return false;
+            }
+        }
+        true
     }
 
     fn compilation_inputs_for_key(

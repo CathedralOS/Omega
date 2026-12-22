@@ -61,15 +61,19 @@ pub(super) fn require_programs(
 }
 
 impl SourceHost<'_, '_> {
+    pub(super) fn find_settled_by_source(&self, target: &AcquiredBuildSource) -> Option<usize> {
+        super::search_sorted_by(&self.settled_by_source, |&settled_index| {
+            self.settled[settled_index].source.cmp_source(target)
+        })
+        .ok()
+        .map(|slot| self.settled_by_source[slot])
+    }
+
     /// Each live registration ran with independent admission and effects. The
     /// source graph may join their Products only when both executions agree.
     pub(super) fn remember_settled(&mut self, mut source: SettledSource) -> Result<usize, String> {
-        if let Some((index, earlier)) = self
-            .settled
-            .iter_mut()
-            .enumerate()
-            .find(|(_, settled)| settled.source.same_source(&source.source))
-        {
+        if let Some(index) = self.find_settled_by_source(&source.source) {
+            let earlier = &mut self.settled[index];
             source.source.verify_reused_capture(&earlier.source)?;
             let current = source.build.evaluated();
             let prior = earlier.build.evaluated();
@@ -98,6 +102,14 @@ impl SourceHost<'_, '_> {
         let index = self.settled.len();
         let identity = source.declaration.identity();
         self.settled.push(source);
+        match super::search_sorted_by(&self.settled_by_source, |&existing_index| {
+            self.settled[existing_index]
+                .source
+                .cmp_source(&self.settled[index].source)
+        }) {
+            Ok(slot) => self.settled_by_source[slot] = index,
+            Err(slot) => self.settled_by_source.insert(slot, index),
+        }
         match super::search_sorted_by(&self.settled_by_identity, |(existing, _)| {
             existing.cmp(&identity)
         }) {

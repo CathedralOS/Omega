@@ -412,7 +412,7 @@ impl std::borrow::Borrow<PackageKeyIdentity> for PackageUse {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct PackageCompilationSourceRecord {
     pub(crate) build_entries: PackageBuildEntries,
     resolution: Option<[u8; 32]>, // Immutable acquisition digest when resolved from an external source.
@@ -426,6 +426,29 @@ pub(crate) struct PackageCompilationSourceRecord {
     dependencies: Vec<(String, PackageUse)>, // Product-scope edges sorted by requester-local alias.
     build_dependencies: Vec<(String, PackageUse)>, // Build-scope edges sorted by alias; only the compilation root may hold these.
 }
+
+impl PartialEq for PackageCompilationSourceRecord {
+    fn eq(&self, other: &Self) -> bool {
+        let same_captured = match (&self.captured_source, &other.captured_source) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
+            (None, None) => true,
+            _ => false,
+        };
+        self.resolution == other.resolution
+            && self.canonical_name == other.canonical_name
+            && self.source_root == other.source_root
+            && self.local_lineage == other.local_lineage
+            && self.build_entries == other.build_entries
+            && self.dependencies == other.dependencies
+            && self.build_dependencies == other.build_dependencies
+            && self.preparing_source == other.preparing_source
+            && self.canonical_source_metadata == other.canonical_source_metadata
+            && self.captured_build_source == other.captured_build_source
+            && same_captured
+    }
+}
+
+impl Eq for PackageCompilationSourceRecord {}
 
 impl PackageCompilationSourceRecord {
     fn acquired_root(&self) -> &Path {

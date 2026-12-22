@@ -199,15 +199,15 @@ impl ParsedUnitTable {
             .collect())
     }
 
-    /// Look up retained parses and insert misses under brief locks while
-    /// lexing and parsing missing files without holding the table mutex.
+    /// Look up retained parses under a shared read lock and insert misses under
+    /// a brief write lock while lexing and parsing missing files unlocked.
     pub(super) fn parse_shared(
-        table: &std::sync::Mutex<Self>,
+        table: &std::sync::RwLock<Self>,
         files: &[&LoadedSource],
         timings: &mut CompileTimings,
     ) -> Result<Vec<Arc<RetainedSourceParse>>, Vec<Diagnostic>> {
         let lookups: Vec<_> = {
-            let guard = table.lock().unwrap_or_else(|error| error.into_inner());
+            let guard = table.read().unwrap_or_else(|error| error.into_inner());
             files.iter().map(|file| guard.lookup(file)).collect()
         };
         let misses = lookups.iter().filter(|lookup| lookup.is_err()).count();
@@ -230,7 +230,7 @@ impl ParsedUnitTable {
         let mut fresh = SourceInput(LoadedSources { sources, batch })
             .into_parsed_units(timings)?
             .into_iter();
-        let mut guard = table.lock().unwrap_or_else(|error| error.into_inner());
+        let mut guard = table.write().unwrap_or_else(|error| error.into_inner());
         guard.prepare_batch(misses);
         Ok(lookups
             .into_iter()

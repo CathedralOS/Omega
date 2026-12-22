@@ -493,7 +493,7 @@ pub(super) fn append_overlapping_source_roots(
             if let (Some(parent), Some(child)) = (
                 ancestor_pkg.and_then(acquired_tree),
                 child_pkg.and_then(acquired_tree),
-            ) && compatible_nested_capture(parent, relative, child)
+            ) && compatible_nested_capture_cached(parent, relative, child)
             {
                 continue;
             }
@@ -509,12 +509,87 @@ pub(super) fn append_overlapping_source_roots(
 
 fn acquired_tree(
     record: &PackageCompilationSourceRecord,
-) -> Option<&build_consent::source_acquisition::capture::CapturedSourceTree> {
+) -> Option<&Arc<build_consent::source_acquisition::capture::CapturedSourceTree>> {
     record
         .preparing_source
         .as_ref()
-        .map(|source| source.tree().as_ref())
-        .or(record.captured_source.as_deref())
+        .map(|source| source.tree())
+        .or(record.captured_source.as_ref())
+}
+
+struct CompatibleNestedEntry {
+    parent_ptr: usize,
+    child_ptr: usize,
+    parent: std::sync::Weak<build_consent::source_acquisition::capture::CapturedSourceTree>,
+    child: std::sync::Weak<build_consent::source_acquisition::capture::CapturedSourceTree>,
+    relative: PathBuf,
+    compatible: bool,
+}
+
+const MAX_COMPATIBLE_NESTED_CACHE: usize = 4096;
+
+/// Memoizes `compatible_nested_capture` across repeated `PackageCompilationInputs::new`
+/// calls within one process using ABA-free `Weak<CapturedSourceTree>` guards (a live
+/// `Weak` prevents the `ArcInner` allocation from being freed, so `(parent_ptr, child_ptr)`
+/// uniquely identifies the exact pair of immutable trees while both `strong_count() > 0`).
+fn compatible_nested_capture_cached(
+    parent: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+    relative: &Path,
+    child: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+) -> bool {
+    static CACHE: std::sync::OnceLock<std::sync::RwLock<Vec<CompatibleNestedEntry>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::RwLock::new(Vec::new()));
+    let parent_ptr = Arc::as_ptr(parent) as usize;
+    let child_ptr = Arc::as_ptr(child) as usize;
+    {
+        let guard = cache.read().unwrap_or_else(|error| error.into_inner());
+        let start = guard
+            .partition_point(|entry| (entry.parent_ptr, entry.child_ptr) < (parent_ptr, child_ptr));
+        for entry in &guard[start..] {
+            if entry.parent_ptr != parent_ptr || entry.child_ptr != child_ptr {
+                break;
+            }
+            if entry.parent.strong_count() > 0
+                && entry.child.strong_count() > 0
+                && entry.relative == relative
+            {
+                return entry.compatible;
+            }
+        }
+    }
+    let compatible = compatible_nested_capture(parent, relative, child);
+    let mut guard = cache.write().unwrap_or_else(|error| error.into_inner());
+    if guard.len() >= MAX_COMPATIBLE_NESTED_CACHE {
+        guard.retain(|entry| entry.parent.strong_count() > 0 && entry.child.strong_count() > 0);
+        if guard.len() >= MAX_COMPATIBLE_NESTED_CACHE {
+            guard.clear();
+        }
+    }
+    let insert_at = guard
+        .partition_point(|entry| (entry.parent_ptr, entry.child_ptr) < (parent_ptr, child_ptr));
+    let already_present = guard[insert_at..]
+        .iter()
+        .take_while(|entry| entry.parent_ptr == parent_ptr && entry.child_ptr == child_ptr)
+        .any(|entry| {
+            entry.parent.strong_count() > 0
+                && entry.child.strong_count() > 0
+                && entry.relative == relative
+        });
+    if !already_present {
+        guard.insert(
+            insert_at,
+            CompatibleNestedEntry {
+                parent_ptr,
+                child_ptr,
+                parent: Arc::downgrade(parent),
+                child: Arc::downgrade(child),
+                relative: relative.to_path_buf(),
+                compatible,
+            },
+        );
+    }
+    compatible
 }
 
 fn compatible_nested_capture(

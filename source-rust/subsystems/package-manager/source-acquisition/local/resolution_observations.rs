@@ -9,13 +9,24 @@ use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct CapturedLocalSource {
     pub(crate) requested_root: PathBuf, // Provenance and routing spelling only; never permission to reopen the live checkout.
     pub(crate) normalized: ResolvedSourceTree, // Canonical root, counts, and content identity of the captured tree.
     pub(crate) tree: Arc<CapturedSourceTree>,  // Invocation-owned in-memory source tree.
     pub(crate) selection_identity: [u8; 32], // Caller inventory commitment, independent of physical root lineage.
 }
+
+impl PartialEq for CapturedLocalSource {
+    fn eq(&self, other: &Self) -> bool {
+        self.selection_identity == other.selection_identity
+            && self.normalized == other.normalized
+            && self.requested_root == other.requested_root
+            && (Arc::ptr_eq(&self.tree, &other.tree) || self.tree == other.tree)
+    }
+}
+
+impl Eq for CapturedLocalSource {}
 
 impl record_storage::Record for CapturedLocalSource {
     fn write(
