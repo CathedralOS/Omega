@@ -1,16 +1,13 @@
 use large_offset_split.omg as los;
 use same_block_cse.omg as cse;
-use address_cse_entrypoints.omg as ep;
+use register_facts.omg as regs;
 
 public data TestBufs {
-    insts: [|los|::InstRec; 48];
-    is_multi_def: [bool8; 32];
-    term_edges: [u64; 8];
+    insts: [|regs|::InstRec; 48];
+    facts: [|regs|::RegisterFacts; 32];
     cands: [|los|::CandState; 32];
     users: [|los|::SplitUser; 32];
     vreg_meta: [|cse|::VregMeta; 32];
-    use_scope: [u8; 32];
-    use_block: [u64; 32];
     seen: [|cse|::SeenEntry; 32];
     repl_map: [u64; 32];
     delete_flags: [bool8; 48];
@@ -44,21 +41,6 @@ machine require_true(
     }
 }
 
-machine reset_bools(
-    buf: @mutable [bool8],
-    pos: u64
-) -> u64
-    requires pos <= buf.length
-    terminates by buf.length - pos {
-    transition pos >= buf.length {
-        true -> 0u64,
-        false -> {
-            buf[pos] = false;
-            reset_bools(buf, pos + 1u64)
-        }
-    }
-}
-
 machine init_vreg_meta(
     buf: @mutable [|cse|::VregMeta],
     pos: u64
@@ -79,17 +61,17 @@ machine make_addr(
     dst: u64,
     off: u32,
     b_idx: u64
-) -> |los|::InstRec {
-    |los|::InstRec {
-        kind: |los|::INST_ADDR_OFFSET,
+) -> |regs|::InstRec {
+    |regs|::InstRec {
+        kind: |regs|::INST_ADDR_OFFSET,
         byte_offset: off,
         byte_size: 0u8,
         imm_val: 0u64,
         op_count: 2u8,
         op0: base,
-        op0_access: |los|::ACCESS_USE,
+        op0_access: |regs|::ACCESS_USE,
         op1: dst,
-        op1_access: |los|::ACCESS_DEF,
+        op1_access: |regs|::ACCESS_DEF,
         unprotected: true,
         has_mem_access: false,
         other_origin_dep: false,
@@ -101,17 +83,17 @@ machine make_mat(
     dst: u64,
     val: u64,
     b_idx: u64
-) -> |los|::InstRec {
-    |los|::InstRec {
-        kind: |los|::INST_MAT_I64,
+) -> |regs|::InstRec {
+    |regs|::InstRec {
+        kind: |regs|::INST_MAT_I64,
         byte_offset: 0u32,
         byte_size: 0u8,
         imm_val: val,
         op_count: 1u8,
         op0: dst,
-        op0_access: |los|::ACCESS_DEF,
+        op0_access: |regs|::ACCESS_DEF,
         op1: 0u64,
-        op1_access: |los|::ACCESS_NONE,
+        op1_access: |regs|::ACCESS_NONE,
         unprotected: true,
         has_mem_access: false,
         other_origin_dep: false,
@@ -124,17 +106,17 @@ machine make_load64(
     dst: u64,
     off: u32,
     b_idx: u64
-) -> |los|::InstRec {
-    |los|::InstRec {
-        kind: |los|::INST_LOAD64,
+) -> |regs|::InstRec {
+    |regs|::InstRec {
+        kind: |regs|::INST_LOAD64,
         byte_offset: off,
         byte_size: 8u8,
         imm_val: 0u64,
         op_count: 2u8,
         op0: ptr,
-        op0_access: |los|::ACCESS_USE,
+        op0_access: |regs|::ACCESS_USE,
         op1: dst,
-        op1_access: |los|::ACCESS_DEF,
+        op1_access: |regs|::ACCESS_DEF,
         unprotected: true,
         has_mem_access: true,
         other_origin_dep: false,
@@ -144,17 +126,17 @@ machine make_load64(
 
 machine make_call(
     b_idx: u64
-) -> |los|::InstRec {
-    |los|::InstRec {
-        kind: |los|::INST_CALL_LIKE,
+) -> |regs|::InstRec {
+    |regs|::InstRec {
+        kind: |regs|::INST_CALL_LIKE,
         byte_offset: 0u32,
         byte_size: 0u8,
         imm_val: 0u64,
         op_count: 0u8,
         op0: 0u64,
-        op0_access: |los|::ACCESS_NONE,
+        op0_access: |regs|::ACCESS_NONE,
         op1: 0u64,
-        op1_access: |los|::ACCESS_NONE,
+        op1_access: |regs|::ACCESS_NONE,
         unprotected: true,
         has_mem_access: false,
         other_origin_dep: false,
@@ -167,7 +149,7 @@ public machine test_aarch64_large_offset_page_split(
 )
     satisfies AddressCseTests::run
     crashes? Trap {
-    _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
+    let none: [|regs|::Reference; 0] = [];
 
     // v1 = AddressOffset(v0, 0x18008 = 98312): Load64(v1, +0) and Load64(v1, +8) -> split to 0x18000 +8 / +16!
     // v2 = AddressOffset(v0, 0x18004 = 98308): Load64(v2, +0) -> misaligned for 8-byte scale -> must NOT split!
@@ -178,25 +160,23 @@ public machine test_aarch64_large_offset_page_split(
     bufs.insts[4u64] = make_load64(2u64, 12u64, 0u32, 0u64);
 
     // x86-64 must not run AArch64 split.
+    require_true(|regs|::collect(@bufs.insts[0u64..5u64], @none[..], @mutable bufs.facts[..]));
     let x86_changed: bool8 = |los|::split_aarch64_large_address_offsets(
         |los|::ARCH_X86_64,
         @mutable bufs.insts[..],
         5u64,
-        @bufs.is_multi_def[..],
-        @bufs.term_edges[..],
-        0u64,
+        @bufs.facts[..],
         @mutable bufs.cands[..],
         @mutable bufs.users[..]
     );
     require_true(!x86_changed);
 
+    require_true(|regs|::collect(@bufs.insts[0u64..5u64], @none[..], @mutable bufs.facts[..]));
     let a64_changed: bool8 = |los|::split_aarch64_large_address_offsets(
         |los|::ARCH_AARCH64,
         @mutable bufs.insts[..],
         5u64,
-        @bufs.is_multi_def[..],
-        @bufs.term_edges[..],
-        0u64,
+        @bufs.facts[..],
         @mutable bufs.cands[..],
         @mutable bufs.users[..]
     );
@@ -214,7 +194,7 @@ public machine test_same_block_cse_address_and_immediate(
 )
     satisfies AddressCseTests::run
     crashes? Trap {
-    _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
+    let none: [|regs|::Reference; 0] = [];
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
 
     // Segment 1:
@@ -237,15 +217,14 @@ public machine test_same_block_cse_address_and_immediate(
     bufs.insts[7u64] = make_mat(7u64, 42u64, 0u64);
     bufs.insts[8u64] = make_load64(7u64, 8u64, 0u32, 0u64);
 
-    _ = |cse|::compute_use_scopes(@bufs.insts[..], 9u64, @bufs.term_edges[..], 0u64, @mutable bufs.use_scope[..], @mutable bufs.use_block[..]);
+    require_true(|regs|::collect(@bufs.insts[0u64..9u64], @none[..], @mutable bufs.facts[..]));
     let res: |cse|::CseResult = |cse|::cse_same_block(
         0u64,
         @mutable bufs.insts[..],
         9u64,
-        @bufs.is_multi_def[..],
+        @bufs.facts[..],
         @bufs.vreg_meta[..],
-        @bufs.use_scope[..],
-        @bufs.use_block[..],
+        false,
         @mutable bufs.seen[..],
         @mutable bufs.repl_map[..],
         @mutable bufs.delete_flags[..],
@@ -257,7 +236,7 @@ public machine test_same_block_cse_address_and_immediate(
     // Compacted index 2 is Load64(v1, +8); index 3 is Load64(v2, +0); index 5 is v7 = Mat(42) after call.
     require_true(bufs.insts[2u64].op0 == 1u64);
     require_true(bufs.insts[3u64].op0 == 2u64);
-    require_true(bufs.insts[5u64].kind == |los|::INST_MAT_I64 && bufs.insts[5u64].op0 == 7u64);
+    require_true(bufs.insts[5u64].kind == |regs|::INST_MAT_I64 && bufs.insts[5u64].op0 == 7u64);
 }
 
 public machine test_same_block_cse_guards_nonlocal_and_multidef(
@@ -265,7 +244,6 @@ public machine test_same_block_cse_guards_nonlocal_and_multidef(
 )
     satisfies AddressCseTests::run
     crashes? Trap {
-    _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
 
     // v2 is duplicate MaterializeI64(99), but v2 is passed as a successor edge argument -> nonlocal -> must NOT CSE.
@@ -276,18 +254,19 @@ public machine test_same_block_cse_guards_nonlocal_and_multidef(
     bufs.insts[3u64] = make_mat(3u64, 99u64, 0u64);
     bufs.insts[4u64] = make_load64(3u64, 5u64, 0u32, 0u64);
 
-    bufs.term_edges[0u64] = 2u64;
-    bufs.is_multi_def[3u64] = true;
+    let edges: [|regs|::Reference; 2] = [
+        |regs|::Reference { vreg: 2, role: |regs|::Role::Argument },
+        |regs|::Reference { vreg: 3, role: |regs|::Role::CaseParameter }
+    ];
 
-    _ = |cse|::compute_use_scopes(@bufs.insts[..], 5u64, @bufs.term_edges[..], 1u64, @mutable bufs.use_scope[..], @mutable bufs.use_block[..]);
+    require_true(|regs|::collect(@bufs.insts[0u64..5u64], @edges[..], @mutable bufs.facts[..]));
     let res: |cse|::CseResult = |cse|::cse_same_block(
         0u64,
         @mutable bufs.insts[..],
         5u64,
-        @bufs.is_multi_def[..],
+        @bufs.facts[..],
         @bufs.vreg_meta[..],
-        @bufs.use_scope[..],
-        @bufs.use_block[..],
+        false,
         @mutable bufs.seen[..],
         @mutable bufs.repl_map[..],
         @mutable bufs.delete_flags[..],
@@ -301,7 +280,7 @@ public machine test_same_block_cse_fails_closed_on_buffer_limits(
 )
     satisfies AddressCseTests::run
     crashes? Trap {
-    _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
+    let none: [|regs|::Reference; 0] = [];
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
 
     // Two duplicates of MaterializeI64(77) (v2 and v4) with uses in v3 and v5.
@@ -311,17 +290,16 @@ public machine test_same_block_cse_fails_closed_on_buffer_limits(
     bufs.insts[3u64] = make_mat(4u64, 77u64, 0u64);
     bufs.insts[4u64] = make_load64(4u64, 5u64, 0u32, 0u64);
 
-    _ = |cse|::compute_use_scopes(@bufs.insts[..], 5u64, @bufs.term_edges[..], 0u64, @mutable bufs.use_scope[..], @mutable bufs.use_block[..]);
+    require_true(|regs|::collect(@bufs.insts[0u64..5u64], @none[..], @mutable bufs.facts[..]));
 
     // Undersized delete_flags must be a safe no-op rather than truncating instructions.
     let trunc_res: |cse|::CseResult = |cse|::cse_same_block(
         0u64,
         @mutable bufs.insts[..],
         5u64,
-        @bufs.is_multi_def[..],
+        @bufs.facts[..],
         @bufs.vreg_meta[..],
-        @bufs.use_scope[..],
-        @bufs.use_block[..],
+        false,
         @mutable bufs.seen[..],
         @mutable bufs.repl_map[..],
         @mutable bufs.delete_flags[0u64..2u64],
@@ -329,15 +307,14 @@ public machine test_same_block_cse_fails_closed_on_buffer_limits(
     );
     require_true(!trunc_res.changed && trunc_res.kept_len == 5u64 && trunc_res.prov_move_count == 0u64);
 
-    // Out-of-bounds is_multi_def treats vregs >= length as multi-def (no CSE).
+    // Out-of-bounds register facts treats vregs >= length as multi-def (no CSE).
     let oob_res: |cse|::CseResult = |cse|::cse_same_block(
         0u64,
         @mutable bufs.insts[..],
         5u64,
-        @bufs.is_multi_def[0u64..1u64],
+        @bufs.facts[0u64..1u64],
         @bufs.vreg_meta[..],
-        @bufs.use_scope[..],
-        @bufs.use_block[..],
+        false,
         @mutable bufs.seen[..],
         @mutable bufs.repl_map[..],
         @mutable bufs.delete_flags[..],
@@ -350,10 +327,9 @@ public machine test_same_block_cse_fails_closed_on_buffer_limits(
         0u64,
         @mutable bufs.insts[..],
         5u64,
-        @bufs.is_multi_def[..],
+        @bufs.facts[..],
         @bufs.vreg_meta[..],
-        @bufs.use_scope[..],
-        @bufs.use_block[..],
+        false,
         @mutable bufs.seen[..],
         @mutable bufs.repl_map[..],
         @mutable bufs.delete_flags[..],
@@ -367,79 +343,67 @@ public machine test_large_offset_split_and_cse_fail_closed_hardening(
 )
     satisfies AddressCseTests::run
     crashes? Trap {
-    _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
+    let none: [|regs|::Reference; 0] = [];
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
 
-    // 1. OOB is_multi_def fails closed in split_aarch64_large_address_offsets.
+    // 1. OOB register facts fails closed in split_aarch64_large_address_offsets.
     bufs.insts[0u64] = make_addr(0u64, 5u64, 98312u32, 0u64);
     bufs.insts[1u64] = make_load64(5u64, 10u64, 0u32, 0u64);
+    require_true(|regs|::collect(@bufs.insts[0u64..2u64], @none[..], @mutable bufs.facts[..]));
     require_true(!|los|::split_aarch64_large_address_offsets(
         |los|::ARCH_AARCH64,
         @mutable bufs.insts[..],
         2u64,
-        @bufs.is_multi_def[0u64..2u64],
-        @bufs.term_edges[..],
-        0u64,
+        @bufs.facts[0u64..2u64],
         @mutable bufs.cands[..],
         @mutable bufs.users[..]
     ));
 
-    // 2. Oversized term_and_edge_count fails closed rather than truncating disqualification.
-    require_true(!|los|::split_aarch64_large_address_offsets(
-        |los|::ARCH_AARCH64,
-        @mutable bufs.insts[..],
-        2u64,
-        @bufs.is_multi_def[..],
-        @bufs.term_edges[0u64..1u64],
-        2u64,
-        @mutable bufs.cands[..],
-        @mutable bufs.users[..]
-    ));
+    // An out-of-range edge cannot leave an apparently complete set of facts.
+    let invalid: [|regs|::Reference; 1] = [|regs|::Reference { vreg: 32, role: |regs|::Role::Structural }];
+    require_true(!|regs|::collect(@bufs.insts[0u64..2u64], @invalid[..], @mutable bufs.facts[..]));
 
     // 3. ACCESS_USE_DEF on scalar load pointer disqualifies candidate.
     bufs.insts[0u64] = make_addr(0u64, 1u64, 98312u32, 0u64);
     bufs.insts[1u64] = make_load64(1u64, 10u64, 0u32, 0u64);
-    bufs.insts[1u64].op0_access = |los|::ACCESS_USE_DEF;
+    bufs.insts[1u64].op0_access = |regs|::ACCESS_USE_DEF;
+    require_true(|regs|::collect(@bufs.insts[0u64..2u64], @none[..], @mutable bufs.facts[..]));
     require_true(!|los|::split_aarch64_large_address_offsets(
         |los|::ARCH_AARCH64,
         @mutable bufs.insts[..],
         2u64,
-        @bufs.is_multi_def[..],
-        @bufs.term_edges[..],
-        0u64,
+        @bufs.facts[..],
         @mutable bufs.cands[..],
         @mutable bufs.users[..]
     ));
 
-    // 4. Duplicate AddressOffset def of same dst disqualifies even if is_multi_def is unset.
+    // 4. Duplicate AddressOffset def of same dst disqualifies even if no entry definition exists.
     bufs.insts[0u64] = make_addr(0u64, 1u64, 98312u32, 0u64);
     bufs.insts[1u64] = make_addr(0u64, 1u64, 98320u32, 0u64);
     bufs.insts[2u64] = make_load64(1u64, 10u64, 0u32, 0u64);
+    require_true(|regs|::collect(@bufs.insts[0u64..3u64], @none[..], @mutable bufs.facts[..]));
     require_true(!|los|::split_aarch64_large_address_offsets(
         |los|::ARCH_AARCH64,
         @mutable bufs.insts[..],
         3u64,
-        @bufs.is_multi_def[..],
-        @bufs.term_edges[..],
-        0u64,
+        @bufs.facts[..],
         @mutable bufs.cands[..],
         @mutable bufs.users[..]
     ));
 
-    // 5. same_block_cse: UseDef / unknown access tag in compute_use_scopes marks vreg nonlocal.
+    // 5. same_block_cse: UseDef marks vreg nonlocal.
     bufs.insts[0u64] = make_mat(1u64, 55u64, 0u64);
     bufs.insts[1u64] = make_mat(2u64, 55u64, 0u64);
     bufs.insts[2u64] = make_load64(2u64, 3u64, 0u32, 0u64);
-    bufs.insts[2u64].op0_access = |los|::ACCESS_USE_DEF;
-    _ = |cse|::compute_use_scopes(@bufs.insts[..], 3u64, @bufs.term_edges[..], 0u64, @mutable bufs.use_scope[..], @mutable bufs.use_block[..]);
+    bufs.insts[2u64].op0_access = |regs|::ACCESS_USE_DEF;
+    require_true(|regs|::collect(@bufs.insts[0u64..3u64], @none[..], @mutable bufs.facts[..]));
     let ud_res: |cse|::CseResult = |cse|::cse_same_block(
         0u64,
         @mutable bufs.insts[..],
         3u64,
-        @bufs.is_multi_def[..],
+        @bufs.facts[..],
         @bufs.vreg_meta[..],
-        @bufs.use_scope[..],
-        @bufs.use_block[..],
+        false,
         @mutable bufs.seen[..],
         @mutable bufs.repl_map[..],
         @mutable bufs.delete_flags[..],
@@ -455,65 +419,50 @@ public machine test_address_cse_spill_ref_and_settlement_guards(
 )
     satisfies AddressCseTests::run
     crashes? Trap {
-    _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
+    let none: [|regs|::Reference; 0] = [];
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
 
     // 1. Large-offset split: positive twin splits without spill ref; negative twin refuses when v1 is spill-referenced.
-    let empty_spills: [u64; 0] = [];
-    let spill_v1: [u64; 1] = [1u64];
+    let spill_v1: [|regs|::Reference; 1] = [|regs|::Reference { vreg: 1, role: |regs|::Role::Spill }];
 
     bufs.insts[0u64] = make_addr(0u64, 1u64, 98312u32, 0u64);
     bufs.insts[1u64] = make_load64(1u64, 10u64, 0u32, 0u64);
-    require_true(!|los|::split_aarch64_large_address_offsets_with_spills(
+    require_true(|regs|::collect(@bufs.insts[0u64..2u64], @spill_v1[..], @mutable bufs.facts[..]));
+    require_true(!|los|::split_aarch64_large_address_offsets(
         |los|::ARCH_AARCH64,
         @mutable bufs.insts[..],
         2u64,
-        @bufs.is_multi_def[..],
-        @bufs.term_edges[..],
-        0u64,
-        @spill_v1[..],
+        @bufs.facts[..],
         @mutable bufs.cands[..],
         @mutable bufs.users[..]
     ));
     require_true(bufs.insts[0u64].byte_offset == 98312u32 && bufs.insts[1u64].byte_offset == 0u32);
 
-    require_true(|los|::split_aarch64_large_address_offsets_with_spills(
+    require_true(|regs|::collect(@bufs.insts[0u64..2u64], @none[..], @mutable bufs.facts[..]));
+    require_true(|los|::split_aarch64_large_address_offsets(
         |los|::ARCH_AARCH64,
         @mutable bufs.insts[..],
         2u64,
-        @bufs.is_multi_def[..],
-        @bufs.term_edges[..],
-        0u64,
-        @empty_spills[..],
+        @bufs.facts[..],
         @mutable bufs.cands[..],
         @mutable bufs.users[..]
     ));
     require_true(bufs.insts[0u64].byte_offset == 98304u32 && bufs.insts[1u64].byte_offset == 8u32);
 
     // 2. Same-block CSE: duplicate MaterializeI64 (v1, v2) with local use of v2.
-    let spill_v2: [u64; 1] = [2u64];
+    let spill_v2: [|regs|::Reference; 1] = [|regs|::Reference { vreg: 2, role: |regs|::Role::Spill }];
     bufs.insts[0u64] = make_mat(1u64, 77u64, 0u64);
     bufs.insts[1u64] = make_mat(2u64, 77u64, 0u64);
     bufs.insts[2u64] = make_load64(2u64, 3u64, 0u32, 0u64);
 
-    // Negative twin A: spill-referenced v2 is marked SCOPE_NONLOCAL -> no CSE deletion.
-    _ = |cse|::compute_use_scopes_with_spills(
-        @bufs.insts[..],
-        3u64,
-        @bufs.term_edges[..],
-        0u64,
-        @spill_v2[..],
-        @mutable bufs.use_scope[..],
-        @mutable bufs.use_block[..]
-    );
-    let spill_res: |cse|::CseResult = |cse|::cse_same_block_guarded(
+    // Negative twin A: spill-referenced v2 is marked external -> no CSE deletion.
+    require_true(|regs|::collect(@bufs.insts[0u64..3u64], @spill_v2[..], @mutable bufs.facts[..]));
+    let spill_res: |cse|::CseResult = |cse|::cse_same_block(
         0u64,
         @mutable bufs.insts[..],
         3u64,
-        @bufs.is_multi_def[..],
+        @bufs.facts[..],
         @bufs.vreg_meta[..],
-        @bufs.use_scope[..],
-        @bufs.use_block[..],
         false,
         @mutable bufs.seen[..],
         @mutable bufs.repl_map[..],
@@ -523,23 +472,13 @@ public machine test_address_cse_spill_ref_and_settlement_guards(
     require_true(!spill_res.changed && spill_res.kept_len == 3u64);
 
     // Negative twin B: unspilled v2 in a settled block -> skipped without deletion.
-    _ = |cse|::compute_use_scopes_with_spills(
-        @bufs.insts[..],
-        3u64,
-        @bufs.term_edges[..],
-        0u64,
-        @empty_spills[..],
-        @mutable bufs.use_scope[..],
-        @mutable bufs.use_block[..]
-    );
-    let settled_res: |cse|::CseResult = |cse|::cse_same_block_guarded(
+    require_true(|regs|::collect(@bufs.insts[0u64..3u64], @none[..], @mutable bufs.facts[..]));
+    let settled_res: |cse|::CseResult = |cse|::cse_same_block(
         0u64,
         @mutable bufs.insts[..],
         3u64,
-        @bufs.is_multi_def[..],
+        @bufs.facts[..],
         @bufs.vreg_meta[..],
-        @bufs.use_scope[..],
-        @bufs.use_block[..],
         true,
         @mutable bufs.seen[..],
         @mutable bufs.repl_map[..],
@@ -549,14 +488,12 @@ public machine test_address_cse_spill_ref_and_settlement_guards(
     require_true(!settled_res.changed && settled_res.kept_len == 3u64);
 
     // Positive twin: unspilled v2 in an unsettled block -> CSE deletes duplicate and remaps v2 -> v1.
-    let pos_res: |cse|::CseResult = |cse|::cse_same_block_guarded(
+    let pos_res: |cse|::CseResult = |cse|::cse_same_block(
         0u64,
         @mutable bufs.insts[..],
         3u64,
-        @bufs.is_multi_def[..],
+        @bufs.facts[..],
         @bufs.vreg_meta[..],
-        @bufs.use_scope[..],
-        @bufs.use_block[..],
         false,
         @mutable bufs.seen[..],
         @mutable bufs.repl_map[..],
@@ -566,14 +503,14 @@ public machine test_address_cse_spill_ref_and_settlement_guards(
     require_true(pos_res.changed && pos_res.kept_len == 2u64 && bufs.insts[1u64].op0 == 1u64);
 }
 
-public machine test_address_cse_entrypoints_wiring(
+public machine test_scalar_memory_width_and_key_order(
     bufs: @mutable TestBufs
 )
     satisfies AddressCseTests::run
     crashes? Trap {
     let _unused: u64 = bufs.insts.length;
-    let load_spec: |los|::ScalarMemSpec = |ep|::address_cse_scalar_mem_spec(|los|::INST_LOAD64, 16u32, 8u8);
-    let other_spec: |los|::ScalarMemSpec = |ep|::address_cse_scalar_mem_spec(|los|::INST_OTHER, 16u32, 8u8);
+    let load_spec: |los|::ScalarMemSpec = |los|::scalar_mem_spec(|regs|::INST_LOAD64, 16u32, 8u8);
+    let other_spec: |los|::ScalarMemSpec = |los|::scalar_mem_spec(|regs|::INST_OTHER, 16u32, 8u8);
     require_true(load_spec.valid && !other_spec.valid);
 
     let k1: |cse|::PureKey = |cse|::PureKey {
@@ -592,8 +529,134 @@ public machine test_address_cse_entrypoints_wiring(
         reg_class: 0u8,
         scalar_type: 0u8
     };
-    require_true(|ep|::address_cse_key_eq(k1, k1));
-    require_true(!|ep|::address_cse_key_eq(k1, k2));
-    require_true(|ep|::address_cse_key_lt(k1, k2));
-    require_true(!|ep|::address_cse_key_lt(k2, k1));
+    require_true(|cse|::key_eq(k1, k1));
+    require_true(!|cse|::key_eq(k1, k2));
+    require_true(|cse|::key_lt(k1, k2));
+    require_true(!|cse|::key_lt(k2, k1));
+}
+
+public machine test_page_split_then_eliminate_duplicate_base(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressCseTests::run
+    crashes? Trap {
+    _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0);
+    let none: [|regs|::Reference; 0] = [];
+    bufs.insts[0] = make_addr(1, 2, 98312, 0);
+    bufs.insts[1] = make_addr(1, 3, 98320, 0);
+    bufs.insts[2] = make_load64(2, 4, 0, 0);
+    bufs.insts[3] = make_load64(2, 4, 8, 0);
+    bufs.insts[3].kind = |regs|::INST_STORE;
+    bufs.insts[3].byte_size = 8;
+    bufs.insts[3].op1_access = |regs|::ACCESS_USE;
+    bufs.insts[4] = make_load64(3, 5, 0, 0);
+    // An unused operand slot in a one-operand instruction cannot block
+    // splitting, contribute a use, or be rewritten during compaction.
+    bufs.insts[5] = make_mat(6, 123, 0);
+    bufs.insts[5].op1 = 3;
+    bufs.insts[5].op1_access = |regs|::ACCESS_USE;
+    require_true(|regs|::collect(@bufs.insts[0..6], @none[..], @mutable bufs.facts[..]));
+    require_true(|los|::split_aarch64_large_address_offsets(
+        |los|::ARCH_AARCH64,
+        @mutable bufs.insts[..],
+        6,
+        @bufs.facts[..],
+        @mutable bufs.cands[..],
+        @mutable bufs.users[..]
+    ));
+    require_true(bufs.insts[0].byte_offset == 98304 && bufs.insts[1].byte_offset == 98304);
+    let result: |cse|::CseResult = |cse|::cse_same_block(
+        0,
+        @mutable bufs.insts[..],
+        6,
+        @bufs.facts[..],
+        @bufs.vreg_meta[..],
+        false,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..]
+    );
+    require_true(result.changed && result.kept_len == 5 && result.prov_move_count == 1);
+    require_true(bufs.insts[1].op0 == 2 && bufs.insts[1].byte_offset == 8);
+    require_true(bufs.insts[2].kind == |regs|::INST_STORE && bufs.insts[2].byte_offset == 16);
+    require_true(bufs.insts[3].op0 == 2 && bufs.insts[3].byte_offset == 16);
+    require_true(bufs.insts[4].op1 == 3);
+}
+
+public machine test_register_origins_and_successor_edges(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressCseTests::run
+    crashes? Trap {
+    let refs: [|regs|::Reference; 10] = [
+        |regs|::Reference { vreg: 1, role: |regs|::Role::Entry },
+        |regs|::Reference { vreg: 1, role: |regs|::Role::FixedView },
+        |regs|::Reference { vreg: 2, role: |regs|::Role::FixedView },
+        |regs|::Reference { vreg: 3, role: |regs|::Role::CaseParameter },
+        |regs|::Reference { vreg: 4, role: |regs|::Role::BlockParameter },
+        |regs|::Reference { vreg: 4, role: |regs|::Role::Parameter },
+        |regs|::Reference { vreg: 4, role: |regs|::Role::CaseParameter },
+        |regs|::Reference { vreg: 5, role: |regs|::Role::Structural },
+        |regs|::Reference { vreg: 6, role: |regs|::Role::Case },
+        |regs|::Reference { vreg: 7, role: |regs|::Role::Argument }
+    ];
+    bufs.insts[0] = make_addr(1, 2, 98312, 0);
+    bufs.insts[1] = make_addr(1, 3, 98312, 0);
+    bufs.insts[2] = make_addr(1, 5, 98312, 0);
+    bufs.insts[3] = make_load64(2, 8, 0, 0);
+    bufs.insts[4] = make_load64(3, 9, 0, 0);
+    bufs.insts[5] = make_load64(5, 10, 0, 0);
+    require_true(|regs|::collect(@bufs.insts[0..6], @refs[..], @mutable bufs.facts[..]));
+    require_true(bufs.facts[1].definitions == 1 && bufs.facts[2].definitions == 2 && bufs.facts[3].definitions == 2);
+    require_true(bufs.facts[4].definitions == 1 && bufs.facts[5].definitions == 1);
+    require_true(!bufs.facts[3].external_use && !bufs.facts[4].external_use);
+    require_true(bufs.facts[5].external_use && bufs.facts[6].external_use && bufs.facts[7].external_use);
+    require_true(!|los|::split_aarch64_large_address_offsets(
+        |los|::ARCH_AARCH64,
+        @mutable bufs.insts[..],
+        6,
+        @bufs.facts[..],
+        @mutable bufs.cands[..],
+        @mutable bufs.users[..]
+    ));
+    bufs.insts[5].op0_access = 99;
+    require_true(!|regs|::collect(@bufs.insts[0..6], @refs[..], @mutable bufs.facts[..]));
+    require_true(bufs.facts[5].definitions == 0);
+}
+
+public machine test_cross_block_memory_users_and_edge_escapes(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressCseTests::run
+    crashes? Trap {
+    bufs.insts[0] = make_addr(1, 0, 98312, 0);
+    bufs.insts[1] = make_mat(7, 123, 0);
+    bufs.insts[2] = make_load64(0, 2, 0, 0);
+    bufs.insts[3] = make_load64(0, 3, 8, 1);
+    let term: [|regs|::Reference; 1] = [|regs|::Reference { vreg: 0, role: |regs|::Role::Terminator }];
+    require_true(|regs|::collect(@bufs.insts[0..4], @term[..], @mutable bufs.facts[..]));
+    require_true(!|los|::split_aarch64_large_address_offsets(
+        |los|::ARCH_AARCH64,
+        @mutable bufs.insts[..],
+        4,
+        @bufs.facts[..],
+        @mutable bufs.cands[..],
+        @mutable bufs.users[..]
+    ));
+    require_true(bufs.insts[0].byte_offset == 98312);
+    // Both memory users are present in the function. Splitting can update
+    // both, while same-block elimination cannot rewrite the second block.
+    require_true(|regs|::collect(@bufs.insts[0..4], @term[0..0], @mutable bufs.facts[..]));
+    require_true(!|regs|::local_use(@bufs.facts[..], 0, 0) && !|regs|::local_use(@bufs.facts[..], 0, 1));
+    require_true(|los|::split_aarch64_large_address_offsets(
+        |los|::ARCH_AARCH64,
+        @mutable bufs.insts[..],
+        4,
+        @bufs.facts[..],
+        @mutable bufs.cands[..],
+        @mutable bufs.users[..]
+    ));
+    require_true(bufs.insts[0].byte_offset == 98304 && bufs.insts[2].byte_offset == 8 && bufs.insts[3].byte_offset == 16);
+    require_true(bufs.insts[1].op0 == 7 && bufs.insts[1].imm_val == 123);
 }

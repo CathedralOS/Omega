@@ -3,14 +3,10 @@
 // 1:1 port of `cse_same_block_address_offsets_and_immediates` from
 // `source-rust/.../src/selected_rewrites/vector_promotion/address_cse.rs`.
 
-use large_offset_split.omg as los;
+use register_facts.omg as regs;
 
 public const MAX_MAT_CSE_DISTANCE: u64 = 32u64;
 public const MAX_ADDR_CSE_DISTANCE: u64 = 64u64;
-
-public const SCOPE_UNUSED: u8 = 0u8;
-public const SCOPE_LOCAL: u8 = 1u8;
-public const SCOPE_NONLOCAL: u8 = 2u8;
 
 public const KEY_NONE: u8 = 0u8;
 public const KEY_ADDR_OFFSET: u8 = 1u8;
@@ -88,22 +84,12 @@ machine resolve_vreg(
     transition v < repl_map.length {
         true -> {
             let mapped: u64 = repl_map[v];
-            transition mapped != |los|::EMPTY_IDX {
+            transition mapped != |regs|::EMPTY_IDX {
                 true -> mapped,
                 false -> v
             }
         },
         false -> v
-    }
-}
-
-machine is_multi_def_at(
-    is_multi_def: @[bool8],
-    v: u64
-) -> bool8 {
-    transition v < is_multi_def.length {
-        true -> is_multi_def[v],
-        false -> true
     }
 }
 
@@ -117,161 +103,6 @@ machine vreg_meta_at(
     }
 }
 
-machine is_local_only_in_block(
-    use_scope: @[u8],
-    use_block: @[u64],
-    v: u64,
-    b_idx: u64
-) -> bool8 {
-    transition v < use_scope.length && v < use_block.length {
-        true -> {
-            use_scope[v] == SCOPE_LOCAL && use_block[v] == b_idx
-        },
-        false -> false
-    }
-}
-
-// Mirrors `address_cse.rs::cse_same_block_address_offsets_and_immediates` (`#19184`):
-// marks `SpillAddress`, `LocalStorageSlotId::Spill`, and spill memory-access
-// registers `SCOPE_NONLOCAL` alongside edge args so same-block CSE never deletes them.
-public machine compute_use_scopes_with_spills(
-    insts: @[|los|::InstRec],
-    inst_count: u64,
-    edge_args: @[u64],
-    edge_arg_count: u64,
-    spill_ref_vregs: @[u64],
-    use_scope: @mutable [u8],
-    use_block: @mutable [u64]
-) -> u64 {
-    _ = clear_u8_loop(use_scope, 0u64);
-    transition inst_count > insts.length || edge_arg_count > edge_args.length {
-        true -> 0u64,
-        false -> {
-            _ = record_inst_uses_loop(insts, inst_count, use_scope, use_block, 0u64);
-            _ = mark_nonlocal_loop(edge_args, edge_arg_count, use_scope, 0u64);
-            mark_nonlocal_loop(spill_ref_vregs, spill_ref_vregs.length, use_scope, 0u64)
-        }
-    }
-}
-
-// Compute dense per-vreg usage scopes across all instructions + nonlocal edge uses.
-public machine compute_use_scopes(
-    insts: @[|los|::InstRec],
-    inst_count: u64,
-    edge_args: @[u64],
-    edge_arg_count: u64,
-    use_scope: @mutable [u8],
-    use_block: @mutable [u64]
-) -> u64 {
-    let empty_spills: [u64; 0] = [];
-    compute_use_scopes_with_spills(insts, inst_count, edge_args, edge_arg_count, @empty_spills[..], use_scope, use_block)
-}
-
-machine clear_u8_loop(
-    buf: @mutable [u8],
-    pos: u64
-) -> u64
-    requires pos <= buf.length
-    terminates by buf.length - pos {
-    transition pos >= buf.length {
-        true -> 0u64,
-        false -> {
-            buf[pos] = SCOPE_UNUSED;
-            clear_u8_loop(buf, pos + 1u64)
-        }
-    }
-}
-
-machine record_one_use(
-    use_scope: @mutable [u8],
-    use_block: @mutable [u64],
-    v: u64,
-    access: u8,
-    b_idx: u64
-) -> u64 {
-    transition access == |los|::ACCESS_NONE || access == |los|::ACCESS_DEF || v >= use_scope.length || v >= use_block.length {
-        true -> 0u64,
-        false -> {
-            transition access != |los|::ACCESS_USE {
-                true -> {
-                    use_scope[v] = SCOPE_NONLOCAL;
-                    1u64
-                },
-                false -> {
-                    let cur: u8 = use_scope[v];
-                    transition cur == SCOPE_UNUSED {
-                        true -> {
-                            use_scope[v] = SCOPE_LOCAL;
-                            use_block[v] = b_idx;
-                            1u64
-                        },
-                        false -> {
-                            transition cur == SCOPE_LOCAL && use_block[v] == b_idx {
-                                true -> 1u64,
-                                false -> {
-                                    use_scope[v] = SCOPE_NONLOCAL;
-                                    1u64
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine record_inst_uses_loop(
-    insts: @[|los|::InstRec],
-    inst_count: u64,
-    use_scope: @mutable [u8],
-    use_block: @mutable [u64],
-    inst_index: u64
-) -> u64
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index >= inst_count || inst_index >= insts.length {
-        true -> 0u64,
-        false -> {
-            let ins: |los|::InstRec = insts[inst_index];
-            _ = record_one_use(use_scope, use_block, ins.op0, ins.op0_access, ins.block_idx);
-            _ = record_one_use(use_scope, use_block, ins.op1, ins.op1_access, ins.block_idx);
-            record_inst_uses_loop(insts, inst_count, use_scope, use_block, inst_index + 1u64)
-        }
-    }
-}
-
-machine mark_nonlocal_loop(
-    edge_args: @[u64],
-    count: u64,
-    use_scope: @mutable [u8],
-    edge_index: u64
-) -> u64
-    requires edge_index <= edge_args.length
-    terminates by edge_args.length - edge_index {
-    transition edge_index >= count || edge_index >= edge_args.length {
-        true -> 0u64,
-        false -> {
-            let v: u64 = edge_args[edge_index];
-            _ = set_nonlocal_if(v, use_scope);
-            mark_nonlocal_loop(edge_args, count, use_scope, edge_index + 1u64)
-        }
-    }
-}
-
-machine set_nonlocal_if(
-    v: u64,
-    use_scope: @mutable [u8]
-) -> u64 {
-    transition v < use_scope.length {
-        true -> {
-            use_scope[v] = SCOPE_NONLOCAL;
-            1u64
-        },
-        false -> 0u64
-    }
-}
-
 data ExtractedKey [copy] {
     key: PureKey;
     dst: u64;
@@ -279,8 +110,8 @@ data ExtractedKey [copy] {
 }
 
 machine extract_pure_key(
-    ins: |los|::InstRec,
-    is_multi_def: @[bool8],
+    ins: |regs|::InstRec,
+    facts: @[|regs|::RegisterFacts],
     vreg_meta: @[VregMeta],
     repl_map: @[u64]
 ) -> ExtractedKey {
@@ -295,15 +126,13 @@ machine extract_pure_key(
     transition !ins.unprotected || ins.has_mem_access {
         true -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 },
         false -> {
-            transition ins.kind == |los|::INST_ADDR_OFFSET && ins.op_count == 2u8 && ins.op0_access == |los|::ACCESS_USE && ins.op1_access == |los|::ACCESS_DEF {
+            transition ins.kind == |regs|::INST_ADDR_OFFSET && ins.op_count == 2u8 && ins.op0_access == |regs|::ACCESS_USE && ins.op1_access == |regs|::ACCESS_DEF {
                 true -> {
                     let base: u64 = resolve_vreg(repl_map, ins.op0);
                     let dst: u64 = ins.op1;
                     let m: VregMeta = vreg_meta_at(vreg_meta, dst);
-                    transition base != dst && base != |los|::EMPTY_IDX && dst != |los|::EMPTY_IDX && !is_multi_def_at(is_multi_def, base) && !is_multi_def_at(
-                            is_multi_def,
-                            dst
-                        ) && m.valid {
+                    transition base != dst && base != |regs|::EMPTY_IDX && dst != |regs|::EMPTY_IDX && base < facts.length && facts[base].definitions <= 1
+                            && dst < facts.length && facts[dst].definitions == 1 && m.valid {
                         true ->
                             ExtractedKey {
                                 key: PureKey {
@@ -321,11 +150,11 @@ machine extract_pure_key(
                     }
                 },
                 false -> {
-                    transition ins.kind == |los|::INST_MAT_I64 && ins.op_count == 1u8 && ins.op0_access == |los|::ACCESS_DEF {
+                    transition ins.kind == |regs|::INST_MAT_I64 && ins.op_count == 1u8 && ins.op0_access == |regs|::ACCESS_DEF {
                         true -> {
                             let dst: u64 = ins.op0;
                             let m: VregMeta = vreg_meta_at(vreg_meta, dst);
-                            transition dst != |los|::EMPTY_IDX && !is_multi_def_at(is_multi_def, dst) && m.valid {
+                            transition dst != |regs|::EMPTY_IDX && dst < facts.length && facts[dst].definitions == 1 && m.valid {
                                 true ->
                                     ExtractedKey {
                                         key: PureKey {
@@ -438,7 +267,7 @@ machine clear_repl_map_loop(
     transition pos >= buf.length {
         true -> 0u64,
         false -> {
-            buf[pos] = |los|::EMPTY_IDX;
+            buf[pos] = |regs|::EMPTY_IDX;
             clear_repl_map_loop(buf, pos + 1u64)
         }
     }
@@ -468,12 +297,10 @@ data ScanBlockState [copy] {
 
 machine cse_scan_block_loop(
     block_idx: u64,
-    insts: @[|los|::InstRec],
+    insts: @[|regs|::InstRec],
     inst_count: u64,
-    is_multi_def: @[bool8],
+    facts: @[|regs|::RegisterFacts],
     vreg_meta: @[VregMeta],
-    use_scope: @[u8],
-    use_block: @[u64],
     seen: @mutable [SeenEntry],
     repl_map: @mutable [u64],
     delete_flags: @mutable [bool8],
@@ -486,17 +313,15 @@ machine cse_scan_block_loop(
     transition inst_index >= inst_count || inst_index >= insts.length || inst_index >= delete_flags.length {
         true -> st,
         false -> {
-            let ins: |los|::InstRec = insts[inst_index];
-            transition ins.kind == |los|::INST_CALL_LIKE {
+            let ins: |regs|::InstRec = insts[inst_index];
+            transition ins.kind == |regs|::INST_CALL_LIKE {
                 true ->
                     cse_scan_block_loop(
                         block_idx,
                         insts,
                         inst_count,
-                        is_multi_def,
+                        facts,
                         vreg_meta,
-                        use_scope,
-                        use_block,
                         seen,
                         repl_map,
                         delete_flags,
@@ -509,26 +334,12 @@ machine cse_scan_block_loop(
                         }
                     ),
                 false -> {
-                    let ext: ExtractedKey = extract_pure_key(ins, is_multi_def, vreg_meta, repl_map);
+                    let ext: ExtractedKey = extract_pure_key(ins, facts, vreg_meta, repl_map);
                     transition ext.key.kind == KEY_NONE {
                         true ->
-                            cse_scan_block_loop(
-                                block_idx,
-                                insts,
-                                inst_count,
-                                is_multi_def,
-                                vreg_meta,
-                                use_scope,
-                                use_block,
-                                seen,
-                                repl_map,
-                                delete_flags,
-                                prov_moves,
-                                inst_index + 1u64,
-                                st
-                            ),
+                            cse_scan_block_loop(block_idx, insts, inst_count, facts, vreg_meta, seen, repl_map, delete_flags, prov_moves, inst_index + 1u64, st),
                         false -> {
-                            let local_ok: bool8 = is_local_only_in_block(use_scope, use_block, ext.dst, block_idx) && !ins.other_origin_dep;
+                            let local_ok: bool8 = |regs|::local_use(facts, ext.dst, block_idx) && !ins.other_origin_dep;
                             let slot_pos: u64 = lower_bound_seen(seen, st.seen_len, ext.key);
                             let exact_hit: bool8 = slot_pos < st.seen_len && slot_pos < seen.length && key_eq(seen[slot_pos].key, ext.key);
                             transition exact_hit && slot_pos < seen.length {
@@ -545,10 +356,8 @@ machine cse_scan_block_loop(
                                                 block_idx,
                                                 insts,
                                                 inst_count,
-                                                is_multi_def,
+                                                facts,
                                                 vreg_meta,
-                                                use_scope,
-                                                use_block,
                                                 seen,
                                                 repl_map,
                                                 delete_flags,
@@ -567,10 +376,8 @@ machine cse_scan_block_loop(
                                                 block_idx,
                                                 insts,
                                                 inst_count,
-                                                is_multi_def,
+                                                facts,
                                                 vreg_meta,
-                                                use_scope,
-                                                use_block,
                                                 seen,
                                                 repl_map,
                                                 delete_flags,
@@ -587,10 +394,8 @@ machine cse_scan_block_loop(
                                         block_idx,
                                         insts,
                                         inst_count,
-                                        is_multi_def,
+                                        facts,
                                         vreg_meta,
-                                        use_scope,
-                                        use_block,
                                         seen,
                                         repl_map,
                                         delete_flags,
@@ -643,14 +448,14 @@ machine rewrite_op_if_use(
     v: u64,
     access: u8
 ) -> u64 {
-    transition access == |los|::ACCESS_USE {
+    transition access == |regs|::ACCESS_USE {
         true -> resolve_vreg(repl_map, v),
         false -> v
     }
 }
 
 machine rewrite_and_compact_loop(
-    insts: @mutable [|los|::InstRec],
+    insts: @mutable [|regs|::InstRec],
     inst_count: u64,
     delete_flags: @[bool8],
     repl_map: @[u64],
@@ -665,23 +470,19 @@ machine rewrite_and_compact_loop(
             transition delete_flags[read_pos] {
                 true -> rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, read_pos + 1u64, write_pos),
                 false -> {
-                    let old: |los|::InstRec = insts[read_pos];
-                    let new_op0: u64 = rewrite_op_if_use(repl_map, old.op0, old.op0_access);
-                    let new_op1: u64 = rewrite_op_if_use(repl_map, old.op1, old.op1_access);
-                    let rewritten: |los|::InstRec = |los|::InstRec {
-                        kind: old.kind,
-                        byte_offset: old.byte_offset,
-                        byte_size: old.byte_size,
-                        imm_val: old.imm_val,
-                        op_count: old.op_count,
-                        op0: new_op0,
-                        op0_access: old.op0_access,
-                        op1: new_op1,
-                        op1_access: old.op1_access,
-                        unprotected: old.unprotected,
-                        has_mem_access: old.has_mem_access,
-                        other_origin_dep: old.other_origin_dep,
-                        block_idx: old.block_idx
+                    let old: |regs|::InstRec = insts[read_pos];
+                    mutable rewritten: |regs|::InstRec = old;
+                    match old.op_count >= 1 {
+                        true -> {
+                            rewritten.op0 = rewrite_op_if_use(repl_map, old.op0, old.op0_access);
+                        },
+                        false -> {}
+                    };
+                    match old.op_count >= 2 {
+                        true -> {
+                            rewritten.op1 = rewrite_op_if_use(repl_map, old.op1, old.op1_access);
+                        },
+                        false -> {}
                     };
                     let next_w: u64 = write_inst_if(insts, write_pos, rewritten);
                     rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, read_pos + 1u64, next_w)
@@ -692,9 +493,9 @@ machine rewrite_and_compact_loop(
 }
 
 machine write_inst_if(
-    insts: @mutable [|los|::InstRec],
+    insts: @mutable [|regs|::InstRec],
     pos: u64,
-    val: |los|::InstRec
+    val: |regs|::InstRec
 ) -> u64 {
     transition pos < insts.length {
         true -> {
@@ -708,14 +509,12 @@ machine write_inst_if(
 // Mirrors `address_cse.rs::cse_same_block_address_offsets_and_immediates` (`#19184`):
 // skips blocks with `boundary_settlements` so instruction deletion cannot shift
 // settlement instruction indices.
-public machine cse_same_block_guarded(
+public machine cse_same_block(
     block_idx: u64,
-    insts: @mutable [|los|::InstRec],
+    insts: @mutable [|regs|::InstRec],
     inst_count: u64,
-    is_multi_def: @[bool8],
+    facts: @[|regs|::RegisterFacts],
     vreg_meta: @[VregMeta],
-    use_scope: @[u8],
-    use_block: @[u64],
     block_has_settlement: bool8,
     seen: @mutable [SeenEntry],
     repl_map: @mutable [u64],
@@ -731,10 +530,8 @@ public machine cse_same_block_guarded(
                 block_idx,
                 insts,
                 inst_count,
-                is_multi_def,
+                facts,
                 vreg_meta,
-                use_scope,
-                use_block,
                 seen,
                 repl_map,
                 delete_flags,
@@ -755,20 +552,4 @@ public machine cse_same_block_guarded(
             }
         }
     }
-}
-
-public machine cse_same_block(
-    block_idx: u64,
-    insts: @mutable [|los|::InstRec],
-    inst_count: u64,
-    is_multi_def: @[bool8],
-    vreg_meta: @[VregMeta],
-    use_scope: @[u8],
-    use_block: @[u64],
-    seen: @mutable [SeenEntry],
-    repl_map: @mutable [u64],
-    delete_flags: @mutable [bool8],
-    prov_moves: @mutable [ProvMove]
-) -> CseResult {
-    cse_same_block_guarded(block_idx, insts, inst_count, is_multi_def, vreg_meta, use_scope, use_block, false, seen, repl_map, delete_flags, prov_moves)
 }

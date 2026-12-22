@@ -31,7 +31,7 @@ use {pressure_order}/scheduling/latency.omg;
 use {rewrite_selected_pipeline}/rewrite_pipeline.omg as pipeline;
 use {scalar_float_promotion}/block_params_and_dead_pruning.omg as floats;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as immediates;
-use {selected_address_cse}/large_offset_split.omg as address_cse;
+use {selected_address_cse}/register_facts.omg as address_cse;
 use {selected_aegraph_bridge}/analysis/algebra_values.omg as algebra;
 use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as ab_kb;
 use {selected_aegraph_bridge}/analysis/region_partition.omg as ab_rp;
