@@ -1,19 +1,9 @@
-use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
-use scalar_immediates.omg as si;
 use bitwise_and_shift_folds.omg as bsf;
-use scalar_immediates_entrypoints.omg as entry;
 
 public trait ScalarImmediatesTests {
     machine run()
         crashes? Trap;
-}
-
-public data ScalarImmediatesTestFn = machine() crashes? Trap;
-
-public machine run_scalar_immediates_test<const Test: ScalarImmediatesTestFn>()
-    crashes? Trap {
-    Test();
 }
 
 machine require_true(
@@ -34,125 +24,16 @@ machine require_true(
     }
 }
 
-public machine test_stamp_table_and_scalar_folding()
+public machine test_bit_width_and_immediate_limits()
     satisfies ScalarImmediatesTests::run
     crashes? Trap {
-    require_true(|si|::bit_width_u64(0u64) == 0u8);
-    require_true(|si|::bit_width_u64(255u64) == 8u8);
-    require_true(|si|::bit_width_u64(65535u64) == 16u8);
-    require_true(|si|::admits_unsigned_imm12(|tp|::ARCH_AARCH64, 4095u64));
-    require_true(!|si|::admits_unsigned_imm12(|tp|::ARCH_AARCH64, 4096u64));
+    require_true(|bsf|::bit_width_u64(0u64) == 0u8);
+    require_true(|bsf|::bit_width_u64(255u64) == 8u8);
+    require_true(|bsf|::bit_width_u64(65535u64) == 16u8);
+    require_true(|bsf|::admits_unsigned_imm12(|tp|::ARCH_AARCH64, 4095u64));
+    require_true(!|bsf|::admits_unsigned_imm12(|tp|::ARCH_AARCH64, 4096u64));
 
-    mutable consts: |si|::StampU64Table;
-    mutable clean_bits: |si|::StampU64Table;
-    mutable masked_mod64: |si|::StampU64Table;
-
-    // Block 1:
-    //   r1 = 100
-    //   r2 = 28
-    //   r3 = r1 + r2      -> folds to MaterializeI64(128)
-    //   r4 = r0 + r3      -> folds to AddressOffset(r0, 128)
-    //   r5 = r0 - r2      -> folds to SubImm(r0, 28)
-    //   r6 = r7 & 63      -> records masked_mod64[r6] = r7
-    //   r8 = r0 << r6     -> elides `& 63`, rewrites rhs to r7!
-    //   cmp(r0, r3)       -> folds to CompareI64Immediate(r0, 128)
-    mutable block1: [|si|::ScalarInst; 8] = [
-        |si|::ScalarInst {
-            op: |si|::OP_MAT_I64,
-            lhs: 0u32,
-            rhs: 0u32,
-            dst: 1u32,
-            imm: 100u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_MAT_I64,
-            lhs: 0u32,
-            rhs: 0u32,
-            dst: 2u32,
-            imm: 28u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_ADD_WRAP,
-            lhs: 1u32,
-            rhs: 2u32,
-            dst: 3u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_ADD_WRAP,
-            lhs: 0u32,
-            rhs: 3u32,
-            dst: 4u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_SUB_WRAP,
-            lhs: 0u32,
-            rhs: 2u32,
-            dst: 5u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_AND_MASK6,
-            lhs: 7u32,
-            rhs: 0u32,
-            dst: 6u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_SHL_I64,
-            lhs: 0u32,
-            rhs: 6u32,
-            dst: 8u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_CMP_I64,
-            lhs: 0u32,
-            rhs: 3u32,
-            dst: 0u32,
-            imm: 0u64
-        }
-    ];
-    let r1: u64 = |si|::fold_block_scalar_immediates(|tp|::ARCH_AARCH64, @mutable block1[..], 8u64, @mutable consts, @mutable clean_bits, @mutable masked_mod64);
-    require_true(r1 == 5u64);
-    require_true(block1[2u64].op == |si|::OP_MAT_I64 && block1[2u64].imm == 128u64);
-    require_true(block1[3u64].op == |si|::OP_ADDR_OFFSET && block1[3u64].lhs == 0u32 && block1[3u64].imm == 128u64);
-    require_true(block1[4u64].op == |si|::OP_SUB_IMM && block1[4u64].lhs == 0u32 && block1[4u64].imm == 28u64);
-    require_true(block1[6u64].op == |si|::OP_SHL_I64 && block1[6u64].rhs == 7u32);
-    require_true(block1[7u64].op == |si|::OP_CMP_IMM && block1[7u64].imm == 128u64);
-
-    // Block 2 reuses the SAME stamp tables via O(1) generation bump:
-    // r1 is NOT constant in block 2 (stale stamp cleared!), while r9 = 0 folds cmp(r0, r9) -> OP_CMP_ZERO.
-    mutable block2: [|si|::ScalarInst; 3] = [
-        |si|::ScalarInst {
-            op: |si|::OP_ADD_WRAP,
-            lhs: 0u32,
-            rhs: 1u32,
-            dst: 4u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_MAT_I64,
-            lhs: 0u32,
-            rhs: 0u32,
-            dst: 9u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_CMP_I64,
-            lhs: 0u32,
-            rhs: 9u32,
-            dst: 0u32,
-            imm: 0u64
-        }
-    ];
-    let r2: u64 = |si|::fold_block_scalar_immediates(|tp|::ARCH_AARCH64, @mutable block2[..], 3u64, @mutable consts, @mutable clean_bits, @mutable masked_mod64);
-    require_true(r2 == 1u64);
-    require_true(block2[0u64].op == |si|::OP_ADD_WRAP);
-    require_true(block2[2u64].op == |si|::OP_CMP_ZERO && block2[2u64].lhs == 0u32);
-    let stale: |cb|::OptU64 = |si|::stamp_get(@consts, 1u32);
-    require_true(!stale.some);
+    require_true(|bsf|::is_power_of_two_u64(16) && !|bsf|::is_power_of_two_u64(15));
 }
 
 public machine test_bitwise_zero_extend_and_shift_folds()
@@ -169,7 +50,7 @@ public machine test_bitwise_zero_extend_and_shift_folds()
     require_true(and_u8.rewritten && and_u8.target_op == |bsf|::BIT_OP_ZERO_EXTEND_U8 && and_u8.result_clean_bits == 8u8);
 
     let and_mask6: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 63u64, false, 64u8, true);
-    require_true(and_mask6.rewritten && and_mask6.target_op == |bsf|::BIT_OP_AND_MASK && and_mask6.shift_or_width == 6u8 && and_mask6.records_mod64_mask);
+    require_true(and_mask6.rewritten && and_mask6.target_op == |bsf|::BIT_OP_AND_MASK && and_mask6.shift_or_width == 6u8);
 
     let and_logical: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 240u64, false, 64u8, true);
     require_true(and_logical.rewritten && and_logical.target_op == |bsf|::BIT_OP_AND_IMM && and_logical.immediate_u64 == 240u64);
@@ -196,8 +77,6 @@ public machine test_bitwise_zero_extend_and_shift_folds()
     require_true(mul16.rewritten && mul16.target_op == |bsf|::BIT_OP_SHL_IMM && mul16.shift_or_width == 4u8);
     require_true(!mul3.rewritten);
 
-    let shru56: |bsf|::RewriteDecision = |bsf|::fold_shift_with_constant(|bsf|::SHIFT_KIND_RIGHT_UNSIGNED, 4u32, 56u64);
-    require_true(shru56.rewritten && shru56.target_op == |bsf|::BIT_OP_SHR_U64_IMM && shru56.has_clean_bits && shru56.result_clean_bits == 8u8);
     require_true(|bsf|::extract_bits_u64_const(0x12345678u64, 8u8, 8u8) == 0x56u64);
     require_true(|bsf|::rotate_right_u64_const(1u64, 1u8) == 9223372036854775808u64);
 }
@@ -263,299 +142,14 @@ public machine test_bva_reassociation_and_provenance_merge()
     }));
 }
 
-public machine test_scalar_immediates_invalidation_and_tags_fail_closed()
+public machine test_zero_extension_widths()
     satisfies ScalarImmediatesTests::run
     crashes? Trap {
-    mutable consts: |si|::StampU64Table;
-    mutable clean_bits: |si|::StampU64Table;
-    mutable masked_mod64: |si|::StampU64Table;
-
-    // 1. Redefining r1 via OP_MUL_I64 must clear stale constant consts[r1],
-    //    and redefining r7 after r6 = r7 & 63 must invalidate masked_mod64[r6].
-    mutable block: [|si|::ScalarInst; 6] = [
-        |si|::ScalarInst {
-            op: |si|::OP_MAT_I64,
-            lhs: 0u32,
-            rhs: 0u32,
-            dst: 1u32,
-            imm: 5u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_MUL_I64,
-            lhs: 2u32,
-            rhs: 3u32,
-            dst: 1u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_CMP_I64,
-            lhs: 0u32,
-            rhs: 1u32,
-            dst: 0u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_AND_MASK6,
-            lhs: 7u32,
-            rhs: 0u32,
-            dst: 6u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_MAT_I64,
-            lhs: 0u32,
-            rhs: 0u32,
-            dst: 7u32,
-            imm: 999u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_SHL_I64,
-            lhs: 0u32,
-            rhs: 6u32,
-            dst: 8u32,
-            imm: 0u64
-        }
-    ];
-    let rewrites: u64 = |si|::fold_block_scalar_immediates(
-        |tp|::ARCH_AARCH64,
-        @mutable block[..],
-        6u64,
-        @mutable consts,
-        @mutable clean_bits,
-        @mutable masked_mod64
-    );
-    require_true(rewrites == 0u64);
-    require_true(block[2u64].op == |si|::OP_CMP_I64 && block[2u64].rhs == 1u32);
-    require_true(block[5u64].op == |si|::OP_SHL_I64 && block[5u64].rhs == 6u32);
-    require_true(!|si|::stamp_get(@consts, 1u32).some);
-
-    // 2. Self-masking r7 = r7 & 63 must NOT trigger a spurious self-rewrite on OP_SHL_I64.
-    mutable self_mask: [|si|::ScalarInst; 2] = [
-        |si|::ScalarInst {
-            op: |si|::OP_AND_MASK6,
-            lhs: 7u32,
-            rhs: 0u32,
-            dst: 7u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_SHL_I64,
-            lhs: 0u32,
-            rhs: 7u32,
-            dst: 8u32,
-            imm: 0u64
-        }
-    ];
-    require_true(|si|::fold_block_scalar_immediates(
-        |tp|::ARCH_AARCH64,
-        @mutable self_mask[..],
-        2u64,
-        @mutable consts,
-        @mutable clean_bits,
-        @mutable masked_mod64
-    ) == 0u64);
-
-    // 3. fold_zero_extend_width rejects invalid extend_width_bits not in {8, 16, 32}.
+    // fold_zero_extend_width rejects invalid extend_width_bits not in {8, 16, 32}.
     require_true(!|bsf|::fold_zero_extend_width(1u32, 0u8, true, 0x1234u64, false, 64u8).rewritten);
     require_true(!|bsf|::fold_zero_extend_width(1u32, 4u8, true, 0x1234u64, false, 64u8).rewritten);
     require_true(!|bsf|::fold_zero_extend_width(1u32, 64u8, false, 0u64, true, 16u8).rewritten);
     // Positive twin: width 16 still folds cleanly.
     let ok_zext: |bsf|::RewriteDecision = |bsf|::fold_zero_extend_width(1u32, 16u8, true, 0x123456u64, false, 64u8);
     require_true(ok_zext.rewritten && ok_zext.constant_result == 0x3456u64);
-
-    // 4. fold_shift_with_constant rejects invalid shift_kind at both shift 0 and non-zero shifts.
-    require_true(!|bsf|::fold_shift_with_constant(3u8, 1u32, 0u64).rewritten);
-    require_true(!|bsf|::fold_shift_with_constant(99u8, 1u32, 4u64).rewritten);
-    // Positive twin: SHIFT_KIND_RIGHT_SIGNED folds to BIT_OP_SHR_I64_IMM.
-    let ok_shr: |bsf|::RewriteDecision = |bsf|::fold_shift_with_constant(|bsf|::SHIFT_KIND_RIGHT_SIGNED, 1u32, 4u64);
-    require_true(ok_shr.rewritten && ok_shr.target_op == |bsf|::BIT_OP_SHR_I64_IMM && ok_shr.shift_or_width == 4u8);
-}
-
-public machine test_scalar_immediates_entrypoints_wiring()
-    satisfies ScalarImmediatesTests::run
-    crashes? Trap {
-    require_true(|entry|::is_power_of_two_u64(16u64) && !|entry|::is_power_of_two_u64(15u64));
-    require_true(|entry|::bit_width_u64(255u64) == 8u8);
-    let sh: |bsf|::RewriteDecision = |entry|::fold_shift_with_constant(|bsf|::SHIFT_KIND_LEFT, 2u32, 3u64);
-    require_true(sh.rewritten && (sh.target_op == |bsf|::BIT_OP_SHL_IMM) && (sh.shift_or_width == 3u8));
-}
-
-public machine test_fold_block_scalar_immediates_with_scratch_unbounded()
-    satisfies ScalarImmediatesTests::run
-    crashes? Trap {
-    // 80-vreg scratch tables (> MAX_VREGS=32), exercising vregs 40..79,
-    // high-vreg shift-mask elision + invalidation, u32::MAX generation wrap,
-    // and fail-closed behavior for vregs beyond table capacity (>= 80).
-    mutable consts_gen: u32 = 4294967295u32;
-    mutable consts_stamps: [u32; 80];
-    mutable consts_values: [u64; 80];
-    consts_stamps[40u64] = 1u32;
-    consts_values[40u64] = 999u64;
-    consts_stamps[43u64] = 1u32;
-    consts_values[43u64] = 999u64;
-    mutable clean_gen: u32 = 0u32;
-    mutable clean_stamps: [u32; 80];
-    mutable clean_values: [u64; 80];
-    mutable masked_gen: u32 = 0u32;
-    mutable masked_stamps: [u32; 80];
-    mutable masked_values: [u64; 80];
-
-    // Block 1: vregs 41..75 (all > 32) plus out-of-range vreg 90 (negative twin).
-    mutable block1: [|si|::ScalarInst; 10] = [
-        |si|::ScalarInst {
-            op: |si|::OP_MAT_I64,
-            lhs: 0u32,
-            rhs: 0u32,
-            dst: 41u32,
-            imm: 200u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_MAT_I64,
-            lhs: 0u32,
-            rhs: 0u32,
-            dst: 42u32,
-            imm: 56u64
-        },
-        // r43 = r41 + r42 -> OP_MAT_I64(256)
-        |si|::ScalarInst {
-            op: |si|::OP_ADD_WRAP,
-            lhs: 41u32,
-            rhs: 42u32,
-            dst: 43u32,
-            imm: 0u64
-        },
-        // r44 = r40 + r43 -> OP_ADDR_OFFSET(r40, 256)
-        |si|::ScalarInst {
-            op: |si|::OP_ADD_WRAP,
-            lhs: 40u32,
-            rhs: 43u32,
-            dst: 44u32,
-            imm: 0u64
-        },
-        // r60 = r75 & 63 -> masked_mod64[60] = 75
-        |si|::ScalarInst {
-            op: |si|::OP_AND_MASK6,
-            lhs: 75u32,
-            rhs: 0u32,
-            dst: 60u32,
-            imm: 0u64
-        },
-        // r61 = r40 << r60 -> elides &63, rhs becomes 75
-        |si|::ScalarInst {
-            op: |si|::OP_SHL_I64,
-            lhs: 40u32,
-            rhs: 60u32,
-            dst: 61u32,
-            imm: 0u64
-        },
-        // Redefine r75 -> must invalidate masked_mod64[60]!
-        |si|::ScalarInst {
-            op: |si|::OP_MAT_I64,
-            lhs: 0u32,
-            rhs: 0u32,
-            dst: 75u32,
-            imm: 7u64
-        },
-        // r62 = r40 << r60 -> must NOT rewrite because r75 was redefined
-        |si|::ScalarInst {
-            op: |si|::OP_SHL_I64,
-            lhs: 40u32,
-            rhs: 60u32,
-            dst: 62u32,
-            imm: 0u64
-        },
-        // Negative twin: vreg 90 >= 80 is outside scratch capacity; must fail closed without folding.
-        |si|::ScalarInst {
-            op: |si|::OP_MAT_I64,
-            lhs: 0u32,
-            rhs: 0u32,
-            dst: 90u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_CMP_I64,
-            lhs: 40u32,
-            rhs: 90u32,
-            dst: 0u32,
-            imm: 0u64
-        }
-    ];
-    let rw1: u64 = |entry|::fold_block_scalar_immediates_with_scratch(
-        |tp|::ARCH_AARCH64,
-        @mutable block1[..],
-        10u64,
-        @mutable consts_gen,
-        @mutable consts_stamps[..],
-        @mutable consts_values[..],
-        @mutable clean_gen,
-        @mutable clean_stamps[..],
-        @mutable clean_values[..],
-        @mutable masked_gen,
-        @mutable masked_stamps[..],
-        @mutable masked_values[..]
-    );
-    require_true(consts_gen == 1u32);
-    require_true(rw1 == 3u64);
-    require_true(block1[2u64].op == |si|::OP_MAT_I64 && block1[2u64].imm == 256u64);
-    require_true(block1[3u64].op == |si|::OP_ADDR_OFFSET && block1[3u64].lhs == 40u32 && block1[3u64].imm == 256u64);
-    require_true(block1[5u64].op == |si|::OP_SHL_I64 && block1[5u64].rhs == 75u32);
-    require_true(block1[7u64].op == |si|::OP_SHL_I64 && block1[7u64].rhs == 60u32);
-    require_true(block1[9u64].op == |si|::OP_CMP_I64 && block1[9u64].rhs == 90u32);
-
-    // Block 2 reuses the 80-vreg tables: stale r43 from block 1 must NOT leak across blocks,
-    // while new r79 = 0 folds cmp(r40, r79) -> OP_CMP_ZERO.
-    mutable block2: [|si|::ScalarInst; 3] = [
-        |si|::ScalarInst {
-            op: |si|::OP_CMP_I64,
-            lhs: 40u32,
-            rhs: 43u32,
-            dst: 0u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_MAT_I64,
-            lhs: 0u32,
-            rhs: 0u32,
-            dst: 79u32,
-            imm: 0u64
-        },
-        |si|::ScalarInst {
-            op: |si|::OP_CMP_I64,
-            lhs: 40u32,
-            rhs: 79u32,
-            dst: 0u32,
-            imm: 0u64
-        }
-    ];
-    let rw2: u64 = |entry|::fold_block_scalar_immediates_with_scratch(
-        |tp|::ARCH_AARCH64,
-        @mutable block2[..],
-        3u64,
-        @mutable consts_gen,
-        @mutable consts_stamps[..],
-        @mutable consts_values[..],
-        @mutable clean_gen,
-        @mutable clean_stamps[..],
-        @mutable clean_values[..],
-        @mutable masked_gen,
-        @mutable masked_stamps[..],
-        @mutable masked_values[..]
-    );
-    require_true(consts_gen == 2u32);
-    require_true(rw2 == 1u64);
-    require_true(block2[0u64].op == |si|::OP_CMP_I64 && block2[0u64].rhs == 43u32);
-    require_true(block2[2u64].op == |si|::OP_CMP_ZERO && block2[2u64].lhs == 40u32);
-    require_true(!|entry|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 43u32).some);
-
-    // Direct facade coverage for stamp_slice_{insert,get,remove,clear} including OOB vreg.
-    |entry|::stamp_slice_insert(consts_gen, @mutable consts_stamps[..], @mutable consts_values[..], 50u32, 1234u64);
-    |entry|::stamp_slice_insert(consts_gen, @mutable consts_stamps[..], @mutable consts_values[..], 999u32, 5678u64);
-    let hit50: |cb|::OptU64 = |entry|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 50u32);
-    require_true(hit50.some && hit50.value == 1234u64);
-    require_true(!|entry|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 999u32).some);
-    |entry|::stamp_slice_remove(@mutable consts_stamps[..], 50u32);
-    require_true(!|entry|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 50u32).some);
-    |entry|::stamp_slice_insert(consts_gen, @mutable consts_stamps[..], @mutable consts_values[..], 51u32, 777u64);
-    consts_gen = |entry|::stamp_slice_clear(consts_gen, @mutable consts_stamps[..]);
-    require_true(!|entry|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 51u32).some);
 }

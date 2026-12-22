@@ -7851,3 +7851,134 @@ public machine test_return_conversion_reserves_function_registers(
         require_ok(test.selected_program.arguments.vregs[0] == argument);
     }
 }
+
+public machine test_shift_counts_use_reaching_mask_sources(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, |selected_ir|::SEL_OP_SHL_RR, 63, 72, false, true);
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64, |selected_ir|::SEL_OP_SHR_U_RR, 63, 72, false, true);
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, |selected_ir|::SEL_OP_SHR_S_RR, 63, 72, false, true);
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64, |selected_ir|::SEL_OP_SHL_RR, 31, 72, false, false);
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, |selected_ir|::SEL_OP_SHL_RR, 63, 70, false, false);
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64, |selected_ir|::SEL_OP_SHL_RR, 63, 71, false, false);
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, |selected_ir|::SEL_OP_SHL_RR, 63, 72, true, false);
+
+    machine check(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        arch: u8,
+        shift: u8,
+        mask: u64,
+        clobber: u64,
+        in_place: bool8,
+        forwarded: bool8
+    )
+        crashes? Trap {
+        seed_selected_for_rewrite(program, arch);
+        program.instruction_count = 3;
+        program.vreg_count = 80;
+        program.blocks[0].instructions_len = 3;
+        program.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_AND_RI,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: 71,
+            source_left_vreg: match in_place {
+                true -> 71,
+                false -> 70
+            },
+            immediate_value: mask,
+            ..
+        };
+        program.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_ADD_RR,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: clobber,
+            source_left_vreg: 65,
+            source_right_vreg: 66,
+            auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+            ..
+        };
+        program.instructions[2] = |selected_ir|::SelectedInstructionEntry {
+            opcode: shift,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: 3,
+            source_left_vreg: 64,
+            source_right_vreg: 71,
+            ..
+        };
+        require_ok(|stage02|::rewrite_selected_instructions(program, scalar_cleanup()) == |selected_ir|::REWRITE_OK);
+        let length: u64 = program.blocks[0].instructions_len;
+        match length > 0 && length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let result: |selected_ir|::SelectedInstructionEntry = program.instructions[length - 1];
+                require_ok(result.opcode == shift && result.source_left_vreg == 64);
+                require_ok(
+                    result.source_right_vreg == match forwarded {
+                        true -> 70,
+                        false -> 71
+                    }
+                );
+            }
+        }
+    }
+}
+
+public machine test_variable_shift_uses_only_legal_immediate_counts(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_OP_SHR_U_RR, 56, |selected_ir|::SEL_OP_SHR_U_RI);
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_OP_SHR_S_RR, 4, |selected_ir|::SEL_OP_SHR_S_RI);
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_OP_SHL_RR, 63, |selected_ir|::SEL_OP_SHL_RI);
+    check(@mutable bufs.selected_program, |selected_ir|::SEL_OP_SHL_RR, 64, |selected_ir|::SEL_OP_SHL_RR);
+
+    machine check(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        opcode: u8,
+        count: u64,
+        expected: u8
+    )
+        crashes? Trap {
+        seed_selected_for_rewrite(program, |selected_ir|::SEL_ARCH_AARCH64);
+        program.instruction_count = 2;
+        program.vreg_count = 80;
+        program.blocks[0].instructions_len = 2;
+        program.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: 79,
+            immediate_value: count,
+            ..
+        };
+        program.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+            opcode: opcode,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: 3,
+            source_left_vreg: 50,
+            source_right_vreg: 79,
+            ..
+        };
+        require_ok(|stage02|::rewrite_selected_instructions(program, scalar_cleanup()) == |selected_ir|::REWRITE_OK);
+        let length: u64 = program.blocks[0].instructions_len;
+        match length > 0 && length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let result: |selected_ir|::SelectedInstructionEntry = program.instructions[length - 1];
+                require_ok(result.opcode == expected && result.source_left_vreg == 50);
+                require_ok(
+                    match opcode == expected {
+                        true -> result.source_right_vreg == 79,
+                        false -> result.source_right_vreg == 0 && result.immediate_value == count && (result.shift_amount as u64) == count
+                    }
+                );
+            }
+        }
+    }
+}
