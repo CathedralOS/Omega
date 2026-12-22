@@ -1499,7 +1499,7 @@ machine select_range(
 public machine parse_supplied(
     workspace: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
-    selection: @|sources|::SourceSelection,
+    selection: @mutable |sources|::SourceSelection,
     prepared: @mutable |prelude|::PreparedSources
 ) -> |batch|::BatchResult
     crashes? Trap {
@@ -1515,7 +1515,18 @@ public machine parse_supplied(
                 |batch|::BatchResult::Complete { .. } -> {
                     let status: u8 = attach(workspace, @slabs.additional[..], selection, prepared, first, end);
                     transition {
-                        status == |prelude|::PRELUDE_OK -> parsed,
+                        status == |prelude|::PRELUDE_OK -> {
+                            transition prepared.file_count > end {
+                                false -> parsed,
+                                true -> {
+                                    let extra: |batch|::BatchResult = parse_range(workspace, slabs, end, prepared.file_count, prepared.byte_count);
+                                    transition extra {
+                                        |batch|::BatchResult::Complete { .. } -> |batch|::BatchResult::Complete { count: prepared.file_count - first },
+                                        _ -> extra
+                                    }
+                                }
+                            }
+                        },
                         status == |prelude|::PRELUDE_CAPACITY -> |batch|::BatchResult::PageCapacity,
                         _ -> |batch|::BatchResult::InvalidSource
                     }
@@ -1526,9 +1537,9 @@ public machine parse_supplied(
     }
 
     machine attach(
-        workspace: @Workspace,
+        workspace: @mutable Workspace,
         additional: @[|batch|::ParsedSource],
-        selection: @|sources|::SourceSelection,
+        selection: @mutable |sources|::SourceSelection,
         prepared: @mutable |prelude|::PreparedSources,
         id: u64,
         end: u64
@@ -1550,7 +1561,14 @@ public machine parse_supplied(
                     !page_imports(@workspace.pool[start..start + size], @restored.parsed, id, (id + 1) as u32, Origin::Build, @workspace.packages, @mutable imports, 0) ->
                         |prelude|::PRELUDE_INVALID_SOURCE,
                     _ -> {
-                        let status: u8 = |prelude|::retain_supplied_core(file, @imports, selection, prepared);
+                        let status: u8 = |prelude|::retain_supplied_core_with_catalog(
+                            file,
+                            @imports,
+                            @mutable workspace.files[..],
+                            @mutable workspace.pool[..],
+                            selection,
+                            prepared
+                        );
                         transition status == |prelude|::PRELUDE_OK {
                             true -> attach(workspace, additional, selection, prepared, id + 1, end),
                             false -> status

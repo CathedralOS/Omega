@@ -15,9 +15,22 @@ use {build_inputs}/dependency_graph.omg as graph;
 public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
 public const CATALOG_FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
 public const FILE_COUNT: u64 = CATALOG_FILE_COUNT;
+public const OPTIONAL_IMPORT_COUNT: u64 = |optional_files|::IMPORT_COUNT;
 public const IMPORT_CAPACITY: u64 = |sources|::SRC_MAX_IMPORTS;
 public const LOCAL_PATH_CAPACITY: u64 = 4096;
 public const PACKAGE_IMPORT_CAPACITY: u64 = 2048;
+
+public machine optional_import_edge(
+    index: u64
+) -> Occurrence
+    requires index < OPTIONAL_IMPORT_COUNT {
+    let edge: |core|::InstalledImport = |optional_files|::library_import(index);
+    Occurrence {
+        importer: Importer::Installed { slot: edge.importer_slot },
+        ordinal: edge.ordinal,
+        target: Target::Installed { slot: edge.target_slot }
+    }
+}
 
 // Each request borrows the same canonical closure used for admission.
 // No path grant or package roots are copied into this table.

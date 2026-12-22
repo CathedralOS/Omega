@@ -513,6 +513,623 @@ public machine retain_supplied_core(
     status
 }
 
+// Supplied package pages may also import optional catalog core files whose
+// slots lie in PRELUDE_UNIT_COUNT..CATALOG_COUNT. Reuse already-admitted
+// toolchain Build rows, materialize missing ones with their transitive
+// optional core edges, and publish all counts only once every check passes.
+public machine retain_supplied_core_with_catalog(
+    page: |custody|::SourceFile,
+    requests: @|imports|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    bytes: @mutable [u8],
+    selection: @mutable |sources|::SourceSelection,
+    prepared: @mutable PreparedSources
+) -> u8 {
+    let id: u64 = page.source_id.index;
+    let count: u64 = requests.count;
+    let start_files: u64 = prepared.file_count;
+    let start_bytes: u64 = prepared.byte_count;
+    let start_imports: u64 = prepared.import_count;
+    let sel_kind: u8 = |sources|::kind(selection);
+    let sel_len: u64 = |sources|::length(selection);
+    transition {
+        page.origin != |custody|::SOURCE_ORIGIN_USER || page.dependency_scope != |provenance|::DEP_SCOPE_BUILD || page.resolution_stratum != |custody|::STRATUM_BASE ->
+            PRELUDE_INVALID_SOURCE,
+        !page.has_package_identity || !|provenance|::package_key_is_valid(page.package_identity) -> PRELUDE_INVALID_SOURCE,
+        sel_kind != |sources|::SEL_EXPLICIT || sel_len != start_files || start_files > files.length || start_bytes > bytes.length || start_imports > prepared.imports.length ->
+            PRELUDE_INVALID_SOURCE,
+        !selection_ready(id, start_files, sel_kind, |sources|::flags(selection), sel_len, @prepared.units) -> PRELUDE_UNSELECTED,
+        requests.capture_only || requests.entry_length != 0 || requests.local_count != 0 || requests.package_count != 0 -> PRELUDE_INCOMPLETE,
+        count > requests.edges.length -> PRELUDE_CAPACITY,
+        !needs_optional(@requests.edges[..count], 0) -> retain_supplied_core(page, requests, selection, prepared),
+        _ -> {
+            mutable existing_ids: [u64; CATALOG_COUNT];
+            mutable needed: [bool8; CATALOG_COUNT];
+            mutable added: [bool8; CATALOG_COUNT];
+            copy_prelude_ids(@prepared.units.source_ids[..], @mutable existing_ids[..], 0);
+            let scanned: u8 = scan_optional_existing(
+                @files[..start_files],
+                @bytes[..start_bytes],
+                |sources|::flags(selection),
+                sel_len,
+                @mutable existing_ids[..],
+                0
+            );
+            transition scanned != PRELUDE_OK {
+                true -> scanned,
+                false -> {
+                    let req_status: u8 = validate_and_mark(id, @requests.edges[..count], @prepared.imports[..start_imports], @mutable needed[..], 0);
+                    transition req_status != PRELUDE_OK {
+                        true -> req_status,
+                        false -> {
+                            let exp_status: u8 = expand_all(@existing_ids[..], @mutable needed[..], CATALOG_COUNT);
+                            transition exp_status != PRELUDE_OK {
+                                true -> exp_status,
+                                false -> {
+                                    mutable next_files: u64 = start_files;
+                                    mutable next_bytes: u64 = start_bytes;
+                                    let mat_status: u8 = materialize_optional(
+                                        files,
+                                        bytes,
+                                        |sources|::flags_mut(selection),
+                                        @needed[..],
+                                        @mutable existing_ids[..],
+                                        @mutable added[..],
+                                        @mutable next_files,
+                                        @mutable next_bytes,
+                                        PRELUDE_UNIT_COUNT
+                                    );
+                                    transition mat_status != PRELUDE_OK {
+                                        true -> mat_status,
+                                        false -> {
+                                            let extra_edges: u64 = count_added_edges(@added[..], PRELUDE_UNIT_COUNT, 0);
+                                            transition count > prepared.imports.length - start_imports || extra_edges >(prepared.imports.length - start_imports) - count {
+                                                true -> PRELUDE_CAPACITY,
+                                                false -> {
+                                                    let check_opt: u8 = verify_added_edges(@added[..], @existing_ids[..], next_files, PRELUDE_UNIT_COUNT);
+                                                    transition check_opt != PRELUDE_OK {
+                                                        true -> check_opt,
+                                                        false -> {
+                                                            mutable next_imports: u64 = start_imports;
+                                                            let pub_req: u8 = insert_request_edges(
+                                                                id,
+                                                                @requests.edges[..count],
+                                                                @existing_ids[..],
+                                                                next_files,
+                                                                @mutable prepared.imports[..],
+                                                                @mutable next_imports,
+                                                                0
+                                                            );
+                                                            transition pub_req != PRELUDE_OK {
+                                                                true -> pub_req,
+                                                                false -> {
+                                                                    insert_added_edges(
+                                                                        @added[..],
+                                                                        @existing_ids[..],
+                                                                        @mutable prepared.imports[..],
+                                                                        @mutable next_imports,
+                                                                        PRELUDE_UNIT_COUNT
+                                                                    );
+                                                                    prepared.file_count = next_files;
+                                                                    prepared.byte_count = next_bytes;
+                                                                    prepared.import_count = next_imports;
+                                                                    |sources|::resize(selection, next_files);
+                                                                    PRELUDE_OK
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine selection_ready(
+        id: u64,
+        start_files: u64,
+        sel_kind: u8,
+        flags: @[bool8],
+        sel_len: u64,
+        units: @PreludeSources
+    ) -> bool8 {
+        transition {
+            start_files > flags.length || id == 0 || id >= start_files -> false,
+            _ -> flags[id] && units.count == PRELUDE_UNIT_COUNT && prelude_selected_slices(units, sel_kind, flags, sel_len)
+        }
+    }
+
+    machine needs_optional(
+        edges: @[|imports|::Occurrence],
+        index: u64
+    ) -> bool8
+        requires index <= edges.length
+        terminates by edges.length - index {
+        transition index == edges.length {
+            true -> false,
+            false -> {
+                let slot: u64 = match edges[index].target {
+                    |imports|::Target::Installed { slot as unit } -> unit,
+                    _ -> 0
+                };
+                match slot >= PRELUDE_UNIT_COUNT && slot < CATALOG_COUNT {
+                    true -> true,
+                    false -> needs_optional(edges, index + 1)
+                }
+            }
+        }
+    }
+
+    machine copy_prelude_ids(
+        src: @[u64],
+        dst: @mutable [u64],
+        slot: u64
+    )
+        requires slot <= PRELUDE_UNIT_COUNT && PRELUDE_UNIT_COUNT <= src.length && PRELUDE_UNIT_COUNT <= dst.length
+        terminates by PRELUDE_UNIT_COUNT - slot {
+        transition slot < PRELUDE_UNIT_COUNT {
+            true -> {
+                dst[slot] = src[slot];
+                copy_prelude_ids(src, dst, slot + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine optional_unit_slot(
+        path: @[u8],
+        slot: u64
+    ) -> u64
+        requires slot <= CATALOG_COUNT
+        terminates by CATALOG_COUNT - slot {
+        transition {
+            slot == CATALOG_COUNT -> slot,
+            |source_bytes|::equal(path, |imports|::unit_path(slot)) -> slot,
+            _ -> optional_unit_slot(path, slot + 1)
+        }
+    }
+
+    machine scan_optional_existing(
+        files: @[|custody|::SourceFile],
+        bytes: @[u8],
+        flags: @[bool8],
+        flag_len: u64,
+        existing_ids: @mutable [u64],
+        index: u64
+    ) -> u8
+        requires index <= files.length && CATALOG_COUNT <= existing_ids.length
+        terminates by files.length - index {
+        transition index == files.length {
+            true -> PRELUDE_OK,
+            false -> {
+                let file: |custody|::SourceFile = files[index];
+                transition file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && file.dependency_scope == |provenance|::DEP_SCOPE_BUILD && !file.has_package_identity
+                        && file.resolution_stratum == |custody|::STRATUM_BASE {
+                    false -> scan_optional_existing(files, bytes, flags, flag_len, existing_ids, index + 1),
+                    true -> {
+                        let path: |custody|::TextSpan = file.path;
+                        transition {
+                            file.source_id.index != index || path.start > bytes.length || path.len > bytes.length - path.start -> PRELUDE_INVALID_SOURCE,
+                            _ -> {
+                                let slot: u64 = optional_unit_slot(@bytes[path.start..path.start + path.len], PRELUDE_UNIT_COUNT);
+                                transition {
+                                    slot >= CATALOG_COUNT -> scan_optional_existing(files, bytes, flags, flag_len, existing_ids, index + 1),
+                                    existing_ids[slot] != 0 -> PRELUDE_DUPLICATE,
+                                    !matches_source(slot, bytes, file.source) -> PRELUDE_INVALID_SOURCE,
+                                    index >= flag_len || index >= flags.length || !flags[index] -> PRELUDE_UNSELECTED,
+                                    _ -> {
+                                        existing_ids[slot] = index;
+                                        scan_optional_existing(files, bytes, flags, flag_len, existing_ids, index + 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine duplicate_in_edges(
+        edges: @[|imports|::Occurrence],
+        ordinal: u64,
+        index: u64
+    ) -> bool8
+        requires index <= edges.length
+        terminates by edges.length - index {
+        transition {
+            index == edges.length -> false,
+            edges[index].ordinal == ordinal -> true,
+            _ -> duplicate_in_edges(edges, ordinal, index + 1)
+        }
+    }
+
+    machine validate_and_mark(
+        id: u64,
+        edges: @[|imports|::Occurrence],
+        prior_imports: @[|sources|::SourceImportBinding],
+        needed: @mutable [bool8],
+        index: u64
+    ) -> u8
+        requires index <= edges.length && CATALOG_COUNT <= needed.length
+        terminates by edges.length - index {
+        transition index == edges.length {
+            true -> PRELUDE_OK,
+            false -> {
+                let edge: |imports|::Occurrence = edges[index];
+                let owner: u64 = match edge.importer {
+                    |imports|::Importer::Authored { source_id } -> source_id,
+                    _ -> 0
+                };
+                let slot: u64 = match edge.target {
+                    |imports|::Target::Installed { slot as unit } -> unit,
+                    _ -> CATALOG_COUNT
+                };
+                transition {
+                    owner != id || edge.ordinal >= |imports|::IMPORT_CAPACITY -> PRELUDE_INVALID_SOURCE,
+                    slot < |installed|::UNIT_COUNT || slot >= CATALOG_COUNT -> PRELUDE_INCOMPLETE,
+                    duplicate_in_edges(@edges[..index], edge.ordinal, 0) || occupied_binding(prior_imports, id, edge.ordinal, 0) -> PRELUDE_DUPLICATE,
+                    _ -> {
+                        if_needed(slot, needed);
+                        validate_and_mark(id, edges, prior_imports, needed, index + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine if_needed(
+        slot: u64,
+        needed: @mutable [bool8]
+    ) {
+        transition slot >= PRELUDE_UNIT_COUNT && slot < needed.length {
+            true -> {
+                needed[slot] = true;
+            },
+            false -> {}
+        }
+    }
+
+    machine occupied_binding(
+        rows: @[|sources|::SourceImportBinding],
+        id: u64,
+        ordinal: u64,
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition {
+            index == rows.length -> false,
+            |sources|::importer(rows[index]) == id && |sources|::ordinal(rows[index]) == ordinal -> true,
+            _ -> occupied_binding(rows, id, ordinal, index + 1)
+        }
+    }
+
+    machine expand_all(
+        existing_ids: @[u64],
+        needed: @mutable [bool8],
+        remaining: u64
+    ) -> u8
+        requires CATALOG_COUNT <= existing_ids.length && CATALOG_COUNT <= needed.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> PRELUDE_OK,
+            false -> {
+                mutable changed: bool8 = false;
+                let status: u8 = expand_pass(existing_ids, needed, @mutable changed, 0);
+                transition {
+                    status != PRELUDE_OK -> status,
+                    !changed -> PRELUDE_OK,
+                    _ -> expand_all(existing_ids, needed, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine expand_pass(
+        existing_ids: @[u64],
+        needed: @mutable [bool8],
+        changed: @mutable bool8,
+        index: u64
+    ) -> u8
+        requires index <= |imports|::OPTIONAL_IMPORT_COUNT && CATALOG_COUNT <= existing_ids.length && CATALOG_COUNT <= needed.length
+        terminates by |imports|::OPTIONAL_IMPORT_COUNT - index {
+        transition index == |imports|::OPTIONAL_IMPORT_COUNT {
+            true -> PRELUDE_OK,
+            false -> {
+                let edge: |imports|::Occurrence = |imports|::optional_import_edge(index);
+                let importer_slot: u64 = match edge.importer {
+                    |imports|::Importer::Installed { slot } -> slot,
+                    _ -> CATALOG_COUNT
+                };
+                let target_slot: u64 = match edge.target {
+                    |imports|::Target::Installed { slot } -> slot,
+                    _ -> CATALOG_COUNT
+                };
+                transition importer_slot >= PRELUDE_UNIT_COUNT && importer_slot < CATALOG_COUNT && needed[importer_slot] && existing_ids[importer_slot] == 0 {
+                    false -> expand_pass(existing_ids, needed, changed, index + 1),
+                    true -> {
+                        transition target_slot < |installed|::UNIT_COUNT || target_slot >= CATALOG_COUNT {
+                            true -> PRELUDE_INCOMPLETE,
+                            false -> {
+                                match target_slot >= PRELUDE_UNIT_COUNT && existing_ids[target_slot] == 0 && !needed[target_slot] {
+                                    true -> {
+                                        needed[target_slot] = true;
+                                        $changed = true;
+                                    },
+                                    false -> {}
+                                };
+                                expand_pass(existing_ids, needed, changed, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine materialize_optional(
+        files: @mutable [|custody|::SourceFile],
+        bytes: @mutable [u8],
+        flags: @mutable [bool8],
+        needed: @[bool8],
+        existing_ids: @mutable [u64],
+        added: @mutable [bool8],
+        next_files: @mutable u64,
+        next_bytes: @mutable u64,
+        slot: u64
+    ) -> u8
+        requires slot <= CATALOG_COUNT && CATALOG_COUNT <= needed.length && CATALOG_COUNT <= existing_ids.length && CATALOG_COUNT <= added.length
+        terminates by CATALOG_COUNT - slot {
+        transition slot == CATALOG_COUNT {
+            true -> PRELUDE_OK,
+            false -> {
+                transition needed[slot] && existing_ids[slot] == 0 {
+                    false -> materialize_optional(files, bytes, flags, needed, existing_ids, added, next_files, next_bytes, slot + 1),
+                    true -> {
+                        let at: u64 = $next_files;
+                        let off: u64 = $next_bytes;
+                        transition at >= files.length || at >= flags.length || off > bytes.length {
+                            true -> PRELUDE_CAPACITY,
+                            false -> {
+                                let end: u64 = append_unit(files, at, bytes, off, slot, |provenance|::DEP_SCOPE_BUILD);
+                                transition end == 0 {
+                                    true -> PRELUDE_CAPACITY,
+                                    false -> {
+                                        flags[at] = true;
+                                        existing_ids[slot] = at;
+                                        added[slot] = true;
+                                        $next_files = at + 1;
+                                        $next_bytes = end;
+                                        materialize_optional(files, bytes, flags, needed, existing_ids, added, next_files, next_bytes, slot + 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_added_edges(
+        added: @[bool8],
+        slot: u64,
+        total: u64
+    ) -> u64
+        requires slot <= CATALOG_COUNT && CATALOG_COUNT <= added.length
+        terminates by CATALOG_COUNT - slot {
+        transition {
+            slot == CATALOG_COUNT -> total,
+            !added[slot] -> count_added_edges(added, slot + 1, total),
+            _ -> count_added_edges(added, slot + 1, total +| count_edges_for_slot(slot, 0, 0))
+        }
+    }
+
+    machine count_edges_for_slot(
+        slot: u64,
+        index: u64,
+        total: u64
+    ) -> u64
+        requires index <= |imports|::OPTIONAL_IMPORT_COUNT
+        terminates by |imports|::OPTIONAL_IMPORT_COUNT - index {
+        transition index == |imports|::OPTIONAL_IMPORT_COUNT {
+            true -> total,
+            false -> {
+                let edge: |imports|::Occurrence = |imports|::optional_import_edge(index);
+                let importer_slot: u64 = match edge.importer {
+                    |imports|::Importer::Installed { slot as unit } -> unit,
+                    _ -> CATALOG_COUNT
+                };
+                let next_total: u64 = match importer_slot == slot {
+                    true -> total +| 1,
+                    false -> total
+                };
+                count_edges_for_slot(slot, index + 1, next_total)
+            }
+        }
+    }
+
+    machine verify_added_edges(
+        added: @[bool8],
+        existing_ids: @[u64],
+        file_count: u64,
+        slot: u64
+    ) -> u8
+        requires slot <= CATALOG_COUNT && CATALOG_COUNT <= added.length && CATALOG_COUNT <= existing_ids.length
+        terminates by CATALOG_COUNT - slot {
+        transition {
+            slot == CATALOG_COUNT -> PRELUDE_OK,
+            !added[slot] -> verify_added_edges(added, existing_ids, file_count, slot + 1),
+            _ -> {
+                let status: u8 = verify_slot_edges(slot, existing_ids[slot], existing_ids, file_count, 0);
+                transition status != PRELUDE_OK {
+                    true -> status,
+                    false -> verify_added_edges(added, existing_ids, file_count, slot + 1)
+                }
+            }
+        }
+    }
+
+    machine verify_slot_edges(
+        slot: u64,
+        importer_id: u64,
+        existing_ids: @[u64],
+        file_count: u64,
+        index: u64
+    ) -> u8
+        requires index <= |imports|::OPTIONAL_IMPORT_COUNT && CATALOG_COUNT <= existing_ids.length
+        terminates by |imports|::OPTIONAL_IMPORT_COUNT - index {
+        transition index == |imports|::OPTIONAL_IMPORT_COUNT {
+            true -> PRELUDE_OK,
+            false -> {
+                let edge: |imports|::Occurrence = |imports|::optional_import_edge(index);
+                let importer_slot: u64 = match edge.importer {
+                    |imports|::Importer::Installed { slot as unit } -> unit,
+                    _ -> CATALOG_COUNT
+                };
+                let target_slot: u64 = match edge.target {
+                    |imports|::Target::Installed { slot as unit } -> unit,
+                    _ -> CATALOG_COUNT
+                };
+                transition importer_slot != slot {
+                    true -> verify_slot_edges(slot, importer_id, existing_ids, file_count, index + 1),
+                    false -> {
+                        transition target_slot < |installed|::UNIT_COUNT || target_slot >= CATALOG_COUNT {
+                            true -> PRELUDE_INCOMPLETE,
+                            false -> {
+                                let target_id: u64 = existing_ids[target_slot];
+                                transition target_id == 0 || target_id == importer_id || target_id >= file_count {
+                                    true -> PRELUDE_INVALID_SOURCE,
+                                    false -> verify_slot_edges(slot, importer_id, existing_ids, file_count, index + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_binding_sorted(
+        rows: @mutable [|sources|::SourceImportBinding],
+        end: u64,
+        entry: |sources|::SourceImportBinding
+    )
+        requires end < rows.length
+        terminates by end {
+        transition end > 0 && |sources|::importer(rows[end - 1]) > |sources|::importer(entry) {
+            true -> {
+                rows[end] = rows[end - 1];
+                insert_binding_sorted(rows, end - 1, entry)
+            },
+            false -> {
+                rows[end] = entry;
+            }
+        }
+    }
+
+    machine insert_request_edges(
+        id: u64,
+        edges: @[|imports|::Occurrence],
+        existing_ids: @[u64],
+        file_count: u64,
+        rows: @mutable [|sources|::SourceImportBinding],
+        next_imports: @mutable u64,
+        index: u64
+    ) -> u8
+        requires index <= edges.length && CATALOG_COUNT <= existing_ids.length
+        terminates by edges.length - index {
+        transition index == edges.length {
+            true -> PRELUDE_OK,
+            false -> {
+                let edge: |imports|::Occurrence = edges[index];
+                let slot: u64 = match edge.target {
+                    |imports|::Target::Installed { slot as unit } -> unit,
+                    _ -> CATALOG_COUNT
+                };
+                let at: u64 = $next_imports;
+                transition {
+                    slot < |installed|::UNIT_COUNT || slot >= CATALOG_COUNT -> PRELUDE_INCOMPLETE,
+                    at >= rows.length -> PRELUDE_CAPACITY,
+                    _ -> {
+                        let target_id: u64 = existing_ids[slot];
+                        transition target_id == 0 || target_id == id || target_id >= file_count {
+                            true -> PRELUDE_INVALID_SOURCE,
+                            false -> {
+                                insert_binding_sorted(rows, at, |sources|::binding(id, edge.ordinal, target_id));
+                                $next_imports = at + 1;
+                                insert_request_edges(id, edges, existing_ids, file_count, rows, next_imports, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_added_edges(
+        added: @[bool8],
+        existing_ids: @[u64],
+        rows: @mutable [|sources|::SourceImportBinding],
+        next_imports: @mutable u64,
+        slot: u64
+    )
+        requires slot <= CATALOG_COUNT && CATALOG_COUNT <= added.length && CATALOG_COUNT <= existing_ids.length
+        terminates by CATALOG_COUNT - slot {
+        transition {
+            slot == CATALOG_COUNT -> {},
+            !added[slot] -> insert_added_edges(added, existing_ids, rows, next_imports, slot + 1),
+            _ -> {
+                insert_slot_edges(slot, existing_ids[slot], existing_ids, rows, next_imports, 0);
+                insert_added_edges(added, existing_ids, rows, next_imports, slot + 1)
+            }
+        }
+    }
+
+    machine insert_slot_edges(
+        slot: u64,
+        importer_id: u64,
+        existing_ids: @[u64],
+        rows: @mutable [|sources|::SourceImportBinding],
+        next_imports: @mutable u64,
+        index: u64
+    )
+        requires index <= |imports|::OPTIONAL_IMPORT_COUNT && CATALOG_COUNT <= existing_ids.length
+        terminates by |imports|::OPTIONAL_IMPORT_COUNT - index {
+        transition index == |imports|::OPTIONAL_IMPORT_COUNT {
+            true -> {},
+            false -> {
+                let edge: |imports|::Occurrence = |imports|::optional_import_edge(index);
+                let importer_slot: u64 = match edge.importer {
+                    |imports|::Importer::Installed { slot as unit } -> unit,
+                    _ -> CATALOG_COUNT
+                };
+                let target_slot: u64 = match edge.target {
+                    |imports|::Target::Installed { slot as unit } -> unit,
+                    _ -> CATALOG_COUNT
+                };
+                let at: u64 = $next_imports;
+                match importer_slot == slot && target_slot < CATALOG_COUNT && at < rows.length {
+                    true -> {
+                        insert_binding_sorted(rows, at, |sources|::binding(importer_id, edge.ordinal, existing_ids[target_slot]));
+                        $next_imports = at + 1;
+                    },
+                    false -> {}
+                };
+                insert_slot_edges(slot, importer_id, existing_ids, rows, next_imports, index + 1)
+            }
+        }
+    }
+}
+
 // The authenticated installed paths are <build-prelude>/Name/mod.omg.
 // Retain the actual admitted source IDs even when a unit was already present.
 machine retain_namespaces(

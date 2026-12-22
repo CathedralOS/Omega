@@ -120,7 +120,7 @@ machine project(
             );
             transition installed {
                 |pages|::Result::Bound { .. } -> {
-                    transition |sources|::parse_supplied(inputs, slabs, @next.selection, @mutable next.prepared) {
+                    transition |sources|::parse_supplied(inputs, slabs, @mutable next.selection, @mutable next.prepared) {
                         |batch|::BatchResult::Complete { .. } -> {
                             inputs.prepared = next.prepared;
                             inputs.selection.flags = next.selection.flags;
