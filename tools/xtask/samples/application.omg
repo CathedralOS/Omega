@@ -285,6 +285,24 @@ machine join_path_open(
     }
 }
 
+machine process_error_kind_label(
+    kind: |console_process|::ProcessErrorKind
+) -> @[u8]
+    reaches none {
+    transition kind {
+        |console_process|::ProcessErrorKind::Other -> "Other",
+        |console_process|::ProcessErrorKind::NotFound -> "NotFound",
+        |console_process|::ProcessErrorKind::PermissionDenied -> "PermissionDenied",
+        |console_process|::ProcessErrorKind::InvalidInput -> "InvalidInput",
+        |console_process|::ProcessErrorKind::StartFailed -> "StartFailed",
+        |console_process|::ProcessErrorKind::ResourceExhausted -> "ResourceExhausted",
+        |console_process|::ProcessErrorKind::Interrupted -> "Interrupted",
+        |console_process|::ProcessErrorKind::BrokenPipe -> "BrokenPipe",
+        |console_process|::ProcessErrorKind::Closed -> "Closed",
+        |console_process|::ProcessErrorKind::Unsupported -> "Unsupported"
+    }
+}
+
 machine format_pair_message(
     prefix: @[u8],
     detail: @[u8]
@@ -7485,11 +7503,15 @@ machine run_plain_check_verdict(
                                     |page_arena|::text_list_close(move argv);
                                     |page_arena|::text_list_close(move environment_list);
                                     match capture {
-                                        |process_runner|::CommandCapture::Failed { kind as _kind } ->
-                                            match copy_bytes_arena("check-fail: failed spawning compiler") {
-                                                |page_arena|::ArenaOpenOutcome::Failed -> CheckVerdictOutcome::AllocationFailed,
-                                                |page_arena|::ArenaOpenOutcome::Ready { arena as failure_arena } ->
-                                                    CheckVerdictOutcome::Failed { message: move failure_arena }
+                                        |process_runner|::CommandCapture::Failed { kind } ->
+                                            match format_pair_message("check-fail: failed spawning compiler: ", process_error_kind_label(kind)) {
+                                                SampleOutcome::AllocationFailed -> CheckVerdictOutcome::AllocationFailed,
+                                                SampleOutcome::Failed { message as failure_arena } ->
+                                                    CheckVerdictOutcome::Failed { message: move failure_arena },
+                                                SampleOutcome::Ready { state } -> {
+                                                    |page_arena|::arena_close(move state);
+                                                    CheckVerdictOutcome::AllocationFailed
+                                                }
                                             },
                                         |process_runner|::CommandCapture::Completed { result } -> {
                                             let command_succeeded: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32;
@@ -7648,7 +7670,25 @@ machine finalize_status_capture(
     crashes? Trap
     crashes? Abort {
     transition capture {
-        |process_runner|::CommandCapture::Failed { kind as _kind } -> format_pair_message(fail_prefix, "failed spawning compiler"),
+        |process_runner|::CommandCapture::Failed { kind } -> {
+            let detail_label: @[u8] = process_error_kind_label(kind);
+            let reserve: u64 = |page_arena|::checked_add_u64(fail_prefix.length, |page_arena|::checked_add_u64(detail_label.length, 32u64));
+            match |page_arena|::open_arena(reserve) {
+                |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
+                |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                    let step_prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, fail_prefix);
+                    let step_label: |page_arena|::ArenaGrowOutcome = grow_slice(move step_prefix, "failed spawning compiler: ");
+                    let step_kind: |page_arena|::ArenaGrowOutcome = grow_slice(move step_label, detail_label);
+                    match step_kind {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            SampleOutcome::AllocationFailed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> SampleOutcome::Failed { message: move ready }
+                    }
+                }
+            }
+        },
         |process_runner|::CommandCapture::Completed { result } -> {
             let command_succeeded: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32;
             let stderr_slice: @[u8] = arena_slice(@result.stderr_arena);

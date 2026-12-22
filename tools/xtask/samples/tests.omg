@@ -5,7 +5,9 @@ use discovery.omg;
 use file_outputs.omg;
 use foundation/byte_text.omg;
 use foundation/json_codec.omg;
+use foundation/host_io.omg;
 use foundation/page_arena.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use foundation/tests.omg as foundation_tests;
 use hosted.omg;
 use native_report.omg;
@@ -2643,5 +2645,68 @@ machine verify_process_exit_strace_paths(
                 |process_exit|::ObservedExitOutcome::Error -> false
             }
         }
+    }
+}
+
+public trait SampleDiscoveryHostTests {
+    machine run()
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort;
+}
+
+public machine test_collect_project_source_inputs_collapses_clean_subtrees()
+    satisfies SampleDiscoveryHostTests::run
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    let setup_ok: bool8 = blocks? |host_io|::ensure_dir_all("sample_inputs_probe/data/nested") && blocks? |host_io|::ensure_dir_all("sample_inputs_probe/examples/sub_sample")
+        && blocks? |host_io|::ensure_dir_all("sample_inputs_probe/with_git/.git") && blocks? |host_io|::write_file_exact(
+        "sample_inputs_probe/build.omg",
+        "machine build() {}\n"
+    ) && blocks? |host_io|::write_file_exact("sample_inputs_probe/main.omg", "machine main() {}\n") && blocks? |host_io|::write_file_exact(
+        "sample_inputs_probe/data/00.stdin",
+        "1\n"
+    ) && blocks? |host_io|::write_file_exact("sample_inputs_probe/data/00.stdout", "2\n") && blocks? |host_io|::write_file_exact(
+        "sample_inputs_probe/data/nested/a.txt",
+        "ok\n"
+    ) && blocks? |host_io|::write_file_exact("sample_inputs_probe/examples/keep.txt", "keep\n") && blocks? |host_io|::write_file_exact(
+        "sample_inputs_probe/examples/sub_sample/build.omg",
+        "machine build() {}\n"
+    ) && blocks? |host_io|::write_file_exact("sample_inputs_probe/examples/sub_sample/main.omg", "machine main() {}\n") && blocks? |host_io|::write_file_exact(
+        "sample_inputs_probe/with_git/keep.txt",
+        "keep\n"
+    ) && blocks? |host_io|::write_file_exact("sample_inputs_probe/with_git/.git/HEAD", "ref: refs/heads/main\n");
+    assert_true(setup_ok);
+    let collected_ok: bool8 = match blocks? |discovery|::collect_project_source_inputs("sample_inputs_probe") {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as inputs } -> {
+            let matches_expected: bool8 = |page_arena|::text_list_count(@inputs) == 5u64 && text_list_item_equals(@inputs, 0u64, "build.omg")
+                && text_list_item_equals(@inputs, 1u64, "data") && text_list_item_equals(@inputs, 2u64, "examples/keep.txt") && text_list_item_equals(
+                @inputs,
+                3u64,
+                "main.omg"
+            ) && text_list_item_equals(@inputs, 4u64, "with_git/keep.txt");
+            |page_arena|::text_list_close(move inputs);
+            matches_expected
+        }
+    };
+    assert_true(collected_ok);
+
+    machine text_list_item_equals(
+        list: @|page_arena|::TextList,
+        index: u64,
+        expected: @[u8]
+    ) -> bool8
+        reaches none {
+        let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
+        let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, index, backing.length);
+        let end_offset: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+        let start_offset: u64 = |page_arena|::minimum_u64(span.start, end_offset);
+        |byte_text|::bytes_equal(@backing[start_offset..end_offset], expected)
     }
 }
