@@ -466,7 +466,7 @@ public machine verify_signature(
     mutable reduction_args: [u32; 32];
 
     mutable members: [|rules|::Member; 2];
-    mutable constructors: [|rules|::Constructor; 3];
+    mutable constructors: [|rules|::Constructor; 5];
     mutable recursive: [|rules|::RecursiveField; 2];
     mutable storage: [u32; 32];
     mutable ctx: [u32; 128];

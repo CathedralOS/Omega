@@ -1,0 +1,607 @@
+// IEEE order laws factor through IeeeOrderVal. The same proposition is used
+// for the theorem, for each recursor motive and for the lift to IeeeMeaning.
+use integer_core_and_order.omg as ico;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+
+data Context [copy] {
+    ops: |ico|::IeeeOps;
+    bin: |ico|::BinaryOps;
+    bl: |ico|::BinaryOrderLaws;
+    key: u32;
+    rec: u32;
+    meaning: u32;
+    signed: u32;
+    two: u32;
+    yes: u32;
+    no: u32;
+    impossible: u32;
+    absurd: u32;
+    v0: u32;
+    v1: u32;
+    v2: u32;
+    v3: u32;
+    v4: u32;
+}
+
+data Relation [copy] {
+    key: u32;
+    meaning: u32;
+    binary: u32;
+    same: bool8;
+    lower: bool8;
+}
+
+data Law [copy] {
+    case Symmetry(eq: Relation, witness: u32);
+    case Weakening(premise: Relation, goal: Relation, witness: u32);
+    case Transitivity(first: Relation, second: Relation, goal: Relation, witness: u32);
+}
+
+const NAN: u8 = 0u8;
+const NEG_INF: u8 = 1u8;
+const FINITE: u8 = 2u8;
+const POS_INF: u8 = 3u8;
+
+public machine emit(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    bin: |ico|::BinaryOps,
+    bl: |ico|::BinaryOrderLaws,
+    ops: |ico|::IeeeOps
+) -> |ico|::IeeeOrderLaws {
+    let v0: u32 = |ico|::term_variable(state, terms, 0);
+    let v1: u32 = |ico|::term_variable(state, terms, 1);
+    let v2: u32 = |ico|::term_variable(state, terms, 2);
+    let v3: u32 = |ico|::term_variable(state, terms, 3);
+    let v4: u32 = |ico|::term_variable(state, terms, 4);
+    let two: u32 = |ico|::term_two(state, terms);
+    let yes: u32 = |ico|::term_two_one(state, terms);
+    let no: u32 = |ico|::term_two_zero(state, terms);
+    let impossible: u32 = |ico|::term_id(state, terms, two, no, yes);
+    let sort: u32 = |ico|::term_sort_type(state, terms, |ico|::TYPE_ZERO);
+    let ty: u32 = |ico|::term_pi2(state, terms, sort, impossible, v1);
+    let elim: u32 = |ico|::proof_two_disc(state, terms, memo, work, false, v1, v0);
+    let body: u32 = |ico|::term_lambda2(state, terms, sort, impossible, elim);
+    let absurd: u32 = |ico|::define(state, terms, decls, ty, body, 2, |shape|::Conclusion::Variable { index: 1 });
+    let key: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val);
+    let rec: u32 = |ico|::term_constant_level(state, terms, ops.ord_val +| 5, |ico|::TYPE_ZERO);
+    let meaning: u32 = |ico|::term_constant_zero(state, terms, ops.ieee_meaning);
+    let signed: u32 = |ico|::term_constant_zero(state, terms, bin.bin_int);
+    let c: Context = Context {
+        ops: ops,
+        bin: bin,
+        bl: bl,
+        key: key,
+        rec: rec,
+        meaning: meaning,
+        signed: signed,
+        two: two,
+        yes: yes,
+        no: no,
+        impossible: impossible,
+        absurd: absurd,
+        v0: v0,
+        v1: v1,
+        v2: v2,
+        v3: v3,
+        v4: v4
+    };
+    let eq: Relation = Relation {
+        key: ops.ord_eq,
+        meaning: ops.ieee_eq,
+        binary: bin.bin_eq,
+        same: true,
+        lower: false
+    };
+    let lt: Relation = Relation {
+        key: ops.ord_lt,
+        meaning: ops.ieee_lt,
+        binary: bin.bin_lt,
+        same: false,
+        lower: true
+    };
+    let le: Relation = Relation {
+        key: ops.ord_le,
+        meaning: ops.ieee_le,
+        binary: bin.bin_le,
+        same: true,
+        lower: true
+    };
+    mutable result: |ico|::IeeeOrderLaws = |ico|::IeeeOrderLaws {
+        ieee_meaning: ops.ieee_meaning,
+        ieee_nan: ops.ieee_nan,
+        ieee_neg_inf: ops.ieee_neg_inf,
+        ieee_pos_inf: ops.ieee_pos_inf,
+        ieee_neg_zero: ops.ieee_neg_zero,
+        ieee_finite: ops.ieee_finite,
+        ieee_meaning_rec: ops.ieee_meaning_rec,
+        ieee_eq: ops.ieee_eq,
+        ieee_lt: ops.ieee_lt,
+        ieee_le: ops.ieee_le,
+        ..
+    };
+    result.ieee_eq_sym_eq = prove(state, terms, memo, work, decls, c, Law::Symmetry { eq: eq, witness: bl.bin_eq_sym });
+    result.ieee_eq_sym = equality_symmetry(state, terms, memo, work, decls, c, result.ieee_eq_sym_eq);
+    result.ieee_eq_to_le = prove(state, terms, memo, work, decls, c, Law::Weakening { premise: eq, goal: le, witness: bl.bin_eq_to_le });
+    result.ieee_lt_to_le = prove(state, terms, memo, work, decls, c, Law::Weakening { premise: lt, goal: le, witness: bl.bin_lt_to_le });
+    result.ieee_eq_trans = prove(state, terms, memo, work, decls, c, Law::Transitivity { first: eq, second: eq, goal: eq, witness: bl.bin_eq_trans });
+    result.ieee_le_trans = prove(state, terms, memo, work, decls, c, Law::Transitivity { first: le, second: le, goal: le, witness: bl.bin_le_trans });
+    result.ieee_lt_trans = prove(state, terms, memo, work, decls, c, Law::Transitivity { first: lt, second: lt, goal: lt, witness: bl.bin_lt_trans });
+    result.ieee_lt_le_trans = prove(state, terms, memo, work, decls, c, Law::Transitivity { first: lt, second: le, goal: lt, witness: bl.bin_lt_le_trans });
+    result.ieee_le_lt_trans = prove(state, terms, memo, work, decls, c, Law::Transitivity { first: le, second: lt, goal: lt, witness: bl.bin_le_lt_trans });
+    result.ieee_eq_nonzero_finite_to_id = nonzero_identity(state, terms, memo, work, decls, c);
+    result
+}
+
+machine holds(
+    r: Relation,
+    a: u8,
+    b: u8
+) -> bool8 {
+    a != NAN && b != NAN && ((a == b && r.same) || (a < b && r.lower))
+}
+
+machine ternary(
+    law: Law
+) -> bool8 {
+    match law {
+        Law::Transitivity { .. } -> true,
+        _ -> false
+    }
+}
+
+machine relation(
+    r: Relation,
+    lifted: bool8
+) -> u32 {
+    transition lifted {
+        true -> r.meaning,
+        false -> r.key
+    }
+}
+
+machine premise_type(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    c: Context,
+    rel: u32,
+    x: u32,
+    y: u32
+) -> u32 {
+    let p: u32 = |ico|::term_apply2(state, terms, rel, x, y);
+    |ico|::term_id(state, terms, c.two, p, c.yes)
+}
+
+machine proposition(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    c: Context,
+    law: Law,
+    lifted: bool8,
+    x: u32,
+    y: u32,
+    z: u32
+) -> u32 {
+    match law {
+        Law::Symmetry { eq,.. } -> {
+            let rel: u32 = relation(eq, lifted);
+            let xy: u32 = |ico|::term_apply2(state, terms, rel, x, y);
+            let yx: u32 = |ico|::term_apply2(state, terms, rel, y, x);
+            |ico|::term_id(state, terms, c.two, xy, yx)
+        },
+        Law::Weakening { premise, goal,.. } -> {
+            let h: u32 = premise_type(state, terms, c, relation(premise, lifted), x, y);
+            let p: u32 = premise_type(state, terms, c, relation(goal, lifted), x, y);
+            |ico|::term_arrow(state, terms, memo, work, h, p)
+        },
+        Law::Transitivity { first, second, goal,.. } -> {
+            let h: u32 = premise_type(state, terms, c, relation(first, lifted), x, y);
+            let k: u32 = premise_type(state, terms, c, relation(second, lifted), y, z);
+            let p: u32 = premise_type(state, terms, c, relation(goal, lifted), x, z);
+            |ico|::term_arrow2(state, terms, memo, work, h, k, p)
+        }
+    }
+}
+
+machine tail_type(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    c: Context,
+    law: Law,
+    lifted: bool8,
+    ty: u32,
+    x: u32
+) -> u32 {
+    transition ternary(law) {
+        false -> {
+            let goal: u32 = proposition(state, terms, memo, work, c, law, lifted, x, c.v0, c.v0);
+            |ico|::term_pi(state, terms, ty, goal)
+        },
+        true -> {
+            let goal: u32 = proposition(state, terms, memo, work, c, law, lifted, x, c.v1, c.v0);
+            |ico|::term_pi2(state, terms, ty, ty, goal)
+        }
+    }
+}
+
+machine prove(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    c: Context,
+    law: Law
+) -> u32 {
+    let x: u32 = match ternary(law) {
+        true -> c.v2,
+        false -> c.v1
+    };
+    let tail: u32 = tail_type(state, terms, memo, work, c, law, false, c.key, x);
+    let ty: u32 = |ico|::term_pi(state, terms, c.key, tail);
+    let motive: u32 = |ico|::term_lambda(state, terms, c.key, tail);
+    let nan: u32 = left_branch(state, terms, memo, work, c, law, NAN);
+    let ninf: u32 = left_branch(state, terms, memo, work, c, law, NEG_INF);
+    let pinf: u32 = left_branch(state, terms, memo, work, c, law, POS_INF);
+    let finite: u32 = left_branch(state, terms, memo, work, c, law, FINITE);
+    let body: u32 = split_key(state, terms, c, motive, nan, ninf, pinf, finite);
+    let arity: u64 = match law {
+        Law::Symmetry { .. } -> 2,
+        Law::Weakening { .. } -> 3,
+        Law::Transitivity { .. } -> 5
+    };
+    let lemma: u32 = |ico|::define(state, terms, decls, ty, body, arity, |shape|::Conclusion::TwoIdentity);
+    let value_tail: u32 = tail_type(state, terms, memo, work, c, law, true, c.meaning, x);
+    let value_ty: u32 = |ico|::term_pi(state, terms, c.meaning, value_tail);
+    let ox: u32 = |ico|::term_apply1(state, terms, c.ops.ieee_to_ord, x);
+    let last: u32 = |ico|::term_apply1(state, terms, c.ops.ieee_to_ord, c.v0);
+    let proof: u32 = match ternary(law) {
+        false -> {
+            let lift: u32 = |ico|::term_apply2(state, terms, lemma, ox, last);
+            |ico|::term_lambda2(state, terms, c.meaning, c.meaning, lift)
+        },
+        true -> {
+            let middle: u32 = |ico|::term_apply1(state, terms, c.ops.ieee_to_ord, c.v1);
+            let lift: u32 = |ico|::term_apply3(state, terms, lemma, ox, middle, last);
+            |ico|::term_lambda3(state, terms, c.meaning, c.meaning, c.meaning, lift)
+        }
+    };
+    |ico|::define(state, terms, decls, value_ty, proof, arity, |shape|::Conclusion::TwoIdentity)
+}
+
+// Branch tags are in numeric order. The inductive constructors are in the
+// declaration order NaN, negative infinity, positive infinity, finite.
+machine key_value(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    c: Context,
+    tag: u8,
+    payload: u32
+) -> u32 {
+    transition {
+        tag == NAN -> |ico|::term_constant_zero(state, terms, c.ops.ord_val +| 1),
+        tag == NEG_INF -> |ico|::term_constant_zero(state, terms, c.ops.ord_val +| 2),
+        tag == POS_INF -> |ico|::term_constant_zero(state, terms, c.ops.ord_val +| 3),
+        _ -> |ico|::term_apply1(state, terms, c.ops.ord_val +| 4, payload)
+    }
+}
+
+machine split_key(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    c: Context,
+    motive: u32,
+    nan: u32,
+    ninf: u32,
+    pinf: u32,
+    payload: u32
+) -> u32 {
+    let finite: u32 = |ico|::term_lambda(state, terms, c.signed, payload);
+    let args: [u32; 6] = [motive, nan, ninf, pinf, finite, c.v0];
+    let cases: u32 = |ico|::term_apply_many(state, terms, c.rec, @args[..]);
+    |ico|::term_lambda(state, terms, c.key, cases)
+}
+
+machine left_branch(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    c: Context,
+    law: Law,
+    a: u8
+) -> u32 {
+    transition a == NAN {
+        true ->
+            match law {
+                Law::Weakening { .. } -> {
+                    let bot: u32 = |ico|::term_apply2(state, terms, c.absurd, c.impossible, c.v0);
+                    |ico|::term_lambda2(state, terms, c.key, c.impossible, bot)
+                },
+                Law::Transitivity { second,.. } -> {
+                    let p: u32 = premise_type(state, terms, c, second.key, c.v2, c.v1);
+                    let bot: u32 = |ico|::term_apply2(state, terms, c.absurd, c.impossible, c.v1);
+                    let elim: u32 = |ico|::term_lambda2(state, terms, c.impossible, p, bot);
+                    |ico|::term_lambda2(state, terms, c.key, c.key, elim)
+                },
+                Law::Symmetry { .. } -> split_right(state, terms, memo, work, c, law, a)
+            },
+        false -> split_right(state, terms, memo, work, c, law, a)
+    }
+}
+
+machine split_right(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    c: Context,
+    law: Law,
+    a: u8
+) -> u32 {
+    let payload: u32 = match ternary(law) {
+        true -> c.v3,
+        false -> c.v2
+    };
+    let x: u32 = key_value(state, terms, c, a, payload);
+    let goal: u32 = match ternary(law) {
+        true -> {
+            let p: u32 = proposition(state, terms, memo, work, c, law, false, x, c.v1, c.v0);
+            |ico|::term_pi(state, terms, c.key, p)
+        },
+        false -> proposition(state, terms, memo, work, c, law, false, x, c.v0, c.v0)
+    };
+    let motive: u32 = |ico|::term_lambda(state, terms, c.key, goal);
+    let nan: u32 = right_branch(state, terms, memo, work, c, law, a, NAN);
+    let ninf: u32 = right_branch(state, terms, memo, work, c, law, a, NEG_INF);
+    let pinf: u32 = right_branch(state, terms, memo, work, c, law, a, POS_INF);
+    let finite: u32 = right_branch(state, terms, memo, work, c, law, a, FINITE);
+    split_key(state, terms, c, motive, nan, ninf, pinf, finite)
+}
+
+machine right_branch(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    c: Context,
+    law: Law,
+    a: u8,
+    b: u8
+) -> u32 {
+    match law {
+        Law::Symmetry { eq, witness } ->
+            match a == FINITE && b == FINITE {
+                true -> |ico|::term_apply2(state, terms, witness, c.v2, c.v0),
+                false -> {
+                    let value: u32 = match holds(eq, a, b) {
+                        true -> c.yes,
+                        false -> c.no
+                    };
+                    |ico|::term_refl(state, terms, c.two, value)
+                }
+            },
+        Law::Weakening { premise, goal, witness } ->
+            match {
+                a == FINITE && b == FINITE -> {
+                    let p: u32 = premise_type(state, terms, c, premise.binary, c.v2, c.v0);
+                    let proof: u32 = |ico|::term_apply3(state, terms, witness, c.v3, c.v1, c.v0);
+                    |ico|::term_lambda(state, terms, p, proof)
+                },
+                holds(premise, a, b) -> {
+                    let p: u32 = |ico|::term_id(state, terms, c.two, c.yes, c.yes);
+                    let proof: u32 = |ico|::term_refl(state, terms, c.two, c.yes);
+                    |ico|::term_lambda(state, terms, p, proof)
+                },
+                _ -> {
+                    let value: u32 = match holds(goal, a, b) {
+                        true -> c.yes,
+                        false -> c.no
+                    };
+                    let p: u32 = |ico|::term_id(state, terms, c.two, value, c.yes);
+                    let proof: u32 = |ico|::term_apply2(state, terms, c.absurd, p, c.v0);
+                    |ico|::term_lambda(state, terms, c.impossible, proof)
+                }
+            },
+        Law::Transitivity { first, second, goal, witness } ->
+            match {
+                !holds(first, a, b) && (a != FINITE || b != FINITE) -> {
+                    // A false first premise eliminates the entire third split.
+                    let y: u32 = key_value(state, terms, c, b, c.v2);
+                    let p: u32 = premise_type(state, terms, c, second.key, y, c.v1);
+                    let payload: u32 = match b == FINITE {
+                        true -> |ico|::term_variable(state, terms, 5),
+                        false -> c.v4
+                    };
+                    let x: u32 = key_value(state, terms, c, a, payload);
+                    let q: u32 = premise_type(state, terms, c, goal.key, x, c.v2);
+                    let bot: u32 = |ico|::term_apply2(state, terms, c.absurd, q, c.v1);
+                    |ico|::term_lambda3(state, terms, c.key, c.impossible, p, bot)
+                },
+                _ -> {
+                    let payload: u32 = match b == FINITE {
+                        true -> c.v4,
+                        false -> c.v3
+                    };
+                    let x: u32 = key_value(state, terms, c, a, payload);
+                    let y: u32 = key_value(state, terms, c, b, c.v2);
+                    let p: u32 = proposition(state, terms, memo, work, c, law, false, x, y, c.v0);
+                    let motive: u32 = |ico|::term_lambda(state, terms, c.key, p);
+                    let nan: u32 = chain(state, terms, c, first, second, goal, witness, a, b, NAN);
+                    let ninf: u32 = chain(state, terms, c, first, second, goal, witness, a, b, NEG_INF);
+                    let pinf: u32 = chain(state, terms, c, first, second, goal, witness, a, b, POS_INF);
+                    let finite: u32 = chain(state, terms, c, first, second, goal, witness, a, b, FINITE);
+                    split_key(state, terms, c, motive, nan, ninf, pinf, finite)
+                }
+            }
+    }
+}
+
+machine reduced(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    c: Context,
+    r: Relation,
+    a: u8,
+    x: u32,
+    b: u8,
+    y: u32
+) -> u32 {
+    transition {
+        a == FINITE && b == FINITE -> premise_type(state, terms, c, r.binary, x, y),
+        holds(r, a, b) -> |ico|::term_id(state, terms, c.two, c.yes, c.yes),
+        _ -> c.impossible
+    }
+}
+
+machine chain(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    c: Context,
+    first: Relation,
+    second: Relation,
+    goal: Relation,
+    witness: u32,
+    a: u8,
+    b: u8,
+    d: u8
+) -> u32 {
+    // Each key binds its scrutinee and only a finite key binds a payload.
+    let z_width: u32 = match d == FINITE {
+        true -> 2,
+        false -> 1
+    };
+    let y_width: u32 = match b == FINITE {
+        true -> 2,
+        false -> 1
+    };
+    let x: u32 = |ico|::term_variable(state, terms, z_width +| y_width);
+    let y: u32 = |ico|::term_variable(state, terms, z_width);
+    let p: u32 = reduced(state, terms, c, first, a, x, b, y);
+    let y1: u32 = |ico|::term_variable(state, terms, z_width +| 1);
+    let q: u32 = reduced(state, terms, c, second, b, y1, d, c.v1);
+    let proof: u32 = match {
+        (b != FINITE || d != FINITE) && !holds(second, b, d) -> {
+            let x2: u32 = |ico|::term_variable(state, terms, z_width +| y_width +| 2);
+            let target: u32 = reduced(state, terms, c, goal, a, x2, d, c.v2);
+            |ico|::term_apply2(state, terms, c.absurd, target, c.v0)
+        },
+        a == FINITE && b == FINITE && d == FINITE -> {
+            let x2: u32 = |ico|::term_variable(state, terms, 6);
+            let args: [u32; 5] = [x2, c.v4, c.v2, c.v1, c.v0];
+            let lemma: u32 = |ico|::term_constant_zero(state, terms, witness);
+            |ico|::term_apply_many(state, terms, lemma, @args[..])
+        },
+        _ -> |ico|::term_refl(state, terms, c.two, c.yes)
+    };
+    |ico|::term_lambda2(state, terms, p, q, proof)
+}
+
+machine equality_symmetry(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    c: Context,
+    symmetry: u32
+) -> u32 {
+    let h: u32 = premise_type(state, terms, c, c.ops.ieee_eq, c.v1, c.v0);
+    let p: u32 = premise_type(state, terms, c, c.ops.ieee_eq, c.v0, c.v1);
+    let implication: u32 = |ico|::term_arrow(state, terms, memo, work, h, p);
+    let ty: u32 = |ico|::term_pi2(state, terms, c.meaning, c.meaning, implication);
+    let xy: u32 = |ico|::term_apply2(state, terms, c.ops.ieee_eq, c.v2, c.v1);
+    let yx: u32 = |ico|::term_apply2(state, terms, c.ops.ieee_eq, c.v1, c.v2);
+    let eq: u32 = |ico|::term_apply2(state, terms, symmetry, c.v2, c.v1);
+    let reverse: u32 = |ico|::proof_sym(state, terms, memo, work, c.two, xy, yx, eq);
+    let proof: u32 = |ico|::proof_trans(state, terms, memo, work, c.two, yx, xy, c.yes, reverse, c.v0);
+    let body: u32 = |ico|::term_lambda3(state, terms, c.meaning, c.meaning, h, proof);
+    |ico|::define(state, terms, decls, ty, body, 3, |shape|::Conclusion::TwoIdentity)
+}
+
+// Equality of keys implies equality of meanings at a nonzero finite value.
+// The nonzero hypothesis rules out the separate negative-zero constructor.
+machine nonzero_identity(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    c: Context
+) -> u32 {
+    let zero: u32 = |ico|::term_constant_zero(state, terms, c.bin.bin_zero);
+    let q_zero: u32 = |ico|::term_id(state, terms, c.signed, c.v0, zero);
+    let empty: u32 = |ico|::term_empty(state, terms);
+    let nz: u32 = |ico|::term_arrow(state, terms, memo, work, q_zero, empty);
+    let fq: u32 = |ico|::term_apply1(state, terms, c.ops.ieee_finite, c.v0);
+    let eq: u32 = premise_type(state, terms, c, c.ops.ieee_eq, c.v1, fq);
+    let goal: u32 = |ico|::term_id(state, terms, c.meaning, c.v1, fq);
+    let theorem: u32 = |ico|::term_arrow2(state, terms, memo, work, nz, eq, goal);
+    let tail: u32 = |ico|::term_pi(state, terms, c.signed, theorem);
+    let ty: u32 = |ico|::term_pi(state, terms, c.meaning, tail);
+    let motive: u32 = |ico|::term_lambda(state, terms, c.meaning, tail);
+    let target: u32 = |ico|::term_apply1(state, terms, c.ops.ieee_finite, c.v2);
+    let nan: u32 = impossible_identity(state, terms, c, nz, c.ops.ieee_nan, target);
+    let ninf: u32 = impossible_identity(state, terms, c, nz, c.ops.ieee_neg_inf, target);
+    let pinf: u32 = impossible_identity(state, terms, c, nz, c.ops.ieee_pos_inf, target);
+
+    let zero_eq: u32 = premise_type(state, terms, c, c.bin.bin_eq, zero, c.v1);
+    let zq: u32 = |ico|::term_apply3(state, terms, c.bl.bin_eq_true_to_id, zero, c.v2, c.v0);
+    let qz: u32 = |ico|::proof_sym(state, terms, memo, work, c.signed, zero, c.v2, zq);
+    let bot: u32 = |ico|::term_apply(state, terms, c.v1, qz);
+    let nzero: u32 = |ico|::term_constant_zero(state, terms, c.ops.ieee_neg_zero);
+    let nzero_goal: u32 = |ico|::term_id(state, terms, c.meaning, nzero, target);
+    let contradiction: u32 = |ico|::term_empty_elim(state, terms, nzero_goal, bot);
+    let negative: u32 = |ico|::term_lambda3(state, terms, c.signed, nz, zero_eq, contradiction);
+
+    let finite: u32 = finite_identity(state, terms, c, nz);
+    let rec: u32 = |ico|::term_constant_level(state, terms, c.ops.ieee_meaning_rec, |ico|::TYPE_ZERO);
+    let args: [u32; 7] = [motive, nan, ninf, pinf, negative, finite, c.v0];
+    let cases: u32 = |ico|::term_apply_many(state, terms, rec, @args[..]);
+    let proof: u32 = |ico|::term_lambda(state, terms, c.meaning, cases);
+    |ico|::define(state, terms, decls, ty, proof, 4, |shape|::Conclusion::Identity { declaration: c.ops.ieee_meaning })
+}
+
+machine impossible_identity(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    c: Context,
+    nz: u32,
+    ctor: u32,
+    target: u32
+) -> u32 {
+    let x: u32 = |ico|::term_constant_zero(state, terms, ctor);
+    let goal: u32 = |ico|::term_id(state, terms, c.meaning, x, target);
+    let bot: u32 = |ico|::term_apply2(state, terms, c.absurd, goal, c.v0);
+    |ico|::term_lambda3(state, terms, c.signed, nz, c.impossible, bot)
+}
+
+machine finite_identity(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    c: Context,
+    nz: u32
+) -> u32 {
+    let h: u32 = premise_type(state, terms, c, c.bin.bin_eq, c.v2, c.v1);
+    let eq: u32 = |ico|::term_apply3(state, terms, c.bl.bin_eq_true_to_id, c.v3, c.v2, c.v0);
+    let aw: u32 = |ico|::term_id(state, terms, c.signed, c.v4, c.v0);
+    let a: u32 = |ico|::term_variable(state, terms, 5);
+    let fa: u32 = |ico|::term_apply1(state, terms, c.ops.ieee_finite, a);
+    let fw: u32 = |ico|::term_apply1(state, terms, c.ops.ieee_finite, c.v1);
+    let p: u32 = |ico|::term_id(state, terms, c.meaning, fa, fw);
+    let motive: u32 = |ico|::term_lambda2(state, terms, c.signed, aw, p);
+    let start: u32 = |ico|::term_apply1(state, terms, c.ops.ieee_finite, c.v3);
+    let base: u32 = |ico|::term_refl(state, terms, c.meaning, start);
+    let proof: u32 = |ico|::term_id_elim(state, terms, motive, base, c.v2, eq);
+    let cases: u32 = |ico|::term_lambda3(state, terms, c.signed, nz, h, proof);
+    |ico|::term_lambda(state, terms, c.signed, cases)
+}

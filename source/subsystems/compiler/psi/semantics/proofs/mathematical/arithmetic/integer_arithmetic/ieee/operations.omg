@@ -1,0 +1,149 @@
+// IeeeMeaning distinguishes negative zero. Project to IeeeOrderVal before
+// comparison so both zeros have the same key and NaN remains unordered.
+use plain_data.omg as plain;
+use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
+use integer_core_and_order.omg as ico;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+
+public machine emit(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary: |ico|::BinaryOps,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> |ico|::IeeeOps {
+    mutable ops: |ico|::IeeeOps = |ico|::IeeeOps { .. };
+    let signed: u32 = |ico|::term_constant_zero(state, terms, binary.bin_int);
+    let fields: [|plain|::Field; 1] = [|plain|::Field::Payload { ty: signed }];
+    let meanings: [u64; 5] = [0, 0, 0, 0, 1];
+    let keys: [u64; 4] = [0, 0, 0, 1];
+    mutable ctors: [|rules|::Constructor; 5];
+    mutable domains: [u32; 1];
+    mutable recursive: [|rules|::RecursiveField; 0];
+    let base: u32 = |plain|::emit(state, terms, memo, work, decls, @meanings[..], @fields[..], @mutable ctors[..], @mutable domains[..], @mutable recursive[..]);
+    ops.ieee_meaning = base;
+    ops.ieee_nan = base +| 1;
+    ops.ieee_neg_inf = base +| 2;
+    ops.ieee_pos_inf = base +| 3;
+    ops.ieee_neg_zero = base +| 4;
+    ops.ieee_finite = base +| 5;
+    ops.ieee_meaning_rec = base +| 6;
+    ops.ord_val = |plain|::emit(state, terms, memo, work, decls, @keys[..], @fields[..], @mutable ctors[..4], @mutable domains[..], @mutable recursive[..]);
+
+    let meaning: u32 = |ico|::term_constant_zero(state, terms, base);
+    let key: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val);
+    let projection: u32 = |ico|::term_arrow(state, terms, memo, work, meaning, key);
+    let rec: u32 = |ico|::term_constant_level(state, terms, ops.ieee_meaning_rec, |ico|::TYPE_ZERO);
+    let motive: u32 = |ico|::term_lambda(state, terms, meaning, key);
+    let nan: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val +| 1);
+    let ninf: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val +| 2);
+    let pinf: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val +| 3);
+    let finite: u32 = ops.ord_val +| 4;
+    let zero: u32 = |ico|::term_constant_zero(state, terms, binary.bin_zero);
+    let nzero: u32 = |ico|::term_apply1(state, terms, finite, zero);
+    let v: u32 = |ico|::term_variable(state, terms, 0);
+    let inject: u32 = |ico|::term_apply1(state, terms, finite, v);
+    let fin: u32 = |ico|::term_lambda(state, terms, signed, inject);
+    let args: [u32; 7] = [motive, nan, ninf, pinf, nzero, fin, v];
+    let body: u32 = |ico|::term_apply_many(state, terms, rec, @args[..]);
+    let project: u32 = |ico|::term_lambda(state, terms, meaning, body);
+    ops.ieee_to_ord = |ico|::define(state, terms, decls, projection, project, 1, |shape|::Conclusion::Value);
+
+    let two: u32 = |ico|::term_two(state, terms);
+    let key_rel: u32 = |ico|::term_arrow2(state, terms, memo, work, key, key, two);
+    let value_rel: u32 = |ico|::term_arrow2(state, terms, memo, work, meaning, meaning, two);
+    let order_rec: u32 = |ico|::term_constant_level(state, terms, ops.ord_val +| 5, |ico|::TYPE_ZERO);
+    let to_two: u32 = |ico|::term_arrow(state, terms, memo, work, key, two);
+    let left: u32 = |ico|::term_lambda(state, terms, key, to_two);
+    let right: u32 = |ico|::term_lambda(state, terms, key, two);
+    let no: u32 = |ico|::term_two_zero(state, terms);
+    let yes: u32 = |ico|::term_two_one(state, terms);
+    let cases: Cases = Cases {
+        key: key,
+        signed: signed,
+        rec: order_rec,
+        left: left,
+        right: right,
+        no: no,
+        v: v
+    };
+    ops.ord_eq = compare(state, terms, decls, key_rel, cases, binary.bin_eq, yes, no);
+    ops.ord_lt = compare(state, terms, decls, key_rel, cases, binary.bin_lt, no, yes);
+    ops.ord_le = compare(state, terms, decls, key_rel, cases, binary.bin_le, yes, yes);
+
+    let x: u32 = |ico|::term_variable(state, terms, 1);
+    let a: u32 = |ico|::term_apply1(state, terms, ops.ieee_to_ord, x);
+    let b: u32 = |ico|::term_apply1(state, terms, ops.ieee_to_ord, v);
+    ops.ieee_eq = lift(state, terms, decls, value_rel, meaning, ops.ord_eq, a, b);
+    ops.ieee_lt = lift(state, terms, decls, value_rel, meaning, ops.ord_lt, a, b);
+    ops.ieee_le = lift(state, terms, decls, value_rel, meaning, ops.ord_le, a, b);
+    ops
+}
+
+data Cases [copy] {
+    key: u32;
+    signed: u32;
+    rec: u32;
+    left: u32;
+    right: u32;
+    no: u32;
+    v: u32;
+}
+
+// Two extra truth values determine the entire table for non-finite inputs.
+// The diagonal applies to infinities only. NaN is always unordered.
+machine compare(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    ty: u32,
+    c: Cases,
+    relation: u32,
+    equal: u32,
+    less: u32
+) -> u32 {
+    let nan: u32 = |ico|::term_lambda(state, terms, c.key, c.no);
+    let ninf: u32 = row(state, terms, c, equal, less, less);
+    let pinf: u32 = row(state, terms, c, c.no, equal, c.no);
+    // In the finite/finite branch the binders are x, a, y, b.
+    let a: u32 = |ico|::term_variable(state, terms, 2);
+    let cmp: u32 = |ico|::term_apply2(state, terms, relation, a, c.v);
+    let fin_body: u32 = row(state, terms, c, c.no, less, cmp);
+    let fin: u32 = |ico|::term_lambda(state, terms, c.signed, fin_body);
+    let args: [u32; 6] = [c.left, nan, ninf, pinf, fin, c.v];
+    let inner: u32 = |ico|::term_apply_many(state, terms, c.rec, @args[..]);
+    let body: u32 = |ico|::term_lambda(state, terms, c.key, inner);
+    |ico|::define(state, terms, decls, ty, body, 2, |shape|::Conclusion::Value)
+}
+
+machine row(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    c: Cases,
+    ninf: u32,
+    pinf: u32,
+    payload: u32
+) -> u32 {
+    let fin: u32 = |ico|::term_lambda(state, terms, c.signed, payload);
+    let args: [u32; 6] = [c.right, c.no, ninf, pinf, fin, c.v];
+    let inner: u32 = |ico|::term_apply_many(state, terms, c.rec, @args[..]);
+    |ico|::term_lambda(state, terms, c.key, inner)
+}
+
+machine lift(
+    state: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    ty: u32,
+    meaning: u32,
+    relation: u32,
+    a: u32,
+    b: u32
+) -> u32 {
+    let cmp: u32 = |ico|::term_apply2(state, terms, relation, a, b);
+    let body: u32 = |ico|::term_lambda2(state, terms, meaning, meaning, cmp);
+    |ico|::define(state, terms, decls, ty, body, 2, |shape|::Conclusion::Value)
+}

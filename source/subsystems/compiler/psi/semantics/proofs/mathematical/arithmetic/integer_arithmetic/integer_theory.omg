@@ -13,6 +13,8 @@ use bitwise/operations.omg as bitwise_ops;
 use binary/int_bridge.omg;
 use binary/order.omg as binary_order;
 use binary/arithmetic.omg as binary_arithmetic;
+use ieee/order.omg as ieee_order;
+use ieee/operations.omg as ieee_operations;
 use binary/operations.omg as binary_operations;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -388,6 +390,59 @@ public machine ensure_binary_ops(
                 true -> {
                     theory.binary_ops = result;
                     theory.has_binary_ops = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine ensure_ieee_ops(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    transition {
+        !ensure_binary_ops(arena, terms, memo, work, decls, theory) -> false,
+        theory.has_ieee_ops -> true,
+        _ -> {
+            let before: |ico|::Prefix = |ico|::checkpoint(arena);
+            let result: |ico|::IeeeOps = |ieee_operations|::emit(terms, decls, arena, theory.binary_ops, memo, work);
+            transition |ico|::complete(arena, before) {
+                false -> false,
+                true -> {
+                    theory.ieee_ops = result;
+                    theory.has_ieee_ops = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine ensure_ieee_order_laws(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    transition {
+        !ensure_ieee_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_binary_order_laws(arena, terms, memo, work, decls, theory) -> false,
+        theory.has_ieee_order_laws -> true,
+        _ -> {
+            let before: |ico|::Prefix = |ico|::checkpoint(arena);
+            let result: |ico|::IeeeOrderLaws = |ieee_order|::emit(arena, terms, memo, work, decls, theory.binary_ops, theory.binary_order_laws, theory.ieee_ops);
+            transition |ico|::complete(arena, before) {
+                false -> false,
+                true -> {
+                    theory.ieee_order_laws = result;
+                    theory.has_ieee_order_laws = true;
                     true
                 }
             }

@@ -20,6 +20,7 @@ public data Conclusion [copy] {
     case Sigma;
     case TaggedSum;
     case Motive;
+    case Variable(index: u32);
     case Identity(declaration: u32);
     case Application(declaration: u32, arguments: u32);
 }
@@ -133,6 +134,7 @@ public machine matches_conclusion(
                         true -> node.tag == |tw|::TERM_SIGMA && terms[first].tag == |tw|::TERM_TWO,
                         false -> false
                     },
+                Conclusion::Variable { index as expected_index } -> node.tag == |tw|::TERM_VARIABLE && node.payload == expected_index,
                 Conclusion::Motive ->
                     match first < terms.length {
                         true -> node.tag == |tw|::TERM_APPLY && terms[first].tag == |tw|::TERM_VARIABLE,

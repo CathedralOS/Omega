@@ -456,6 +456,47 @@ public data BinaryDivSqrtOps [copy] {
     pos_isqrt_rem_unique: u32;
 }
 
+public data IeeeOps [copy] {
+    ieee_meaning: u32;
+    ieee_nan: u32;
+    ieee_neg_inf: u32;
+    ieee_pos_inf: u32;
+    ieee_neg_zero: u32;
+    ieee_finite: u32;
+    ieee_meaning_rec: u32;
+    ord_val: u32;
+    ieee_to_ord: u32;
+    ord_eq: u32;
+    ord_lt: u32;
+    ord_le: u32;
+    ieee_eq: u32;
+    ieee_lt: u32;
+    ieee_le: u32;
+}
+
+public data IeeeOrderLaws [copy] {
+    ieee_meaning: u32;
+    ieee_nan: u32;
+    ieee_neg_inf: u32;
+    ieee_pos_inf: u32;
+    ieee_neg_zero: u32;
+    ieee_finite: u32;
+    ieee_meaning_rec: u32;
+    ieee_eq: u32;
+    ieee_lt: u32;
+    ieee_le: u32;
+    ieee_eq_sym_eq: u32;
+    ieee_eq_sym: u32;
+    ieee_eq_trans: u32;
+    ieee_eq_to_le: u32;
+    ieee_lt_to_le: u32;
+    ieee_le_trans: u32;
+    ieee_lt_trans: u32;
+    ieee_lt_le_trans: u32;
+    ieee_le_lt_trans: u32;
+    ieee_eq_nonzero_finite_to_id: u32;
+}
+
 public data IntegerTheory [copy] {
     has_core: bool8;
     core: IntegerCore;
@@ -479,6 +520,10 @@ public data IntegerTheory [copy] {
     mul_laws: IntegerMulLaws;
     has_binary_ops: bool8;
     binary_ops: BinaryOps;
+    has_ieee_ops: bool8;
+    ieee_ops: IeeeOps;
+    has_ieee_order_laws: bool8;
+    ieee_order_laws: IeeeOrderLaws;
     has_binary_arith_ops: bool8;
     binary_arith_ops: BinaryArithOps;
     has_binary_order_laws: bool8;
@@ -551,6 +596,8 @@ public machine integer_theory_reset(
     theory.has_clamp_laws = false;
     theory.has_mul_laws = false;
     theory.has_binary_ops = false;
+    theory.has_ieee_ops = false;
+    theory.has_ieee_order_laws = false;
     theory.has_binary_arith_ops = false;
     theory.has_binary_order_laws = false;
     theory.has_binary_int_bridge = false;
