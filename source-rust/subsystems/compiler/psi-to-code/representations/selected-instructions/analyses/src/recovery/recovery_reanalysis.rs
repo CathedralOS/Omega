@@ -98,7 +98,12 @@ impl PartialLegalityRecoveryFacts {
             let function_unchanged = (prev_plan
                 .functions
                 .shares_function_storage(&next_plan.functions, index)
-                || prev_plan.functions.get(index) == Some(function))
+                || prev_plan.functions.get(index).is_some_and(|previous| {
+                    previous.machine == function.machine
+                        && previous.blocks.len() == function.blocks.len()
+                        && previous.virtual_registers.len() == function.virtual_registers.len()
+                        && previous == function
+                }))
                 && (Arc::ptr_eq(&prev_plan.contracts, &next_plan.contracts)
                     || prev_plan.contracts.function_abi(function.machine) == abi);
             let (liveness, materialized, ranges) = if function_unchanged {
@@ -168,7 +173,29 @@ impl PartialLegalityRecoveryFacts {
         };
         let functions: Vec<_> = if count > 1 && worker_budget::current_workers() > 1 {
             use worker_budget::prelude::*;
-            (0..count).into_par_iter().map(analyze).collect()
+            // Schedule largest virtual-register counts first (LPT) so heavy modified
+            // functions start immediately instead of forming a worker tail.
+            let mut order: Vec<usize> = (0..count).collect();
+            order.sort_unstable_by(|&left, &right| {
+                let left_fn = &next_plan.functions[left];
+                let right_fn = &next_plan.functions[right];
+                (
+                    right_fn.virtual_registers.len(),
+                    right_fn.blocks.len(),
+                    left,
+                )
+                    .cmp(&(
+                        left_fn.virtual_registers.len(),
+                        left_fn.blocks.len(),
+                        right,
+                    ))
+            });
+            let mut indexed: Vec<_> = order
+                .into_par_iter()
+                .map(|index| (index, analyze(index)))
+                .collect();
+            indexed.sort_unstable_by_key(|(index, _)| *index);
+            indexed.into_iter().map(|(_, result)| result).collect()
         } else {
             (0..count).map(analyze).collect()
         };
@@ -391,7 +418,12 @@ impl UnsealedRecoveryFacts {
             let function_unchanged = (prev_plan
                 .functions
                 .shares_function_storage(&next_plan.functions, index)
-                || prev_plan.functions.get(index) == Some(function))
+                || prev_plan.functions.get(index).is_some_and(|previous| {
+                    previous.machine == function.machine
+                        && previous.blocks.len() == function.blocks.len()
+                        && previous.virtual_registers.len() == function.virtual_registers.len()
+                        && previous == function
+                }))
                 && (Arc::ptr_eq(&prev_plan.contracts, &next_plan.contracts)
                     || prev_plan.contracts.function_abi(function.machine) == abi);
             let (liveness, materialized, ranges) = if function_unchanged {

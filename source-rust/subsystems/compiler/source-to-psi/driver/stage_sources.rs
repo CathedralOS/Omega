@@ -180,6 +180,34 @@ pub struct SourcePreparation {
 }
 
 impl SourcePreparation {
+    /// Drop retained compilation sources and build-stage frontends in parallel.
+    pub fn parallel_drop(self) {
+        let Self {
+            catalogue,
+            build_catalog,
+            frontends,
+        } = self;
+        if worker_budget::current_workers() <= 1 {
+            drop(catalogue);
+            drop(build_catalog);
+            drop(frontends);
+            return;
+        }
+        worker_budget::join(
+            || {
+                if let Ok(mutex) = std::sync::Arc::try_unwrap(catalogue) {
+                    let sources = mutex
+                        .into_inner()
+                        .unwrap_or_else(|error| error.into_inner());
+                    sources.parallel_drop();
+                }
+            },
+            || {
+                worker_budget::join(|| drop(frontends), || drop(build_catalog));
+            },
+        );
+    }
+
     pub fn release_catalogue(&self) {
         if let Ok(mut catalogue) = self.catalogue.lock() {
             catalogue.clear();
