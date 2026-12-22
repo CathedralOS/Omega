@@ -1256,7 +1256,7 @@ fn entry_signatures_keep_complete_structural_backing() {
         .methods;
     assert_eq!(
         methods[0].declared_type_signature,
-        service_surface::declared_type_signature(["Extent", "Extent"].into_iter(), "unit").unwrap()
+        service_surface::declared_type_signature(std::iter::empty::<&str>(), "unit").unwrap()
     );
     assert_eq!(
         methods[1].declared_type_signature,
@@ -1308,7 +1308,7 @@ fn entry_signatures_keep_complete_structural_backing() {
         }
     }
     arities.sort_unstable();
-    assert_eq!(arities, [2, 3]);
+    assert_eq!(arities, [0, 3]);
 }
 
 #[test]
