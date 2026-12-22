@@ -510,7 +510,7 @@ public machine test_erased_field_and_independent_structural_twins()
 public machine test_stage07_core_resident_primitives_and_discharge()
     satisfies CheckedProgramToPsiTests::run
     crashes? Trap {
-    let bindings: |declarations|::Primitives = |declarations|::Primitives {
+    mutable bindings: |declarations|::Primitives = |declarations|::Primitives {
         run: |declarations|::RunPrimitives {
             resident_borrow_slice: 101u32,
             resident_borrow_slice_in: 102u32,
@@ -521,15 +521,76 @@ public machine test_stage07_core_resident_primitives_and_discharge()
         },
         ..
     };
-    // Positive twins: all 6 CoreResident primitives map to wire ops 10/11/12/14.
+    // Positive twins: legacy RunPrimitives map to wire ops 10/11/12/14.
     require_ok(|boundary_calls|::core_resident_operation(@bindings, 101u32) == 10u8);
     require_ok(|boundary_calls|::core_resident_operation(@bindings, 102u32) == 10u8);
     require_ok(|boundary_calls|::core_resident_operation(@bindings, 103u32) == 11u8);
     require_ok(|boundary_calls|::core_resident_operation(@bindings, 104u32) == 11u8);
     require_ok(|boundary_calls|::core_resident_operation(@bindings, 105u32) == 12u8);
     require_ok(|boundary_calls|::core_resident_operation(@bindings, 106u32) == 14u8);
-    // Negative twin: unknown symbol maps to 0.
+    // Negative twin: unknown symbol maps to not found / 0.
     require_ok(|boundary_calls|::core_resident_operation(@bindings, 999u32) == 0u8);
+    require_ok(!|boundary_calls|::lookup_core_memory_execution(@bindings, 999u32).found);
+
+    // Sealed primitive table lookup covers CoreResident (0..=15), CoreResidentPinnedFieldMut (tag 22), and CoreEach (0..=24).
+    bindings.sealed_primitives.entries[0u64] = |declarations|::SealedPrimitiveEntry {
+        symbol: 201u32,
+        kind: |declarations|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 0u8
+    };
+    bindings.sealed_primitives.entries[1u64] = |declarations|::SealedPrimitiveEntry {
+        symbol: 202u32,
+        kind: |declarations|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 13u8
+    };
+    bindings.sealed_primitives.entries[2u64] = |declarations|::SealedPrimitiveEntry {
+        symbol: 203u32,
+        kind: |declarations|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 15u8
+    };
+    bindings.sealed_primitives.entries[3u64] = |declarations|::SealedPrimitiveEntry {
+        symbol: 204u32,
+        kind: |declarations|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 16u8
+    };
+    bindings.sealed_primitives.entries[4u64] = |declarations|::SealedPrimitiveEntry {
+        symbol: 205u32,
+        kind: |declarations|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
+        op: 0u8
+    };
+    bindings.sealed_primitives.entries[5u64] = |declarations|::SealedPrimitiveEntry {
+        symbol: 206u32,
+        kind: |declarations|::PRIMITIVE_KIND_CORE_EACH,
+        op: 0u8
+    };
+    bindings.sealed_primitives.entries[6u64] = |declarations|::SealedPrimitiveEntry {
+        symbol: 207u32,
+        kind: |declarations|::PRIMITIVE_KIND_CORE_EACH,
+        op: 24u8
+    };
+    bindings.sealed_primitives.entries[7u64] = |declarations|::SealedPrimitiveEntry {
+        symbol: 208u32,
+        kind: |declarations|::PRIMITIVE_KIND_CORE_EACH,
+        op: 25u8
+    };
+    bindings.sealed_primitives.count = 8u64;
+
+    let hit_init: |boundary_calls|::CoreExecutionBinding = |boundary_calls|::lookup_core_memory_execution(@bindings, 201u32);
+    require_ok(hit_init.found && hit_init.tag == |boundary_exec|::CORE_RESIDENT && hit_init.operation == 0u8);
+    let hit_zero_init: |boundary_calls|::CoreExecutionBinding = |boundary_calls|::lookup_core_memory_execution(@bindings, 202u32);
+    require_ok(hit_zero_init.found && hit_zero_init.tag == |boundary_exec|::CORE_RESIDENT && hit_zero_init.operation == 13u8);
+    let hit_relocate: |boundary_calls|::CoreExecutionBinding = |boundary_calls|::lookup_core_memory_execution(@bindings, 203u32);
+    require_ok(hit_relocate.found && hit_relocate.tag == |boundary_exec|::CORE_RESIDENT && hit_relocate.operation == 15u8);
+    require_ok(!|boundary_calls|::lookup_core_memory_execution(@bindings, 204u32).found);
+
+    let hit_pinned: |boundary_calls|::CoreExecutionBinding = |boundary_calls|::lookup_core_memory_execution(@bindings, 205u32);
+    require_ok(hit_pinned.found && hit_pinned.tag == |boundary_exec|::CORE_RESIDENT_PINNED_FIELD_MUT && hit_pinned.operation == 0u8);
+
+    let hit_each_empty: |boundary_calls|::CoreExecutionBinding = |boundary_calls|::lookup_core_memory_execution(@bindings, 206u32);
+    require_ok(hit_each_empty.found && hit_each_empty.tag == |boundary_exec|::CORE_EACH && hit_each_empty.operation == 0u8);
+    let hit_each_sparse: |boundary_calls|::CoreExecutionBinding = |boundary_calls|::lookup_core_memory_execution(@bindings, 207u32);
+    require_ok(hit_each_sparse.found && hit_each_sparse.tag == |boundary_exec|::CORE_EACH && hit_each_sparse.operation == 24u8);
+    require_ok(!|boundary_calls|::lookup_core_memory_execution(@bindings, 208u32).found);
 
     let ok_spec: |codec|::PublishedBoundaryMachineSpec = |codec|::PublishedBoundaryMachineSpec {
         source: |codec|::PublishedBoundarySource {
@@ -539,11 +600,22 @@ public machine test_stage07_core_resident_primitives_and_discharge()
         ..
     };
     require_ok(|boundary_calls|::is_core_resident_primitive(ok_spec));
+    require_ok(|boundary_calls|::is_core_memory_primitive(ok_spec));
 
-    // Negative twins: invalid opcode (13), owning service, or provider tag refuse discharge.
+    // Positive twins for CoreResident ops 0, 13, 15.
+    mutable ok_init: |codec|::PublishedBoundaryMachineSpec = ok_spec;
+    ok_init.source.execution.operation = 0u8;
+    require_ok(|boundary_calls|::is_core_resident_primitive(ok_init));
+    ok_init.source.execution.operation = 13u8;
+    require_ok(|boundary_calls|::is_core_resident_primitive(ok_init));
+    ok_init.source.execution.operation = 15u8;
+    require_ok(|boundary_calls|::is_core_resident_primitive(ok_init));
+
+    // Negative twins: invalid opcode (16), owning service, non-zero id, or provider tag refuse discharge.
     mutable bad_op: |codec|::PublishedBoundaryMachineSpec = ok_spec;
-    bad_op.source.execution.operation = 13u8;
+    bad_op.source.execution.operation = 16u8;
     require_ok(!|boundary_calls|::is_core_resident_primitive(bad_op));
+    require_ok(!|boundary_calls|::is_core_memory_primitive(bad_op));
 
     mutable bad_owner: |codec|::PublishedBoundaryMachineSpec = ok_spec;
     bad_owner.has_owning_service = true;
@@ -552,6 +624,41 @@ public machine test_stage07_core_resident_primitives_and_discharge()
     mutable bad_tag: |codec|::PublishedBoundaryMachineSpec = ok_spec;
     bad_tag.source.execution.tag = |boundary_exec|::PROVIDER;
     require_ok(!|boundary_calls|::is_core_resident_primitive(bad_tag));
+
+    // CoreResidentPinnedFieldMut: valid iff tag 22, op 0, both IDs non-zero, no owning service.
+    mutable pinned_spec: |codec|::PublishedBoundaryMachineSpec = |codec|::PublishedBoundaryMachineSpec {
+        source: |codec|::PublishedBoundarySource {
+            execution: |boundary_exec|::Execution {
+                tag: |boundary_exec|::CORE_RESIDENT_PINNED_FIELD_MUT,
+                operation: 0u8,
+                id: 10u64,
+                secondary_id: 20u64
+            },
+            ..
+        },
+        ..
+    };
+    require_ok(|boundary_calls|::is_core_resident_pinned_field_mut_primitive(pinned_spec));
+    require_ok(|boundary_calls|::is_core_memory_primitive(pinned_spec));
+    pinned_spec.source.execution.secondary_id = 0u64;
+    require_ok(!|boundary_calls|::is_core_resident_pinned_field_mut_primitive(pinned_spec));
+    require_ok(!|boundary_calls|::is_core_memory_primitive(pinned_spec));
+
+    // CoreEach: valid iff tag 23, op <= 24, zero IDs, no owning service.
+    mutable each_spec: |codec|::PublishedBoundaryMachineSpec = |codec|::PublishedBoundaryMachineSpec {
+        source: |codec|::PublishedBoundarySource {
+            execution: |boundary_exec|::Execution { tag: |boundary_exec|::CORE_EACH, operation: 0u8, .. },
+            ..
+        },
+        ..
+    };
+    require_ok(|boundary_calls|::is_core_each_primitive(each_spec));
+    require_ok(|boundary_calls|::is_core_memory_primitive(each_spec));
+    each_spec.source.execution.operation = 24u8;
+    require_ok(|boundary_calls|::is_core_each_primitive(each_spec));
+    each_spec.source.execution.operation = 25u8;
+    require_ok(!|boundary_calls|::is_core_each_primitive(each_spec));
+    require_ok(!|boundary_calls|::is_core_memory_primitive(each_spec));
 }
 
 public machine test_stage07_linear_record_call_arguments()

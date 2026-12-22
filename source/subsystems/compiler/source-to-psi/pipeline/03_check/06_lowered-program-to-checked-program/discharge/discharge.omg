@@ -1,0 +1,59 @@
+// Package entry point for Stage 06 `discharge`.
+//
+// Directory map:
+// - `discharge.omg`: package entry point wiring knowledge indexing and indexed custody checks.
+// - `knowledge_index.omg`: dominating knowledge index and cone-of-influence narrowing.
+// - `each_custody.omg`: `Each` / `EachAt` / `SparseEach` / `SparseEachAt` / `EachQuantity`
+//   interval-domain and per-position loan custody checker.
+// - `knowledge_index_test.omg`, `each_custody_test.omg`: Psi + native verification suites.
+
+use knowledge_index.omg as ki;
+use each_custody.omg as ec;
+
+public machine discharge_interval_dominates(
+    outer: |ki|::DominanceInterval,
+    inner: |ki|::DominanceInterval
+) -> bool8 {
+    |ki|::interval_dominates(outer, inner)
+}
+
+public machine discharge_core_each_is_valid(
+    operation_tag: u8
+) -> bool8 {
+    |ec|::core_each_is_valid(operation_tag)
+}
+
+public machine discharge_core_each_is_sparse(
+    operation_tag: u8
+) -> bool8 {
+    |ec|::core_each_is_sparse(operation_tag)
+}
+
+public machine discharge_check_core_each_operation(
+    input: |ec|::CoreEachOpInput,
+    domains: @mutable [|ec|::SparseDomainEntry],
+    intervals: @mutable [|ec|::SparseInterval],
+    loans: @mutable [|ec|::ActiveLoanEntry],
+    scratch: @mutable [|ec|::SparseInterval],
+    counts: |ec|::CustodyStateCounts,
+    facts: @[|ec|::TermRelationFact]
+) -> |ec|::CustodyCheckOutcome
+    requires counts.domain_count <= domains.length
+    requires counts.interval_count <= intervals.length
+    requires counts.loan_count <= loans.length
+    ensures result.counts.domain_count <= domains.length
+    ensures result.counts.interval_count <= intervals.length
+    ensures result.counts.loan_count <= loans.length {
+    |ec|::check_core_each_operation(input, domains, intervals, loans, scratch, counts, facts)
+}
+
+public machine discharge_merge_custody_use_verdict(
+    uses: @mutable [|ec|::StorageUseRow],
+    use_count: u64,
+    operation_id: u64,
+    custody_status: u8
+) -> |ec|::UseMergeResult
+    requires use_count <= uses.length
+    ensures result.use_count <= uses.length {
+    |ec|::merge_custody_use_verdict(uses, use_count, operation_id, custody_status)
+}

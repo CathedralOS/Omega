@@ -33,3 +33,24 @@ public machine verdict_absent_origin(
 ) -> |ed|::SourceOrigin {
     |ed|::absent_origin()
 }
+
+public machine verdict_each_custody_refusal(
+    machine_id: u64,
+    operation_id: u64,
+    custody_status: u8
+) -> |vd|::Refusal {
+    |vd|::each_custody_refusal(machine_id, operation_id, custody_status)
+}
+
+public machine verdict_proof_rule_supports_premise_list_remapping(
+    rule_kind: u8
+) -> bool8 {
+    |vd|::proof_rule_supports_premise_list_remapping(rule_kind)
+}
+
+public machine verdict_boundary_execution_admitted(
+    execution_kind: u8,
+    sub_op: u8
+) -> bool8 {
+    |vd|::verdict_boundary_execution_admitted(execution_kind, sub_op)
+}

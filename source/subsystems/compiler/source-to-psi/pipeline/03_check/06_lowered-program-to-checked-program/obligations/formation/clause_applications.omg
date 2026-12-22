@@ -815,3 +815,567 @@ public machine check_clause_applications_slices(
             }
     }
 }
+
+// ============================================================================
+// ScalarTerm::Application == literal fact formation and Quotient/Remainder
+// divisor layout-observation bound collection
+// (ported from `obligations/formation/clauses.rs::computed_integer_math`).
+// ============================================================================
+
+public const SCALAR_CARRIER_BOOLEAN: u8 = 0u8;
+public const SCALAR_CARRIER_INTEGER: u8 = 1u8;
+public const SCALAR_CARRIER_FLOAT: u8 = 2u8;
+
+public const SCALAR_RHS_OTHER: u8 = 0u8;
+public const SCALAR_RHS_INTEGER_LITERAL: u8 = 1u8;
+public const SCALAR_RHS_BOOLEAN_LITERAL: u8 = 2u8;
+public const SCALAR_RHS_FLOAT_LITERAL: u8 = 3u8;
+
+public const FORMED_FACT_APPLICATION_LITERAL: u8 = 1u8;
+public const FORMED_FACT_LAYOUT_ALIGNMENT_MIN_ONE: u8 = 2u8;
+
+public const DIVISOR_NODE_LITERAL: u8 = 0u8;
+public const DIVISOR_NODE_VALUE: u8 = 1u8;
+public const DIVISOR_NODE_EMBED: u8 = 2u8;
+public const DIVISOR_NODE_BINARY: u8 = 3u8;
+public const DIVISOR_NODE_OTHER: u8 = 4u8;
+
+public const EMBED_SCALAR_APPLICATION: u8 = 0u8;
+public const EMBED_SCALAR_LITERAL: u8 = 1u8;
+public const EMBED_SCALAR_UNARY: u8 = 2u8;
+public const EMBED_SCALAR_BINARY: u8 = 3u8;
+public const EMBED_SCALAR_OTHER: u8 = 4u8;
+
+public const NO_TERM_CHILD: u64 = 18446744073709551615u64;
+
+public data ScalarCarrierKey [copy] {
+    kind: u8;
+    bits: u64;
+    is_signed: bool8;
+    is_address: bool8;
+}
+
+public data ScalarApplicationCatalogRow [copy] {
+    application_id: u64;
+    is_layout_alignment: bool8;
+    carrier: ScalarCarrierKey;
+}
+
+public data FormedEquationFact [copy] {
+    fact_kind: u8;
+    application_id: u64;
+    carrier: ScalarCarrierKey;
+    rhs_kind: u8;
+    rhs_bits: u64;
+}
+
+public data DivisorMathNode [copy] {
+    kind: u8;
+    literal_value: i64;
+    embed_root: u64;
+    left_child: u64;
+    right_child: u64;
+}
+
+public data EmbeddedScalarNode [copy] {
+    kind: u8;
+    application_id: u64;
+    carrier: ScalarCarrierKey;
+    left_child: u64;
+    right_child: u64;
+}
+
+public data FactFormationResult [copy] {
+    succeeded: bool8;
+    appended: bool8;
+    equation_count: u64;
+}
+
+public data DivisorFormationResult [copy] {
+    succeeded: bool8;
+    equation_count: u64;
+    bounds_added: u64;
+}
+
+public machine scalar_carrier_equals(
+    left_carrier: ScalarCarrierKey,
+    right_carrier: ScalarCarrierKey
+) -> bool8 {
+    left_carrier.kind == right_carrier.kind && left_carrier.bits == right_carrier.bits && left_carrier.is_signed == right_carrier.is_signed && left_carrier.is_address == right_carrier.is_address
+}
+
+public machine scalar_rhs_is_literal(
+    rhs_kind: u8
+) -> bool8 {
+    rhs_kind == SCALAR_RHS_INTEGER_LITERAL || rhs_kind == SCALAR_RHS_BOOLEAN_LITERAL || rhs_kind == SCALAR_RHS_FLOAT_LITERAL
+}
+
+machine formed_equation_equals(
+    left_fact: FormedEquationFact,
+    right_fact: FormedEquationFact
+) -> bool8 {
+    left_fact.fact_kind == right_fact.fact_kind && left_fact.application_id == right_fact.application_id && scalar_carrier_equals(
+        left_fact.carrier,
+        right_fact.carrier
+    ) && left_fact.rhs_kind == right_fact.rhs_kind && left_fact.rhs_bits == right_fact.rhs_bits
+}
+
+machine equations_contain_fact(
+    equations: @[FormedEquationFact],
+    equation_count: u64,
+    candidate: FormedEquationFact
+) -> bool8
+    requires equation_count <= equations.length {
+    scan_facts(equations, equation_count, candidate, 0u64)
+
+    machine scan_facts(
+        equations: @[FormedEquationFact],
+        equation_count: u64,
+        candidate: FormedEquationFact,
+        entry_index: u64
+    ) -> bool8
+        requires equation_count <= equations.length
+        requires entry_index <= equation_count
+        terminates by equation_count - entry_index {
+        transition entry_index == equation_count {
+            true -> false,
+            false ->
+                match formed_equation_equals(equations[entry_index], candidate) {
+                    true -> true,
+                    false -> scan_facts(equations, equation_count, candidate, entry_index + 1u64)
+                }
+        }
+    }
+}
+
+machine equations_have_application_carrier(
+    equations: @[FormedEquationFact],
+    equation_count: u64,
+    fact_kind: u8,
+    application_id: u64,
+    carrier: ScalarCarrierKey
+) -> bool8
+    requires equation_count <= equations.length {
+    scan_app(equations, equation_count, fact_kind, application_id, carrier, 0u64)
+
+    machine scan_app(
+        equations: @[FormedEquationFact],
+        equation_count: u64,
+        fact_kind: u8,
+        application_id: u64,
+        carrier: ScalarCarrierKey,
+        entry_index: u64
+    ) -> bool8
+        requires equation_count <= equations.length
+        requires entry_index <= equation_count
+        terminates by equation_count - entry_index {
+        transition entry_index == equation_count {
+            true -> false,
+            false -> {
+                let row: FormedEquationFact = equations[entry_index];
+                let matched: bool8 = row.fact_kind == fact_kind && row.application_id == application_id && scalar_carrier_equals(row.carrier, carrier);
+                match matched {
+                    true -> true,
+                    false -> scan_app(equations, equation_count, fact_kind, application_id, carrier, entry_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Forms and appends a `ScalarTerm::Application == literal` equation fact when
+// the RHS is an integer/boolean/float literal matching the application's carrier
+// and no equation for `(application_id, carrier)` is already present.
+public machine form_application_literal_equation(
+    application_id: u64,
+    carrier: ScalarCarrierKey,
+    rhs_kind: u8,
+    rhs_bits: u64,
+    equations: @mutable [FormedEquationFact],
+    equation_count: u64
+) -> FactFormationResult
+    requires equation_count <= equations.length
+    ensures result.equation_count <= equations.length {
+    let valid_rhs: bool8 = match rhs_kind {
+        1u8 -> carrier.kind == SCALAR_CARRIER_INTEGER,
+        2u8 -> carrier.kind == SCALAR_CARRIER_BOOLEAN,
+        3u8 -> carrier.kind == SCALAR_CARRIER_FLOAT,
+        _ -> false
+    };
+    transition application_id == 0u64 || !valid_rhs {
+        true -> FactFormationResult {
+                succeeded: false,
+                appended: false,
+                equation_count: equation_count
+            },
+        false ->
+            match equations_have_application_carrier(@equations[..], equation_count, FORMED_FACT_APPLICATION_LITERAL, application_id, carrier) {
+                true -> FactFormationResult {
+                        succeeded: true,
+                        appended: false,
+                        equation_count: equation_count
+                    },
+                false ->
+                    match equation_count < equations.length {
+                        false -> FactFormationResult {
+                                succeeded: false,
+                                appended: false,
+                                equation_count: equation_count
+                            },
+                        true -> {
+                            equations[equation_count] = FormedEquationFact {
+                                fact_kind: FORMED_FACT_APPLICATION_LITERAL,
+                                application_id: application_id,
+                                carrier: carrier,
+                                rhs_kind: rhs_kind,
+                                rhs_bits: rhs_bits
+                            };
+                            FactFormationResult {
+                                succeeded: true,
+                                appended: true,
+                                equation_count: equation_count + 1u64
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine catalog_has_unique_layout_alignment_bound(
+    catalog: @[ScalarApplicationCatalogRow],
+    application_id: u64,
+    subject_carrier: ScalarCarrierKey
+) -> bool8 {
+    match application_id == 0u64 || subject_carrier.kind != SCALAR_CARRIER_INTEGER {
+        true -> false,
+        false -> scan_catalog(catalog, application_id, subject_carrier, 0u64, catalog.length)
+    }
+
+    machine scan_catalog(
+        catalog: @[ScalarApplicationCatalogRow],
+        application_id: u64,
+        subject_carrier: ScalarCarrierKey,
+        entry_index: u64,
+        found_slot: u64
+    ) -> bool8
+        requires entry_index <= catalog.length
+        requires found_slot <= catalog.length
+        terminates by catalog.length - entry_index {
+        transition entry_index == catalog.length {
+            true ->
+                match found_slot < catalog.length {
+                    false -> false,
+                    true -> {
+                        let row: ScalarApplicationCatalogRow = catalog[found_slot];
+                        row.is_layout_alignment && scalar_carrier_equals(row.carrier, subject_carrier)
+                    }
+                },
+            false -> {
+                let hit: bool8 = catalog[entry_index].application_id == application_id;
+                transition hit && found_slot < catalog.length {
+                    true -> false,
+                    false -> {
+                        let next_found: u64 = match hit {
+                            true -> entry_index,
+                            false -> found_slot
+                        };
+                        scan_catalog(catalog, application_id, subject_carrier, entry_index + 1u64, next_found)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_embedded_scalar_bounds_loop(
+    catalog: @[ScalarApplicationCatalogRow],
+    scalar_nodes: @[EmbeddedScalarNode],
+    scalar_stack: @mutable [u64],
+    stack_len: u64,
+    equations: @mutable [FormedEquationFact],
+    equation_count: u64,
+    bounds_added: u64,
+    remaining_steps: u64
+) -> DivisorFormationResult
+    requires stack_len <= scalar_stack.length
+    requires equation_count <= equations.length
+    ensures result.equation_count <= equations.length
+    terminates by remaining_steps {
+    transition {
+        stack_len == 0u64 -> DivisorFormationResult {
+                succeeded: true,
+                equation_count: equation_count,
+                bounds_added: bounds_added
+            },
+        remaining_steps == 0u64 -> DivisorFormationResult {
+                succeeded: false,
+                equation_count: equation_count,
+                bounds_added: bounds_added
+            },
+        _ -> {
+            let popped_len: u64 = stack_len - 1u64;
+            let node_index: u64 = scalar_stack[popped_len];
+            transition node_index >= scalar_nodes.length {
+                true -> DivisorFormationResult {
+                        succeeded: false,
+                        equation_count: equation_count,
+                        bounds_added: bounds_added
+                    },
+                false -> {
+                    let node: EmbeddedScalarNode = scalar_nodes[node_index];
+                    transition {
+                        node.kind == EMBED_SCALAR_APPLICATION -> {
+                            let emits_bound: bool8 = catalog_has_unique_layout_alignment_bound(catalog, node.application_id, node.carrier);
+                            let candidate: FormedEquationFact = FormedEquationFact {
+                                fact_kind: FORMED_FACT_LAYOUT_ALIGNMENT_MIN_ONE,
+                                application_id: node.application_id,
+                                carrier: node.carrier,
+                                rhs_kind: SCALAR_RHS_INTEGER_LITERAL,
+                                rhs_bits: 1u64
+                            };
+                            let should_append: bool8 = emits_bound && !equations_contain_fact(@equations[..], equation_count, candidate);
+                            transition should_append && equation_count >= equations.length {
+                                true -> DivisorFormationResult {
+                                        succeeded: false,
+                                        equation_count: equation_count,
+                                        bounds_added: bounds_added
+                                    },
+                                false -> {
+                                    let next_eq_count: u64 = match should_append && equation_count < equations.length {
+                                        true -> {
+                                            equations[equation_count] = candidate;
+                                            equation_count + 1u64
+                                        },
+                                        false -> equation_count
+                                    };
+                                    let next_added: u64 = match should_append {
+                                        true -> sat_add(bounds_added, 1u64),
+                                        false -> bounds_added
+                                    };
+                                    collect_embedded_scalar_bounds_loop(
+                                        catalog,
+                                        scalar_nodes,
+                                        scalar_stack,
+                                        popped_len,
+                                        equations,
+                                        next_eq_count,
+                                        next_added,
+                                        remaining_steps - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        node.kind == EMBED_SCALAR_UNARY ->
+                            match node.left_child == NO_TERM_CHILD || popped_len >= scalar_stack.length {
+                                true -> DivisorFormationResult {
+                                        succeeded: false,
+                                        equation_count: equation_count,
+                                        bounds_added: bounds_added
+                                    },
+                                false -> {
+                                    scalar_stack[popped_len] = node.left_child;
+                                    collect_embedded_scalar_bounds_loop(
+                                        catalog,
+                                        scalar_nodes,
+                                        scalar_stack,
+                                        popped_len + 1u64,
+                                        equations,
+                                        equation_count,
+                                        bounds_added,
+                                        remaining_steps - 1u64
+                                    )
+                                }
+                            },
+                        node.kind == EMBED_SCALAR_BINARY -> {
+                            let has_room: bool8 = node.left_child != NO_TERM_CHILD && node.right_child != NO_TERM_CHILD && popped_len + 1u64 < scalar_stack.length;
+                            match has_room {
+                                false -> DivisorFormationResult {
+                                        succeeded: false,
+                                        equation_count: equation_count,
+                                        bounds_added: bounds_added
+                                    },
+                                true -> {
+                                    scalar_stack[popped_len] = node.left_child;
+                                    scalar_stack[popped_len + 1u64] = node.right_child;
+                                    collect_embedded_scalar_bounds_loop(
+                                        catalog,
+                                        scalar_nodes,
+                                        scalar_stack,
+                                        popped_len + 2u64,
+                                        equations,
+                                        equation_count,
+                                        bounds_added,
+                                        remaining_steps - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        _ ->
+                            collect_embedded_scalar_bounds_loop(
+                                catalog,
+                                scalar_nodes,
+                                scalar_stack,
+                                popped_len,
+                                equations,
+                                equation_count,
+                                bounds_added,
+                                remaining_steps - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_divisor_bounds_loop(
+    catalog: @[ScalarApplicationCatalogRow],
+    divisor_nodes: @[DivisorMathNode],
+    scalar_nodes: @[EmbeddedScalarNode],
+    divisor_stack: @mutable [u64],
+    divisor_stack_len: u64,
+    scalar_stack: @mutable [u64],
+    equations: @mutable [FormedEquationFact],
+    equation_count: u64,
+    bounds_added: u64,
+    remaining_steps: u64
+) -> DivisorFormationResult
+    requires divisor_stack_len <= divisor_stack.length
+    requires equation_count <= equations.length
+    ensures result.equation_count <= equations.length
+    terminates by remaining_steps {
+    transition {
+        divisor_stack_len == 0u64 -> DivisorFormationResult {
+                succeeded: true,
+                equation_count: equation_count,
+                bounds_added: bounds_added
+            },
+        remaining_steps == 0u64 -> DivisorFormationResult {
+                succeeded: false,
+                equation_count: equation_count,
+                bounds_added: bounds_added
+            },
+        _ -> {
+            let popped_len: u64 = divisor_stack_len - 1u64;
+            let node_index: u64 = divisor_stack[popped_len];
+            transition node_index >= divisor_nodes.length {
+                true -> DivisorFormationResult {
+                        succeeded: false,
+                        equation_count: equation_count,
+                        bounds_added: bounds_added
+                    },
+                false -> {
+                    let node: DivisorMathNode = divisor_nodes[node_index];
+                    transition {
+                        node.kind == DIVISOR_NODE_EMBED ->
+                            match node.embed_root == NO_TERM_CHILD || scalar_stack.length == 0u64 {
+                                true -> DivisorFormationResult {
+                                        succeeded: false,
+                                        equation_count: equation_count,
+                                        bounds_added: bounds_added
+                                    },
+                                false -> {
+                                    scalar_stack[0u64] = node.embed_root;
+                                    let embed_out: DivisorFormationResult = collect_embedded_scalar_bounds_loop(
+                                        catalog,
+                                        scalar_nodes,
+                                        scalar_stack,
+                                        1u64,
+                                        equations,
+                                        equation_count,
+                                        bounds_added,
+                                        remaining_steps
+                                    );
+                                    match embed_out.succeeded {
+                                        false -> embed_out,
+                                        true ->
+                                            collect_divisor_bounds_loop(
+                                                catalog,
+                                                divisor_nodes,
+                                                scalar_nodes,
+                                                divisor_stack,
+                                                popped_len,
+                                                scalar_stack,
+                                                equations,
+                                                embed_out.equation_count,
+                                                embed_out.bounds_added,
+                                                remaining_steps - 1u64
+                                            )
+                                    }
+                                }
+                            },
+                        node.kind == DIVISOR_NODE_BINARY -> {
+                            let has_room: bool8 = node.left_child != NO_TERM_CHILD && node.right_child != NO_TERM_CHILD && popped_len + 1u64 < divisor_stack.length;
+                            match has_room {
+                                false -> DivisorFormationResult {
+                                        succeeded: false,
+                                        equation_count: equation_count,
+                                        bounds_added: bounds_added
+                                    },
+                                true -> {
+                                    divisor_stack[popped_len] = node.left_child;
+                                    divisor_stack[popped_len + 1u64] = node.right_child;
+                                    collect_divisor_bounds_loop(
+                                        catalog,
+                                        divisor_nodes,
+                                        scalar_nodes,
+                                        divisor_stack,
+                                        popped_len + 2u64,
+                                        scalar_stack,
+                                        equations,
+                                        equation_count,
+                                        bounds_added,
+                                        remaining_steps - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        _ ->
+                            collect_divisor_bounds_loop(
+                                catalog,
+                                divisor_nodes,
+                                scalar_nodes,
+                                divisor_stack,
+                                popped_len,
+                                scalar_stack,
+                                equations,
+                                equation_count,
+                                bounds_added,
+                                remaining_steps - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `clauses.rs::computed_integer_math`: walks the divisor term of an
+// `IntegerMathTerm::Quotient` or `IntegerMathTerm::Remainder`, appends unique
+// `layout_observation_bound` facts (`>= 1`) for every embedded `LayoutAlignment`
+// application, and leaves non-alignment/mismatched-carrier terms untouched.
+public machine collect_divisor_layout_bounds(
+    catalog: @[ScalarApplicationCatalogRow],
+    divisor_nodes: @[DivisorMathNode],
+    scalar_nodes: @[EmbeddedScalarNode],
+    divisor_root: u64,
+    divisor_stack: @mutable [u64],
+    scalar_stack: @mutable [u64],
+    equations: @mutable [FormedEquationFact],
+    equation_count: u64,
+    max_steps: u64
+) -> DivisorFormationResult
+    requires equation_count <= equations.length
+    ensures result.equation_count <= equations.length {
+    transition divisor_root >= divisor_nodes.length || divisor_stack.length == 0u64 || max_steps == 0u64 {
+        true -> DivisorFormationResult {
+                succeeded: false,
+                equation_count: equation_count,
+                bounds_added: 0u64
+            },
+        false -> {
+            divisor_stack[0u64] = divisor_root;
+            collect_divisor_bounds_loop(catalog, divisor_nodes, scalar_nodes, divisor_stack, 1u64, scalar_stack, equations, equation_count, 0u64, max_steps)
+        }
+    }
+}

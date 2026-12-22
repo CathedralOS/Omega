@@ -937,3 +937,48 @@ public machine unplanned_boundary(
         }
     }
 }
+
+public const WIRE_EXEC_PROVIDER: u8 = 0u8;
+public const WIRE_EXEC_ACCESS_VIEW: u8 = 3u8;
+public const WIRE_EXEC_STATIC_INTERRUPT_INSTALL: u8 = 6u8;
+public const WIRE_EXEC_STATIC_INTERRUPT_CONTEXT: u8 = 7u8;
+public const WIRE_EXEC_STATIC_INTERRUPT_BEGIN_COMPLETION: u8 = 8u8;
+public const WIRE_EXEC_STATIC_INTERRUPT_FINISH_COMPLETION: u8 = 9u8;
+public const WIRE_EXEC_HOSTED_PRIMITIVE: u8 = 10u8;
+public const WIRE_EXEC_NUMERIC_PRIMITIVE: u8 = 11u8;
+public const WIRE_EXEC_LAYOUT_TARGET_FACTS: u8 = 12u8;
+public const WIRE_EXEC_OWNED_ACTIVATION: u8 = 13u8;
+public const WIRE_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME: u8 = 17u8;
+public const WIRE_EXEC_ALPHA_CONSOLE_READ_BYTE: u8 = 19u8;
+public const WIRE_EXEC_ALPHA_CONSOLE_WRITE_BYTE: u8 = 20u8;
+public const WIRE_EXEC_CORE_RESIDENT: u8 = 21u8;
+public const WIRE_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 22u8;
+public const WIRE_EXEC_CORE_EACH: u8 = 23u8;
+
+// Classifies a published `CheckedBoundaryExecution` wire payload into
+// `EXECUTION_PROVIDER`, `EXECUTION_DIRECT_PRIMITIVE`, or `EXECUTION_OTHER_COMPILER`.
+// Fails closed (`EXECUTION_OTHER_COMPILER`) on retired tags, out-of-range
+// operation codes, zero pinned field identities, or unexpected operands.
+public machine classify_wire_boundary_execution(
+    execution_tag: u8,
+    operation: u8,
+    primary_id: u64,
+    secondary_id: u64
+) -> u64 {
+    let no_ids: bool8 = primary_id == 0u64 && secondary_id == 0u64;
+    let payloadless_direct: bool8 = execution_tag == WIRE_EXEC_ACCESS_VIEW || execution_tag == WIRE_EXEC_STATIC_INTERRUPT_INSTALL || execution_tag == WIRE_EXEC_STATIC_INTERRUPT_CONTEXT
+        || execution_tag == WIRE_EXEC_STATIC_INTERRUPT_BEGIN_COMPLETION || execution_tag == WIRE_EXEC_STATIC_INTERRUPT_FINISH_COMPLETION || execution_tag == WIRE_EXEC_NUMERIC_PRIMITIVE
+        || execution_tag == WIRE_EXEC_LAYOUT_TARGET_FACTS || execution_tag == WIRE_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME || execution_tag == WIRE_EXEC_ALPHA_CONSOLE_READ_BYTE
+        || execution_tag == WIRE_EXEC_ALPHA_CONSOLE_WRITE_BYTE;
+    transition {
+        execution_tag == WIRE_EXEC_PROVIDER && operation == 0u8 && no_ids -> EXECUTION_PROVIDER,
+        execution_tag == WIRE_EXEC_CORE_RESIDENT && operation <= 15u8 && no_ids -> EXECUTION_DIRECT_PRIMITIVE,
+        execution_tag == WIRE_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT && operation == 0u8 && primary_id != 0u64 && secondary_id != 0u64 ->
+            EXECUTION_DIRECT_PRIMITIVE,
+        execution_tag == WIRE_EXEC_CORE_EACH && operation <= 24u8 && no_ids -> EXECUTION_DIRECT_PRIMITIVE,
+        execution_tag == WIRE_EXEC_HOSTED_PRIMITIVE && operation == 0u8 && primary_id != 0u64 && secondary_id == 0u64 -> EXECUTION_DIRECT_PRIMITIVE,
+        execution_tag == WIRE_EXEC_OWNED_ACTIVATION && (operation == 0u8 || (operation >= 2u8 && operation <= 13u8)) && no_ids -> EXECUTION_DIRECT_PRIMITIVE,
+        payloadless_direct && operation == 0u8 && no_ids -> EXECUTION_DIRECT_PRIMITIVE,
+        _ -> EXECUTION_OTHER_COMPILER
+    }
+}

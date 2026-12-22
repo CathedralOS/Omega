@@ -1298,3 +1298,54 @@ public machine test_float_order_tracking_and_abstract_id_law_quoting_twins()
     assert_true(!|ft|::should_quote_abstract_type_param_id_goal(false, true, false, true));
     assert_true(!|ft|::should_quote_abstract_type_param_id_goal(false, true, true, false));
 }
+
+public machine test_equal_early_transport_and_math_remainder_zero_dispatch()
+    satisfies SearchTests::run
+    crashes? Trap {
+    // 1. Equal: `by_transport` runs BEFORE the non-address integer carrier gate so
+    //    `address` / `bool` / `ScalarTerm::Application` equalities discharge via transport.
+    let addr_transport: |rch|::EqualSearchAvailability = |rch|::EqualSearchAvailability {
+        is_reflexive: false,
+        has_reversed_fact: false,
+        has_closed_ref: false,
+        has_by_transport: true,
+        is_same_non_address_integer_carrier: false,
+        floor_only: false,
+        has_equal_through_equations: true,
+        has_linear_equality: true,
+        has_guarded_saturating_cancel: false,
+        has_antisymmetry: true
+    };
+    assert_true(|ep|::search_select_equal_strategy(addr_transport) == |rch|::SEARCH_STRAT_BY_TRANSPORT);
+
+    // Negative twin: without `by_transport`, non-integer / address carrier refuses before linear/antisymmetry.
+    mutable addr_no_transport: |rch|::EqualSearchAvailability = addr_transport;
+    addr_no_transport.has_by_transport = false;
+    assert_true(|ep|::search_select_equal_strategy(addr_no_transport) == |rch|::SEARCH_STRAT_REFUSED_CARRIER);
+
+    // 2. IntegerMathEqual: `math_remainder_zero` runs right after `lifted_scalar_math`,
+    //    ahead of `linear_equality` and even when `floor_only` is true.
+    let rem_zero_floor: |rch|::MathEqualSearchAvailability = |rch|::MathEqualSearchAvailability {
+        has_reflexive_ref: false,
+        has_closed_ref: false,
+        has_by_transport: false,
+        has_lifted_scalar_math: false,
+        has_math_remainder_zero: true,
+        floor_only: true,
+        has_linear_equality: true,
+        has_product_equality: true,
+        has_antisymmetry: true
+    };
+    assert_true(|ep|::search_select_integer_math_equal_strategy(rem_zero_floor) == |rch|::SEARCH_STRAT_MATH_REMAINDER_ZERO);
+
+    // Transport still precedes `math_remainder_zero` when already available.
+    mutable transport_first: |rch|::MathEqualSearchAvailability = rem_zero_floor;
+    transport_first.has_by_transport = true;
+    assert_true(|ep|::search_select_integer_math_equal_strategy(transport_first) == |rch|::SEARCH_STRAT_BY_TRANSPORT);
+
+    // Negative twin: in `floor_only` mode without remainder-zero or antisymmetry, linear_equality is skipped.
+    mutable floor_miss: |rch|::MathEqualSearchAvailability = rem_zero_floor;
+    floor_miss.has_math_remainder_zero = false;
+    floor_miss.has_antisymmetry = false;
+    assert_true(|ep|::search_select_integer_math_equal_strategy(floor_miss) == |rch|::SEARCH_STRAT_UNPROVED);
+}

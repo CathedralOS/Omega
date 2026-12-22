@@ -445,3 +445,211 @@ public machine test_wrapping_guard_chain_stays_direct_and_linear()
     let chain_fail: |rg|::WrappingChainStepResult = |rg|::propagate_wrapping_chain_direct(@chain_ops[..], @some_unprovable[..], 115u64);
     assert_true(!chain_fail.proved_bounded && chain_fail.direct_checks == 115u64 && chain_fail.disjunction_splits == 0u64);
 }
+
+machine mrz_lit(
+    literal_value: i64
+) -> |rg|::MrzMathTerm {
+    |rg|::MrzMathTerm {
+        kind: |rg|::MRZ_MATH_LITERAL,
+        carrier_id: 0u32,
+        value_id: 0u32,
+        literal_value: literal_value,
+        left_index: 0u32,
+        right_index: 0u32
+    }
+}
+
+machine mrz_var(
+    carrier_id: u32,
+    value_id: u32
+) -> |rg|::MrzMathTerm {
+    |rg|::MrzMathTerm {
+        kind: |rg|::MRZ_MATH_VALUE,
+        carrier_id: carrier_id,
+        value_id: value_id,
+        literal_value: 0i64,
+        left_index: 0u32,
+        right_index: 0u32
+    }
+}
+
+machine mrz_bin(
+    kind: u8,
+    left_index: u32,
+    right_index: u32
+) -> |rg|::MrzMathTerm {
+    |rg|::MrzMathTerm {
+        kind: kind,
+        carrier_id: 0u32,
+        value_id: 0u32,
+        literal_value: 0i64,
+        left_index: left_index,
+        right_index: right_index
+    }
+}
+
+public machine test_math_remainder_zero_alignment_congruence_and_refusals()
+    satisfies ArithmeticTests::run
+    crashes? Trap {
+    // Math terms:
+    //  0: lit(0)
+    //  1: lit(8)
+    //  2: lit(4)
+    //  3: lit(24)
+    //  4: lit(3)
+    //  5: lit(6)
+    //  6: var(addr=1, base=10)
+    //  7: var(u64=2, index=11)
+    //  8: var(addr=1, ptr=12)
+    //  9: var(u64=2, align=13)
+    // 10: index * 24
+    // 11: base + (index * 24)
+    // 12: base % 8
+    // 13: ptr % 8
+    // 14: ptr % 4
+    // 15: ptr % align
+    // 16: base + 3
+    // 17: (base + 3) % 8
+    // 18: base % 6
+    // 19: ptr % 0
+    // 20: other_op (MRZ_MATH_OTHER)
+    // 21: other_op % 8
+    // 22: base % 8 (with base % 6 premise only)
+    let math_terms: [|rg|::MrzMathTerm; 23] = [
+        mrz_lit(0i64),
+        mrz_lit(8i64),
+        mrz_lit(4i64),
+        mrz_lit(24i64),
+        mrz_lit(3i64),
+        mrz_lit(6i64),
+        mrz_var(1u32, 10u32),
+        mrz_var(2u32, 11u32),
+        mrz_var(1u32, 12u32),
+        mrz_var(2u32, 13u32),
+        mrz_bin(|rg|::MRZ_MATH_MULTIPLY, 7u32, 3u32),
+        mrz_bin(|rg|::MRZ_MATH_ADD, 6u32, 10u32),
+        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 6u32, 1u32),
+        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 8u32, 1u32),
+        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 8u32, 2u32),
+        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 8u32, 9u32),
+        mrz_bin(|rg|::MRZ_MATH_ADD, 6u32, 4u32),
+        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 16u32, 1u32),
+        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 6u32, 5u32),
+        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 8u32, 0u32),
+        mrz_bin(|rg|::MRZ_MATH_OTHER, 6u32, 1u32),
+        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 20u32, 1u32),
+        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 6u32, 2u32)
+    ];
+    let scalar_terms: [|rg|::MrzScalarTerm; 1] = [|rg|::MrzScalarTerm { kind: |rg|::MRZ_SCALAR_OTHER, carrier_id: 0u32, source_carrier_id: 0u32, value_id: 0u32, literal_value: 0i64, left_index: 0u32, right_index: 0u32, is_integer_carrier: false, can_widen: false, can_exact_cast: false }];
+    // Facts:
+    //  0: ptr == base + index * 24
+    //  1: base % 8 == 0
+    //  2: align == 8
+    let facts: [|rg|::MrzProposition; 3] = [
+        |rg|::MrzProposition {
+            kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+            left_index: 8u32,
+            right_index: 11u32
+        },
+        |rg|::MrzProposition {
+            kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+            left_index: 12u32,
+            right_index: 0u32
+        },
+        |rg|::MrzProposition {
+            kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+            left_index: 9u32,
+            right_index: 1u32
+        }
+    ];
+
+    // Positive 1: ptr % 8 == 0 proved from ptr == base + index * 24 and base % 8 == 0, emitting RULE_INT_MATH_REMAINDER_ZERO (35).
+    let goal_mod8: |rg|::MrzProposition = |rg|::MrzProposition {
+        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+        left_index: 13u32,
+        right_index: 0u32
+    };
+    let res_mod8: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(@math_terms[..], @scalar_terms[..], @facts[..], goal_mod8);
+    assert_true(res_mod8.proved && res_mod8.rule_kind == |rg|::RULE_INT_MATH_REMAINDER_ZERO && res_mod8.resolved_divisor == 8i64);
+    assert_true(res_mod8.premise_count == 2u64);
+
+    // Positive 2: divisor refinement (0 == ptr % 4 from base % 8 == 0 since 8 % 4 == 0 and 24 % 4 == 0).
+    let goal_mod4_flipped: |rg|::MrzProposition = |rg|::MrzProposition {
+        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+        left_index: 0u32,
+        right_index: 14u32
+    };
+    let res_mod4: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+        @math_terms[..],
+        @scalar_terms[..],
+        @facts[..],
+        goal_mod4_flipped
+    );
+    assert_true(res_mod4.proved && res_mod4.rule_kind == |rg|::RULE_INT_MATH_REMAINDER_ZERO && res_mod4.resolved_divisor == 4i64);
+
+    // Positive 3: symbolic divisor resolved via align == 8 fact.
+    let goal_sym: |rg|::MrzProposition = |rg|::MrzProposition {
+        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+        left_index: 15u32,
+        right_index: 0u32
+    };
+    let res_sym: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(@math_terms[..], @scalar_terms[..], @facts[..], goal_sym);
+    assert_true(res_sym.proved && res_sym.rule_kind == |rg|::RULE_INT_MATH_REMAINDER_ZERO && res_sym.resolved_divisor == 8i64 && res_sym.premise_count == 3u64);
+
+    // Negative 1: non-congruent offset (base + 3) % 8 == 0 fails closed.
+    let goal_bad_offset: |rg|::MrzProposition = |rg|::MrzProposition {
+        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+        left_index: 17u32,
+        right_index: 0u32
+    };
+    let res_bad_offset: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+        @math_terms[..],
+        @scalar_terms[..],
+        @facts[..],
+        goal_bad_offset
+    );
+    assert_true(!res_bad_offset.proved && res_bad_offset.refusal_code == |rg|::MRZ_DIVISIBILITY_MISMATCH);
+
+    // Negative 2: invalid divisor refinement (base % 6 == 0 does NOT prove base % 4 == 0).
+    let facts_mod6: [|rg|::MrzProposition; 1] = [|rg|::MrzProposition { kind: |rg|::MRZ_PROP_INT_MATH_EQUAL, left_index: 18u32, right_index: 0u32 }];
+    let goal_bad_refine: |rg|::MrzProposition = |rg|::MrzProposition {
+        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+        left_index: 22u32,
+        right_index: 0u32
+    };
+    let res_bad_refine: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+        @math_terms[..],
+        @scalar_terms[..],
+        @facts_mod6[..],
+        goal_bad_refine
+    );
+    assert_true(!res_bad_refine.proved && res_bad_refine.refusal_code == |rg|::MRZ_DIVISIBILITY_MISMATCH);
+
+    // Negative 3: zero divisor fails closed with MRZ_DIVISOR_MISMATCH.
+    let goal_zero_div: |rg|::MrzProposition = |rg|::MrzProposition {
+        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+        left_index: 19u32,
+        right_index: 0u32
+    };
+    let res_zero_div: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+        @math_terms[..],
+        @scalar_terms[..],
+        @facts[..],
+        goal_zero_div
+    );
+    assert_true(!res_zero_div.proved && res_zero_div.refusal_code == |rg|::MRZ_DIVISOR_MISMATCH);
+
+    // Negative 4: unsupported dividend operator fails closed with MRZ_POLYNOMIAL_MISMATCH.
+    let goal_bad_op: |rg|::MrzProposition = |rg|::MrzProposition {
+        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+        left_index: 21u32,
+        right_index: 0u32
+    };
+    let res_bad_op: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+        @math_terms[..],
+        @scalar_terms[..],
+        @facts[..],
+        goal_bad_op
+    );
+    assert_true(!res_bad_op.proved && res_bad_op.refusal_code == |rg|::MRZ_POLYNOMIAL_MISMATCH);
+}

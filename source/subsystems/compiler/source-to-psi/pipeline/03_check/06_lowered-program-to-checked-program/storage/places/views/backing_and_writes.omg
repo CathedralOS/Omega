@@ -3987,3 +3987,227 @@ public machine propagate_exposed_backing_to_targets(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Section 4: CoreEach & BackedRange Backing / View Rules (`backing.rs` lines
+// 880-896, 1645-1715, 1834-1871)
+// ---------------------------------------------------------------------------
+
+// Invocation owner kinds for provider access-view origins.
+public const INVOCATION_OWNER_OPERATION: u8 = 0u8;
+public const INVOCATION_OWNER_INVOKE_NO_NORMAL: u8 = 1u8;
+public const INVOCATION_OWNER_CLEANUP: u8 = 2u8;
+
+// Resolution outcomes for `resolve_native_referent_origin`.
+public const NATIVE_ORIGIN_REFUSE: u8 = 0u8;
+public const NATIVE_ORIGIN_SKIP_EMPTY: u8 = 1u8;
+public const NATIVE_ORIGIN_USE_BACKING: u8 = 2u8;
+public const NATIVE_ORIGIN_SYNTHESIZE_ACCESS_FORMATION: u8 = 3u8;
+
+public data ExactAccessFormationMatch [copy] {
+    found: bool8;
+    machine_id: u64;
+    operation_id: u64;
+    root_place: u64;
+    segment_offset: u64;
+    segment_count: u64;
+}
+
+public data NativeReferentOriginInput [copy] {
+    origin_kind: u64;
+    provider_is_access_view: bool8;
+    provider_has_first_invocation: bool8;
+    first_invocation_owner_kind: u8;
+    formation_machine_id: u64;
+    formation_operation_id: u64;
+    current_machine_id: u64;
+    producer_has_structural_result: bool8;
+    producer_result_place_id: u64;
+    descriptor_root_place_id: u64;
+    referent_type_id: u64;
+}
+
+public data NativeReferentOriginResult [copy] {
+    decision: u8;
+    formation_machine_id: u64;
+    formation_operation_id: u64;
+    formation_place_id: u64;
+    carrier_type_id: u64;
+}
+
+public data SegmentDescriptorStep [copy] {
+    segment_kind: u64;
+    field_is_erased: bool8;
+}
+
+// 1:1 port of `backing.rs::Backing::single_exact_access_formation` (lines 880-896).
+public machine single_exact_access_formation(
+    regions: @[CapturedStorageRegion],
+    backing: StorageBacking
+) -> ExactAccessFormationMatch {
+    let empty_match: ExactAccessFormationMatch = ExactAccessFormationMatch {
+        found: false,
+        machine_id: 0u64,
+        operation_id: 0u64,
+        root_place: 0u64,
+        segment_offset: 0u64,
+        segment_count: 0u64
+    };
+    match backing.region_count == 1u64 && backing.region_offset < regions.length {
+        false -> empty_match,
+        true -> {
+            let region: CapturedStorageRegion = regions[backing.region_offset];
+            let valid: bool8 = region.native_storage && region.place_is_exact && region.origin_kind == CALL_ORIGIN_ACCESS_FORMATION;
+            match valid {
+                false -> empty_match,
+                true ->
+                    ExactAccessFormationMatch {
+                        found: true,
+                        machine_id: region.origin_machine_id,
+                        operation_id: region.origin_operation_id,
+                        root_place: region.root_place,
+                        segment_offset: region.segment_offset,
+                        segment_count: region.segment_count
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Storage::native_referent_backing` origin filter
+// (lines 1656-1666): accepts `NativeAddress`, `AccessFormation`, or `Provider`
+// carrying `is_access_view` (including `CoreEach::borrow_one*`,
+// `CoreResident::borrow_*`, and `BackedRange` `view_backing*`).
+public machine native_referent_origin_supported(
+    origin_kind: u64,
+    provider_is_access_view: bool8
+) -> bool8 {
+    match origin_kind {
+        7u64 -> true,
+        8u64 -> true,
+        4u64 -> provider_is_access_view,
+        _ -> false
+    }
+}
+
+// 1:1 port of `backing.rs::Storage::native_referent_backing` per-origin
+// resolution (lines 1677-1715). Fails closed on non-access-view providers,
+// non-operation invocation owners, owner/incoming origins, or unknown tags.
+public machine resolve_native_referent_origin(
+    input: NativeReferentOriginInput
+) -> NativeReferentOriginResult {
+    let refused: NativeReferentOriginResult = NativeReferentOriginResult {
+        decision: NATIVE_ORIGIN_REFUSE,
+        formation_machine_id: 0u64,
+        formation_operation_id: 0u64,
+        formation_place_id: 0u64,
+        carrier_type_id: 0u64
+    };
+    match input.origin_kind {
+        5u64 ->
+            NativeReferentOriginResult {
+                decision: NATIVE_ORIGIN_SKIP_EMPTY,
+                formation_machine_id: 0u64,
+                formation_operation_id: 0u64,
+                formation_place_id: 0u64,
+                carrier_type_id: 0u64
+            },
+        0u64 ->
+            NativeReferentOriginResult {
+                decision: NATIVE_ORIGIN_USE_BACKING,
+                formation_machine_id: 0u64,
+                formation_operation_id: 0u64,
+                formation_place_id: 0u64,
+                carrier_type_id: 0u64
+            },
+        6u64 ->
+            NativeReferentOriginResult {
+                decision: NATIVE_ORIGIN_USE_BACKING,
+                formation_machine_id: 0u64,
+                formation_operation_id: 0u64,
+                formation_place_id: 0u64,
+                carrier_type_id: 0u64
+            },
+        7u64 ->
+            NativeReferentOriginResult {
+                decision: NATIVE_ORIGIN_USE_BACKING,
+                formation_machine_id: input.formation_machine_id,
+                formation_operation_id: input.formation_operation_id,
+                formation_place_id: input.descriptor_root_place_id,
+                carrier_type_id: input.referent_type_id
+            },
+        8u64 ->
+            NativeReferentOriginResult {
+                decision: NATIVE_ORIGIN_USE_BACKING,
+                formation_machine_id: 0u64,
+                formation_operation_id: 0u64,
+                formation_place_id: 0u64,
+                carrier_type_id: 0u64
+            },
+        9u64 ->
+            NativeReferentOriginResult {
+                decision: NATIVE_ORIGIN_USE_BACKING,
+                formation_machine_id: 0u64,
+                formation_operation_id: 0u64,
+                formation_place_id: 0u64,
+                carrier_type_id: 0u64
+            },
+        4u64 -> resolve_provider_access_view_origin(input, refused),
+        _ -> refused
+    }
+}
+
+machine resolve_provider_access_view_origin(
+    input: NativeReferentOriginInput,
+    refused: NativeReferentOriginResult
+) -> NativeReferentOriginResult {
+    let valid_provider: bool8 = input.provider_is_access_view && input.provider_has_first_invocation && input.first_invocation_owner_kind == INVOCATION_OWNER_OPERATION;
+    match valid_provider {
+        false -> refused,
+        true -> {
+            let formation_place: u64 = match input.formation_machine_id == input.current_machine_id && input.producer_has_structural_result {
+                true -> input.producer_result_place_id,
+                false -> input.descriptor_root_place_id
+            };
+            NativeReferentOriginResult {
+                decision: NATIVE_ORIGIN_SYNTHESIZE_ACCESS_FORMATION,
+                formation_machine_id: input.formation_machine_id,
+                formation_operation_id: input.formation_operation_id,
+                formation_place_id: formation_place,
+                carrier_type_id: input.referent_type_id
+            }
+        }
+    }
+}
+
+machine descriptor_prefix_len_step(
+    steps: @[SegmentDescriptorStep],
+    step_index: u64
+) -> u64
+    requires step_index <= steps.length
+    ensures result <= steps.length
+    terminates by steps.length - step_index {
+    match step_index < steps.length {
+        false -> step_index,
+        true -> {
+            let current_step: SegmentDescriptorStep = steps[step_index];
+            let stops_descriptor: bool8 = current_step.segment_kind == SEGMENT_RUNTIME_INDEX || current_step.segment_kind == SEGMENT_EXTENT || (current_step.segment_kind == SEGMENT_FIELD
+                && current_step.field_is_erased);
+            match stops_descriptor {
+                true -> step_index,
+                false -> descriptor_prefix_len_step(steps, step_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Storage::descriptor_prefix_len` (lines 1834-1871):
+// returns the leading segment count mapped to a runtime descriptor coordinate.
+// Runtime indices, extents, and `[erased]` fields stop descriptor resolution
+// so they stay in the suffix appended after backing resolution.
+public machine descriptor_prefix_len(
+    steps: @[SegmentDescriptorStep]
+) -> u64
+    ensures result <= steps.length {
+    descriptor_prefix_len_step(steps, 0u64)
+}

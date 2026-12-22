@@ -5819,3 +5819,189 @@ public machine filter_acyclic_value_equalities(
     );
     filtered.kept_count
 }
+
+// ============================================================================
+// Canonical `IntegerMathEqual` operand symmetry
+// (mirrors `linear.rs:2020-2024` and `linear.rs:2270-2274`).
+// ============================================================================
+
+public const LINEAR_CMP_LESS: i8 = -1i8;
+public const LINEAR_CMP_EQUAL: i8 = 0i8;
+public const LINEAR_CMP_GREATER: i8 = 1i8;
+
+public data CanonicalMathEqualityPair [copy] {
+    valid: bool8;
+    left_index: u64;
+    right_index: u64;
+    swapped: bool8;
+}
+
+machine linear_cmp_u64(
+    left_value: u64,
+    right_value: u64
+) -> i8 {
+    transition {
+        left_value < right_value -> LINEAR_CMP_LESS,
+        left_value > right_value -> LINEAR_CMP_GREATER,
+        _ -> LINEAR_CMP_EQUAL
+    }
+}
+
+machine linear_cmp_i64(
+    left_value: i64,
+    right_value: i64
+) -> i8 {
+    transition {
+        left_value < right_value -> LINEAR_CMP_LESS,
+        left_value > right_value -> LINEAR_CMP_GREATER,
+        _ -> LINEAR_CMP_EQUAL
+    }
+}
+
+machine linear_cmp_bool8(
+    left_flag: bool8,
+    right_flag: bool8
+) -> i8 {
+    transition {
+        !left_flag && right_flag -> LINEAR_CMP_LESS,
+        left_flag && !right_flag -> LINEAR_CMP_GREATER,
+        _ -> LINEAR_CMP_EQUAL
+    }
+}
+
+machine linear_node_header_cmp(
+    left_node: LinearExprNode,
+    right_node: LinearExprNode
+) -> i8 {
+    transition {
+        left_node.kind != right_node.kind -> linear_cmp_u64(left_node.kind as u64, right_node.kind as u64),
+        left_node.carrier_kind != right_node.carrier_kind -> linear_cmp_u64(left_node.carrier_kind as u64, right_node.carrier_kind as u64),
+        left_node.target_carrier_kind != right_node.target_carrier_kind ->
+            linear_cmp_u64(left_node.target_carrier_kind as u64, right_node.target_carrier_kind as u64),
+        left_node.source_bit_width != right_node.source_bit_width -> linear_cmp_u64(left_node.source_bit_width, right_node.source_bit_width),
+        left_node.target_bit_width != right_node.target_bit_width -> linear_cmp_u64(left_node.target_bit_width, right_node.target_bit_width),
+        left_node.literal_value != right_node.literal_value -> linear_cmp_i64(left_node.literal_value, right_node.literal_value),
+        left_node.atom_symbol != right_node.atom_symbol -> linear_cmp_u64(left_node.atom_symbol, right_node.atom_symbol),
+        _ -> linear_cmp_bool8(left_node.is_scalar, right_node.is_scalar)
+    }
+}
+
+machine linear_expr_has_left_child(
+    kind: u8
+) -> bool8 {
+    kind == LINEAR_EXPR_ADD || kind == LINEAR_EXPR_SUBTRACT || kind == LINEAR_EXPR_MULTIPLY || kind == LINEAR_EXPR_WIDEN || kind == LINEAR_EXPR_EXACT_CAST
+        || kind == LINEAR_EXPR_EMBED
+}
+
+machine linear_expr_has_right_child(
+    kind: u8
+) -> bool8 {
+    kind == LINEAR_EXPR_ADD || kind == LINEAR_EXPR_SUBTRACT || kind == LINEAR_EXPR_MULTIPLY
+}
+
+// Lexicographic structural comparison of two `LinearExprNode` trees using a
+// single bounded explicit stack (zero mutual recursion).
+public machine compare_linear_expr_nodes(
+    nodes: @[LinearExprNode],
+    node_count: u64,
+    left_root: u64,
+    right_root: u64
+) -> i8
+    requires node_count <= nodes.length {
+    transition {
+        left_root >= node_count || right_root >= node_count -> linear_cmp_u64(left_root, right_root),
+        left_root == right_root -> LINEAR_CMP_EQUAL,
+        _ -> {
+            mutable left_stack: [u64; 64];
+            mutable right_stack: [u64; 64];
+            left_stack[0u64] = left_root;
+            right_stack[0u64] = right_root;
+            compare_step(nodes, node_count, @mutable left_stack[..], @mutable right_stack[..], 1u64, 256u64)
+        }
+    }
+
+    machine compare_step(
+        nodes: @[LinearExprNode],
+        node_count: u64,
+        left_stack: @mutable [u64],
+        right_stack: @mutable [u64],
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> i8
+        requires node_count <= nodes.length
+        requires stack_len <= left_stack.length && left_stack.length == right_stack.length
+        terminates by remaining_steps {
+        transition {
+            stack_len == 0u64 -> LINEAR_CMP_EQUAL,
+            remaining_steps == 0u64 -> LINEAR_CMP_EQUAL,
+            _ -> {
+                let top_slot: u64 = stack_len - 1u64;
+                let left_idx: u64 = left_stack[top_slot];
+                let right_idx: u64 = right_stack[top_slot];
+                transition {
+                    left_idx == right_idx -> compare_step(nodes, node_count, left_stack, right_stack, top_slot, remaining_steps - 1u64),
+                    left_idx >= node_count || right_idx >= node_count -> linear_cmp_u64(left_idx, right_idx),
+                    _ -> {
+                        let left_node: LinearExprNode = nodes[left_idx];
+                        let right_node: LinearExprNode = nodes[right_idx];
+                        let hdr_cmp: i8 = linear_node_header_cmp(left_node, right_node);
+                        transition {
+                            hdr_cmp != LINEAR_CMP_EQUAL -> hdr_cmp,
+                            linear_expr_has_right_child(left_node.kind) ->
+                                match top_slot + 1u64 < left_stack.length {
+                                    false -> linear_cmp_u64(left_idx, right_idx),
+                                    true -> {
+                                        left_stack[top_slot] = left_node.right_child;
+                                        right_stack[top_slot] = right_node.right_child;
+                                        left_stack[top_slot + 1u64] = left_node.left_child;
+                                        right_stack[top_slot + 1u64] = right_node.left_child;
+                                        compare_step(nodes, node_count, left_stack, right_stack, top_slot + 2u64, remaining_steps - 1u64)
+                                    }
+                                },
+                            linear_expr_has_left_child(left_node.kind) -> {
+                                left_stack[top_slot] = left_node.left_child;
+                                right_stack[top_slot] = right_node.left_child;
+                                compare_step(nodes, node_count, left_stack, right_stack, top_slot + 1u64, remaining_steps - 1u64)
+                            },
+                            _ -> compare_step(nodes, node_count, left_stack, right_stack, top_slot, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `linear.rs:2020-2024, 2270-2274`: orients `(left_index, right_index)`
+// so `IntegerMathEqual(left, right)` always satisfies `left <= right`.
+public machine canonicalize_integer_math_equality_operands(
+    nodes: @[LinearExprNode],
+    node_count: u64,
+    left_index: u64,
+    right_index: u64
+) -> CanonicalMathEqualityPair
+    requires node_count <= nodes.length {
+    transition left_index >= node_count || right_index >= node_count {
+        true -> CanonicalMathEqualityPair {
+                valid: false,
+                left_index: 0u64,
+                right_index: 0u64,
+                swapped: false
+            },
+        false ->
+            match compare_linear_expr_nodes(nodes, node_count, left_index, right_index) == LINEAR_CMP_GREATER {
+                true -> CanonicalMathEqualityPair {
+                        valid: true,
+                        left_index: right_index,
+                        right_index: left_index,
+                        swapped: true
+                    },
+                false -> CanonicalMathEqualityPair {
+                        valid: true,
+                        left_index: left_index,
+                        right_index: right_index,
+                        swapped: false
+                    }
+            }
+    }
+}

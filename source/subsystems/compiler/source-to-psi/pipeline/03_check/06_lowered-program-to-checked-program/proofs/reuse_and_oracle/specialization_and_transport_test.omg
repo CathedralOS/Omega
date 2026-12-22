@@ -3062,3 +3062,169 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     );
     assert_true(unique_legacy_fail.status == |reuse|::STATUS_UNPROVED_NO_DERIVATION);
 }
+
+public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap {
+    let u64_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 64u64);
+    let dummy_state: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 1u64, 0u64);
+    mutable empty_values: [|reuse|::ValueTableRow; 1];
+    mutable empty_actuals: [u64; 1];
+    mutable swap_map: [|reuse|::ExplicitValueMapping; 2];
+    swap_map[0u64] = |reuse|::ExplicitValueMapping { source_value_id: 1u64, target_value_id: 2u64 };
+    swap_map[1u64] = |reuse|::ExplicitValueMapping { source_value_id: 2u64, target_value_id: 1u64 };
+
+    mutable src_terms: [|reuse|::ScalarTermNode; 1];
+    mutable src_maths: [|reuse|::IntegerMathTermNode; 4];
+    src_maths[0u64] = |reuse|::IntegerMathTermNode {
+        kind: |reuse|::MATH_TERM_VALUE,
+        source_type: u64_type,
+        value_id: 1u64,
+        literal_value: |reuse|::integer_literal_unsigned(0u64),
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    src_maths[1u64] = |reuse|::IntegerMathTermNode {
+        kind: |reuse|::MATH_TERM_VALUE,
+        source_type: u64_type,
+        value_id: 2u64,
+        literal_value: |reuse|::integer_literal_unsigned(0u64),
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    src_maths[2u64] = |reuse|::IntegerMathTermNode {
+        kind: |reuse|::MATH_TERM_LITERAL,
+        source_type: u64_type,
+        value_id: 0u64,
+        literal_value: |reuse|::integer_literal_unsigned(8u64),
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    src_maths[3u64] = |reuse|::IntegerMathTermNode {
+        kind: |reuse|::MATH_TERM_REMAINDER,
+        source_type: u64_type,
+        value_id: 0u64,
+        literal_value: |reuse|::integer_literal_unsigned(0u64),
+        left_term: 0u64,
+        right_term: 2u64
+    };
+
+    mutable src_props: [|reuse|::PropositionNode; 3];
+    src_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_INT_MATH_EQUAL, 0u64, 1u64);
+    src_props[1u64] = make_scalar_rel_prop(|reuse|::PROP_INT_MATH_LESS_OR_EQUAL, 0u64, 1u64);
+    src_props[2u64] = make_scalar_rel_prop(|reuse|::PROP_INT_MATH_EQUAL, 3u64, 2u64);
+
+    mutable src_prop_children: [u64; 1];
+    mutable dst_terms: [|reuse|::ScalarTermNode; 8];
+    mutable dst_maths: [|reuse|::IntegerMathTermNode; 16];
+    mutable dst_props: [|reuse|::PropositionNode; 16];
+    mutable dst_prop_children: [u64; 8];
+
+    let swap_policy: |reuse|::TransportPolicy = make_default_policy(|reuse|::TRANSPORT_MODE_EXPLICIT_MAP);
+
+    // 1. Symmetric PROP_INT_MATH_EQUAL swaps mapped (Value(2), Value(1)) back to canonical (Value(1), Value(2)).
+    let eq_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+        swap_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @swap_map[..],
+        @src_terms[0u64..0u64],
+        @src_maths[..],
+        @src_props[..],
+        @src_prop_children[0u64..0u64],
+        0u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        make_zero_counts()
+    );
+    assert_true(eq_res.status == |reuse|::STATUS_OK);
+    let eq_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], eq_res.result_node_index);
+    assert_true(eq_prop.left_index < dst_maths.length && eq_prop.right_index < dst_maths.length);
+    assert_true(dst_maths[eq_prop.left_index].value_id == 1u64 && dst_maths[eq_prop.right_index].value_id == 2u64);
+
+    // 2. Asymmetric PROP_INT_MATH_LESS_OR_EQUAL preserves mapped (Value(2), Value(1)) without swapping.
+    let le_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+        swap_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @swap_map[..],
+        @src_terms[0u64..0u64],
+        @src_maths[..],
+        @src_props[..],
+        @src_prop_children[0u64..0u64],
+        1u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        eq_res.counts
+    );
+    assert_true(le_res.status == |reuse|::STATUS_OK);
+    let le_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], le_res.result_node_index);
+    assert_true(le_prop.left_index < dst_maths.length && le_prop.right_index < dst_maths.length);
+    assert_true(dst_maths[le_prop.left_index].value_id == 2u64 && dst_maths[le_prop.right_index].value_id == 1u64);
+
+    // 3. PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO (35u8) transports its shared premise child list across a DAG.
+    mutable src_proofs: [|reuse|::ProofNodeRecord; 2];
+    src_proofs[0u64] = make_assumption_proof(0u64, 0u64);
+    src_proofs[1u64] = make_assumption_proof(2u64, 0u64);
+    src_proofs[1u64].rule_kind = |reuse|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO;
+    src_proofs[1u64].child_list_start = 0u64;
+    src_proofs[1u64].child_list_count = 2u64;
+
+    let src_proof_children: [u64; 2] = [0u64, 0u64];
+    mutable src_def_axioms: [u64; 1];
+    mutable src_lit_axioms: [|reuse|::AffineLiteralAxiomSlot; 1];
+    mutable dst_proofs: [|reuse|::ProofNodeRecord; 8];
+    mutable dst_proof_children: [u64; 8];
+    mutable dst_def_axioms: [u64; 4];
+    mutable dst_lit_axioms: [|reuse|::AffineLiteralAxiomSlot; 4];
+    mutable t_entries: [|tables|::TransportedProofEntry; 8];
+    mutable t_buckets: [u32; 16];
+    mutable empty_assumptions: [|reuse|::ExplicitAssumptionSubstitution; 1];
+    mutable empty_axioms: [|reuse|::ExplicitAxiomMapping; 1];
+
+    mutable dag_policy: |reuse|::TransportPolicy = make_default_policy(|reuse|::TRANSPORT_MODE_EXPLICIT_MAP);
+    dag_policy.assumption_index_offset = 3u64;
+    dag_policy.evidence_assumption_count = 1u64;
+    dag_policy.target_assumption_count = 8u64;
+
+    let rem_dag: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+        dag_policy,
+        @dummy_state,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @swap_map[..],
+        @empty_assumptions[0u64..0u64],
+        @empty_axioms[0u64..0u64],
+        @src_terms[0u64..0u64],
+        @src_maths[..],
+        @src_props[..],
+        @src_prop_children[0u64..0u64],
+        @src_proofs[..],
+        @src_proof_children[..],
+        @src_def_axioms[0u64..0u64],
+        @src_lit_axioms[0u64..0u64],
+        1u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dst_proofs[..],
+        @mutable dst_proof_children[..],
+        @mutable dst_def_axioms[..],
+        @mutable dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        make_zero_counts()
+    );
+    assert_true(rem_dag.status == |reuse|::STATUS_OK && rem_dag.counts.proof_node_count == 2u64);
+    let rem_node: |reuse|::ProofNodeRecord = read_proof_node(@dst_proofs[..], rem_dag.result_node_index);
+    assert_true(rem_node.rule_kind == |reuse|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO);
+    assert_true(rem_node.child_list_count == 2u64 && dst_proof_children.length >= 2u64 && rem_node.child_list_start < dst_proof_children.length - 1u64);
+    assert_true(dst_proof_children[rem_node.child_list_start] == dst_proof_children[rem_node.child_list_start + 1u64]);
+}

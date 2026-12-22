@@ -4,6 +4,7 @@ use nominal_calls.omg as nc;
 use generic_storage.omg as gs;
 use machine_inputs.omg as mi;
 use calls.omg as entrypoints;
+use {stage06_arrivals_and_captured_contracts}/captured.omg as c_cap;
 
 public trait Stage06CallsTests {
     machine run()
@@ -668,4 +669,482 @@ public machine test_wired_local_calls_entrypoints()
         @no_cargs[..]
     );
     expect(nom_bad.status == |nc|::NOMINAL_ERR_UNORDERED_MACHINES);
+}
+
+public machine test_core_resident_and_pinned_field_mut_call_contracts()
+    satisfies Stage06CallsTests::run
+    crashes? Trap {
+    let domains: [|entrypoints|::StructuralDomainSpec; 3] = [
+        |entrypoints|::StructuralDomainSpec {
+            domain_id: 1u64,
+            carrier_type: 100u64,
+            complete_predicate_theory: true,
+            has_truth_predicate: true,
+            has_byte_predicate: false,
+            has_content_projection: false,
+            authorizes_boundary_direct: false,
+            required_domain_start: 0u64,
+            required_domain_count: 0u64
+        },
+        |entrypoints|::StructuralDomainSpec {
+            domain_id: 2u64,
+            carrier_type: 100u64,
+            complete_predicate_theory: false,
+            has_truth_predicate: false,
+            has_byte_predicate: false,
+            has_content_projection: false,
+            authorizes_boundary_direct: false,
+            required_domain_start: 0u64,
+            required_domain_count: 1u64
+        },
+        |entrypoints|::StructuralDomainSpec {
+            domain_id: 3u64,
+            carrier_type: 100u64,
+            complete_predicate_theory: true,
+            has_truth_predicate: true,
+            has_byte_predicate: true,
+            has_content_projection: false,
+            authorizes_boundary_direct: false,
+            required_domain_start: 0u64,
+            required_domain_count: 0u64
+        }
+    ];
+    let required_domains: [u64; 1] = [1u64];
+    let routes: [|c_cap|::EstablishmentRouteRow; 3] = [
+        |c_cap|::EstablishmentRouteRow {
+            domain_id: 1u64,
+            route_kind: |c_cap|::ROUTE_EXACT_MACHINE,
+            declaration_id: 50u64,
+            identity_id: 500u64
+        },
+        |c_cap|::EstablishmentRouteRow {
+            domain_id: 2u64,
+            route_kind: |c_cap|::ROUTE_BOUNDARY_REQUIREMENT,
+            declaration_id: 0u64,
+            identity_id: 500u64
+        },
+        |c_cap|::EstablishmentRouteRow {
+            domain_id: 3u64,
+            route_kind: |c_cap|::ROUTE_EXACT_MACHINE,
+            declaration_id: 50u64,
+            identity_id: 500u64
+        }
+    ];
+    let result_quals_uncond: [u64; 1] = [1u64];
+    let result_quals_pred: [u64; 2] = [1u64, 2u64];
+    let result_quals_missing_prereq: [u64; 1] = [2u64];
+    let result_quals_byte: [u64; 1] = [3u64];
+
+    let result_uncond: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec {
+        structural_type: 100u64,
+        qual_start: 0u64,
+        qual_count: 1u64,
+        proj_start: 0u64,
+        proj_count: 0u64
+    };
+    let result_pred: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec {
+        structural_type: 100u64,
+        qual_start: 0u64,
+        qual_count: 2u64,
+        proj_start: 0u64,
+        proj_count: 0u64
+    };
+
+    mutable boundary: |entrypoints|::BoundaryContractSpec = |entrypoints|::BoundaryContractSpec {
+        has_declaration: true,
+        execution_tag: |entrypoints|::BOUNDARY_EXEC_CORE_RESIDENT,
+        execution_op: |entrypoints|::CORE_RESIDENT_OP_INITIALIZE,
+        pinned_owner_id: 0u64,
+        pinned_field_id: 0u64,
+        boundary_identity: 900u64,
+        semantic_declaration: 51u64,
+        callable_identity: 501u64,
+        has_specialization: true,
+        template_semantic_declaration: 50u64,
+        template_callable: 500u64,
+        requires_checked_result: false,
+        formal_count: 0u64
+    };
+
+    // Positive twins: Initialize (0), InitializePinned (1), BorrowPinnedMut (6) admit unconditional domains via template specialization route.
+    expect(|entrypoints|::core_resident_returns_memberships(
+        @boundary,
+        @result_uncond,
+        @domains[..],
+        @required_domains[..],
+        @routes[..],
+        @result_quals_uncond[..]
+    ));
+    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_INITIALIZE_PINNED;
+    expect(|entrypoints|::core_resident_returns_memberships(
+        @boundary,
+        @result_uncond,
+        @domains[..],
+        @required_domains[..],
+        @routes[..],
+        @result_quals_uncond[..]
+    ));
+    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_BORROW_PINNED_MUT;
+    expect(|entrypoints|::core_resident_returns_memberships(
+        @boundary,
+        @result_uncond,
+        @domains[..],
+        @required_domains[..],
+        @routes[..],
+        @result_quals_uncond[..]
+    ));
+
+    // Negative twin: Initialize refuses contract-predicate domain 2; AdoptZeroed (12), ZeroInitialize (13), RetirePlain (14) admit it when prereq 1 is present.
+    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_INITIALIZE;
+    expect(!|entrypoints|::core_resident_returns_memberships(@boundary, @result_pred, @domains[..], @required_domains[..], @routes[..], @result_quals_pred[..]));
+    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_ADOPT_ZEROED;
+    expect(|entrypoints|::core_resident_returns_memberships(@boundary, @result_pred, @domains[..], @required_domains[..], @routes[..], @result_quals_pred[..]));
+    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_ZERO_INITIALIZE;
+    expect(|entrypoints|::core_resident_returns_memberships(@boundary, @result_pred, @domains[..], @required_domains[..], @routes[..], @result_quals_pred[..]));
+    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_RETIRE_PLAIN;
+    expect(|entrypoints|::core_resident_returns_memberships(@boundary, @result_pred, @domains[..], @required_domains[..], @routes[..], @result_quals_pred[..]));
+
+    // Negative twins: missing prerequisite, byte predicate, denied ops (MoveOut=2, Relocate=15), invalid opcode (16), CheckedRequirement-only route.
+    expect(!|entrypoints|::core_resident_returns_memberships(
+        @boundary,
+        @result_uncond,
+        @domains[..],
+        @required_domains[..],
+        @routes[..],
+        @result_quals_missing_prereq[..]
+    ));
+    expect(!|entrypoints|::core_resident_returns_memberships(
+        @boundary,
+        @result_uncond,
+        @domains[..],
+        @required_domains[..],
+        @routes[..],
+        @result_quals_byte[..]
+    ));
+    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_MOVE_OUT;
+    expect(!|entrypoints|::core_resident_returns_memberships(
+        @boundary,
+        @result_uncond,
+        @domains[..],
+        @required_domains[..],
+        @routes[..],
+        @result_quals_uncond[..]
+    ));
+    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_RELOCATE;
+    expect(!|entrypoints|::core_resident_returns_memberships(
+        @boundary,
+        @result_uncond,
+        @domains[..],
+        @required_domains[..],
+        @routes[..],
+        @result_quals_uncond[..]
+    ));
+    boundary.execution_op = 16u8;
+    expect(!|entrypoints|::core_resident_returns_memberships(
+        @boundary,
+        @result_uncond,
+        @domains[..],
+        @required_domains[..],
+        @routes[..],
+        @result_quals_uncond[..]
+    ));
+
+    let checked_only_routes: [|c_cap|::EstablishmentRouteRow; 1] = [|c_cap|::EstablishmentRouteRow { domain_id: 1u64, route_kind: |c_cap|::ROUTE_CHECKED_REQUIREMENT, declaration_id: 50u64, identity_id: 500u64 }];
+    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_INITIALIZE;
+    expect(!|entrypoints|::core_resident_returns_memberships(
+        @boundary,
+        @result_uncond,
+        @domains[..],
+        @required_domains[..],
+        @checked_only_routes[..],
+        @result_quals_uncond[..]
+    ));
+
+    // CoreResidentPinnedFieldMut: valid iff both owner_id and field_id are non-zero, and never issues structural memberships.
+    boundary.execution_tag = |entrypoints|::BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT;
+    boundary.pinned_owner_id = 40u64;
+    boundary.pinned_field_id = 7u64;
+    expect(|entrypoints|::core_resident_pinned_field_mut_valid(@boundary));
+    expect(!|entrypoints|::core_resident_returns_memberships(
+        @boundary,
+        @result_uncond,
+        @domains[..],
+        @required_domains[..],
+        @routes[..],
+        @result_quals_uncond[..]
+    ));
+    boundary.pinned_field_id = 0u64;
+    expect(!|entrypoints|::core_resident_pinned_field_mut_valid(@boundary));
+}
+
+public machine test_core_each_and_provider_projected_qualification_contracts()
+    satisfies Stage06CallsTests::run
+    crashes? Trap {
+    let structural_types: [|entrypoints|::StructuralTypeSpec; 2] = [
+        |entrypoints|::StructuralTypeSpec { type_id: 200u64, is_reference: false, referent_type: 0u64 },
+        |entrypoints|::StructuralTypeSpec { type_id: 201u64, is_reference: true, referent_type: 200u64 }
+    ];
+    let domains: [|entrypoints|::StructuralDomainSpec; 3] = [
+        |entrypoints|::StructuralDomainSpec {
+            domain_id: 10u64,
+            carrier_type: 200u64,
+            complete_predicate_theory: true,
+            has_truth_predicate: true,
+            has_byte_predicate: false,
+            has_content_projection: false,
+            authorizes_boundary_direct: false,
+            required_domain_start: 0u64,
+            required_domain_count: 0u64
+        },
+        |entrypoints|::StructuralDomainSpec {
+            domain_id: 11u64,
+            carrier_type: 300u64,
+            complete_predicate_theory: true,
+            has_truth_predicate: true,
+            has_byte_predicate: false,
+            has_content_projection: false,
+            authorizes_boundary_direct: false,
+            required_domain_start: 0u64,
+            required_domain_count: 0u64
+        },
+        |entrypoints|::StructuralDomainSpec {
+            domain_id: 12u64,
+            carrier_type: 400u64,
+            complete_predicate_theory: true,
+            has_truth_predicate: true,
+            has_byte_predicate: false,
+            has_content_projection: false,
+            authorizes_boundary_direct: false,
+            required_domain_start: 0u64,
+            required_domain_count: 0u64
+        }
+    ];
+    let no_reqs: [u64; 0] = [];
+    let routes: [|c_cap|::EstablishmentRouteRow; 2] = [
+        |c_cap|::EstablishmentRouteRow {
+            domain_id: 11u64,
+            route_kind: |c_cap|::ROUTE_EXACT_MACHINE,
+            declaration_id: 70u64,
+            identity_id: 700u64
+        },
+        |c_cap|::EstablishmentRouteRow {
+            domain_id: 12u64,
+            route_kind: |c_cap|::ROUTE_BOUNDARY_REQUIREMENT,
+            declaration_id: 0u64,
+            identity_id: 800u64
+        }
+    ];
+    let formals_one_qual: [|entrypoints|::BoundaryFormalSpec; 1] = [|entrypoints|::BoundaryFormalSpec { access_kind: |entrypoints|::ACCESS_SHARED_BORROW, structural_type: 300u64, qual_start: 0u64, qual_count: 1u64, proj_start: 0u64, proj_count: 0u64 }];
+    let formals_empty_qual: [|entrypoints|::BoundaryFormalSpec; 1] = [|entrypoints|::BoundaryFormalSpec { access_kind: |entrypoints|::ACCESS_SHARED_BORROW, structural_type: 300u64, qual_start: 0u64, qual_count: 0u64, proj_start: 0u64, proj_count: 0u64 }];
+    let elem_quals: [u64; 1] = [10u64];
+    let each_quals: [u64; 1] = [11u64];
+
+    // CoreEach extraction/borrow (SparseBorrowOneMut = 24) returning reference 201 -> referent 200 matches domain 10.
+    mutable each_boundary: |entrypoints|::BoundaryContractSpec = |entrypoints|::BoundaryContractSpec {
+        has_declaration: true,
+        execution_tag: |entrypoints|::BOUNDARY_EXEC_CORE_EACH,
+        execution_op: |entrypoints|::CORE_EACH_OP_SPARSE_BORROW_ONE_MUT,
+        pinned_owner_id: 0u64,
+        pinned_field_id: 0u64,
+        boundary_identity: 701u64,
+        semantic_declaration: 70u64,
+        callable_identity: 700u64,
+        has_specialization: false,
+        template_semantic_declaration: 0u64,
+        template_callable: 0u64,
+        requires_checked_result: false,
+        formal_count: 1u64
+    };
+    let ref_result: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec {
+        structural_type: 201u64,
+        qual_start: 0u64,
+        qual_count: 1u64,
+        proj_start: 0u64,
+        proj_count: 0u64
+    };
+    expect(|entrypoints|::core_each_returns_memberships(
+        @each_boundary,
+        @ref_result,
+        @structural_types[..],
+        @domains[..],
+        @no_reqs[..],
+        @routes[..],
+        @formals_one_qual[..],
+        @elem_quals[..]
+    ));
+    // Negative twin: empty qualifications on the Each parameter must fail closed.
+    expect(!|entrypoints|::core_each_returns_memberships(
+        @each_boundary,
+        @ref_result,
+        @structural_types[..],
+        @domains[..],
+        @no_reqs[..],
+        @routes[..],
+        @formals_empty_qual[..],
+        @elem_quals[..]
+    ));
+
+    // CoreEach establishment (EmptyQuantity = 0, SparseMerge = 21) admits domain 11 via ExactMachine route; Split (10) and invalid op (25) refuse.
+    let each_result: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec {
+        structural_type: 300u64,
+        qual_start: 0u64,
+        qual_count: 1u64,
+        proj_start: 0u64,
+        proj_count: 0u64
+    };
+    each_boundary.execution_op = |entrypoints|::CORE_EACH_OP_EMPTY_QUANTITY;
+    expect(|entrypoints|::core_each_returns_memberships(
+        @each_boundary,
+        @each_result,
+        @structural_types[..],
+        @domains[..],
+        @no_reqs[..],
+        @routes[..],
+        @formals_one_qual[..],
+        @each_quals[..]
+    ));
+    each_boundary.execution_op = |entrypoints|::CORE_EACH_OP_SPARSE_MERGE;
+    expect(|entrypoints|::core_each_returns_memberships(
+        @each_boundary,
+        @each_result,
+        @structural_types[..],
+        @domains[..],
+        @no_reqs[..],
+        @routes[..],
+        @formals_one_qual[..],
+        @each_quals[..]
+    ));
+    each_boundary.execution_op = |entrypoints|::CORE_EACH_OP_SPLIT;
+    expect(!|entrypoints|::core_each_returns_memberships(
+        @each_boundary,
+        @each_result,
+        @structural_types[..],
+        @domains[..],
+        @no_reqs[..],
+        @routes[..],
+        @formals_one_qual[..],
+        @each_quals[..]
+    ));
+    each_boundary.execution_op = 25u8;
+    expect(!|entrypoints|::core_each_returns_memberships(
+        @each_boundary,
+        @each_result,
+        @structural_types[..],
+        @domains[..],
+        @no_reqs[..],
+        @routes[..],
+        @formals_one_qual[..],
+        @each_quals[..]
+    ));
+
+    // Provider projected-qualification forwarding + template specialization authorization across Case -> Field path (500 :: Case 1 . Field 2 -> type 400).
+    let type_cases: [|entrypoints|::StructuralCaseSpec; 1] = [|entrypoints|::StructuralCaseSpec { owner_type: 500u64, case_id: 1u64 }];
+    let type_fields: [|entrypoints|::StructuralFieldSpec; 1] = [|entrypoints|::StructuralFieldSpec { owner_type: 500u64, case_id: 1u64, field_identity: 2u64, is_structural: true, field_type: 400u64 }];
+    let path_segments: [|entrypoints|::PathSegmentRow; 2] = [
+        |entrypoints|::PathSegmentRow {
+            segment_kind: |entrypoints|::PATH_SEGMENT_CASE,
+            identity: 1u64
+        },
+        |entrypoints|::PathSegmentRow {
+            segment_kind: |entrypoints|::PATH_SEGMENT_FIELD,
+            identity: 2u64
+        }
+    ];
+    let projected_quals: [|entrypoints|::ProjectedQualificationRow; 1] = [|entrypoints|::ProjectedQualificationRow { domain_id: 12u64, path_start: 0u64, path_len: 2u64 }];
+    let formal_quals: [u64; 1] = [12u64];
+    let empty_root_quals: [u64; 0] = [];
+    let provider_result: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec {
+        structural_type: 500u64,
+        qual_start: 0u64,
+        qual_count: 0u64,
+        proj_start: 0u64,
+        proj_count: 1u64
+    };
+
+    mutable provider_boundary: |entrypoints|::BoundaryContractSpec = |entrypoints|::BoundaryContractSpec {
+        has_declaration: true,
+        execution_tag: |entrypoints|::BOUNDARY_EXEC_PROVIDER,
+        execution_op: 0u8,
+        pinned_owner_id: 0u64,
+        pinned_field_id: 0u64,
+        boundary_identity: 801u64,
+        semantic_declaration: 80u64,
+        callable_identity: 801u64,
+        has_specialization: true,
+        template_semantic_declaration: 80u64,
+        template_callable: 800u64,
+        requires_checked_result: false,
+        formal_count: 0u64
+    };
+    // Positive twin 1: authorized via template specialization BoundaryRequirement route (800) on projected tip carrier 400.
+    expect(|entrypoints|::boundary_result_memberships_admitted(
+        @provider_boundary,
+        @provider_result,
+        @structural_types[..],
+        @domains[..],
+        @no_reqs[..],
+        @routes[..],
+        @type_cases[..],
+        @type_fields[..],
+        @path_segments[..],
+        @formals_empty_qual[..],
+        @formal_quals[..],
+        @empty_root_quals[..],
+        @projected_quals[..]
+    ));
+
+    // Negative twin: without specialization and without forwarding formals, projected qualification is refused.
+    provider_boundary.has_specialization = false;
+    expect(!|entrypoints|::boundary_result_memberships_admitted(
+        @provider_boundary,
+        @provider_result,
+        @structural_types[..],
+        @domains[..],
+        @no_reqs[..],
+        @routes[..],
+        @type_cases[..],
+        @type_fields[..],
+        @path_segments[..],
+        @formals_empty_qual[..],
+        @formal_quals[..],
+        @empty_root_quals[..],
+        @projected_quals[..]
+    ));
+
+    // Positive twin 2: forwarded from an Owned formal carrying domain 12.
+    provider_boundary.formal_count = 1u64;
+    let forwarding_formals: [|entrypoints|::BoundaryFormalSpec; 1] = [|entrypoints|::BoundaryFormalSpec { access_kind: |entrypoints|::ACCESS_OWNED, structural_type: 400u64, qual_start: 0u64, qual_count: 1u64, proj_start: 0u64, proj_count: 0u64 }];
+    expect(|entrypoints|::boundary_result_memberships_admitted(
+        @provider_boundary,
+        @provider_result,
+        @structural_types[..],
+        @domains[..],
+        @no_reqs[..],
+        @routes[..],
+        @type_cases[..],
+        @type_fields[..],
+        @path_segments[..],
+        @forwarding_formals[..],
+        @formal_quals[..],
+        @empty_root_quals[..],
+        @projected_quals[..]
+    ));
+
+    // Negative twin: MutableBorrow formal must NOT forward projected qualification.
+    let mut_borrow_formals: [|entrypoints|::BoundaryFormalSpec; 1] = [|entrypoints|::BoundaryFormalSpec { access_kind: |entrypoints|::ACCESS_MUTABLE_BORROW, structural_type: 400u64, qual_start: 0u64, qual_count: 1u64, proj_start: 0u64, proj_count: 0u64 }];
+    expect(!|entrypoints|::boundary_result_memberships_admitted(
+        @provider_boundary,
+        @provider_result,
+        @structural_types[..],
+        @domains[..],
+        @no_reqs[..],
+        @routes[..],
+        @type_cases[..],
+        @type_fields[..],
+        @path_segments[..],
+        @mut_borrow_formals[..],
+        @formal_quals[..],
+        @empty_root_quals[..],
+        @projected_quals[..]
+    ));
 }

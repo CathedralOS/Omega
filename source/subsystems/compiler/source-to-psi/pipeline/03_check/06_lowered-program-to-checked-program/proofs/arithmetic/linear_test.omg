@@ -1356,3 +1356,62 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     );
     assert_condition(!short_seen_fail.succeeded);
 }
+
+public machine test_integer_math_equal_canonical_symmetry()
+    satisfies LinearArithmeticTests::run
+    crashes? Trap {
+    mutable nodes: [|linear_prover|::LinearExprNode; 4];
+    nodes[0u64] = |linear_prover|::LinearExprNode {
+        kind: |linear_prover|::LINEAR_EXPR_LITERAL,
+        carrier_kind: |linear_prover|::CARRIER_MATHEMATICAL,
+        target_carrier_kind: |linear_prover|::CARRIER_MATHEMATICAL,
+        source_bit_width: 0u64,
+        target_bit_width: 0u64,
+        literal_value: 8i64,
+        atom_symbol: 0u64,
+        left_child: 0u64,
+        right_child: 0u64,
+        is_scalar: false
+    };
+    nodes[1u64] = |linear_prover|::LinearExprNode {
+        kind: |linear_prover|::LINEAR_EXPR_ATOM,
+        carrier_kind: |linear_prover|::CARRIER_ADDRESS,
+        target_carrier_kind: |linear_prover|::CARRIER_ADDRESS,
+        source_bit_width: 64u64,
+        target_bit_width: 64u64,
+        literal_value: 0i64,
+        atom_symbol: 10u64,
+        left_child: 0u64,
+        right_child: 0u64,
+        is_scalar: false
+    };
+    nodes[2u64] = |linear_prover|::LinearExprNode {
+        kind: |linear_prover|::LINEAR_EXPR_ADD,
+        carrier_kind: |linear_prover|::CARRIER_MATHEMATICAL,
+        target_carrier_kind: |linear_prover|::CARRIER_MATHEMATICAL,
+        source_bit_width: 0u64,
+        target_bit_width: 0u64,
+        literal_value: 0i64,
+        atom_symbol: 0u64,
+        left_child: 1u64,
+        right_child: 0u64,
+        is_scalar: false
+    };
+    nodes[3u64] = nodes[2u64];
+
+    // Already canonical: literal(8) < add(atom(10), 8).
+    let already_ok: |linear_prover|::CanonicalMathEqualityPair = |linear_prover|::canonicalize_integer_math_equality_operands(@nodes[..], 4u64, 0u64, 2u64);
+    assert_condition(already_ok.valid && !already_ok.swapped && already_ok.left_index == 0u64 && already_ok.right_index == 2u64);
+
+    // Non-canonical: add(atom(10), 8) > literal(8) swaps to canonical (0, 2).
+    let flipped_ok: |linear_prover|::CanonicalMathEqualityPair = |linear_prover|::canonicalize_integer_math_equality_operands(@nodes[..], 4u64, 2u64, 0u64);
+    assert_condition(flipped_ok.valid && flipped_ok.swapped && flipped_ok.left_index == 0u64 && flipped_ok.right_index == 2u64);
+
+    // Structurally equal expressions preserve order without swapping.
+    let equal_ok: |linear_prover|::CanonicalMathEqualityPair = |linear_prover|::canonicalize_integer_math_equality_operands(@nodes[..], 4u64, 2u64, 3u64);
+    assert_condition(equal_ok.valid && !equal_ok.swapped && equal_ok.left_index == 2u64 && equal_ok.right_index == 3u64);
+
+    // Negative twin: out-of-bounds index fails closed.
+    let oob_fail: |linear_prover|::CanonicalMathEqualityPair = |linear_prover|::canonicalize_integer_math_equality_operands(@nodes[..], 4u64, 4u64, 0u64);
+    assert_condition(!oob_fail.valid);
+}

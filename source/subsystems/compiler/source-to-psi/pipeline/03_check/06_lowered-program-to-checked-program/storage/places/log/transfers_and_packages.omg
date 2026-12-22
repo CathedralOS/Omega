@@ -404,3 +404,234 @@ machine pair_record_fields_step(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// CoreResident (16 ops), CoreResidentPinnedFieldMut, CoreEach (25 ops) view
+// preservation & BackedRange descriptor rules (`log.rs` lines 1678-1767).
+// ---------------------------------------------------------------------------
+
+// Boundary execution kinds for borrowed descriptor preservation.
+public const BOUNDARY_EXEC_OTHER: u8 = 0u8;
+public const BOUNDARY_EXEC_ACCESS_VIEW: u8 = 1u8;
+public const BOUNDARY_EXEC_CORE_RESIDENT: u8 = 2u8;
+public const BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 3u8;
+public const BOUNDARY_EXEC_CORE_EACH: u8 = 4u8;
+
+// All 16 `CoreResidentOperation` tags (`0u8..=15u8`, matching `sealed_intrinsics.omg`).
+public const CORE_RESIDENT_INITIALIZE: u8 = 0u8;
+public const CORE_RESIDENT_INITIALIZE_PINNED: u8 = 1u8;
+public const CORE_RESIDENT_MOVE_OUT: u8 = 2u8;
+public const CORE_RESIDENT_DESTROY_TAKE: u8 = 3u8;
+public const CORE_RESIDENT_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_BORROW_PINNED_MUT: u8 = 6u8;
+public const CORE_RESIDENT_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_STACK_BACKING_OPEN: u8 = 8u8;
+public const CORE_RESIDENT_STACK_BACKING_CLOSE: u8 = 9u8;
+public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
+public const CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_ZERO_INITIALIZE: u8 = 13u8;
+public const CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
+public const CORE_RESIDENT_RELOCATE: u8 = 15u8;
+
+// All 25 `CoreEachOperation` tags (`0u8..=24u8`, matching `sealed_intrinsics.omg`).
+public const CORE_EACH_EMPTY_QUANTITY: u8 = 0u8;
+public const CORE_EACH_RETIRE_EMPTY_QUANTITY: u8 = 1u8;
+public const CORE_EACH_FROM_ONE_QUANTITY: u8 = 2u8;
+public const CORE_EACH_INTO_ONE_QUANTITY: u8 = 3u8;
+public const CORE_EACH_SPLIT_QUANTITY: u8 = 4u8;
+public const CORE_EACH_MERGE_QUANTITY: u8 = 5u8;
+public const CORE_EACH_EMPTY: u8 = 6u8;
+public const CORE_EACH_RETIRE_EMPTY: u8 = 7u8;
+public const CORE_EACH_FROM_ONE: u8 = 8u8;
+public const CORE_EACH_INTO_ONE: u8 = 9u8;
+public const CORE_EACH_SPLIT: u8 = 10u8;
+public const CORE_EACH_MERGE: u8 = 11u8;
+public const CORE_EACH_SHIFT_LEFT: u8 = 12u8;
+public const CORE_EACH_SHIFT_RIGHT: u8 = 13u8;
+public const CORE_EACH_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_SPARSE_EMPTY: u8 = 16u8;
+public const CORE_EACH_SPARSE_RETIRE_EMPTY: u8 = 17u8;
+public const CORE_EACH_SPARSE_FROM_ONE: u8 = 18u8;
+public const CORE_EACH_SPARSE_FROM_RANGE: u8 = 19u8;
+public const CORE_EACH_SPARSE_INTO_RANGE: u8 = 20u8;
+public const CORE_EACH_SPARSE_MERGE: u8 = 21u8;
+public const CORE_EACH_SPARSE_SPLIT_ONE: u8 = 22u8;
+public const CORE_EACH_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
+
+// Declaration identity classifications for `is_borrowed_descriptor_root`.
+public const DECL_IDENTITY_OTHER: u8 = 0u8;
+public const DECL_IDENTITY_TOOLCHAIN_BACKED_RANGE: u8 = 1u8;
+
+public const MAX_DESCRIPTOR_REF_HOPS: u64 = 8u64;
+
+public data DescriptorRootNode [copy] {
+    shape_kind: u64;
+    referent_type: u64;
+    declaration_identity_kind: u8;
+}
+
+// Exhaustive over all 16 `CoreResidentOperation` tags (`0u8..=15u8`); fails closed on unknown.
+public machine core_resident_op_preserves_borrowed_view(
+    resident_op: u8
+) -> bool8 {
+    match resident_op {
+        0u8 -> false,
+        1u8 -> false,
+        2u8 -> false,
+        3u8 -> false,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        8u8 -> false,
+        9u8 -> false,
+        10u8 -> true,
+        11u8 -> true,
+        12u8 -> false,
+        13u8 -> false,
+        14u8 -> false,
+        15u8 -> false,
+        _ -> false
+    }
+}
+
+// Exhaustive over all 25 `CoreEachOperation` tags (`0u8..=24u8`); fails closed on unknown.
+public machine core_each_op_preserves_borrowed_view(
+    each_op: u8
+) -> bool8 {
+    match each_op {
+        0u8 -> false,
+        1u8 -> false,
+        2u8 -> false,
+        3u8 -> false,
+        4u8 -> false,
+        5u8 -> false,
+        6u8 -> false,
+        7u8 -> false,
+        8u8 -> false,
+        9u8 -> false,
+        10u8 -> false,
+        11u8 -> false,
+        12u8 -> false,
+        13u8 -> false,
+        14u8 -> true,
+        15u8 -> true,
+        16u8 -> false,
+        17u8 -> false,
+        18u8 -> false,
+        19u8 -> false,
+        20u8 -> false,
+        21u8 -> false,
+        22u8 -> false,
+        23u8 -> true,
+        24u8 -> true,
+        _ -> false
+    }
+}
+
+public machine boundary_execution_is_core_view(
+    execution_kind: u8,
+    sub_op: u8
+) -> bool8 {
+    match execution_kind {
+        2u8 -> core_resident_op_preserves_borrowed_view(sub_op),
+        3u8 -> true,
+        4u8 -> core_each_op_preserves_borrowed_view(sub_op),
+        0u8 -> false,
+        1u8 -> false,
+        _ -> false
+    }
+}
+
+machine is_borrowed_descriptor_root_step(
+    current_type: u64,
+    descriptor_nodes: @[DescriptorRootNode],
+    remaining_hops: u64
+) -> bool8
+    terminates by remaining_hops {
+    match remaining_hops == 0u64 || current_type >= descriptor_nodes.length {
+        true -> false,
+        false -> {
+            let node: DescriptorRootNode = descriptor_nodes[current_type];
+            match node.shape_kind == SHAPE_REF {
+                true -> is_borrowed_descriptor_root_step(node.referent_type, descriptor_nodes, remaining_hops - 1u64),
+                false -> node.declaration_identity_kind == DECL_IDENTITY_TOOLCHAIN_BACKED_RANGE
+            }
+        }
+    }
+}
+
+// 1:1 port of `log.rs::Storage::is_borrowed_descriptor_root` (lines 1678-1694):
+// dereferences up to 8 `Reference` layers and accepts only `toolchain::BackedRange`.
+public machine is_borrowed_descriptor_root(
+    root_type: u64,
+    descriptor_nodes: @[DescriptorRootNode]
+) -> bool8 {
+    is_borrowed_descriptor_root_step(root_type, descriptor_nodes, MAX_DESCRIPTOR_REF_HOPS)
+}
+
+machine all_roots_backed_range_step(
+    root_types: @[u64],
+    descriptor_nodes: @[DescriptorRootNode],
+    root_index: u64
+) -> bool8
+    requires root_index <= root_types.length
+    terminates by root_types.length - root_index {
+    match root_index < root_types.length {
+        false -> true,
+        true ->
+            match is_borrowed_descriptor_root(root_types[root_index], descriptor_nodes) {
+                false -> false,
+                true -> all_roots_backed_range_step(root_types, descriptor_nodes, root_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `log.rs::Storage::operation_preserves_borrowed_extent_descriptor`
+// (lines 1696-1742).
+public machine operation_preserves_borrowed_extent_descriptor(
+    is_boundary_call: bool8,
+    execution_kind: u8,
+    sub_op: u8,
+    root_types: @[u64],
+    descriptor_nodes: @[DescriptorRootNode]
+) -> bool8 {
+    match !is_boundary_call || root_types.length == 0u64 {
+        true -> false,
+        false ->
+            match boundary_execution_is_core_view(execution_kind, sub_op) {
+                true -> true,
+                false ->
+                    match execution_kind == BOUNDARY_EXEC_ACCESS_VIEW {
+                        true -> all_roots_backed_range_step(root_types, descriptor_nodes, 0u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+// 1:1 port of `log.rs::Storage::result_preserves_borrowed_extent_descriptor`
+// (lines 1749-1766).
+public machine result_preserves_borrowed_extent_descriptor(
+    has_structural_result: bool8,
+    result_type: u64,
+    root_types: @[u64],
+    descriptor_nodes: @[DescriptorRootNode],
+    shape_nodes: @[TypeShapeNode],
+    field_edges: @[CompositeFieldEdge],
+    visited: @mutable [bool8],
+    stack: @mutable [u64]
+) -> bool8 {
+    match !has_structural_result || root_types.length == 0u64 {
+        true -> false,
+        false ->
+            match all_roots_backed_range_step(root_types, descriptor_nodes, 0u64) {
+                false -> false,
+                true -> type_cannot_mutate_extent_descriptor(result_type, shape_nodes, field_edges, visited, stack)
+            }
+    }
+}

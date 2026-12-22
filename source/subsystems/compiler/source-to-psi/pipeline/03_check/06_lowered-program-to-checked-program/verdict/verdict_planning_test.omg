@@ -202,4 +202,15 @@ public machine test_wired_verdict_checks_entrypoint()
     mutable large_tasks: [|vp|::WitnessTask; 2];
     let sched: |vp|::ScheduleCounts = |entrypoints|::verdict_schedule_witness_buckets(@counts[..], @mutable small_tasks[..], @mutable large_tasks[..]);
     expect_true(sched.small_count == 1u64 && sched.large_count == 1u64);
+
+    // Wired each_custody, IntegerMathRemainderZero, and CoreResident/CoreEach verdict facades.
+    expect_true(|entrypoints|::verdict_checks_each_custody_refusal(5u64, 17u64, 7u8).reason == 3u8);
+    expect_true(|entrypoints|::verdict_checks_each_custody_refusal(5u64, 17u64, 0u8).reason == 4u8);
+    expect_true(|entrypoints|::verdict_checks_proof_rule_supports_remapping(4u8));
+    expect_true(!|entrypoints|::verdict_checks_proof_rule_supports_remapping(5u8));
+    expect_true(|entrypoints|::verdict_checks_boundary_execution_admitted(2u8, 15u8));
+    expect_true(!|entrypoints|::verdict_checks_boundary_execution_admitted(2u8, 16u8));
+    expect_true(|entrypoints|::verdict_checks_boundary_execution_admitted(3u8, 0u8));
+    expect_true(|entrypoints|::verdict_checks_boundary_execution_admitted(4u8, 24u8));
+    expect_true(!|entrypoints|::verdict_checks_boundary_execution_admitted(4u8, 25u8));
 }

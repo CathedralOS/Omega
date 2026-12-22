@@ -223,6 +223,7 @@ public const PROOF_RULE_INTEGER_EXACT_ADD_DEFINITION_BOUND: u8 = 31u8;
 public const PROOF_RULE_INTEGER_EXACT_SUBTRACT_DEFINITION_BOUND: u8 = 32u8;
 public const PROOF_RULE_INTEGER_CAST_BOUND: u8 = 33u8;
 public const PROOF_RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS: u8 = 34u8;
+public const PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO: u8 = 35u8;
 
 // Transport mode selectors replacing Rust closures without dynamic dispatch.
 public const TRANSPORT_MODE_INSTANTIATION: u8 = 0u8;
@@ -3518,6 +3519,29 @@ data BuiltPropositionNode [copy] {
     counts: ArenaCounts;
 }
 
+// Mirrors `transport.rs:590-598`: canonicalizes symmetric `IntegerMathEqual`
+// operands to `mapped_left <= mapped_right` while preserving order relations.
+machine orient_math_proposition_node(
+    source_prop: PropositionNode,
+    dest_maths: @[IntegerMathTermNode],
+    left_index: u64,
+    right_index: u64
+) -> PropositionNode {
+    mutable built_prop: PropositionNode = source_prop;
+    let should_swap: bool8 = source_prop.kind == PROP_INT_MATH_EQUAL && compare_math_terms(dest_maths, left_index, dest_maths, right_index) == CMP_GREATER;
+    match should_swap {
+        true -> {
+            built_prop.left_index = right_index;
+            built_prop.right_index = left_index;
+        },
+        false -> {
+            built_prop.left_index = left_index;
+            built_prop.right_index = right_index;
+        }
+    };
+    built_prop
+}
+
 machine transport_build_proposition_node(
     policy: TransportPolicy,
     instantiation: @InstantiationState,
@@ -3851,16 +3875,17 @@ machine transport_build_proposition_node(
                                                         prop: source_prop,
                                                         counts: after_right_counts
                                                     },
-                                                true -> {
-                                                    mutable built_prop: PropositionNode = source_prop;
-                                                    built_prop.left_index = moved_left.result_node_index;
-                                                    built_prop.right_index = moved_right.result_node_index;
+                                                true ->
                                                     BuiltPropositionNode {
                                                         status: STATUS_OK,
-                                                        prop: built_prop,
+                                                        prop: orient_math_proposition_node(
+                                                            source_prop,
+                                                            @dest_maths[..],
+                                                            moved_left.result_node_index,
+                                                            moved_right.result_node_index
+                                                        ),
                                                         counts: after_right_counts
                                                     }
-                                                }
                                             }
                                         }
                                     }
@@ -4704,7 +4729,7 @@ machine proof_rule_has_child_list(
     rule_kind: u8
 ) -> bool8 {
     rule_kind == PROOF_RULE_VALUE_EQUALITY_TRANSPORT || rule_kind == PROOF_RULE_CONJUNCTION_INTRODUCTION || rule_kind == PROOF_RULE_IEEE_FLOAT_ORDER_CHAIN
-        || rule_kind == PROOF_RULE_FLOAT_MEANING_NORMALIZATION || rule_kind == PROOF_RULE_DISJUNCTION_ELIMINATION
+        || rule_kind == PROOF_RULE_FLOAT_MEANING_NORMALIZATION || rule_kind == PROOF_RULE_DISJUNCTION_ELIMINATION || rule_kind == PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO
 }
 
 machine lookup_explicit_assumption_step(

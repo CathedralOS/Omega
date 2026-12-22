@@ -29,3 +29,53 @@ public machine verdict_schedule_witness_buckets(
 ) -> |vp|::ScheduleCounts {
     |vp|::schedule_witness_buckets(block_counts, small, large)
 }
+
+public machine verdict_checks_each_custody_refusal(
+    machine_id: u64,
+    operation_id: u64,
+    custody_status: u8
+) -> |vc_verdict|::Refusal {
+    |vc_verdict|::each_custody_refusal(machine_id, operation_id, custody_status)
+}
+
+public machine verdict_checks_conclude_with_each_custody(
+    has_unsupported: bool8,
+    unsupported_machine: u64,
+    formations_count: u64,
+    violations_count: u64,
+    unestablished_count: u64,
+    each_custody_refusal_count: u64,
+    conflicts_count: u64,
+    exceeded_count: u64,
+    unproved: @[|vc_verdict|::UnprovedObligation],
+    unproved_count: u64,
+    filtered_out: @mutable [|vc_verdict|::UnprovedObligation]
+) -> |vc_verdict|::VerdictSummary
+    requires unproved_count <= unproved.length {
+    |vc_verdict|::conclude_verdict_with_each_custody(
+        has_unsupported,
+        unsupported_machine,
+        formations_count,
+        violations_count,
+        unestablished_count,
+        each_custody_refusal_count,
+        conflicts_count,
+        exceeded_count,
+        unproved,
+        unproved_count,
+        filtered_out
+    )
+}
+
+public machine verdict_checks_proof_rule_supports_remapping(
+    rule_kind: u8
+) -> bool8 {
+    |vc_verdict|::proof_rule_supports_premise_list_remapping(rule_kind)
+}
+
+public machine verdict_checks_boundary_execution_admitted(
+    execution_kind: u8,
+    sub_op: u8
+) -> bool8 {
+    |vc_verdict|::verdict_boundary_execution_admitted(execution_kind, sub_op)
+}

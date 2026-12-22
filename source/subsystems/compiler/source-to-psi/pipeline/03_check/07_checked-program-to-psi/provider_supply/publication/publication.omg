@@ -37,3 +37,18 @@ public machine binary_search_u32(
 ) -> bool8 {
     |validation|::binary_search_u32(sorted_values, value_count, needle)
 }
+
+public machine is_direct_compiler_primitive(
+    declaration: |validation|::BoundaryDeclarationRow
+) -> bool8 {
+    |validation|::is_direct_compiler_primitive(declaration)
+}
+
+public machine is_valid_direct_primitive_payload(
+    execution_mode: u8,
+    operation: u8,
+    primary_id: u64,
+    secondary_id: u64
+) -> bool8 {
+    |validation|::is_valid_direct_primitive_payload(execution_mode, operation, primary_id, secondary_id)
+}

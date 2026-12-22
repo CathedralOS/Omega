@@ -813,3 +813,112 @@ public machine test_reaching_entrypoints_wiring()
     assert_true(|ep|::reaching_current_extent(0u64, @crossed[..]));
     assert_true(!|ep|::reaching_current_extent(1u64, @crossed[..]));
 }
+
+public machine test_provider_call_values_reaching_supply_and_clobber_twins()
+    satisfies StorageReachingTests::run
+    crashes? Trap {
+    let call_values: [|prov|::CallValueEntry; 3] = [
+        |prov|::CallValueEntry { place_id: 10u64, value_id: 101u64 },
+        |prov|::CallValueEntry { place_id: 25u64, value_id: 202u64 },
+        |prov|::CallValueEntry { place_id: 40u64, value_id: 303u64 }
+    ];
+
+    // 1. Positive: provider call boundary detected for matching machine & interned place.
+    let boundary_ok: |prov|::ProviderBoundaryCheckInput = |prov|::ProviderBoundaryCheckInput {
+        observations_mode: |lat|::OBS_ALL,
+        has_single_exact_access_formation: true,
+        formation_machine_id: 7u64,
+        current_machine_id: 7u64,
+        has_interned_place: true,
+        interned_place_id: 25u64
+    };
+    assert_true(|ep|::reaching_has_provider_call_boundary(boundary_ok, @call_values[..]));
+
+    // Short-circuit guards let the ordinary walk run when provider boundary exists.
+    assert_true(!|ep|::reaching_should_short_circuit_provider_establishment(true, |lat|::INIT_NOT_ASKED, true, true));
+    assert_true(|ep|::reaching_should_short_circuit_provider_establishment(true, |lat|::INIT_LEAF, true, true));
+    assert_true(|ep|::reaching_should_short_circuit_provider_establishment(true, |lat|::INIT_NOT_ASKED, true, false));
+    assert_true(!|ep|::reaching_should_short_circuit_provider_unknown(|lat|::ASKED_CONTENTS, true, true));
+    assert_true(|ep|::reaching_should_short_circuit_provider_unknown(|lat|::ASKED_CONTENTS, true, false));
+
+    // Negative twins on boundary check: OBS_NONE, cross-machine, missing place.
+    let boundary_none_obs: |prov|::ProviderBoundaryCheckInput = |prov|::ProviderBoundaryCheckInput {
+        observations_mode: |lat|::OBS_NONE,
+        has_single_exact_access_formation: true,
+        formation_machine_id: 7u64,
+        current_machine_id: 7u64,
+        has_interned_place: true,
+        interned_place_id: 25u64
+    };
+    assert_true(!|ep|::reaching_has_provider_call_boundary(boundary_none_obs, @call_values[..]));
+
+    let boundary_other_machine: |prov|::ProviderBoundaryCheckInput = |prov|::ProviderBoundaryCheckInput {
+        observations_mode: |lat|::OBS_ALL,
+        has_single_exact_access_formation: true,
+        formation_machine_id: 8u64,
+        current_machine_id: 7u64,
+        has_interned_place: true,
+        interned_place_id: 25u64
+    };
+    assert_true(!|ep|::reaching_has_provider_call_boundary(boundary_other_machine, @call_values[..]));
+
+    // 2. Positive: unmodified provider referent supplies Supply::Boundary(202, depth=2).
+    let unmodified_input: |prov|::ProviderCallSupplyInput = |prov|::ProviderCallSupplyInput {
+        observations_mode: |lat|::OBS_ALL,
+        asked_kind: |lat|::ASKED_CONTENTS,
+        has_single_exact_access_formation: true,
+        formation_machine_id: 7u64,
+        current_machine_id: 7u64,
+        producer_operation_id: 50u64,
+        producer_block_id: 3u64,
+        producer_position: 4u64,
+        query_block_id: 3u64,
+        query_up_to: 8u64,
+        has_last_write: false,
+        last_write_position: 0u64,
+        last_write_operation_id: 0u64,
+        has_interned_place: true,
+        interned_place_id: 25u64,
+        leaf_segment_depth: 2u64
+    };
+    let supplied_ok: |prov|::ProviderCallSupplyResult = |ep|::reaching_resolve_provider_call_value_supply(unmodified_input, @call_values[..]);
+    assert_true(supplied_ok.supplied);
+    assert_true(supplied_ok.supply.kind == |lat|::SUPPLY_BOUNDARY && supplied_ok.supply.value_id == 202u64 && supplied_ok.supply.depth == 2u64);
+
+    // Same-position row from the producer operation itself is NOT a clobber.
+    mutable same_op_input: |prov|::ProviderCallSupplyInput = unmodified_input;
+    same_op_input.has_last_write = true;
+    same_op_input.last_write_position = 4u64;
+    same_op_input.last_write_operation_id = 50u64;
+    let supplied_same_op: |prov|::ProviderCallSupplyResult = |ep|::reaching_resolve_provider_call_value_supply(same_op_input, @call_values[..]);
+    assert_true(supplied_same_op.supplied && supplied_same_op.supply.value_id == 202u64);
+
+    // 3. Negative twin: intervening mutable write AFTER producer_position MUST refuse!
+    mutable clobbered_later: |prov|::ProviderCallSupplyInput = unmodified_input;
+    clobbered_later.has_last_write = true;
+    clobbered_later.last_write_position = 6u64;
+    clobbered_later.last_write_operation_id = 55u64;
+    let refused_later: |prov|::ProviderCallSupplyResult = |ep|::reaching_resolve_provider_call_value_supply(clobbered_later, @call_values[..]);
+    assert_true(!refused_later.supplied);
+
+    // 4. Negative twin: write at SAME position from DIFFERENT operation MUST refuse!
+    mutable clobbered_same_pos: |prov|::ProviderCallSupplyInput = unmodified_input;
+    clobbered_same_pos.has_last_write = true;
+    clobbered_same_pos.last_write_position = 4u64;
+    clobbered_same_pos.last_write_operation_id = 51u64;
+    let refused_same_pos: |prov|::ProviderCallSupplyResult = |ep|::reaching_resolve_provider_call_value_supply(clobbered_same_pos, @call_values[..]);
+    assert_true(!refused_same_pos.supplied);
+
+    // 5. Negative twins: wrong block, query before producer, or non-Contents query all refuse.
+    mutable wrong_block: |prov|::ProviderCallSupplyInput = unmodified_input;
+    wrong_block.query_block_id = 4u64;
+    assert_true(!|ep|::reaching_resolve_provider_call_value_supply(wrong_block, @call_values[..]).supplied);
+
+    mutable before_producer: |prov|::ProviderCallSupplyInput = unmodified_input;
+    before_producer.query_up_to = 3u64;
+    assert_true(!|ep|::reaching_resolve_provider_call_value_supply(before_producer, @call_values[..]).supplied);
+
+    mutable case_query: |prov|::ProviderCallSupplyInput = unmodified_input;
+    case_query.asked_kind = |lat|::ASKED_CASE;
+    assert_true(!|ep|::reaching_resolve_provider_call_value_supply(case_query, @call_values[..]).supplied);
+}

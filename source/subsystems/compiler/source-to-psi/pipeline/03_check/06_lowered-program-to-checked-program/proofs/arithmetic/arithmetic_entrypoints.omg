@@ -485,3 +485,12 @@ public machine arithmetic_isolate_offset_from_with_scratch(
     requires len <= nodes.length {
     |wd|::isolate_offset_from_with_scratch(nodes, len, term, subject, stack, steps, visited)
 }
+
+public machine arithmetic_prove_math_remainder_zero(
+    math_terms: @[|rg|::MrzMathTerm],
+    scalar_terms: @[|rg|::MrzScalarTerm],
+    facts: @[|rg|::MrzProposition],
+    goal: |rg|::MrzProposition
+) -> |rg|::MathRemainderZeroProofResult {
+    |rg|::prove_math_remainder_zero(math_terms, scalar_terms, facts, goal)
+}

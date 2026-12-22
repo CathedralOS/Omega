@@ -158,7 +158,7 @@ machine all_boundaries_discharged(
                 walk(workspace, target, count, index + 1, body, native + 1),
             index < workspace.input.boundary_machines.length && |boundary_calls|::is_host_process_exit_primitive(workspace.input.boundary_machines[index]) ->
                 walk(workspace, target, count, index + 1, body, native),
-            index < workspace.input.boundary_machines.length && |boundary_calls|::is_core_resident_primitive(workspace.input.boundary_machines[index]) ->
+            index < workspace.input.boundary_machines.length && |boundary_calls|::is_core_memory_primitive(workspace.input.boundary_machines[index]) ->
                 walk(workspace, target, count, index + 1, body, native),
             _ -> false
         }

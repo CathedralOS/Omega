@@ -130,3 +130,15 @@ public machine search_beyond_rules_with_scratch(
         pending
     )
 }
+
+public machine search_select_equal_strategy(
+    availability: |rch|::EqualSearchAvailability
+) -> u8 {
+    |rch|::select_equal_search_strategy(availability)
+}
+
+public machine search_select_integer_math_equal_strategy(
+    availability: |rch|::MathEqualSearchAvailability
+) -> u8 {
+    |rch|::select_integer_math_equal_search_strategy(availability)
+}

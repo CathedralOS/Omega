@@ -39,7 +39,6 @@ public const EXECUTION_HOSTED_PRIMITIVE: u8 = 1u8;
 public const EXECUTION_NUMERIC_PRIMITIVE: u8 = 2u8;
 public const EXECUTION_LAYOUT_TARGET_FACTS: u8 = 3u8;
 public const EXECUTION_ACCESS_VIEW: u8 = 7u8;
-public const EXECUTION_CORE_RESIDENT: u8 = 20u8;
 public const EXECUTION_OWNED_ACTIVATION: u8 = 13u8;
 public const EXECUTION_STATIC_INTERRUPT_INSTALL: u8 = 14u8;
 public const EXECUTION_STATIC_INTERRUPT_CONTEXT: u8 = 15u8;
@@ -47,6 +46,11 @@ public const EXECUTION_STATIC_INTERRUPT_BEGIN_COMPLETION: u8 = 16u8;
 public const EXECUTION_STATIC_INTERRUPT_FINISH_COMPLETION: u8 = 17u8;
 public const EXECUTION_STATIC_INTERRUPT_ARRIVAL_FRAME: u8 = 18u8;
 public const EXECUTION_OTHER_COMPILER: u8 = 19u8;
+public const EXECUTION_CORE_RESIDENT: u8 = 21u8;
+public const EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 22u8;
+public const EXECUTION_CORE_EACH: u8 = 23u8;
+public const EXECUTION_ALPHA_CONSOLE_READ_BYTE: u8 = 24u8;
+public const EXECUTION_ALPHA_CONSOLE_WRITE_BYTE: u8 = 25u8;
 
 // Unplanned boundary refusal reasons (matches `unplanned_boundary`).
 public const BOUNDARY_PLANNABLE: u8 = 0u8;
@@ -956,12 +960,44 @@ public machine check_unplanned_boundary(
     }
 }
 
-// Mirrors `is_direct_compiler_primitive`: classifies all 18 compiler-executed
-// primitive boundary execution modes.
+// Mirrors `is_direct_compiler_primitive` in `provider_supply/validation.rs`:
+// classifies active direct compiler-executed boundary execution modes explicitly
+// (failing closed on retired or unknown modes).
 public machine is_direct_compiler_primitive(
     declaration: BoundaryDeclarationRow
 ) -> bool8 {
-    declaration.has_callable_declaration && declaration.execution_mode >= EXECUTION_HOSTED_PRIMITIVE && declaration.execution_mode <= EXECUTION_STATIC_INTERRUPT_ARRIVAL_FRAME
+    let mode: u8 = declaration.execution_mode;
+    declaration.has_callable_declaration && (mode == EXECUTION_HOSTED_PRIMITIVE || mode == EXECUTION_NUMERIC_PRIMITIVE || mode == EXECUTION_LAYOUT_TARGET_FACTS
+        || mode == EXECUTION_ACCESS_VIEW || mode == EXECUTION_CORE_RESIDENT || mode == EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT || mode == EXECUTION_CORE_EACH
+        || mode == EXECUTION_OWNED_ACTIVATION || mode == EXECUTION_STATIC_INTERRUPT_INSTALL || mode == EXECUTION_STATIC_INTERRUPT_CONTEXT || mode == EXECUTION_STATIC_INTERRUPT_BEGIN_COMPLETION
+        || mode == EXECUTION_STATIC_INTERRUPT_FINISH_COMPLETION || mode == EXECUTION_STATIC_INTERRUPT_ARRIVAL_FRAME || mode == EXECUTION_ALPHA_CONSOLE_READ_BYTE
+        || mode == EXECUTION_ALPHA_CONSOLE_WRITE_BYTE)
+}
+
+// Validates the operation code and identity payloads of a direct compiler
+// primitive execution mode (`CoreResident` 0..=15, `CoreResidentPinnedFieldMut`
+// two non-zero IDs, `CoreEach` 0..=24, `HostedPrimitive`, `OwnedActivation`,
+// and payloadless direct primitives). Fails closed on retired/unknown modes.
+public machine is_valid_direct_primitive_payload(
+    execution_mode: u8,
+    operation: u8,
+    primary_id: u64,
+    secondary_id: u64
+) -> bool8 {
+    let no_ids: bool8 = primary_id == 0u64 && secondary_id == 0u64;
+    let payloadless_mode: bool8 = execution_mode == EXECUTION_NUMERIC_PRIMITIVE || execution_mode == EXECUTION_LAYOUT_TARGET_FACTS || execution_mode == EXECUTION_ACCESS_VIEW
+        || execution_mode == EXECUTION_STATIC_INTERRUPT_INSTALL || execution_mode == EXECUTION_STATIC_INTERRUPT_CONTEXT || execution_mode == EXECUTION_STATIC_INTERRUPT_BEGIN_COMPLETION
+        || execution_mode == EXECUTION_STATIC_INTERRUPT_FINISH_COMPLETION || execution_mode == EXECUTION_STATIC_INTERRUPT_ARRIVAL_FRAME || execution_mode == EXECUTION_ALPHA_CONSOLE_READ_BYTE
+        || execution_mode == EXECUTION_ALPHA_CONSOLE_WRITE_BYTE;
+    transition {
+        execution_mode == EXECUTION_CORE_RESIDENT -> operation <= 15u8 && no_ids,
+        execution_mode == EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT -> operation == 0u8 && primary_id != 0u64 && secondary_id != 0u64,
+        execution_mode == EXECUTION_CORE_EACH -> operation <= 24u8 && no_ids,
+        execution_mode == EXECUTION_HOSTED_PRIMITIVE -> operation == 0u8 && primary_id != 0u64 && secondary_id == 0u64,
+        execution_mode == EXECUTION_OWNED_ACTIVATION -> (operation == 0u8 || (operation >= 2u8 && operation <= 13u8)) && no_ids,
+        payloadless_mode -> operation == 0u8 && no_ids,
+        _ -> false
+    }
 }
 
 // Precomputes a dense O(1) lookup bitmap of compiler-generated accessor

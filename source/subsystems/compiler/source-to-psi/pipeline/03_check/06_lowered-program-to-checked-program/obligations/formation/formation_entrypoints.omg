@@ -80,3 +80,42 @@ public machine formation_validate_interval_set(
     requires count <= intervals.length {
     |proj|::validate_interval_set(intervals, count)
 }
+
+public machine formation_form_application_literal_equation(
+    application_id: u64,
+    carrier: |clauses|::ScalarCarrierKey,
+    rhs_kind: u8,
+    rhs_bits: u64,
+    equations: @mutable [|clauses|::FormedEquationFact],
+    equation_count: u64
+) -> |clauses|::FactFormationResult
+    requires equation_count <= equations.length
+    ensures result.equation_count <= equations.length {
+    |clauses|::form_application_literal_equation(application_id, carrier, rhs_kind, rhs_bits, equations, equation_count)
+}
+
+public machine formation_collect_divisor_layout_bounds(
+    catalog: @[|clauses|::ScalarApplicationCatalogRow],
+    divisor_nodes: @[|clauses|::DivisorMathNode],
+    scalar_nodes: @[|clauses|::EmbeddedScalarNode],
+    divisor_root: u64,
+    divisor_stack: @mutable [u64],
+    scalar_stack: @mutable [u64],
+    equations: @mutable [|clauses|::FormedEquationFact],
+    equation_count: u64,
+    max_steps: u64
+) -> |clauses|::DivisorFormationResult
+    requires equation_count <= equations.length
+    ensures result.equation_count <= equations.length {
+    |clauses|::collect_divisor_layout_bounds(
+        catalog,
+        divisor_nodes,
+        scalar_nodes,
+        divisor_root,
+        divisor_stack,
+        scalar_stack,
+        equations,
+        equation_count,
+        max_steps
+    )
+}

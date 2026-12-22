@@ -23,3 +23,429 @@ public machine known_in_namespace(
 ) -> bool8 {
     |vr|::in_namespace(fam, value_id)
 }
+
+// ============================================================================
+// ScalarTerm::Application == literal known-fact registration and discharge
+// (ported from `proofs/known/known.rs:1998-2061, 2403-2430`).
+// ============================================================================
+
+public const APP_RHS_OTHER: u8 = 0u8;
+public const APP_RHS_INTEGER_LITERAL: u8 = 1u8;
+public const APP_RHS_BOOLEAN_LITERAL: u8 = 2u8;
+public const APP_RHS_FLOAT_LITERAL: u8 = 3u8;
+
+public const NO_EQUATION_INDEX: u64 = 18446744073709551615u64;
+
+public data KnownScalarCarrier [copy] {
+    kind: u8;
+    bits: u64;
+    is_signed: bool8;
+    is_address: bool8;
+}
+
+public data KnownFactEquation [copy] {
+    is_application_equality: bool8;
+    application_id: u64;
+    carrier: KnownScalarCarrier;
+    rhs_kind: u8;
+    rhs_bits: u64;
+}
+
+public data ApplicationIndexEntry [copy] {
+    application_id: u64;
+    carrier: KnownScalarCarrier;
+    equation_index: u64;
+}
+
+public data RegisterApplicationResult [copy] {
+    registered: bool8;
+    equation_count: u64;
+}
+
+public data ApplicationIndexState [copy] {
+    entry_count: u64;
+    indexed_equations: u64;
+}
+
+public data ApplicationDischargeResult [copy] {
+    discharged: bool8;
+    equation_index: u64;
+    fact_index: u64;
+}
+
+public machine known_carrier_equals(
+    left_carrier: KnownScalarCarrier,
+    right_carrier: KnownScalarCarrier
+) -> bool8 {
+    left_carrier.kind == right_carrier.kind && left_carrier.bits == right_carrier.bits && left_carrier.is_signed == right_carrier.is_signed && left_carrier.is_address == right_carrier.is_address
+}
+
+public machine known_rhs_is_literal(
+    rhs_kind: u8
+) -> bool8 {
+    rhs_kind == APP_RHS_INTEGER_LITERAL || rhs_kind == APP_RHS_BOOLEAN_LITERAL || rhs_kind == APP_RHS_FLOAT_LITERAL
+}
+
+machine compare_u64_values(
+    left_value: u64,
+    right_value: u64
+) -> i8 {
+    transition {
+        left_value < right_value -> -1i8,
+        left_value > right_value -> 1i8,
+        _ -> 0i8
+    }
+}
+
+machine compare_bool8_values(
+    left_flag: bool8,
+    right_flag: bool8
+) -> i8 {
+    transition {
+        !left_flag && right_flag -> -1i8,
+        left_flag && !right_flag -> 1i8,
+        _ -> 0i8
+    }
+}
+
+machine compare_application_key(
+    left_app: u64,
+    left_carrier: KnownScalarCarrier,
+    right_app: u64,
+    right_carrier: KnownScalarCarrier
+) -> i8 {
+    transition {
+        left_app != right_app -> compare_u64_values(left_app, right_app),
+        left_carrier.kind != right_carrier.kind -> compare_u64_values(left_carrier.kind as u64, right_carrier.kind as u64),
+        left_carrier.bits != right_carrier.bits -> compare_u64_values(left_carrier.bits, right_carrier.bits),
+        left_carrier.is_signed != right_carrier.is_signed -> compare_bool8_values(left_carrier.is_signed, right_carrier.is_signed),
+        _ -> compare_bool8_values(left_carrier.is_address, right_carrier.is_address)
+    }
+}
+
+machine compare_index_entries(
+    left_entry: ApplicationIndexEntry,
+    right_entry: ApplicationIndexEntry
+) -> i8 {
+    let key_order: i8 = compare_application_key(left_entry.application_id, left_entry.carrier, right_entry.application_id, right_entry.carrier);
+    transition {
+        key_order != 0i8 -> key_order,
+        _ -> compare_u64_values(left_entry.equation_index, right_entry.equation_index)
+    }
+}
+
+machine equations_contain_application(
+    facts: @[KnownFactEquation],
+    equations: @[u64],
+    equation_count: u64,
+    application_id: u64,
+    carrier: KnownScalarCarrier,
+    cursor: u64
+) -> bool8
+    requires equation_count <= equations.length
+    requires cursor <= equation_count
+    terminates by equation_count - cursor {
+    transition cursor == equation_count {
+        true -> false,
+        false -> {
+            let fact_index: u64 = equations[cursor];
+            let matched: bool8 = match fact_index < facts.length {
+                false -> false,
+                true -> {
+                    let row: KnownFactEquation = facts[fact_index];
+                    row.is_application_equality && row.application_id == application_id && known_carrier_equals(row.carrier, carrier)
+                }
+            };
+            transition matched {
+                true -> true,
+                false -> equations_contain_application(facts, equations, equation_count, application_id, carrier, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `known.rs:2403-2430`: when a derived fact is
+// `ScalarTerm::Application { application, scalar_type } == literal`, appends
+// `derived_fact_index` to `equations` unless `(application, scalar_type)` already
+// has an equation in `equations[0..equation_count]`.
+public machine register_derived_application_literal(
+    facts: @[KnownFactEquation],
+    derived_fact_index: u64,
+    equations: @mutable [u64],
+    equation_count: u64
+) -> RegisterApplicationResult
+    requires equation_count <= equations.length
+    ensures result.equation_count <= equations.length {
+    transition derived_fact_index >= facts.length {
+        true -> RegisterApplicationResult { registered: false, equation_count: equation_count },
+        false -> {
+            let derived: KnownFactEquation = facts[derived_fact_index];
+            let eligible: bool8 = derived.is_application_equality && derived.application_id != 0u64 && known_rhs_is_literal(derived.rhs_kind);
+            transition {
+                !eligible -> RegisterApplicationResult { registered: false, equation_count: equation_count },
+                equations_contain_application(facts, @equations[..], equation_count, derived.application_id, derived.carrier, 0u64) ->
+                    RegisterApplicationResult { registered: false, equation_count: equation_count },
+                equation_count >= equations.length -> RegisterApplicationResult { registered: false, equation_count: equation_count },
+                _ -> {
+                    equations[equation_count] = derived_fact_index;
+                    RegisterApplicationResult { registered: true, equation_count: equation_count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine insert_sorted_entry_step(
+    entries: @mutable [ApplicationIndexEntry],
+    entry_index: u64
+)
+    requires entry_index < entries.length
+    terminates by entry_index {
+    transition entry_index == 0u64 {
+        true -> {},
+        false -> {
+            let prev_index: u64 = entry_index - 1u64;
+            let previous: ApplicationIndexEntry = entries[prev_index];
+            let current: ApplicationIndexEntry = entries[entry_index];
+            transition compare_index_entries(previous, current) == 1i8 {
+                false -> {},
+                true -> {
+                    entries[prev_index] = current;
+                    entries[entry_index] = previous;
+                    insert_sorted_entry_step(entries, prev_index)
+                }
+            }
+        }
+    }
+}
+
+machine sort_application_entries_step(
+    entries: @mutable [ApplicationIndexEntry],
+    entry_count: u64,
+    cursor: u64
+)
+    requires entry_count <= entries.length
+    requires cursor <= entry_count
+    terminates by entry_count - cursor {
+    transition cursor == entry_count {
+        true -> {},
+        false -> {
+            insert_sorted_entry_step(entries, cursor);
+            sort_application_entries_step(entries, entry_count, cursor + 1u64)
+        }
+    }
+}
+
+machine dedup_application_entries_step(
+    entries: @mutable [ApplicationIndexEntry],
+    entry_count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires entry_count <= entries.length
+    requires read_index <= entry_count
+    requires write_count > 0u64
+    requires write_count <= read_index
+    ensures result <= entry_count
+    terminates by entry_count - read_index {
+    transition read_index >= entry_count || write_count >= entry_count {
+        true -> write_count,
+        false -> {
+            let prior: ApplicationIndexEntry = entries[write_count - 1u64];
+            let candidate: ApplicationIndexEntry = entries[read_index];
+            let same_key: bool8 = compare_application_key(prior.application_id, prior.carrier, candidate.application_id, candidate.carrier) == 0i8;
+            transition same_key {
+                true -> dedup_application_entries_step(entries, entry_count, read_index + 1u64, write_count),
+                false -> {
+                    entries[write_count] = candidate;
+                    dedup_application_entries_step(entries, entry_count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine append_application_index_step(
+    facts: @[KnownFactEquation],
+    equations: @[u64],
+    equation_count: u64,
+    cursor: u64,
+    entries: @mutable [ApplicationIndexEntry],
+    entry_count: u64
+) -> u64
+    requires equation_count <= equations.length
+    requires cursor <= equation_count
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+    terminates by equation_count - cursor {
+    transition cursor == equation_count {
+        true -> entry_count,
+        false -> {
+            let fact_index: u64 = equations[cursor];
+            let next_count: u64 = match fact_index < facts.length && entry_count < entries.length {
+                false -> entry_count,
+                true -> {
+                    let row: KnownFactEquation = facts[fact_index];
+                    match row.is_application_equality && row.application_id != 0u64 {
+                        false -> entry_count,
+                        true -> {
+                            entries[entry_count] = ApplicationIndexEntry {
+                                application_id: row.application_id,
+                                carrier: row.carrier,
+                                equation_index: cursor
+                            };
+                            entry_count + 1u64
+                        }
+                    }
+                }
+            };
+            append_application_index_step(facts, equations, equation_count, cursor + 1u64, entries, next_count)
+        }
+    }
+}
+
+// Mirrors `known.rs:2003-2020`: incrementally indexes new application equations
+// in `equations[state.indexed_equations..equation_count]` into a sorted,
+// deduplicated `(application_id, carrier) -> earliest equation_index` cache.
+// Shorter prefixes do NOT rebuild or shrink `state.indexed_equations`.
+public machine update_application_index(
+    facts: @[KnownFactEquation],
+    equations: @[u64],
+    equation_count: u64,
+    state: ApplicationIndexState,
+    entries: @mutable [ApplicationIndexEntry]
+) -> ApplicationIndexState
+    requires equation_count <= equations.length
+    requires state.entry_count <= entries.length
+    ensures result.entry_count <= entries.length {
+    transition equation_count <= state.indexed_equations {
+        true -> state,
+        false -> {
+            let appended_count: u64 = append_application_index_step(facts, equations, equation_count, state.indexed_equations, entries, state.entry_count);
+            let final_count: u64 = match appended_count !=
+            state.entry_count && appended_count > 1u64 {
+                false -> appended_count, true -> {
+                    sort_application_entries_step(entries, appended_count, 1u64);
+                    dedup_application_entries_step(entries, appended_count, 1u64, 1u64)
+                }
+            }
+            ;
+            ApplicationIndexState { entry_count: final_count, indexed_equations: equation_count }
+        }
+    }
+}
+
+machine binary_search_application_entry(
+    entries: @[ApplicationIndexEntry],
+    low_index: u64,
+    remaining_span: u64,
+    application_id: u64,
+    carrier: KnownScalarCarrier
+) -> u64
+    requires low_index <= entries.length
+    requires remaining_span <= entries.length - low_index
+    terminates by remaining_span {
+    transition remaining_span == 0u64 {
+        true -> NO_EQUATION_INDEX,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span <= remaining_minus_one && half_span < entries.length - low_index {
+                false -> NO_EQUATION_INDEX,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let entry: ApplicationIndexEntry = entries[mid_index];
+                    let cmp: i8 = compare_application_key(entry.application_id, entry.carrier, application_id, carrier);
+                    transition {
+                        cmp == 0i8 -> entry.equation_index,
+                        cmp == -1i8 -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let right_span: u64 = remaining_minus_one - half_span;
+                            match next_low <= entries.length && right_span <= entries.length - next_low {
+                                true -> binary_search_application_entry(entries, next_low, right_span, application_id, carrier),
+                                false -> NO_EQUATION_INDEX
+                            }
+                        },
+                        _ -> binary_search_application_entry(entries, low_index, half_span, application_id, carrier)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `known.rs:2048-2061`: looks up `(application_id, carrier)` in the
+// sorted cache and returns its equation index ONLY when `equation_index < available_eq_len`
+// so reusing the cache on a shorter equation prefix never exposes later equations.
+public machine lookup_application_equation(
+    entries: @[ApplicationIndexEntry],
+    entry_count: u64,
+    available_eq_len: u64,
+    application_id: u64,
+    carrier: KnownScalarCarrier
+) -> u64
+    requires entry_count <= entries.length {
+    transition entry_count == 0u64 || available_eq_len == 0u64 || application_id == 0u64 {
+        true -> NO_EQUATION_INDEX,
+        false -> {
+            let found_eq: u64 = binary_search_application_entry(entries, 0u64, entry_count, application_id, carrier);
+            match found_eq < available_eq_len {
+                true -> found_eq,
+                false -> NO_EQUATION_INDEX
+            }
+        }
+    }
+}
+
+// Discharges a goal `ScalarTerm::Application(app, carrier) == literal` against
+// the indexed known-fact prefix, requiring exact carrier, RHS kind, and literal bits.
+public machine discharge_application_literal_goal(
+    facts: @[KnownFactEquation],
+    equations: @[u64],
+    available_eq_len: u64,
+    entries: @[ApplicationIndexEntry],
+    entry_count: u64,
+    application_id: u64,
+    carrier: KnownScalarCarrier,
+    goal_rhs_kind: u8,
+    goal_rhs_bits: u64
+) -> ApplicationDischargeResult
+    requires available_eq_len <= equations.length
+    requires entry_count <= entries.length {
+    let eq_index: u64 = lookup_application_equation(entries, entry_count, available_eq_len, application_id, carrier);
+    transition {
+        eq_index == NO_EQUATION_INDEX || eq_index >= available_eq_len || !known_rhs_is_literal(goal_rhs_kind) ->
+            ApplicationDischargeResult {
+                discharged: false,
+                equation_index: NO_EQUATION_INDEX,
+                fact_index: NO_EQUATION_INDEX
+            },
+        _ -> {
+            let fact_index: u64 = equations[eq_index];
+            transition fact_index >= facts.length {
+                true -> ApplicationDischargeResult {
+                        discharged: false,
+                        equation_index: NO_EQUATION_INDEX,
+                        fact_index: NO_EQUATION_INDEX
+                    },
+                false -> {
+                    let row: KnownFactEquation = facts[fact_index];
+                    let exact_match: bool8 = row.is_application_equality && row.application_id == application_id && known_carrier_equals(row.carrier, carrier)
+                        && row.rhs_kind == goal_rhs_kind && row.rhs_bits == goal_rhs_bits;
+                    match exact_match {
+                        true -> ApplicationDischargeResult {
+                                discharged: true,
+                                equation_index: eq_index,
+                                fact_index: fact_index
+                            },
+                        false -> ApplicationDischargeResult {
+                                discharged: false,
+                                equation_index: NO_EQUATION_INDEX,
+                                fact_index: NO_EQUATION_INDEX
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
