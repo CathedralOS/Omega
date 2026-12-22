@@ -6376,3 +6376,104 @@ public machine test_head_instantiation_and_uniform_parameters()
         )
     }
 }
+
+public machine test_dependent_elimination_checks_the_whole_rule()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 512];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_REFL, c0: 0, c1: 1, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
+    // The motive binds y : Two and p : Id Two Zero y.
+    terms[5] = |tw|::TermNode { tag: |tw|::TERM_ID, c0: 0, c1: 1, c2: 4, .. };
+    terms[6] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 5, c1: 0, .. };
+    terms[7] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 6, .. };
+    terms[8] = |tw|::TermNode { tag: |tw|::TERM_ID_ELIM, c0: 7, c1: 2, c2: 1, c3: 3, .. };
+    // CaseTwo with motive y => Id Two y y.
+    terms[9] = |tw|::TermNode { tag: |tw|::TERM_ID, c0: 0, c1: 4, c2: 4, .. };
+    terms[10] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 9, .. };
+    terms[11] = |tw|::TermNode { tag: |tw|::TERM_REFL, c0: 0, c1: 2, .. };
+    terms[12] = |tw|::TermNode { tag: |tw|::TERM_CASE_TWO, c0: 10, c1: 3, c2: 11, c3: 1, .. };
+    terms[13] = |tw|::TermNode { tag: |tw|::TERM_ID, c0: 0, c1: 1, c2: 1, .. };
+
+    terms[14] = |tw|::TermNode { tag: |tw|::TERM_SQUASH, c0: 0, .. };
+    terms[15] = |tw|::TermNode { tag: |tw|::TERM_SQUASH_INTRO, c0: 0, c1: 1, .. };
+    terms[16] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 15, .. };
+    terms[17] = |tw|::TermNode { tag: |tw|::TERM_SQUASH_ELIM, c0: 14, c1: 16, c2: 15, .. };
+    terms[18] = |tw|::TermNode { tag: |tw|::TERM_BOX, c0: 14, .. };
+    terms[19] = |tw|::TermNode { tag: |tw|::TERM_BOX_INTRO, c0: 14, c1: 15, .. };
+    terms[20] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 18, c1: 14, .. };
+    terms[21] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 14, c1: 4, .. };
+    terms[22] = |tw|::TermNode { tag: |tw|::TERM_BOX_ELIM, c0: 20, c1: 21, c2: 19, .. };
+    require_true(check(@mutable terms[..], 17, 14) == |tc|::TYPE_OK);
+    require_true(check(@mutable terms[..], 22, 14) == |tc|::TYPE_OK);
+    // Squash cannot reveal its witness at an ordinary type.
+    terms[17].c0 = 0;
+    terms[16].c1 = 4;
+    require_true(check(@mutable terms[..], 17, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    // Box may eliminate into either universe.
+    terms[20].c1 = 0;
+    terms[21].c1 = 1;
+    require_true(check(@mutable terms[..], 22, 0) == |tc|::TYPE_OK);
+    terms[22].c2 = 15;
+    require_true(check(@mutable terms[..], 22, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+
+    require_true(check(@mutable terms[..], 8, 0) == |tc|::TYPE_OK);
+    require_true(check(@mutable terms[..], 12, 13) == |tc|::TYPE_OK);
+    // Evaluation sees Zero, but the One branch must also type-check.
+    terms[12].c2 = 3;
+    require_true(check(@mutable terms[..], 12, 13) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    terms[8].c2 = 2;
+    require_true(check(@mutable terms[..], 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    terms[8].c2 = 1;
+    terms[8].c1 = 3;
+    require_true(check(@mutable terms[..], 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    terms[8].c1 = 2;
+    terms[5].c1 = 2;
+    require_true(check(@mutable terms[..], 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    terms[8].c0 = 10;
+    require_true(check(@mutable terms[..], 8, 0) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+
+    machine check(
+        terms: @mutable [|tw|::TermNode],
+        term: u32,
+        expected: u32
+    ) -> u8 {
+        mutable levels: [|lv|::LevelNode; 128];
+        let decls: [|tw|::SignatureEntry; 0] = [];
+        let empty: [u32; 0] = [];
+        mutable ctx: [u32; 16];
+        mutable frames: [|tc|::JudgmentFrame; 64];
+        mutable apps: [|delta|::Application; 32];
+        mutable visits: [|seq_eq|::PairVisit; 64];
+        mutable slots: [|rm|::RemapSlot; 64];
+        mutable work: [|tw|::RemapFrame; 64];
+        mutable args: [u32; 16];
+        mutable levels_work: [|lv|::LevelVisit; 32];
+        mutable params: [|lv|::NormalParameter; 32];
+        let outcome: |tc|::JudgmentResult = |tc|::drive_judgment(
+            terms,
+            23,
+            @mutable levels[..],
+            0,
+            @decls[..],
+            @empty[..],
+            0,
+            |tc|::Judgment::Check { term: term, expected: expected },
+            |tw|::budget_default(),
+            @mutable ctx[..],
+            @mutable frames[..],
+            @mutable apps[..],
+            @mutable visits[..],
+            @mutable slots[..],
+            @mutable work[..],
+            @mutable args[..],
+            1024,
+            @mutable levels_work[..],
+            @mutable params[..]
+        );
+        outcome.status
+    }
+}
