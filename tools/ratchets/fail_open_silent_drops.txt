@@ -714,7 +714,6 @@
 1 source/subsystems/compiler/source-to-psi/driver/compile_product/policy/root_bindings_and_authored_defaults/imported_member.omg
 2 source/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_choices/provider_choices.omg
 7 source/subsystems/compiler/source-to-psi/driver/source_batch/entry/entry_plan.omg
-1 source/subsystems/compiler/source-to-psi/driver/source_batch/entry/entry_storage.omg
 5 source/subsystems/compiler/source-to-psi/driver/source_batch/lower_source_batch.omg
 7 source/subsystems/compiler/source-to-psi/driver/source_batch/prepare_source_batch.omg
 6 source/subsystems/compiler/source-to-psi/driver/source_batch/resolve_source_batch.omg
