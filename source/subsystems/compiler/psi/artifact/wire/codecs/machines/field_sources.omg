@@ -194,6 +194,12 @@ machine walk(
                         _ -> walk(table, body, args, ops, write.right, write.constant_high +| field, block, end - 1, remaining - 1)
                     }
                 },
+                write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE && write.left == place && write.constant != 0 -> {
+                    transition field < write.constant {
+                        true -> walk(table, body, args, ops, write.right, write.constant_high +| field, block, end - 1, remaining - 1),
+                        false -> invalid
+                    }
+                },
                 (write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT) && write.left == place ->
                     walk(table, body, args, ops, write.right, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) && write.record_result.place == place && field < write.returned.count && field < write.record_result.count ->

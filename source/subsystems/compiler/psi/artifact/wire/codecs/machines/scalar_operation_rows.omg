@@ -398,11 +398,13 @@ public machine read_operands(
             pos.offset = reader.offset;
             op.left = produced.prefix.slot_id;
             op.right = source.place;
-            status == |err|::CODEC_OK && home.live && home.extent == 0 && home.count != 0 && home.case_count == 0 && |local_records|::transfer(
-                locals,
-                op.left,
-                @source
-            )
+            let moved: |local_records|::TransferResult = match status == |err|::CODEC_OK && home.live && home.extent == 0 && home.count != 0 && home.case_count == 0 {
+                true -> |local_records|::transfer_member(locals, op.left, @source),
+                false -> |local_records|::TransferResult { .. }
+            };
+            op.constant = moved.width;
+            op.constant_high = moved.first;
+            moved.ok
         },
         |scalar|::case_constructor(op.kind) -> {
             locals.ordered = locals.ordered || !entry;
@@ -413,7 +415,7 @@ public machine read_operands(
             let base: u64 = op.argument_start;
             transition {
                 !home.live || !id.ok || id.value == 0 || row.case_id != id.value || !count.ok || (count.value as u64) != row.count -> false,
-                row.place_start < home.first || base > arguments.length || row.count > arguments.length - base -> false,
+                row.place_start < home.first || base > arguments.length || row.width > arguments.length - base -> false,
                 _ -> {
                     op.left = produced.prefix.slot_id;
                     op.right = id.value;
@@ -421,7 +423,7 @@ public machine read_operands(
                     // separately from the selected payload offset.
                     op.constant = home.count;
                     op.constant_high = row.place_start - home.first;
-                    |initializers|::read_initializers(bytes, pos, locals, records, op, row.place_start, @mutable arguments[..base + row.count], row.count)
+                    |initializers|::read_initializers(bytes, pos, locals, records, op, row.place_start, @mutable arguments[..base + row.width], row.count)
                         && |local_records|::bind_case(locals, op.left, id.value)
                 }
             }
@@ -550,6 +552,13 @@ public machine read_operands(
                     op.kind = |structural|::OP_ESTABLISH_RECORD;
                     op.argument_count = 1;
                     home.count == 1 && |block_rows|::read_arguments(bytes, pos, arguments, op.argument_start, 1) && |row_fields|::byte_is(bytes, pos, 0)
+                },
+                home.zero_sized -> {
+                    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+                    op.kind = |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+                    op.constant = 1;
+                    op.argument_count = 0;
+                    home.count == 1 && count.ok && count.value == 0
                 },
                 _ -> {
                     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);

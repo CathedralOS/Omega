@@ -120,7 +120,7 @@ machine check_payload_store(
     locals.case_count = 2;
     locals.copies = |sets|::single(1);
     locals.cases[0] = |homes|::CaseFields { case_id: 1, bit: 1, .. };
-    locals.cases[1] = |homes|::CaseFields { case_id: 2, bit: 2, place_start: 4, count: 1 };
+    locals.cases[1] = |homes|::CaseFields { case_id: 2, bit: 2, place_start: 4, count: 1, width: 1 };
     locals.slots[0] = |homes|::Place {
         live: true,
         first: 3,
@@ -439,31 +439,7 @@ public machine test_boolean_contracts_keep_the_declared_carrier()
     satisfies ScalarRequirementsTests::run
     crashes? Trap {
     mutable wire: [u8; 25] = [
-        1,
-        0,
-        0,
-        0,
-        4,
-        1,
-        0,
-        0,
-        0,
-        1,
-        1,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1,
-        1,
-        0,
-        0,
-        0,
-        2,
-        1
+        1, 0, 0, 0, 4, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 2, 1
     ];
     mutable locals: |homes|::Locals;
     let goal: |conditions|::Comparison = read(@wire[..], @locals);
@@ -488,43 +464,7 @@ public machine test_boolean_contracts_keep_the_declared_carrier()
     |fixtures|::require_true(read(@wire[..], @locals).relation == 0);
 
     let field: [u8; 37] = [
-        1,
-        0,
-        0,
-        0,
-        4,
-        1,
-        0,
-        0,
-        0,
-        2,
-        1,
-        1,
-        0,
-        0,
-        0,
-        34,
-        1,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        1,
-        1,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0
+        1, 0, 0, 0, 4, 1, 0, 0, 0, 2, 1, 1, 0, 0, 0, 34, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0
     ];
     locals.count = 1;
     locals.parameter_fields = 1;
@@ -658,52 +598,7 @@ public machine test_mathematical_order_preserves_the_index_carrier()
     satisfies ScalarRequirementsTests::run
     crashes? Trap {
     mutable wire: [u8; 46] = [
-        1,
-        0,
-        0,
-        0,
-        15,
-        1,
-        0,
-        0,
-        0,
-        2,
-        2,
-        32,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        7,
-        1,
-        0,
-        0,
-        0,
-        36,
-        1,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        2,
-        64,
-        0
+        1, 0, 0, 0, 15, 1, 0, 0, 0, 2, 2, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 1, 0, 0, 0, 36, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 64, 0
     ];
     mutable locals: |homes|::Locals;
     locals.count = 1;

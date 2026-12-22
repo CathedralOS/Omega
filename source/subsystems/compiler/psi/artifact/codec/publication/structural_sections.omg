@@ -447,18 +447,11 @@ machine write_native_layouts(
             true -> written,
             _ -> {
                 let idx: u64 = first + offset;
-                transition {
-                    input.structural_fields[idx].relevance == |sfield|::TAG_RELEVANCE_ERASED ->
-                        collect_record_fields(input, scratch, first, count, offset + 1u64, written, out),
-                    written < out.length -> {
-                        out[written] = |layout|::NativeNominalField {
-                            field_id: input.structural_fields[idx].id,
-                            declaration_identity: scratch.structural_field_id_idx[idx]
-                        };
-                        collect_record_fields(input, scratch, first, count, offset + 1u64, written + 1u64, out)
-                    },
-                    _ -> written
-                }
+                out[written] = |layout|::NativeNominalField {
+                    field_id: input.structural_fields[idx].id,
+                    declaration_identity: scratch.structural_field_id_idx[idx]
+                };
+                collect_record_fields(input, scratch, first, count, offset + 1u64, written + 1u64, out)
             }
         }
     }

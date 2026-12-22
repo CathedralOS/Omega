@@ -189,7 +189,13 @@ public machine test_sum_payload_needs_one_surviving_case_on_every_incoming_edge(
     };
     locals.cases[61] = |homes|::CaseFields { case_id: 51, bit: 1u64 << 61, .. };
     locals.cases[62] = |homes|::CaseFields { case_id: 73, bit: 1u64 << 62, .. };
-    locals.cases[63] = |homes|::CaseFields { case_id: 19, bit: 1u64 << 63, place_start: 1, count: 1 };
+    locals.cases[63] = |homes|::CaseFields {
+        case_id: 19,
+        bit: 1u64 << 63,
+        place_start: 1,
+        count: 1,
+        width: 1
+    };
     locals.member_count = 1;
     locals.members[0] = |homes|::Member { id: 83, first: 1, width: 1, next: 1, .. };
     locals.first_member[1] = 0;
@@ -661,9 +667,9 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     locals.case_count = 4;
     locals.copies = |sets|::set(|sets|::single(1), 2, true);
     locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
-    locals.cases[1] = |homes|::CaseFields { case_id: 8, bit: 2, place_start: 1, count: 1 };
+    locals.cases[1] = |homes|::CaseFields { case_id: 8, bit: 2, place_start: 1, count: 1, width: 1 };
     locals.cases[2] = |homes|::CaseFields { case_id: 7, bit: 4, .. };
-    locals.cases[3] = |homes|::CaseFields { case_id: 8, bit: 8, place_start: 3, count: 1 };
+    locals.cases[3] = |homes|::CaseFields { case_id: 8, bit: 8, place_start: 3, count: 1, width: 1 };
     locals.slots[0] = |homes|::Place {
         live: true,
         storage: 17,
@@ -755,7 +761,7 @@ public machine test_case_requirement_selects_only_a_declared_by_value_parameter(
     locals.case_count = 2;
     locals.copies = |sets|::single(1);
     locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
-    locals.cases[1] = |homes|::CaseFields { case_id: 8, bit: 2, place_start: 1, count: 1 };
+    locals.cases[1] = |homes|::CaseFields { case_id: 8, bit: 2, place_start: 1, count: 1, width: 1 };
     locals.slots[0] = |homes|::Place {
         live: true,
         count: 2,
@@ -873,4 +879,101 @@ public machine test_linear_place_moves_and_refuses_discard_root()
     pos.offset = 0;
     let discarded_affine: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false);
     |fixtures|::require_true(discarded_affine.ok && |sets|::empty(discarded_affine.roots));
+}
+
+public machine test_projected_move_transfer_member_and_plain_linear_retire_twins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    // 1. Projected nested-record move (`transfer_member`) positive and fail-closed negative twins.
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.member_count = 3;
+    locals.first_member[0] = 0;
+    locals.first_member[1] = 1;
+    locals.members[0] = |homes|::Member { id: 1, identity: 11, first: 0, width: 1, next: 1, .. };
+    locals.members[1] = |homes|::Member {
+        id: 2,
+        identity: 12,
+        storage: 20,
+        first: 1,
+        width: 2,
+        next: 3,
+        child: 2,
+        nested: true
+    };
+    locals.members[2] = |homes|::Member { id: 3, identity: 13, first: 1, width: 2, next: 3, .. };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 10,
+        first: 0,
+        count: 3,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        order: 1,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        storage: 20,
+        first: 1,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        order: 2,
+        ..
+    };
+    locals.roots = |sets|::set(|sets|::single(1), 2, true);
+
+    mutable arg: |operands|::StructuralArgument;
+    arg.place = 1;
+    arg.access = |tags|::ACCESS_OWNED;
+    arg.path.len = 1;
+    arg.path.segments[0].tag = |places|::SEG_FIELD;
+    arg.path.segments[0].field_index = 12;
+
+    // Negative twin: shared borrow cannot transfer a projected linear member.
+    arg.access = |tags|::ACCESS_SHARED_BORROW;
+    |fixtures|::require_true(!|homes|::transfer_member(@mutable locals, 2, @arg).ok);
+    // Negative twin: mismatched destination storage fails closed.
+    arg.access = |tags|::ACCESS_OWNED;
+    locals.slots[1].storage = 99;
+    |fixtures|::require_true(!|homes|::transfer_member(@mutable locals, 2, @arg).ok);
+    // Positive twin: owned projected move transfers exact member offset/width and consumes source.
+    locals.slots[1].storage = 20;
+    let moved: |homes|::TransferResult = |homes|::transfer_member(@mutable locals, 2, @arg);
+    |fixtures|::require_true(moved.ok && moved.first == 1 && moved.width == 2 && !|sets|::contains (locals.roots, 1));
+    // Negative twin: moving again from consumed source fails closed.
+    |fixtures|::require_true(!|homes|::transfer_member(@mutable locals, 2, @arg).ok);
+
+    // 2. Plain linear RetireHome (tag 4) accepts flat scalar linear home, refuses nested linear home.
+    mutable plain_locals: |homes|::Locals;
+    plain_locals.count = 1;
+    plain_locals.member_count = 2;
+    plain_locals.first_member[0] = 0;
+    plain_locals.members[0] = |homes|::Member { id: 1, identity: 21, first: 0, width: 1, next: 1, .. };
+    plain_locals.members[1] = |homes|::Member { id: 2, identity: 22, first: 1, width: 1, next: 2, .. };
+    plain_locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 30,
+        first: 0,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        order: 1,
+        ..
+    };
+    plain_locals.roots = |sets|::single(1);
+    plain_locals.plain = plain_locals.roots;
+    mutable retire_action: [u8; 9];
+    retire_action[0] = |operands|::TAG_CLEANUP_RETIRE_HOME;
+    retire_action[1] = 1;
+    mutable pos: |cursor|::Cursor;
+
+    // Negative twin: nested linear member refuses plain RetireHome.
+    plain_locals.members[1].nested = true;
+    let nested_retire: |homes|::RemainingRoots = |homes|::cleanup(@retire_action[..], @mutable pos, @mutable plain_locals, 1, false);
+    |fixtures|::require_true(!nested_retire.ok);
+
+    // Positive twin: flat scalar linear home retires cleanly via RetireHome.
+    plain_locals.members[1].nested = false;
+    pos.offset = 0;
+    let flat_retire: |homes|::RemainingRoots = |homes|::cleanup(@retire_action[..], @mutable pos, @mutable plain_locals, 1, false);
+    |fixtures|::require_true(flat_retire.ok && |sets|::empty(flat_retire.roots));
 }

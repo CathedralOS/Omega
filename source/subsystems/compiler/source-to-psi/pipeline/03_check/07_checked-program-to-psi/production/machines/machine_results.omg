@@ -32,7 +32,8 @@ public machine describe(
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Shape {
-    let uninhabited: bool8 = |storage|::is_uninhabited(typed, program, ty);
+    let erased: bool8 = |types|::is_erased_data_type(typed, ty);
+    let uninhabited: bool8 = |storage|::is_uninhabited(typed, program, ty) || erased;
     let carrier: |scalar|::ScalarType = match uninhabited {
         true -> |scalar|::unit_result_type(),
         false -> |storage|::scalar_type_for_type_id(typed, ty)
@@ -47,6 +48,7 @@ public machine describe(
         target
     ) == |types|::TY_KIND_ARRAY;
     transition {
+        erased -> plain,
         reference && |views|::shared_bytes(@typed.pool, ty) -> {
             let id: u64 = |views|::declare(@typed.pool, ty, @mutable map.ids[..], input);
             transition id == 0 {

@@ -6,6 +6,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 public const MAX_TYPES: u64 = 65535u64;
 public const MAX_TYPE_ARGS: u64 = 131072u64;
 public const MAX_BUILD_SELECTIONS: u64 = 4096u64;
+public const MAX_ERASED_DATA: u64 = 256u64;
 
 public const MAX_SYMBOLS: u64 = 1310720u64;
 public const TYPE_NONE: u32 = 0u32;
@@ -194,6 +195,52 @@ public data LoweredTypes {
     variant_owner: [u32; MAX_SYMBOLS];
     variant_arity: [u32; MAX_SYMBOLS];
     domain_predicates: [DomainPredicate; MAX_SYMBOLS];
+    erased_data: [u32; MAX_ERASED_DATA];
+    erased_data_count: u64;
+}
+
+public machine is_erased_data_symbol(
+    facts: @LoweredTypes,
+    data_symbol: u32
+) -> bool8 {
+    match data_symbol == 0u32 {
+        true -> false,
+        false -> {
+            let limit: u64 = match facts.erased_data_count <= facts.erased_data.length {
+                true -> facts.erased_data_count,
+                false -> facts.erased_data.length
+            };
+            scan_erased(@facts.erased_data[..], data_symbol, 0u64, limit)
+        }
+    }
+
+    machine scan_erased(
+        items: @[u32],
+        target: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires limit <= items.length && index <= limit
+        terminates by limit - index {
+        transition {
+            index == limit -> false,
+            items[index] == target -> true,
+            _ -> scan_erased(items, target, index + 1u64, limit)
+        }
+    }
+}
+
+public machine is_erased_data_type(
+    facts: @LoweredTypes,
+    type_id: u32
+) -> bool8 {
+    let carrier: u32 = reference_carrier(@facts.pool, type_id);
+    let kind: u8 = type_kind(@facts.pool, carrier);
+    match {
+        kind == TY_KIND_MATHEMATICAL_SORT || kind == TY_KIND_MATHEMATICAL_INTEGER -> true,
+        kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE -> is_erased_data_symbol(facts, type_data_a(@facts.pool, carrier)),
+        _ -> false
+    }
 }
 
 // A lifetime-only application has a nominal receiver but no entries

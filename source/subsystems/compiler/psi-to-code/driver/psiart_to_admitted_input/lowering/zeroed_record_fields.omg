@@ -2844,10 +2844,19 @@ public machine lower(
             FieldStep { ok: ok, next_dest: cursor }
         },
         |body|::local_move(op.kind) -> {
-            FieldStep {
-                ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0 && (op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
-                    || move_fields(locals, op.right, op.left)),
-                next_dest: dest
+            transition op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE && op.constant != 0 {
+                true -> {
+                    mutable cursor: u64 = dest;
+                    let ok: bool8 = unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0 && establish(locals, op.left, op.constant)
+                        && copy_record(locals, @mutable out_input.operations[..], @mutable cursor, op.left, op.right, 0, op.constant_high, op.constant, 0);
+                    FieldStep { ok: ok, next_dest: cursor }
+                },
+                false ->
+                    FieldStep {
+                        ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0 && (op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
+                            || move_fields(locals, op.right, op.left)),
+                        next_dest: dest
+                    }
             }
         },
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |ir|::SCALAR_TYPE_BOOL ->

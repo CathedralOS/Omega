@@ -481,11 +481,84 @@ machine discard_result(
                     let home: |codec|::PublishedStructOpResult = input.struct_op_results[result];
                     let id: u64 = home.structural_type;
                     transition {
-                        home.multiplicity != |tags|::MULTIPLICITY_AFFINE -> true,
+                        home.multiplicity != |tags|::MULTIPLICITY_AFFINE && home.multiplicity != |tags|::MULTIPLICITY_LINEAR -> true,
                         id == 0 || id > input.structural_type_count || id > input.structural_types.length || home.place_id == 0 -> false,
                         returned == home.place_id || transferred(input, home.place_id, 0, input.struct_arg_count) -> true,
                         _ -> discard_root(input, home.place_id, id, home.multiplicity)
                     }
+                }
+            }
+        }
+    }
+}
+
+machine all_fields_erased(
+    input: @|codec|::CanonicalPublishInput,
+    id: u64,
+    fuel: u64
+) -> bool8
+    terminates by fuel {
+    transition {
+        fuel == 0 || id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
+        _ -> {
+            let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
+            ty.id == id && ty.shape_tag == |types|::TAG_RECORD_PACKED && scan_erased(input, ty.first_field, ty.field_count, fuel)
+        }
+    }
+
+    machine scan_erased(
+        input: @|codec|::CanonicalPublishInput,
+        first: u64,
+        remaining: u64,
+        fuel: u64
+    ) -> bool8
+        terminates by remaining {
+        let at: u64 = (first +| remaining) -| 1;
+        transition {
+            remaining == 0 -> true,
+            at >= input.structural_field_count || at >= input.structural_fields.length -> false,
+            input.structural_fields[at].relevance == |fields|::TAG_RELEVANCE_ERASED -> scan_erased(input, first, remaining - 1, fuel),
+            _ -> false
+        }
+    }
+}
+
+machine plain_linear_retirable(
+    input: @|codec|::CanonicalPublishInput,
+    id: u64
+) -> bool8 {
+    transition {
+        id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
+        _ -> {
+            let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
+            ty.id == id && ty.shape_tag == |types|::TAG_RECORD_PACKED && scan_fields(input, ty.first_field, ty.field_count)
+        }
+    }
+
+    machine scan_fields(
+        input: @|codec|::CanonicalPublishInput,
+        first: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let at: u64 = (first +| remaining) -| 1;
+        transition {
+            remaining == 0 -> true,
+            at >= input.structural_field_count || at >= input.structural_fields.length -> false,
+            _ -> {
+                let field: |codec|::PublishedStructuralField = input.structural_fields[at];
+                let ok: bool8 = match {
+                    field.relevance == |fields|::TAG_RELEVANCE_ERASED -> true,
+                    _ ->
+                        match field.field_type {
+                            |fields|::FieldType::Scalar { .. } -> true,
+                            |fields|::FieldType::Structural { type_id } -> all_fields_erased(input, type_id, 4),
+                            _ -> false
+                        }
+                };
+                transition ok {
+                    true -> scan_fields(input, first, remaining - 1),
+                    false -> false
                 }
             }
         }
@@ -500,8 +573,18 @@ machine discard_root(
 ) -> bool8 {
     let at: u64 = input.cleanup_action_count;
     transition {
-        multiplicity != |tags|::MULTIPLICITY_AFFINE -> true,
+        multiplicity != |tags|::MULTIPLICITY_AFFINE && multiplicity != |tags|::MULTIPLICITY_LINEAR -> true,
         place == 0 || id == 0 || id > input.structural_types.length || id > input.structural_type_count -> false,
+        multiplicity == |tags|::MULTIPLICITY_LINEAR -> {
+            transition !plain_linear_retirable(input, id) || at >= input.cleanup_actions.length {
+                true -> false,
+                false -> {
+                    input.cleanup_actions[at] = |codec|::PublishedCleanupAction { tag: 4, place_id: place, .. };
+                    input.cleanup_action_count = at + 1;
+                    true
+                }
+            }
+        },
         _ -> {
             let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
             transition {
@@ -621,7 +704,8 @@ machine complement(
             let prefix: |codec|::PublishedPathSeg = input.path_segs[at];
             let index: u64 = prefix.u64_a -| 1;
             transition {
-                parent.id != id || parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || !parent.no_code_affine_cleanup || !parent.descriptor_cleanup ->
+                parent.id != id -> false,
+                parent.multiplicity != |tags|::MULTIPLICITY_LINEAR && (parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || !parent.no_code_affine_cleanup || !parent.descriptor_cleanup) ->
                     false,
                 input.path_segs[leaf].tag != |tags|::SEG_FIELD -> false,
                 moved.seg_count == 1 ->
@@ -665,11 +749,15 @@ machine siblings(
         input.structural_fields[at].id == selected -> siblings(input, moved, selected, first, remaining - 1),
         _ -> {
             let field: |codec|::PublishedStructuralField = input.structural_fields[at];
-            let ok: bool8 = match field.field_type {
-                |fields|::FieldType::Scalar { .. } -> true,
-                |fields|::FieldType::Structural { type_id } -> |codec|::push_residual(input, moved, field.id, type_id),
-                |fields|::FieldType::ByteSequence { .. } -> |codec|::push_residual(input, moved, field.id, field.inline_carrier),
-                _ -> false
+            let ok: bool8 = match field.relevance == |fields|::TAG_RELEVANCE_ERASED {
+                true -> true,
+                false ->
+                    match field.field_type {
+                        |fields|::FieldType::Scalar { .. } -> true,
+                        |fields|::FieldType::Structural { type_id } -> |codec|::push_residual(input, moved, field.id, type_id),
+                        |fields|::FieldType::ByteSequence { .. } -> |codec|::push_residual(input, moved, field.id, field.inline_carrier),
+                        _ -> false
+                    }
             };
             transition ok {
                 true -> siblings(input, moved, selected, first, remaining - 1),
