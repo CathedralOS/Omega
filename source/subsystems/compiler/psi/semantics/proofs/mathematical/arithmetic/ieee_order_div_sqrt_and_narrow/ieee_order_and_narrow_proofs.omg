@@ -135,15 +135,15 @@ public machine ensure_ieee_base_handles(
             let two_type: u32 = |builder|::two(arena, terms);
             let two_one: u32 = |builder|::two_one(arena, terms);
 
-            let bin_pos_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let bin_pos_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 1);
             let pos_term: u32 = |builder|::constant(arena, terms, bin_pos_decl);
-            let pos_one_decl: u32 = |builder|::constructor(arena, declarations, pos_term, 0u8);
+            let pos_one_decl: u32 = |builder|::constructor(arena, declarations, pos_term, 0u8, bin_pos_decl, 0);
 
-            let bin_int_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let bin_int_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 2);
             let bin_term: u32 = |builder|::constant(arena, terms, bin_int_decl);
-            let bin_zero_decl: u32 = |builder|::constructor(arena, declarations, bin_term, 0u8);
+            let bin_zero_decl: u32 = |builder|::constructor(arena, declarations, bin_term, 0u8, bin_int_decl, 0);
             let pos_to_bin: u32 = |builder|::pi(arena, terms, pos_term, bin_term);
-            let bin_pos_ctor_decl: u32 = |builder|::constructor(arena, declarations, pos_to_bin, 1u8);
+            let bin_pos_ctor_decl: u32 = |builder|::constructor(arena, declarations, pos_to_bin, 1u8, bin_int_decl, 1);
 
             let bin_to_two: u32 = |builder|::pi(arena, terms, bin_term, two_type);
             let bin_cmp_ty: u32 = |builder|::pi(arena, terms, bin_term, bin_to_two);
@@ -152,21 +152,21 @@ public machine ensure_ieee_base_handles(
             let bin_lt_decl: u32 = |builder|::definition(arena, declarations, bin_cmp_ty, bin_cmp_body, 2u8, |shape|::Conclusion::Value);
             let bin_le_decl: u32 = |builder|::definition(arena, declarations, bin_cmp_ty, bin_cmp_body, 2u8, |shape|::Conclusion::Value);
 
-            let bdr_ty_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let bdr_ty_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 1);
             let bdr_term: u32 = |builder|::constant(arena, terms, bdr_ty_decl);
             let bin_to_bdr: u32 = |builder|::pi(arena, terms, bin_term, bdr_term);
             let bdr_mk_ty: u32 = |builder|::pi(arena, terms, bin_term, bin_to_bdr);
-            let bdr_mk_decl: u32 = |builder|::constructor(arena, declarations, bdr_mk_ty, 2u8);
+            let bdr_mk_decl: u32 = |builder|::constructor(arena, declarations, bdr_mk_ty, 2u8, bdr_ty_decl, 0);
 
-            let bit_list_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let bit_list_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 3);
             let bl_term: u32 = |builder|::constant(arena, terms, bit_list_decl);
-            let bit_nil_decl: u32 = |builder|::constructor(arena, declarations, bl_term, 0u8);
+            let bit_nil_decl: u32 = |builder|::constructor(arena, declarations, bl_term, 0u8, bit_list_decl, 0);
             let bl_to_bl: u32 = |builder|::pi(arena, terms, bl_term, bl_term);
-            let bit_0_decl: u32 = |builder|::constructor(arena, declarations, bl_to_bl, 1u8);
-            let bit_1_decl: u32 = |builder|::constructor(arena, declarations, bl_to_bl, 1u8);
+            let bit_0_decl: u32 = |builder|::constructor(arena, declarations, bl_to_bl, 1u8, bit_list_decl, 1);
+            let bit_1_decl: u32 = |builder|::constructor(arena, declarations, bl_to_bl, 1u8, bit_list_decl, 2);
 
-            let fmt_ty_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
-            let dir_ty_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let fmt_ty_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 0);
+            let dir_ty_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 0);
 
             theory.base = IeeeBaseHandles {
                 bin_pos: bin_pos_decl,
@@ -218,20 +218,20 @@ public machine ensure_ieee_ops(
                     let var_one: u32 = |builder|::variable(arena, terms, 1u32);
 
                     // 1-7: Inductive IeeeMeaning := NaN | NegInf | PosInf | NegZero | Finite BinInt
-                    let ieee_meaning_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+                    let ieee_meaning_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 5);
                     let m_term: u32 = |builder|::constant(arena, terms, ieee_meaning_decl);
-                    let ieee_nan_decl: u32 = |builder|::constructor(arena, declarations, m_term, 0u8);
-                    let ieee_neg_inf_decl: u32 = |builder|::constructor(arena, declarations, m_term, 0u8);
-                    let ieee_pos_inf_decl: u32 = |builder|::constructor(arena, declarations, m_term, 0u8);
-                    let ieee_neg_zero_decl: u32 = |builder|::constructor(arena, declarations, m_term, 0u8);
+                    let ieee_nan_decl: u32 = |builder|::constructor(arena, declarations, m_term, 0u8, ieee_meaning_decl, 0);
+                    let ieee_neg_inf_decl: u32 = |builder|::constructor(arena, declarations, m_term, 0u8, ieee_meaning_decl, 1);
+                    let ieee_pos_inf_decl: u32 = |builder|::constructor(arena, declarations, m_term, 0u8, ieee_meaning_decl, 2);
+                    let ieee_neg_zero_decl: u32 = |builder|::constructor(arena, declarations, m_term, 0u8, ieee_meaning_decl, 3);
                     let bin_to_m: u32 = |builder|::pi(arena, terms, bin_term, m_term);
-                    let ieee_finite_decl: u32 = |builder|::constructor(arena, declarations, bin_to_m, 1u8);
-                    let ieee_meaning_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero);
+                    let ieee_finite_decl: u32 = |builder|::constructor(arena, declarations, bin_to_m, 1u8, ieee_meaning_decl, 4);
+                    let ieee_meaning_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero, ieee_meaning_decl);
 
                     // 8: Inductive IeeeOrderVal := ONaN | ONegInf | OPosInf | OFinite BinInt
-                    let ord_val_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+                    let ord_val_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 1);
                     let o_term: u32 = |builder|::constant(arena, terms, ord_val_decl);
-                    let ord_nan_decl: u32 = |builder|::constructor(arena, declarations, o_term, 0u8);
+                    let ord_nan_decl: u32 = |builder|::constructor(arena, declarations, o_term, 0u8, ord_val_decl, 0);
                     let ord_nan_t: u32 = |builder|::constant(arena, terms, ord_nan_decl);
 
                     // 9: ieee_to_ord : IeeeMeaning -> IeeeOrderVal

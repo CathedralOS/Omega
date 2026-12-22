@@ -622,7 +622,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             ty: 0u32,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         };
 
         mutable memo_slots: [|rm|::RemapSlot; 32];
@@ -720,14 +720,15 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
                                 ty: 0u32,
                                 has_body: false,
                                 body: 0u32,
-                                kind: |tw|::DECL_ORDINARY
+                                kind: |tw|::DeclarationKind::Ordinary
                             },
-                        _ -> |tw|::Declaration {
+                        _ ->
+                            |tw|::Declaration {
                                 level_arity: 0u32,
                                 ty: idx as u32,
                                 has_body: (idx % 2u64) == 0u64,
                                 body: 0u32,
-                                kind: |tw|::DECL_ORDINARY
+                                kind: |tw|::DeclarationKind::Ordinary
                             }
                     };
                     seed_decls_and_consts(nodes, decls, idx + 1u64)

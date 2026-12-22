@@ -65,7 +65,7 @@ machine push_stub_decls_step(
                 decls,
                 state,
                 |tw|::Declaration {
-                    kind: |tw|::DECL_INDUCTIVE,
+                    kind: |tw|::DeclarationKind::Ordinary,
                     level_arity: 0u32,
                     ty: type_zero_term,
                     has_body: false,

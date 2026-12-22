@@ -36,10 +36,70 @@ public const TERM_BOX_INTRO: u8 = 23u8;
 public const TERM_BOX_ELIM: u8 = 24u8;
 public const TERM_CONSTANT: u8 = 25u8;
 
-public const DECL_ORDINARY: u8 = 0u8;
-public const DECL_INDUCTIVE: u8 = 1u8;
-public const DECL_CONSTRUCTOR: u8 = 2u8;
-public const DECL_RECURSOR: u8 = 3u8;
+// A block's counts and position are part of declaration identity. A
+// constructor or recursor always names the inductive it eliminates.
+public data Inductive [copy] {
+    num_mutual: u32;
+    mutual_index: u32;
+    num_params: u32;
+    num_constructors: u32;
+}
+
+public data Constructor [copy] {
+    inductive: u32;
+    constructor_index: u32;
+}
+
+public data DeclarationKind [copy] {
+    case Ordinary;
+    case Inductive(block: Inductive);
+    case Constructor(slot: Constructor);
+    case Recursor(inductive: u32);
+}
+
+public machine same_kind(
+    left: DeclarationKind,
+    right: DeclarationKind
+) -> bool8 {
+    match left {
+        DeclarationKind::Ordinary -> right in DeclarationKind::Ordinary,
+        DeclarationKind::Inductive { block } -> same_block(block, right),
+        DeclarationKind::Constructor { slot } -> same_slot(slot, right),
+        DeclarationKind::Recursor { inductive } -> same_inductive(inductive, right)
+    }
+
+    machine same_block(
+        expected: Inductive,
+        right: DeclarationKind
+    ) -> bool8 {
+        match right {
+            DeclarationKind::Inductive { block } ->
+                block.num_mutual == expected.num_mutual && block.mutual_index == expected.mutual_index && block.num_params == expected.num_params
+                    && block.num_constructors == expected.num_constructors,
+            _ -> false
+        }
+    }
+
+    machine same_slot(
+        expected: Constructor,
+        right: DeclarationKind
+    ) -> bool8 {
+        match right {
+            DeclarationKind::Constructor { slot } -> slot.inductive == expected.inductive && slot.constructor_index == expected.constructor_index,
+            _ -> false
+        }
+    }
+
+    machine same_inductive(
+        expected: u32,
+        right: DeclarationKind
+    ) -> bool8 {
+        match right {
+            DeclarationKind::Recursor { inductive } -> inductive == expected,
+            _ -> false
+        }
+    }
+}
 
 public const DEFAULT_CONVERSION_STEPS: u32 = 65536u32;
 
@@ -67,7 +127,7 @@ public data Declaration [copy] {
     ty: u32;
     has_body: bool8;
     body: u32;
-    kind: u8;
+    kind: DeclarationKind;
 }
 
 public data Budget [copy] {
@@ -102,7 +162,7 @@ public machine term_node_dummy(
 public machine declaration_is_assumption(
     decl: Declaration
 ) -> bool8 {
-    !decl.has_body && decl.kind == DECL_ORDINARY
+    !decl.has_body && decl.kind in DeclarationKind::Ordinary
 }
 
 public machine budget_default(

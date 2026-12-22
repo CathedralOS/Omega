@@ -139,7 +139,7 @@ public machine check_signature(
         transition pos < decls.length {
             true -> {
                 let d: |tw|::Declaration = decls[pos];
-                match d.kind == |tw|::DECL_ORDINARY {
+                match d.kind in |tw|::DeclarationKind::Ordinary {
                     false ->
                         SignatureCheckResult {
                             status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE,
@@ -297,7 +297,6 @@ public machine verify_mathematical_proof_evidence(
     levels: @mutable [|lv|::LevelNode],
     level_len: u32,
     decls: @[|tw|::Declaration],
-    ind_meta: @[|prefixes|::InductiveBlockMeta],
     cache: @mutable |prefixes|::SignaturePrefixTrie,
     nodes: @mutable [|prefixes|::PrefixTrieNode],
     level_arity: u32,
@@ -314,9 +313,8 @@ public machine verify_mathematical_proof_evidence(
     remap_steps: u64,
     level_visits: @mutable [|lv|::LevelVisit],
     normal_params: @mutable [|lv|::NormalParameter]
-) -> ProofEvidenceVerificationResult
-    requires ind_meta.length == decls.length {
-    let hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(cache, nodes, decls, ind_meta);
+) -> ProofEvidenceVerificationResult {
+    let hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(cache, nodes, decls);
     let sig: SignatureCheckResult = check_signature(
         terms,
         term_len,
@@ -374,7 +372,7 @@ public machine verify_mathematical_proof_evidence(
             cache.records_verified = cache.records_verified +% 1;
             cache.decls_skipped = cache.decls_skipped +% hit.prefix_len;
             cache.decls_checked = cache.decls_checked +% (decls.length - hit.prefix_len);
-            _ = |prefixes|::prefix_trie_insert_from(cache, nodes, decls, ind_meta, hit.node_index, hit.prefix_len);
+            _ = |prefixes|::prefix_trie_insert_from(cache, nodes, decls, hit.node_index, hit.prefix_len);
         },
         false -> {}
     };
@@ -578,6 +576,32 @@ public machine verify_mathematical_proof_evidence(
     }
 }
 
+machine declaration_end(
+    row: |tw|::Declaration,
+    index: u64,
+    count: u64
+) -> PrefixTrimResult
+    requires index < count && index <= 4294967295u64 {
+    match row.kind {
+        |tw|::DeclarationKind::Inductive { block } -> {
+            let offset: u64 = block.mutual_index as u64;
+            let heads: u64 = block.num_mutual as u64;
+            let width: u64 = heads * 2 + (block.num_constructors as u64);
+            transition {
+                offset >= heads || offset > index -> PrefixTrimResult { status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE, .. },
+                _ -> {
+                    let start: u64 = index - offset;
+                    match width <= count - start {
+                        true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: start + width },
+                        false -> PrefixTrimResult { status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE, .. }
+                    }
+                }
+            }
+        },
+        _ -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: index + 1 }
+    }
+}
+
 // Computes the minimal signature prefix length required by a proof term's
 // `ctx` and `expected` type (excluding private declarations only referenced by
 // `term`), expanding mutual inductive blocks intact, over caller-owned
@@ -589,13 +613,11 @@ public machine proof_evidence_type_signature_prefix(
     terms: @[|tw|::TermNode],
     term_len: u32,
     decls: @[|tw|::Declaration],
-    ind_meta: @[|prefixes|::InductiveBlockMeta],
     ctx: @[u32],
     expected: u32,
     pending: @mutable [u32],
     visited: @mutable [u64]
-) -> PrefixTrimResult
-    requires ind_meta.length == decls.length {
+) -> PrefixTrimResult {
     let eff: u64 = match (term_len as u64) <= terms.length {
         true -> term_len as u64,
         _ -> terms.length
@@ -611,7 +633,7 @@ public machine proof_evidence_type_signature_prefix(
                     zero_u64(visited, words_needed_raw, 0u64);
                     let top0: u64 = copy_roots(ctx, pending, pending_cap, 0u64);
                     pending[top0] = expected;
-                    walk(terms, eff, decls, ind_meta, pending, pending_cap, top0 + 1u64, visited, 0u64, eff)
+                    walk(terms, eff, decls, pending, pending_cap, top0 + 1u64, visited, 0u64, eff)
                 }
             }
         }
@@ -689,7 +711,6 @@ public machine proof_evidence_type_signature_prefix(
         terms: @[|tw|::TermNode],
         eff: u64,
         decls: @[|tw|::Declaration],
-        ind_meta: @[|prefixes|::InductiveBlockMeta],
         pending: @mutable [u32],
         pending_cap: u64,
         top: u64,
@@ -697,12 +718,7 @@ public machine proof_evidence_type_signature_prefix(
         required: u64,
         rem_unvisited: u64
     ) -> PrefixTrimResult
-        requires eff <= terms.length
-            && ind_meta.length == decls.length
-            && pending_cap == pending.length
-            && pending_cap <= 4294967294u64
-            && top <= pending_cap
-            && rem_unvisited <= 4294967294u64
+        requires eff <= terms.length && pending_cap == pending.length && pending_cap <= 4294967294u64 && top <= pending_cap && rem_unvisited <= 4294967294u64
         terminates by (((pending_cap + 1u64) * rem_unvisited) + top) {
         match top == 0u64 {
             true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
@@ -722,7 +738,7 @@ public machine proof_evidence_type_signature_prefix(
                                 },
                             _ ->
                                 match (visited[word] & bit) != 0u64 {
-                                    true -> walk(terms, eff, decls, ind_meta, pending, pending_cap, nt, visited, required, rem_unvisited),
+                                    true -> walk(terms, eff, decls, pending, pending_cap, nt, visited, required, rem_unvisited),
                                     _ ->
                                         match rem_unvisited == 0u64 {
                                             true -> PrefixTrimResult {
@@ -746,22 +762,11 @@ public machine proof_evidence_type_signature_prefix(
                                                                         },
                                                                     _ -> {
                                                                         let row: |tw|::Declaration = decls[di];
-                                                                        let req1: u64 = max_u64(required, di + 1u64);
-                                                                        let req2: u64 = match row.kind == |tw|::DECL_INDUCTIVE {
-                                                                            true -> {
-                                                                                let m: |prefixes|::InductiveBlockMeta = ind_meta[di];
-                                                                                let mi: u64 = m.mutual_index as u64;
-                                                                                let base: u64 = match di >= mi {
-                                                                                    true -> di - mi,
-                                                                                    _ -> 0u64
-                                                                                };
-                                                                                let span: u64 = (m.num_mutual as u64) * 2u64 + (m.num_constructors as u64);
-                                                                                max_u64(req1, base + span)
-                                                                            },
-                                                                            _ -> req1
-                                                                        };
-                                                                        match row.has_body {
-                                                                            true ->
+                                                                        let end: PrefixTrimResult = declaration_end(row, di, decls.length);
+                                                                        let req2: u64 = max_u64(required, end.required_prefix);
+                                                                        match {
+                                                                            end.status != PROOF_EVIDENCE_OK -> end,
+                                                                            row.has_body ->
                                                                                 match nt + 2u64 > pending_cap {
                                                                                     true ->
                                                                                         PrefixTrimResult {
@@ -783,7 +788,6 @@ public machine proof_evidence_type_signature_prefix(
                                                                                                     terms,
                                                                                                     eff,
                                                                                                     decls,
-                                                                                                    ind_meta,
                                                                                                     pending,
                                                                                                     pending_cap,
                                                                                                     new_top,
@@ -808,7 +812,6 @@ public machine proof_evidence_type_signature_prefix(
                                                                                             terms,
                                                                                             eff,
                                                                                             decls,
-                                                                                            ind_meta,
                                                                                             pending,
                                                                                             pending_cap,
                                                                                             new_top,
@@ -843,7 +846,6 @@ public machine proof_evidence_type_signature_prefix(
                                                                                     terms,
                                                                                     eff,
                                                                                     decls,
-                                                                                    ind_meta,
                                                                                     pending,
                                                                                     pending_cap,
                                                                                     new_top,

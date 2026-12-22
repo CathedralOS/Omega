@@ -445,25 +445,25 @@ public machine ensure_bitwise_bridge_base(
             let two_one: u32 = |builder|::two_one(arena, terms);
             let var_zero: u32 = |builder|::variable(arena, terms, 0u32);
 
-            let nat_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let nat_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 2);
             let nat_term: u32 = |builder|::constant(arena, terms, nat_decl);
-            let nat_zero_decl: u32 = |builder|::constructor(arena, declarations, nat_term, 0u8);
+            let nat_zero_decl: u32 = |builder|::constructor(arena, declarations, nat_term, 0u8, nat_decl, 0);
             let nat_zero_term: u32 = |builder|::constant(arena, terms, nat_zero_decl);
             let nat_to_nat: u32 = |builder|::pi(arena, terms, nat_term, nat_term);
-            let nat_succ_decl: u32 = |builder|::constructor(arena, declarations, nat_to_nat, 1u8);
-            let nat_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero);
+            let nat_succ_decl: u32 = |builder|::constructor(arena, declarations, nat_to_nat, 1u8, nat_decl, 1);
+            let nat_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero, nat_decl);
             let nat_bin_ty: u32 = |builder|::pi(arena, terms, nat_term, nat_to_nat);
             let nat_bin_body: u32 = |builder|::wrap_lambdas(arena, terms, nat_term, var_zero, 2u8);
             let nat_un_body: u32 = |builder|::lambda(arena, terms, nat_term, var_zero);
             let nat_add_decl: u32 = |builder|::definition(arena, declarations, nat_bin_ty, nat_bin_body, 2u8, |shape|::Conclusion::Value);
             let nat_double_decl: u32 = |builder|::definition(arena, declarations, nat_to_nat, nat_un_body, 1u8, |shape|::Conclusion::Value);
 
-            let int_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let int_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 2);
             let int_term: u32 = |builder|::constant(arena, terms, int_decl);
             let nat_to_int: u32 = |builder|::pi(arena, terms, nat_term, int_term);
-            let int_nonneg_decl: u32 = |builder|::constructor(arena, declarations, nat_to_int, 1u8);
-            let int_negsucc_decl: u32 = |builder|::constructor(arena, declarations, nat_to_int, 1u8);
-            let int_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero);
+            let int_nonneg_decl: u32 = |builder|::constructor(arena, declarations, nat_to_int, 1u8, int_decl, 0);
+            let int_negsucc_decl: u32 = |builder|::constructor(arena, declarations, nat_to_int, 1u8, int_decl, 1);
+            let int_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero, int_decl);
 
             let int_zero_body: u32 = |builder|::apply_constant(arena, terms, int_nonneg_decl, nat_zero_term);
             let int_zero_decl: u32 = |builder|::definition(arena, declarations, int_term, int_zero_body, 0u8, |shape|::Conclusion::Value);
@@ -495,13 +495,13 @@ public machine ensure_bitwise_bridge_base(
             let int_lt_decl: u32 = |builder|::definition(arena, declarations, int_rel_ty, int_rel_body, 2u8, |shape|::Conclusion::Value);
             let int_pow2_decl: u32 = |builder|::definition(arena, declarations, int_to_int, int_un_body, 1u8, |shape|::Conclusion::Value);
 
-            let bin_pos_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let bin_pos_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 3);
             let pos_term: u32 = |builder|::constant(arena, terms, bin_pos_decl);
-            let pos_one_decl: u32 = |builder|::constructor(arena, declarations, pos_term, 0u8);
+            let pos_one_decl: u32 = |builder|::constructor(arena, declarations, pos_term, 0u8, bin_pos_decl, 0);
             let pos_to_pos: u32 = |builder|::pi(arena, terms, pos_term, pos_term);
-            let pos_x0_decl: u32 = |builder|::constructor(arena, declarations, pos_to_pos, 1u8);
-            let pos_x1_decl: u32 = |builder|::constructor(arena, declarations, pos_to_pos, 1u8);
-            let pos_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero);
+            let pos_x0_decl: u32 = |builder|::constructor(arena, declarations, pos_to_pos, 1u8, bin_pos_decl, 1);
+            let pos_x1_decl: u32 = |builder|::constructor(arena, declarations, pos_to_pos, 1u8, bin_pos_decl, 2);
+            let pos_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero, bin_pos_decl);
             let pos_to_two: u32 = |builder|::pi(arena, terms, pos_term, two_type);
             let pos_cmp_ty: u32 = |builder|::pi(arena, terms, pos_term, pos_to_two);
             let pos_cmp_body: u32 = |builder|::wrap_lambdas(arena, terms, pos_term, two_one, 2u8);
@@ -510,13 +510,13 @@ public machine ensure_bitwise_bridge_base(
             let pos_bin_body: u32 = |builder|::wrap_lambdas(arena, terms, pos_term, var_zero, 2u8);
             let pos_mul_decl: u32 = |builder|::definition(arena, declarations, pos_bin_ty, pos_bin_body, 2u8, |shape|::Conclusion::Value);
 
-            let bin_int_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let bin_int_decl: u32 = |builder|::inductive(arena, declarations, type_zero, 3);
             let bin_term: u32 = |builder|::constant(arena, terms, bin_int_decl);
-            let bin_zero_decl: u32 = |builder|::constructor(arena, declarations, bin_term, 0u8);
+            let bin_zero_decl: u32 = |builder|::constructor(arena, declarations, bin_term, 0u8, bin_int_decl, 0);
             let pos_to_bin: u32 = |builder|::pi(arena, terms, pos_term, bin_term);
-            let bin_pos_ctor_decl: u32 = |builder|::constructor(arena, declarations, pos_to_bin, 1u8);
-            let bin_neg_ctor_decl: u32 = |builder|::constructor(arena, declarations, pos_to_bin, 1u8);
-            let bin_int_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero);
+            let bin_pos_ctor_decl: u32 = |builder|::constructor(arena, declarations, pos_to_bin, 1u8, bin_int_decl, 1);
+            let bin_neg_ctor_decl: u32 = |builder|::constructor(arena, declarations, pos_to_bin, 1u8, bin_int_decl, 2);
+            let bin_int_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero, bin_int_decl);
 
             let bin_to_bin: u32 = |builder|::pi(arena, terms, bin_term, bin_term);
             let bin_un_body: u32 = |builder|::lambda(arena, terms, bin_term, var_zero);

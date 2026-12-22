@@ -1541,7 +1541,7 @@ public machine proof_push_definition(
     ty: u32,
     body: u32
 ) -> u32 {
-    proof_push_decl(decls, state, |tw|::Declaration { kind: |tw|::DECL_ORDINARY, level_arity: 0u32, ty: ty, has_body: true, body: body })
+    proof_push_decl(decls, state, |tw|::Declaration { kind: |tw|::DeclarationKind::Ordinary, level_arity: 0u32, ty: ty, has_body: true, body: body })
 }
 
 public machine proof_var(
@@ -2014,7 +2014,14 @@ machine push_inductive_cmp3(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_INDUCTIVE,
+            kind: |tw|::DeclarationKind::Inductive {
+                block: |tw|::Inductive {
+                    num_mutual: 1,
+                    mutual_index: 0,
+                    num_params: 0,
+                    num_constructors: 3
+                }
+            },
             level_arity: 0u32,
             ty: type_zero,
             has_body: false,
@@ -2026,7 +2033,9 @@ machine push_inductive_cmp3(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_CONSTRUCTOR,
+            kind: |tw|::DeclarationKind::Constructor {
+                slot: |tw|::Constructor { inductive: cmp3_decl, constructor_index: 0 }
+            },
             level_arity: 0u32,
             ty: cmp3_term,
             has_body: false,
@@ -2037,7 +2046,9 @@ machine push_inductive_cmp3(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_CONSTRUCTOR,
+            kind: |tw|::DeclarationKind::Constructor {
+                slot: |tw|::Constructor { inductive: cmp3_decl, constructor_index: 1 }
+            },
             level_arity: 0u32,
             ty: cmp3_term,
             has_body: false,
@@ -2048,7 +2059,9 @@ machine push_inductive_cmp3(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_CONSTRUCTOR,
+            kind: |tw|::DeclarationKind::Constructor {
+                slot: |tw|::Constructor { inductive: cmp3_decl, constructor_index: 2 }
+            },
             level_arity: 0u32,
             ty: cmp3_term,
             has_body: false,
@@ -2074,7 +2087,17 @@ machine push_inductive_cmp3(
     let pi_after_eq: u32 = proof_pi(terms, state, branch_eq_ty, pi_after_gt);
     let pi_after_lt: u32 = proof_pi(terms, state, branch_lt_ty, pi_after_eq);
     let rec_type: u32 = proof_pi(terms, state, motive_type, pi_after_lt);
-    ops.cmp3_rec = proof_push_decl(decls, state, |tw|::Declaration { kind: |tw|::DECL_RECURSOR, level_arity: 1u32, ty: rec_type, has_body: false, body: 0u32 });
+    ops.cmp3_rec = proof_push_decl(
+        decls,
+        state,
+        |tw|::Declaration {
+            kind: |tw|::DeclarationKind::Recursor { inductive: cmp3_decl },
+            level_arity: 1u32,
+            ty: rec_type,
+            has_body: false,
+            body: 0u32
+        }
+    );
     ops.cmp3 = cmp3_decl;
     ops.cmp_lt = cmp_lt_decl;
     ops.cmp_eq = cmp_eq_decl;
@@ -2094,7 +2117,14 @@ machine push_inductive_bin_pos(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_INDUCTIVE,
+            kind: |tw|::DeclarationKind::Inductive {
+                block: |tw|::Inductive {
+                    num_mutual: 1,
+                    mutual_index: 0,
+                    num_params: 0,
+                    num_constructors: 3
+                }
+            },
             level_arity: 0u32,
             ty: type_zero,
             has_body: false,
@@ -2107,7 +2137,9 @@ machine push_inductive_bin_pos(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_CONSTRUCTOR,
+            kind: |tw|::DeclarationKind::Constructor {
+                slot: |tw|::Constructor { inductive: bin_pos_decl, constructor_index: 0 }
+            },
             level_arity: 0u32,
             ty: pos_term,
             has_body: false,
@@ -2118,7 +2150,9 @@ machine push_inductive_bin_pos(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_CONSTRUCTOR,
+            kind: |tw|::DeclarationKind::Constructor {
+                slot: |tw|::Constructor { inductive: bin_pos_decl, constructor_index: 1 }
+            },
             level_arity: 0u32,
             ty: pos_arrow_pos,
             has_body: false,
@@ -2129,7 +2163,9 @@ machine push_inductive_bin_pos(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_CONSTRUCTOR,
+            kind: |tw|::DeclarationKind::Constructor {
+                slot: |tw|::Constructor { inductive: bin_pos_decl, constructor_index: 2 }
+            },
             level_arity: 0u32,
             ty: pos_arrow_pos,
             has_body: false,
@@ -2173,7 +2209,17 @@ machine push_inductive_bin_pos(
     let pi_after_x0: u32 = proof_pi(terms, state, branch_x0_ty, pi_after_x1);
     let pi_after_one: u32 = proof_pi(terms, state, branch_one_ty, pi_after_x0);
     let rec_type: u32 = proof_pi(terms, state, motive_type, pi_after_one);
-    ops.pos_rec = proof_push_decl(decls, state, |tw|::Declaration { kind: |tw|::DECL_RECURSOR, level_arity: 1u32, ty: rec_type, has_body: false, body: 0u32 });
+    ops.pos_rec = proof_push_decl(
+        decls,
+        state,
+        |tw|::Declaration {
+            kind: |tw|::DeclarationKind::Recursor { inductive: bin_pos_decl },
+            level_arity: 1u32,
+            ty: rec_type,
+            has_body: false,
+            body: 0u32
+        }
+    );
     ops.bin_pos = bin_pos_decl;
     ops.pos_one = pos_one_decl;
     ops.pos_x0 = pos_x0_decl;
@@ -2193,7 +2239,14 @@ machine push_inductive_bin_int(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_INDUCTIVE,
+            kind: |tw|::DeclarationKind::Inductive {
+                block: |tw|::Inductive {
+                    num_mutual: 1,
+                    mutual_index: 0,
+                    num_params: 0,
+                    num_constructors: 3
+                }
+            },
             level_arity: 0u32,
             ty: type_zero,
             has_body: false,
@@ -2207,7 +2260,9 @@ machine push_inductive_bin_int(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_CONSTRUCTOR,
+            kind: |tw|::DeclarationKind::Constructor {
+                slot: |tw|::Constructor { inductive: bin_int_decl, constructor_index: 0 }
+            },
             level_arity: 0u32,
             ty: int_term,
             has_body: false,
@@ -2218,7 +2273,9 @@ machine push_inductive_bin_int(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_CONSTRUCTOR,
+            kind: |tw|::DeclarationKind::Constructor {
+                slot: |tw|::Constructor { inductive: bin_int_decl, constructor_index: 1 }
+            },
             level_arity: 0u32,
             ty: pos_to_int,
             has_body: false,
@@ -2229,7 +2286,9 @@ machine push_inductive_bin_int(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_CONSTRUCTOR,
+            kind: |tw|::DeclarationKind::Constructor {
+                slot: |tw|::Constructor { inductive: bin_int_decl, constructor_index: 2 }
+            },
             level_arity: 0u32,
             ty: pos_to_int,
             has_body: false,
@@ -2267,7 +2326,7 @@ machine push_inductive_bin_int(
         decls,
         state,
         |tw|::Declaration {
-            kind: |tw|::DECL_RECURSOR,
+            kind: |tw|::DeclarationKind::Recursor { inductive: bin_int_decl },
             level_arity: 1u32,
             ty: rec_type,
             has_body: false,

@@ -2,17 +2,10 @@
 
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 
-public data InductiveBlockMeta [copy] {
-    num_mutual: u32;
-    mutual_index: u32;
-    num_constructors: u32;
-}
-
 public const NO_TRIE_NODE: u32 = 4294967295u32;
 
 public data PrefixTrieNode [copy] {
     declaration: |tw|::Declaration;
-    metadata: InductiveBlockMeta;
     first_child: u32;
     next_sibling: u32;
     owner_signature: u32;
@@ -47,13 +40,19 @@ public machine prefix_trie_init(
 
 machine signature_is_block_boundary(
     decls: @[|tw|::Declaration],
-    ind_meta: @[InductiveBlockMeta],
     index: u64
 ) -> bool8
-    requires ind_meta.length == decls.length && index <= decls.length {
+    requires index <= decls.length {
     match index == 0u64 || index == decls.length {
         true -> true,
-        false -> decls[index].kind == |tw|::DECL_ORDINARY || (decls[index].kind == |tw|::DECL_INDUCTIVE && ind_meta[index].mutual_index == 0u32)
+        false -> {
+            let row: |tw|::Declaration = decls[index];
+            match row.kind {
+                |tw|::DeclarationKind::Ordinary -> true,
+                |tw|::DeclarationKind::Inductive { block } -> block.mutual_index == 0,
+                _ -> false
+            }
+        }
     }
 }
 
@@ -61,18 +60,16 @@ machine trie_find_child(
     nodes: @[PrefixTrieNode],
     node_len: u64,
     first_child: u32,
-    decl: |tw|::Declaration,
-    meta: InductiveBlockMeta
+    decl: |tw|::Declaration
 ) -> u32
     requires node_len <= nodes.length {
-    scan_siblings(nodes, node_len, first_child, decl, meta, node_len)
+    scan_siblings(nodes, node_len, first_child, decl, node_len)
 
     machine scan_siblings(
         nodes: @[PrefixTrieNode],
         node_len: u64,
         child: u32,
         decl: |tw|::Declaration,
-        meta: InductiveBlockMeta,
         budget: u64
     ) -> u32
         requires node_len <= nodes.length
@@ -85,10 +82,9 @@ machine trie_find_child(
                     true -> NO_TRIE_NODE,
                     false -> {
                         let n: PrefixTrieNode = nodes[idx];
-                        match declaration_eq(n.declaration, decl) && (decl.kind != |tw|::DECL_INDUCTIVE || (meta.num_mutual == n.metadata.num_mutual
-                                && meta.mutual_index == n.metadata.mutual_index && meta.num_constructors == n.metadata.num_constructors)) {
+                        match declaration_eq(n.declaration, decl) {
                             true -> child,
-                            false -> scan_siblings(nodes, node_len, n.next_sibling, decl, meta, budget - 1u64)
+                            false -> scan_siblings(nodes, node_len, n.next_sibling, decl, budget - 1u64)
                         }
                     }
                 }
@@ -103,10 +99,8 @@ machine trie_find_child(
 public machine prefix_trie_find_longest(
     trie: @SignaturePrefixTrie,
     nodes: @[PrefixTrieNode],
-    decls: @[|tw|::Declaration],
-    ind_meta: @[InductiveBlockMeta]
+    decls: @[|tw|::Declaration]
 ) -> PrefixTrieLookup
-    requires decls.length == ind_meta.length
     ensures result.prefix_len <= decls.length {
     let empty_hit: PrefixTrieLookup = PrefixTrieLookup {
         found: false,
@@ -116,25 +110,24 @@ public machine prefix_trie_find_longest(
     };
     match trie.node_len <= nodes.length {
         false -> empty_hit,
-        true -> walk(nodes, trie.node_len, decls, ind_meta, trie.root_first_child, 0u64, empty_hit)
+        true -> walk(nodes, trie.node_len, decls, trie.root_first_child, 0u64, empty_hit)
     }
 
     machine walk(
         nodes: @[PrefixTrieNode],
         node_len: u64,
         decls: @[|tw|::Declaration],
-        ind_meta: @[InductiveBlockMeta],
         first_child: u32,
         depth: u64,
         best: PrefixTrieLookup
     ) -> PrefixTrieLookup
-        requires node_len <= nodes.length && ind_meta.length == decls.length && depth <= decls.length && best.prefix_len <= depth
+        requires node_len <= nodes.length && depth <= decls.length && best.prefix_len <= depth
         ensures result.prefix_len <= decls.length
         terminates by decls.length - depth {
         transition depth >= decls.length {
             true -> best,
             false -> {
-                let child: u32 = trie_find_child(nodes, node_len, first_child, decls[depth], ind_meta[depth]);
+                let child: u32 = trie_find_child(nodes, node_len, first_child, decls[depth]);
                 match child == NO_TRIE_NODE {
                     true -> best,
                     false -> {
@@ -143,7 +136,7 @@ public machine prefix_trie_find_longest(
                             true -> best,
                             false -> {
                                 let n: PrefixTrieNode = nodes[idx];
-                                let next_best: PrefixTrieLookup = match n.is_block_end && signature_is_block_boundary(decls, ind_meta, depth + 1) {
+                                let next_best: PrefixTrieLookup = match n.is_block_end && signature_is_block_boundary(decls, depth + 1) {
                                     true -> PrefixTrieLookup {
                                             found: true,
                                             node_index: child,
@@ -152,7 +145,7 @@ public machine prefix_trie_find_longest(
                                         },
                                     false -> best
                                 };
-                                walk(nodes, node_len, decls, ind_meta, n.first_child, depth + 1u64, next_best)
+                                walk(nodes, node_len, decls, n.first_child, depth + 1u64, next_best)
                             }
                         }
                     }
@@ -169,11 +162,10 @@ public machine prefix_trie_insert_from(
     trie: @mutable SignaturePrefixTrie,
     nodes: @mutable [PrefixTrieNode],
     decls: @[|tw|::Declaration],
-    ind_meta: @[InductiveBlockMeta],
     parent: u32,
     start_index: u64
 ) -> bool8 {
-    match trie.node_len > nodes.length || ind_meta.length != decls.length || start_index > decls.length {
+    match trie.node_len > nodes.length || start_index > decls.length {
         true -> false,
         false ->
             match decls.length == 0u64 || start_index >= decls.length {
@@ -186,7 +178,7 @@ public machine prefix_trie_insert_from(
                         true -> {
                             let sig_index: u32 = trie.signature_count;
                             trie.signature_count = trie.signature_count + 1;
-                            insert_loop(trie, nodes, decls, ind_meta, parent, start_index, sig_index)
+                            insert_loop(trie, nodes, decls, parent, start_index, sig_index)
                         }
                     }
                 }
@@ -197,12 +189,11 @@ public machine prefix_trie_insert_from(
         trie: @mutable SignaturePrefixTrie,
         nodes: @mutable [PrefixTrieNode],
         decls: @[|tw|::Declaration],
-        ind_meta: @[InductiveBlockMeta],
         parent: u32,
         index: u64,
         sig_index: u32
     ) -> bool8
-        requires trie.node_len <= nodes.length && ind_meta.length == decls.length && index <= decls.length
+        requires trie.node_len <= nodes.length && index <= decls.length
         terminates by decls.length - index {
         transition index >= decls.length {
             true -> true,
@@ -217,17 +208,17 @@ public machine prefix_trie_insert_from(
                         }
                     }
                 };
-                let existing: u32 = trie_find_child(nodes, trie.node_len, first_child, decls[index], ind_meta[index]);
+                let existing: u32 = trie_find_child(nodes, trie.node_len, first_child, decls[index]);
                 match existing != NO_TRIE_NODE {
                     true -> {
                         let e_idx: u64 = existing as u64;
-                        match e_idx < nodes.length && signature_is_block_boundary(decls, ind_meta, index + 1) {
+                        match e_idx < nodes.length && signature_is_block_boundary(decls, index + 1) {
                             true -> {
                                 nodes[e_idx].is_block_end = true;
                             },
                             false -> {}
                         };
-                        insert_loop(trie, nodes, decls, ind_meta, existing, index + 1u64, sig_index)
+                        insert_loop(trie, nodes, decls, existing, index + 1u64, sig_index)
                     },
                     false -> {
                         let new_idx: u64 = trie.node_len;
@@ -235,10 +226,10 @@ public machine prefix_trie_insert_from(
                             true -> false,
                             false -> {
                                 let new_id: u32 = new_idx as u32;
-                                let block_end: bool8 = signature_is_block_boundary(decls, ind_meta, index + 1u64);
+                                let block_end: bool8 = signature_is_block_boundary(decls, index + 1u64);
                                 nodes[new_idx] = PrefixTrieNode {
                                     declaration: decls[index],
-                                    metadata: ind_meta[index],
+
                                     first_child: NO_TRIE_NODE,
                                     next_sibling: first_child,
                                     owner_signature: sig_index,
@@ -259,7 +250,7 @@ public machine prefix_trie_insert_from(
                                         };
                                     }
                                 };
-                                insert_loop(trie, nodes, decls, ind_meta, new_id, index + 1u64, sig_index)
+                                insert_loop(trie, nodes, decls, new_id, index + 1u64, sig_index)
                             }
                         }
                     }
@@ -273,5 +264,8 @@ machine declaration_eq(
     left: |tw|::Declaration,
     right: |tw|::Declaration
 ) -> bool8 {
-    left.level_arity == right.level_arity && left.ty == right.ty && left.has_body == right.has_body && left.body == right.body && left.kind == right.kind
+    left.level_arity == right.level_arity && left.ty == right.ty && left.has_body == right.has_body && left.body == right.body && |tw|::same_kind(
+        left.kind,
+        right.kind
+    )
 }

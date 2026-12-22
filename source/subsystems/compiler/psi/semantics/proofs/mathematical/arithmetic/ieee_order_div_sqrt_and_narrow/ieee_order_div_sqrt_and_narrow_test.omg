@@ -200,7 +200,7 @@ public machine test_ieee_builder_storage_and_deep_signature(
                 ty: pi_300,
                 has_body: true,
                 body: closed_root,
-                kind: |tw|::DECL_ORDINARY
+                kind: |tw|::DeclarationKind::Ordinary
             },
             binders: (300u64 as u64),
             conclusion: |shape|::Conclusion::Value

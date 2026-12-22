@@ -199,7 +199,8 @@ public machine wrap_lambdas(
 public machine inductive(
     arena: @mutable |shape|::State,
     declarations: @mutable [|shape|::Entry],
-    type_zero: u32
+    type_zero: u32,
+    num_constructors: u32
 ) -> u32 {
     |shape|::push(
         arena,
@@ -210,7 +211,14 @@ public machine inductive(
                 ty: type_zero,
                 has_body: false,
                 body: 0u32,
-                kind: |tw|::DECL_INDUCTIVE
+                kind: |tw|::DeclarationKind::Inductive {
+                    block: |tw|::Inductive {
+                        num_mutual: 1,
+                        mutual_index: 0,
+                        num_params: 0,
+                        num_constructors: num_constructors
+                    }
+                }
             },
             binders: (0u8 as u64),
             conclusion: |shape|::Conclusion::Value
@@ -222,7 +230,9 @@ public machine constructor(
     arena: @mutable |shape|::State,
     declarations: @mutable [|shape|::Entry],
     type_term: u32,
-    binders: u8
+    binders: u8,
+    inductive: u32,
+    constructor_index: u32
 ) -> u32 {
     |shape|::push(
         arena,
@@ -233,7 +243,9 @@ public machine constructor(
                 ty: type_term,
                 has_body: false,
                 body: 0u32,
-                kind: |tw|::DECL_CONSTRUCTOR
+                kind: |tw|::DeclarationKind::Constructor {
+                    slot: |tw|::Constructor { inductive: inductive, constructor_index: constructor_index }
+                }
             },
             binders: (binders as u64),
             conclusion: |shape|::Conclusion::Value
@@ -244,7 +256,8 @@ public machine constructor(
 public machine recursor(
     arena: @mutable |shape|::State,
     declarations: @mutable [|shape|::Entry],
-    type_zero: u32
+    type_zero: u32,
+    inductive: u32
 ) -> u32 {
     |shape|::push(
         arena,
@@ -255,7 +268,7 @@ public machine recursor(
                 ty: type_zero,
                 has_body: false,
                 body: 0u32,
-                kind: |tw|::DECL_RECURSOR
+                kind: |tw|::DeclarationKind::Recursor { inductive: inductive }
             },
             binders: (0u8 as u64),
             conclusion: |shape|::Conclusion::Value
@@ -280,7 +293,7 @@ public machine definition(
                 ty: type_term,
                 has_body: true,
                 body: body_term,
-                kind: |tw|::DECL_ORDINARY
+                kind: |tw|::DeclarationKind::Ordinary
             },
             binders: (binders as u64),
             conclusion: concl_kind
