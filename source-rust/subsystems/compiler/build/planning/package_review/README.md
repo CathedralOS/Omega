@@ -15,8 +15,9 @@ A source file can supply both Build and Product. [Declaration review](declaratio
 projects both contracts and keeps a single row only when their identities and
 all retained fields agree. A duplicate within either scope still fails review.
 
-[Callable review](declaration_review/callables.rs) uses executable bodies or the
+[Callable review](callables.rs) uses executable bodies or the
 exact mathematical declaration owners from the [accepted source](../../../source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs).
+[Contract review](contracts.rs) reads resolved syntax and checks the operand types.
 A proved law can have several guarantees and no executable body. An assumed
 law supplies no checked body.
 

@@ -244,7 +244,7 @@
 3 source/subsystems/compiler/build/model/contracts.omg
 1 source/subsystems/compiler/build/model/policy/values.omg
 5 source/subsystems/compiler/build/planning/package-review/authority-review/terminal_permissions_review.omg
-2 source/subsystems/compiler/build/planning/package-review/declaration-review/contracts_review.omg
+1 source/subsystems/compiler/build/planning/package-review/declaration-review/contracts_review.omg
 2 source/subsystems/compiler/build/planning/package-review/declaration-review/declaration_review.omg
 6 source/subsystems/compiler/build/planning/package-review/declaration-review/declarations_and_callables_review.omg
 3 source/subsystems/compiler/build/planning/package-review/declaration-review/domains_review.omg

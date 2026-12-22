@@ -607,6 +607,22 @@ public machine test_import_parser_continuations()
     |x4_tests_helpers|::require_true(parser_matched && clean_matched && forbidden_matched && syntax_matched);
 }
 
+public machine test_package_review_contract_inputs()
+    satisfies GraphSuite::run
+    crashes? Trap {
+    let owner: @[u8] = "source/subsystems/compiler/build/planning/package-review";
+    let reader: @[u8] = "source/subsystems/compiler/build/planning/package-review/declaration-review/contract_operands.omg";
+    let test: @[u8] = "source/subsystems/compiler/build/planning/package-review/declaration-review/contract_operands_test.omg";
+    let sibling: @[u8] = "source/subsystems/compiler/build/planning/package-review/package_review.omg";
+    let trees: @[u8] = "source/subsystems/compiler/source-to-psi/representations/syntax-trees";
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(owner, trees, reader, false, ""));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(owner, trees, reader, true, "expressions/values.omg"));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(owner, trees, test, true, "storage/relocation.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(owner, trees, reader, true, "syntax_trees.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(owner, trees, sibling, true, "expressions/values.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(owner, "source/subsystems/compiler/source-to-psi", reader, false, ""));
+}
+
 public machine test_build_clean_registration()
     satisfies GraphSuite::run
     crashes? Trap

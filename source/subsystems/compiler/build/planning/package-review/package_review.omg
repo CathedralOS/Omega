@@ -12,8 +12,6 @@ use {build_planning_package_review_provider_review}/provider_review.omg as prv;
 use policy_and_preparations.omg as pp;
 use authority-review/authority_review.omg as ar;
 use authority-review/terminal_permissions_review.omg as tp;
-use declaration-review/contracts_review.omg as cr;
-use declaration-review/declaration_and_contract_closure.omg as dcc;
 use declaration-review/declaration_review.omg as dr;
 use declaration-review/declarations_and_callables_review.omg as dc;
 use declaration-review/domains_review.omg as dom;
@@ -86,22 +84,6 @@ public machine review_validate_terminal_permissions_context(
     has_nonempty_grants: bool8
 ) -> u8 {
     |tp|::validate_terminal_permissions_context(has_package, package_matches, has_target, target_matches, has_nonempty_grants)
-}
-
-public machine review_validate_contract_expression_depth(
-    depth: u64,
-    handle_is_valid: bool8
-) -> u8 {
-    |cr|::validate_contract_expression_depth(depth, handle_is_valid)
-}
-
-public machine review_lookup_sorted_toolchain_source(
-    sorted_sources: @[|dcc|::ToolchainSourceCoordinate],
-    package_id: u64,
-    file_id: u64
-) -> u64
-    ensures result <= sorted_sources.length {
-    |dcc|::lookup_sorted_toolchain_source(sorted_sources, package_id, file_id)
 }
 
 public machine review_carried_init(

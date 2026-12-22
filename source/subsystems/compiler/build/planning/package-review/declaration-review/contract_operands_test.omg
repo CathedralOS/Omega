@@ -1,0 +1,274 @@
+use declaration-review/contract_operands.omg as review;
+use {syntax_trees_text}/expressions/values.omg as syntax;
+use {syntax_trees_text}/storage/relocation.omg as page;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/arithmetic.omg as policy;
+
+public trait ContractOperandTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    crashes? Trap {
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine handle(
+    id: u32
+) -> |page|::PageHandle {
+    |page|::PageHandle { arena_index: id, generation: 7 }
+}
+
+machine number(
+    value: u64,
+    suffix: |numbers|::LandedIntegerType
+) -> |syntax|::ExpressionNode {
+    |syntax|::ExpressionNode::Integer {
+        value: |numbers|::IntegerLiteral {
+            magnitude: value,
+            has_landing: suffix.kind != |numbers|::LANDED_NONE,
+            radix: 10,
+            landing: |numbers|::IntegerLanding { landed_type: suffix, domain: |policy|::ARITH_EXACT },
+            ..
+        },
+        digits: |page|::SyntaxSpan { .. },
+        spelling_end: 0
+    }
+}
+
+machine binary(
+    left: u32,
+    op: |syntax|::BinaryOperator,
+    right: u32
+) -> |syntax|::ExpressionNode {
+    |syntax|::ExpressionNode::Binary {
+        expression: |syntax|::TableBinaryExpression {
+            left: handle(left),
+            right: handle(right),
+            operator: op,
+            policy: |policy|::ARITH_EXACT,
+            negation: false
+        }
+    }
+}
+
+machine math(
+    value: |review|::Operand
+) -> bool8 {
+    match value {
+        |review|::Operand::MathematicalInteger -> true,
+        _ -> false
+    }
+}
+
+machine refused(
+    value: |review|::Operand
+) -> bool8 {
+    match value {
+        |review|::Operand::Unavailable -> true,
+        _ -> false
+    }
+}
+
+public machine test_explicit_embedding_and_checked_peers()
+    satisfies ContractOperandTests::run
+    crashes? Trap {
+    let u8_type: |numbers|::LandedIntegerType = |numbers|::landed_from_name("u8");
+    mutable rows: [|syntax|::ExpressionNode; 4];
+    mutable bindings: [|review|::Resolution; 4];
+    mutable work: [|review|::Work; 4];
+    let arguments: [|page|::PageHandle; 1] = [handle(2)];
+    rows[0] = binary(2, |syntax|::BinaryOperator::Divide, 3);
+    rows[1] = number(10, u8_type);
+    rows[2] = |syntax|::ExpressionNode::Call {
+        value: |syntax|::TableCallExpression {
+            arguments: |page|::PageHandleSpan { start: handle(1), count: 1 },
+            ..
+        }
+    };
+    rows[3] = number(1, |numbers|::landed_none());
+    bindings[2] = |review|::Resolution::IntegerEmbed;
+    require_true(refused(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    rows[0] = binary(4, |syntax|::BinaryOperator::Divide, 3);
+    require_true(math(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    rows[0] = binary(3, |syntax|::BinaryOperator::Modulo, 4);
+    require_true(math(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    rows[0] = binary(3, |syntax|::BinaryOperator::BitwiseXor, 3);
+    require_true(refused(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    rows[0] = binary(2, |syntax|::BinaryOperator::ShiftLeft, 4);
+    let joined: |review|::Operand = |review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..]);
+    require_true(
+        match joined {
+            |review|::Operand::Integer { carrier } -> |numbers|::landed_eq(carrier, u8_type),
+            _ -> false
+        }
+    );
+    rows[3] = number(256, |numbers|::landed_none());
+    require_true(refused(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    rows[3] = number(1, |numbers|::landed_from_name("i8"));
+    require_true(refused(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..])));
+}
+
+public machine test_operand_graph_reuse_and_refusals()
+    satisfies ContractOperandTests::run
+    crashes? Trap {
+    // Both child handles point at the same next row. A tree walk would
+    // revisit the leaf exponentially. The page has only 301 expressions.
+    mutable rows: [|syntax|::ExpressionNode; 301];
+    mutable work: [|review|::Work; 301];
+    mutable bindings: [|review|::Resolution; 301];
+    let empty: [|page|::PageHandle; 0] = [];
+    fill(@mutable rows[..], 0);
+    rows[300] = |syntax|::ExpressionNode::Name { .. };
+    bindings[300] = |review|::Resolution::AddressBound;
+    require_true(math(|review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    require_true(work[300].complete && work[0].complete);
+    require_true(refused(|review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..300])));
+    require_true(refused(|review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(302), @mutable work[..])));
+    bindings[300] = |review|::Resolution::Builtin;
+    rows[300] = binary(1, |syntax|::BinaryOperator::Multiply, 1);
+    require_true(refused(|review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    rows[0] = binary(2, |syntax|::BinaryOperator::Add, 302);
+    rows[1] = number(1, |numbers|::landed_from_name("u8"));
+    require_true(refused(|review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    rows[0] = binary(2, |syntax|::BinaryOperator::Subtract, 2);
+    bindings[0] = |review|::Resolution::Overloaded;
+    require_true(refused(|review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    bindings[0] = |review|::Resolution::Builtin;
+    rows[0] = |syntax|::ExpressionNode::Binary {
+        expression: |syntax|::TableBinaryExpression {
+            left: handle(2),
+            right: handle(2),
+            operator: |syntax|::BinaryOperator::Add,
+            policy: |policy|::ARITH_WRAPPING,
+            negation: false
+        }
+    };
+    require_true(refused(|review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..])));
+
+    machine fill(
+        nodes: @mutable [|syntax|::ExpressionNode],
+        i: u64
+    )
+        requires nodes.length == 301 && i <= 300
+        terminates by 300 - i {
+        transition i < 300 {
+            false -> {},
+            true -> {
+                let child: u32 = (i + 2) as u32;
+                nodes[i] = binary(child, |syntax|::BinaryOperator::Add, child);
+                fill(nodes, i + 1)
+            }
+        }
+    }
+}
+
+public machine test_borrow_access_and_unary_operators()
+    satisfies ContractOperandTests::run
+    crashes? Trap {
+    mutable rows: [|syntax|::ExpressionNode; 2];
+    mutable bindings: [|review|::Resolution; 2];
+    mutable work: [|review|::Work; 2];
+    let empty: [|page|::PageHandle; 0] = [];
+    rows[1] = |syntax|::ExpressionNode::Name { .. };
+    bindings[1] = |review|::Resolution::Binding { operand: |review|::Operand::Boolean };
+    rows[0] = |syntax|::ExpressionNode::Unary {
+        expression: |syntax|::TableUnaryExpression {
+            operator: |syntax|::UnaryOperator::LogicalNot,
+            operand: handle(2)
+        }
+    };
+    require_true(
+        match |review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..]) {
+            |review|::Operand::Boolean -> true,
+            _ -> false
+        }
+    );
+    rows[0] = |syntax|::ExpressionNode::Unary {
+        expression: |syntax|::TableUnaryExpression {
+            operator: |syntax|::UnaryOperator::BitwiseNot,
+            operand: handle(2)
+        }
+    };
+    require_true(refused(|review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    bindings[1] = |review|::Resolution::Binding {
+        operand: |review|::Operand::Integer { carrier: |numbers|::landed_from_name("i32") }
+    };
+    require_true(
+        match |review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..]) {
+            |review|::Operand::Integer { .. } -> true,
+            _ -> false
+        }
+    );
+    rows[0] = borrow(handle(2), 0);
+    require_true(
+        match |review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..]) {
+            |review|::Operand::Reference { access } -> access == 0,
+            _ -> false
+        }
+    );
+    rows[0] = borrow(handle(2), 2);
+    require_true(
+        match |review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..]) {
+            |review|::Operand::Reference { access } -> access == 2,
+            _ -> false
+        }
+    );
+    rows[0] = borrow(handle(2), 3);
+    require_true(refused(|review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    rows[0] = borrow(|page|::PageHandle { arena_index: 2, generation: 8 }, 1);
+    require_true(refused(|review|::review_operand(@rows[..], @empty[..], @bindings[..], 7, handle(1), @mutable work[..])));
+
+    machine borrow(
+        target: |page|::PageHandle,
+        access: u8
+    ) -> |syntax|::ExpressionNode {
+        |syntax|::ExpressionNode::Borrow {
+            expression: |syntax|::TableBorrowExpression { target: target, access: access }
+        }
+    }
+}
+
+public machine test_proof_call_signature_and_page_generation()
+    satisfies ContractOperandTests::run
+    crashes? Trap {
+    mutable rows: [|syntax|::ExpressionNode; 2];
+    mutable bindings: [|review|::Resolution; 2];
+    mutable work: [|review|::Work; 2];
+    mutable arguments: [|page|::PageHandle; 1] = [handle(2)];
+    mutable call: |syntax|::TableCallExpression = |syntax|::TableCallExpression {
+        arguments: |page|::PageHandleSpan { start: handle(1), count: 1 },
+        ..
+    };
+    rows[0] = |syntax|::ExpressionNode::Call { value: call };
+    rows[1] = |syntax|::ExpressionNode::Name { .. };
+    bindings[0] = |review|::Resolution::Old;
+    bindings[1] = |review|::Resolution::Binding { operand: |review|::Operand::Address };
+    require_true(
+        match |review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..]) {
+            |review|::Operand::Address -> true,
+            _ -> false
+        }
+    );
+    bindings[0] = |review|::Resolution::IntegerEmbed;
+    require_true(math(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    require_true(refused(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 8, handle(2), @mutable work[..])));
+    arguments[0] = |page|::PageHandle { arena_index: 2, generation: 8 };
+    require_true(refused(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    arguments[0] = handle(2);
+    call.arguments.count = 2;
+    rows[0] = |syntax|::ExpressionNode::Call { value: call };
+    require_true(refused(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..])));
+    call.arguments.count = 1;
+    call.receiver = handle(2);
+    rows[0] = |syntax|::ExpressionNode::Call { value: call };
+    require_true(refused(|review|::review_operand(@rows[..], @arguments[..], @bindings[..], 7, handle(1), @mutable work[..])));
+}
