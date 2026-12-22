@@ -1241,15 +1241,33 @@ machine find_service_decl_index(
 ) -> u64
     requires decl_count <= service_decls.length
     requires current_index <= decl_count
-    ensures result <= decl_count
-    terminates by decl_count - current_index {
-    transition current_index == decl_count {
-        true -> decl_count,
-        false ->
-            match service_decls[current_index].service_id == target_service_id {
-                true -> current_index,
-                false -> find_service_decl_index(service_decls, decl_count, target_service_id, current_index + 1u64)
-            }
+    ensures result <= decl_count {
+    transition {
+        target_service_id > 0u64 && target_service_id <= decl_count && target_service_id - 1u64 >= current_index && service_decls[target_service_id - 1u64].service_id == target_service_id ->
+            target_service_id - 1u64,
+        target_service_id < decl_count && target_service_id >= current_index && service_decls[target_service_id].service_id == target_service_id ->
+            target_service_id,
+        _ -> scan(service_decls, decl_count, target_service_id, current_index)
+    }
+
+    machine scan(
+        service_decls: @[|operational|::ServiceDeclRow],
+        decl_count: u64,
+        target_service_id: u64,
+        cursor: u64
+    ) -> u64
+        requires decl_count <= service_decls.length
+        requires cursor <= decl_count
+        ensures result <= decl_count
+        terminates by decl_count - cursor {
+        transition cursor == decl_count {
+            true -> decl_count,
+            false ->
+                match service_decls[cursor].service_id == target_service_id {
+                    true -> cursor,
+                    false -> scan(service_decls, decl_count, target_service_id, cursor + 1u64)
+                }
+        }
     }
 }
 
@@ -5350,20 +5368,19 @@ machine find_unique_crash_invocation(
             let row: CrashInvocationRow = invocations[current_index];
             match row.site_kind == site_kind && row.site_id == site_id {
                 false -> find_unique_crash_invocation(invocations, current_index + 1u64, invocation_count, site_kind, site_id, accumulated),
-                true -> {
-                    let next_count: u64 = match accumulated.match_count < 18446744073709551615u64 {
-                        true -> accumulated.match_count + 1u64,
-                        false -> accumulated.match_count
-                    };
-                    find_unique_crash_invocation(
-                        invocations,
-                        current_index + 1u64,
-                        invocation_count,
-                        site_kind,
-                        site_id,
-                        UniqueInvocationMatch { match_count: next_count, matched_index: current_index }
-                    )
-                }
+                true ->
+                    match accumulated.match_count >= 1u64 {
+                        true -> UniqueInvocationMatch { match_count: 2u64, matched_index: current_index },
+                        false ->
+                            find_unique_crash_invocation(
+                                invocations,
+                                current_index + 1u64,
+                                invocation_count,
+                                site_kind,
+                                site_id,
+                                UniqueInvocationMatch { match_count: 1u64, matched_index: current_index }
+                            )
+                    }
             }
         }
     }
@@ -5377,15 +5394,33 @@ machine find_crash_operation_index(
 ) -> u64
     requires current_index <= operation_count
     requires operation_count <= operations.length
-    ensures result <= operation_count
-    terminates by operation_count - current_index {
-    transition current_index == operation_count {
-        true -> operation_count,
-        false ->
-            match operations[current_index].operation_id == target_operation_id {
-                true -> current_index,
-                false -> find_crash_operation_index(operations, current_index + 1u64, operation_count, target_operation_id)
-            }
+    ensures result <= operation_count {
+    transition {
+        target_operation_id > 0u64 && target_operation_id <= operation_count && target_operation_id - 1u64 >= current_index && operations[target_operation_id - 1u64].operation_id == target_operation_id ->
+            target_operation_id - 1u64,
+        target_operation_id < operation_count && target_operation_id >= current_index && operations[target_operation_id].operation_id == target_operation_id ->
+            target_operation_id,
+        _ -> scan(operations, current_index, operation_count, target_operation_id)
+    }
+
+    machine scan(
+        operations: @[CrashOperationRow],
+        cursor: u64,
+        operation_count: u64,
+        target_operation_id: u64
+    ) -> u64
+        requires cursor <= operation_count
+        requires operation_count <= operations.length
+        ensures result <= operation_count
+        terminates by operation_count - cursor {
+        transition cursor == operation_count {
+            true -> operation_count,
+            false ->
+                match operations[cursor].operation_id == target_operation_id {
+                    true -> cursor,
+                    false -> scan(operations, cursor + 1u64, operation_count, target_operation_id)
+                }
+        }
     }
 }
 
@@ -6345,15 +6380,32 @@ machine find_generic_decl_index(
 ) -> u64
     requires current_index <= decl_count
     requires decl_count <= decls.length
-    ensures result <= decl_count
-    terminates by decl_count - current_index {
-    transition current_index == decl_count {
-        true -> decl_count,
-        false ->
-            match decls[current_index].machine_id == target_machine_id {
-                true -> current_index,
-                false -> find_generic_decl_index(decls, current_index + 1u64, decl_count, target_machine_id)
-            }
+    ensures result <= decl_count {
+    transition {
+        target_machine_id > 0u64 && target_machine_id <= decl_count && target_machine_id - 1u64 >= current_index && decls[target_machine_id - 1u64].machine_id == target_machine_id ->
+            target_machine_id - 1u64,
+        target_machine_id < decl_count && target_machine_id >= current_index && decls[target_machine_id].machine_id == target_machine_id -> target_machine_id,
+        _ -> scan(decls, current_index, decl_count, target_machine_id)
+    }
+
+    machine scan(
+        decls: @[GenericCallableDeclRow],
+        cursor: u64,
+        decl_count: u64,
+        target_machine_id: u64
+    ) -> u64
+        requires cursor <= decl_count
+        requires decl_count <= decls.length
+        ensures result <= decl_count
+        terminates by decl_count - cursor {
+        transition cursor == decl_count {
+            true -> decl_count,
+            false ->
+                match decls[cursor].machine_id == target_machine_id {
+                    true -> cursor,
+                    false -> scan(decls, cursor + 1u64, decl_count, target_machine_id)
+                }
+        }
     }
 }
 
@@ -6424,15 +6476,33 @@ machine find_requirement_decl_index(
 ) -> u64
     requires current_index <= decl_count
     requires decl_count <= requirement_decls.length
-    ensures result <= decl_count
-    terminates by decl_count - current_index {
-    transition current_index == decl_count {
-        true -> decl_count,
-        false ->
-            match requirement_decls[current_index].requirement_machine_id == requirement_machine_id {
-                true -> current_index,
-                false -> find_requirement_decl_index(requirement_decls, current_index + 1u64, decl_count, requirement_machine_id)
-            }
+    ensures result <= decl_count {
+    transition {
+        requirement_machine_id > 0u64 && requirement_machine_id <= decl_count && requirement_machine_id - 1u64 >= current_index && requirement_decls[requirement_machine_id - 1u64].requirement_machine_id == requirement_machine_id ->
+            requirement_machine_id - 1u64,
+        requirement_machine_id < decl_count && requirement_machine_id >= current_index && requirement_decls[requirement_machine_id].requirement_machine_id == requirement_machine_id ->
+            requirement_machine_id,
+        _ -> scan(requirement_decls, current_index, decl_count, requirement_machine_id)
+    }
+
+    machine scan(
+        requirement_decls: @[RequirementDeclRow],
+        cursor: u64,
+        decl_count: u64,
+        requirement_machine_id: u64
+    ) -> u64
+        requires cursor <= decl_count
+        requires decl_count <= requirement_decls.length
+        ensures result <= decl_count
+        terminates by decl_count - cursor {
+        transition cursor == decl_count {
+            true -> decl_count,
+            false ->
+                match requirement_decls[cursor].requirement_machine_id == requirement_machine_id {
+                    true -> cursor,
+                    false -> scan(requirement_decls, cursor + 1u64, decl_count, requirement_machine_id)
+                }
+        }
     }
 }
 
@@ -6789,15 +6859,33 @@ machine find_summary_index(
 ) -> u64
     requires current_index <= summary_count
     requires summary_count <= summaries.length
-    ensures result <= summary_count
-    terminates by summary_count - current_index {
-    transition current_index == summary_count {
-        true -> summary_count,
-        false ->
-            match summaries[current_index].machine_id == target_machine_id {
-                true -> current_index,
-                false -> find_summary_index(summaries, current_index + 1u64, summary_count, target_machine_id)
-            }
+    ensures result <= summary_count {
+    transition {
+        target_machine_id > 0u64 && target_machine_id <= summary_count && target_machine_id - 1u64 >= current_index && summaries[target_machine_id - 1u64].machine_id == target_machine_id ->
+            target_machine_id - 1u64,
+        target_machine_id < summary_count && target_machine_id >= current_index && summaries[target_machine_id].machine_id == target_machine_id ->
+            target_machine_id,
+        _ -> scan(summaries, current_index, summary_count, target_machine_id)
+    }
+
+    machine scan(
+        summaries: @[StaticReachSummaryRow],
+        cursor: u64,
+        summary_count: u64,
+        target_machine_id: u64
+    ) -> u64
+        requires cursor <= summary_count
+        requires summary_count <= summaries.length
+        ensures result <= summary_count
+        terminates by summary_count - cursor {
+        transition cursor == summary_count {
+            true -> summary_count,
+            false ->
+                match summaries[cursor].machine_id == target_machine_id {
+                    true -> cursor,
+                    false -> scan(summaries, cursor + 1u64, summary_count, target_machine_id)
+                }
+        }
     }
 }
 
@@ -7373,15 +7461,33 @@ machine find_requirement_ceiling_row_index(
 ) -> u64
     requires current_index <= row_count
     requires row_count <= requirement_ceilings.length
-    ensures result <= row_count
-    terminates by row_count - current_index {
-    transition current_index == row_count {
-        true -> row_count,
-        false ->
-            match requirement_ceilings[current_index].machine_id == requirement_machine_id {
-                true -> current_index,
-                false -> find_requirement_ceiling_row_index(requirement_ceilings, current_index + 1u64, row_count, requirement_machine_id)
-            }
+    ensures result <= row_count {
+    transition {
+        requirement_machine_id > 0u64 && requirement_machine_id <= row_count && requirement_machine_id - 1u64 >= current_index && requirement_ceilings[requirement_machine_id - 1u64].machine_id == requirement_machine_id ->
+            requirement_machine_id - 1u64,
+        requirement_machine_id < row_count && requirement_machine_id >= current_index && requirement_ceilings[requirement_machine_id].machine_id == requirement_machine_id ->
+            requirement_machine_id,
+        _ -> scan(requirement_ceilings, current_index, row_count, requirement_machine_id)
+    }
+
+    machine scan(
+        requirement_ceilings: @[RequirementCeilingRow],
+        cursor: u64,
+        row_count: u64,
+        requirement_machine_id: u64
+    ) -> u64
+        requires cursor <= row_count
+        requires row_count <= requirement_ceilings.length
+        ensures result <= row_count
+        terminates by row_count - cursor {
+        transition cursor == row_count {
+            true -> row_count,
+            false ->
+                match requirement_ceilings[cursor].machine_id == requirement_machine_id {
+                    true -> cursor,
+                    false -> scan(requirement_ceilings, cursor + 1u64, row_count, requirement_machine_id)
+                }
+        }
     }
 }
 
