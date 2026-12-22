@@ -145,20 +145,35 @@ machine init_block_state(
     state: @mutable BlockSelectionState,
     parameter_count: u64
 ) {
-    clear_loop(state, parameter_count, 0u64);
-    state.highest_vreg = match parameter_count > 0u64 && parameter_count < MAX_TRACKED_VREGS {
+    let param_limit: u64 = match parameter_count > 0u64 && parameter_count < MAX_TRACKED_VREGS {
         true -> parameter_count + 1u64,
-        false -> parameter_count
+        false ->
+            match parameter_count <= MAX_TRACKED_VREGS {
+                true -> parameter_count,
+                false -> MAX_TRACKED_VREGS
+            }
     };
+    let prev_limit: u64 = match
+    state.highest_vreg <= MAX_TRACKED_VREGS {
+        true -> state.highest_vreg, false -> MAX_TRACKED_VREGS
+    }
+    ;
+    let clear_limit: u64 = match prev_limit > param_limit {
+        true -> prev_limit,
+        false -> param_limit
+    };
+    clear_loop(state, parameter_count, 0u64, clear_limit);
+    state.highest_vreg = param_limit;
 
     machine clear_loop(
         target_state: @mutable BlockSelectionState,
         param_count: u64,
-        vreg_index: u64
+        vreg_index: u64,
+        limit: u64
     )
-        requires vreg_index <= MAX_TRACKED_VREGS
-        terminates by MAX_TRACKED_VREGS - vreg_index {
-        transition vreg_index < MAX_TRACKED_VREGS {
+        requires vreg_index <= limit && limit <= MAX_TRACKED_VREGS
+        terminates by limit - vreg_index {
+        transition vreg_index < limit {
             true -> {
                 target_state.use_owner[vreg_index] = 0;
                 target_state.defined[vreg_index] = param_count > 0u64 && vreg_index <= param_count;
@@ -167,7 +182,7 @@ machine init_block_state(
                 target_state.constant_magnitude[vreg_index] = 0u64;
                 target_state.use_counts[vreg_index] = 0u64;
                 target_state.use_summaries[vreg_index] = |branch_plan|::empty_value_use_summary();
-                clear_loop(target_state, param_count, vreg_index + 1u64)
+                clear_loop(target_state, param_count, vreg_index + 1u64, limit)
             },
             false -> {}
         }
@@ -1627,7 +1642,11 @@ machine apply_shifted_alu_fusion_to_block(
     match !has_aarch64_shifted || block_len < 2u64 || block_len > scratch.shift_rows.length {
         true -> block_len,
         false -> {
-            fill_shift_rows(out_selected, use_counts, block_start, 0u64, block_len, scratch);
+            let init_vreg_limit: u64 = match has_term_extra_use && term_extra_use < MAX_TRACKED_VREGS {
+                true -> term_extra_use + 1u64,
+                false -> 0u64
+            };
+            let vreg_limit: u64 = fill_shift_rows(out_selected, use_counts, block_start, 0u64, block_len, init_vreg_limit, scratch);
             mutable extra_uses: [u64; 1];
             extra_uses[0u64] = term_extra_use;
             let extra_slice_len: u64 = match has_term_extra_use {
@@ -1636,16 +1655,16 @@ machine apply_shifted_alu_fusion_to_block(
             };
             let summary: |shifted_alu|::FusionSummary = |shifted_alu|::fuse_shifted_alu_block(
                 true,
-                @mutable scratch.shift_rows[..],
+                @mutable scratch.shift_rows[..block_len],
                 block_len,
                 @extra_uses[0u64..extra_slice_len],
-                @mutable scratch.shift_defs[..],
-                @mutable scratch.shift_uses[..],
-                @mutable scratch.shift_pinned[..],
-                @mutable scratch.shift_eligible_pos[..],
-                @mutable scratch.shift_last_write[..],
-                @mutable scratch.shift_deleted[..],
-                @mutable scratch.shift_prefix[..]
+                @mutable scratch.shift_defs[..vreg_limit],
+                @mutable scratch.shift_uses[..vreg_limit],
+                @mutable scratch.shift_pinned[..vreg_limit],
+                @mutable scratch.shift_eligible_pos[..vreg_limit],
+                @mutable scratch.shift_last_write[..vreg_limit],
+                @mutable scratch.shift_deleted[..block_len],
+                @mutable scratch.shift_prefix[..block_len + 1u64]
             );
             transition summary.fused_count > 0u64 && summary.new_len <= block_len && summary.new_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
                     && summary.new_len <= 64u64 {
@@ -1658,6 +1677,19 @@ machine apply_shifted_alu_fusion_to_block(
                     summary.new_len
                 }
             }
+        }
+    }
+
+    machine bump_vreg_limit(
+        current: u64,
+        has_vreg: bool8,
+        vreg: u64
+    ) -> u64
+        requires current <= MAX_TRACKED_VREGS
+        ensures result <= MAX_TRACKED_VREGS {
+        match has_vreg && vreg < MAX_TRACKED_VREGS && vreg + 1u64 > current {
+            true -> vreg + 1u64,
+            false -> current
         }
     }
 
@@ -1694,12 +1726,15 @@ machine apply_shifted_alu_fusion_to_block(
         start_pos: u64,
         offset: u64,
         limit: u64,
+        vreg_limit: u64,
         target_scratch: @mutable BlockFusionScratch
-    )
+    ) -> u64
         requires start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
             && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos
             && limit <= 64u64
             && offset <= limit
+            && vreg_limit <= MAX_TRACKED_VREGS
+        ensures result <= MAX_TRACKED_VREGS
         terminates by limit - offset {
         transition offset < limit {
             true -> {
@@ -1716,6 +1751,9 @@ machine apply_shifted_alu_fusion_to_block(
                 let has_two_ops: bool8 = inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RR
                     || inst.opcode == |selected_ir|::SEL_OP_OR_RR || inst.opcode == |selected_ir|::SEL_OP_XOR_RR;
                 let has_one_op: bool8 = is_shift || inst.opcode == |selected_ir|::SEL_OP_COPY_I64;
+                let has_op0: bool8 = has_two_ops || has_one_op;
+                let has_dst: bool8 = inst.opcode != |selected_ir|::SEL_OP_CMP_RR && inst.opcode != |selected_ir|::SEL_OP_CMP_RI && inst.opcode != |selected_ir|::SEL_OP_CMP_ZERO
+                    && inst.opcode != |selected_ir|::SEL_OP_STORE_MEM;
                 target_scratch.shift_rows[offset] = |shifted_alu|::SelectedInstRow {
                     kind: mapped_kind,
                     alu_op: |shifted_alu|::ALU_NONE,
@@ -1724,19 +1762,21 @@ machine apply_shifted_alu_fusion_to_block(
                     op0: inst.source_left_vreg,
                     op1: inst.source_right_vreg,
                     dst: inst.destination_vreg,
-                    has_op0: has_two_ops || has_one_op,
+                    has_op0: has_op0,
                     has_op1: has_two_ops,
-                    has_dst: inst.opcode != |selected_ir|::SEL_OP_CMP_RR && inst.opcode != |selected_ir|::SEL_OP_CMP_RI && inst.opcode != |selected_ir|::SEL_OP_CMP_ZERO
-                        && inst.opcode != |selected_ir|::SEL_OP_STORE_MEM,
+                    has_dst: has_dst,
                     has_implicit_or_fixed: false,
                     is_mem_access: inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM || inst.opcode == |selected_ir|::SEL_OP_STORE_MEM,
                     has_edges: false,
                     has_work_or_obl: false,
                     expected_class: inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR64
                 };
-                fill_shift_rows(source_selected, counts, start_pos, offset + 1u64, limit, target_scratch)
+                let after_op0: u64 = bump_vreg_limit(vreg_limit, has_op0, inst.source_left_vreg);
+                let after_op1: u64 = bump_vreg_limit(after_op0, has_two_ops, inst.source_right_vreg);
+                let next_vreg_limit: u64 = bump_vreg_limit(after_op1, has_dst, inst.destination_vreg);
+                fill_shift_rows(source_selected, counts, start_pos, offset + 1u64, limit, next_vreg_limit, target_scratch)
             },
-            false -> {}
+            false -> vreg_limit
         }
     }
 
