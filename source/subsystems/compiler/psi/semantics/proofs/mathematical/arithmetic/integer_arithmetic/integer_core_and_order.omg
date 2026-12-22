@@ -228,7 +228,7 @@ public data IntegerClampLaws [copy] {
     int_lt_to_sub_pos: u32;
 }
 
-// Declaration handles mirroring `mul.rs::IntegerMulLaws` (24 declarations).
+// Declaration handles mirroring `mul.rs::IntegerMulLaws` (25 declarations).
 public data IntegerMulLaws [copy] {
     int_mul_zero_right: u32;
     int_mul_succ_right: u32;
@@ -254,9 +254,10 @@ public data IntegerMulLaws [copy] {
     int_mul_interval_upper: u32;
     int_mul_step_double: u32;
     int_mul_step_odd: u32;
+    int_double_mul_step: u32;
 }
 
-// Declaration handles mirroring `pow2.rs::IntegerPow2Laws` (12 declarations).
+// Declaration handles mirroring `pow2.rs::IntegerPow2Laws` (14 declarations).
 public data IntegerPow2Laws [copy] {
     nat_pow2: u32;
     int_pow2: u32;
@@ -270,6 +271,8 @@ public data IntegerPow2Laws [copy] {
     int_pow2_double: u32;
     int_pow2_odd: u32;
     int_pow2_mono: u32;
+    int_pow2_double_step: u32;
+    int_pow2_odd_step: u32;
 }
 
 // Lazily-emitted checked integer theory mirroring `arithmetic.rs::IntegerTheory`.
@@ -1089,31 +1092,6 @@ public machine term_arrow2(
     term_arrow(arena, terms, first_domain, inner_arrow)
 }
 
-public machine term_arrow3(
-    arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    first_domain: u32,
-    second_domain: u32,
-    third_domain: u32,
-    codomain_term: u32
-) -> u32 {
-    let tail_arrow: u32 = term_arrow2(arena, terms, second_domain, third_domain, codomain_term);
-    term_arrow(arena, terms, first_domain, tail_arrow)
-}
-
-public machine term_arrow4(
-    arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    first_domain: u32,
-    second_domain: u32,
-    third_domain: u32,
-    fourth_domain: u32,
-    codomain_term: u32
-) -> u32 {
-    let tail_arrow: u32 = term_arrow3(arena, terms, second_domain, third_domain, fourth_domain, codomain_term);
-    term_arrow(arena, terms, first_domain, tail_arrow)
-}
-
 public machine term_pi2(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
@@ -1375,66 +1353,6 @@ public machine wrap_lambdas(
             wrap_lambdas(arena, terms, domain_term, wrapped, binder_count - 1u8)
         }
     }
-}
-
-public machine push_int_id_theorem(
-    arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [ProofDeclaration],
-    int_term: u32,
-    left_term: u32,
-    right_term: u32,
-    binder_count: u8,
-    layer_tag: u8
-) -> u32
-    requires binder_count <= 32u8 {
-    let id_goal: u32 = term_id(arena, terms, int_term, left_term, right_term);
-    let theorem_type: u32 = wrap_int_pis(arena, terms, int_term, id_goal, binder_count);
-    let proof_core: u32 = term_refl(arena, terms, int_term, left_term);
-    let theorem_body: u32 = wrap_lambdas(arena, terms, int_term, proof_core, binder_count);
-    push_checked_definition(arena, decls, theorem_type, theorem_body, layer_tag, binder_count, CONCLUSION_ID_INT)
-}
-
-public machine push_arrow1_theorem(
-    arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [ProofDeclaration],
-    int_term: u32,
-    int_binders: u8,
-    hypothesis_term: u32,
-    conclusion_term: u32,
-    layer_tag: u8,
-    conclusion_kind: u8
-) -> u32
-    requires int_binders <= 20u8 {
-    let arrow_type: u32 = term_arrow(arena, terms, hypothesis_term, conclusion_term);
-    let theorem_type: u32 = wrap_int_pis(arena, terms, int_term, arrow_type, int_binders);
-    let var_zero: u32 = term_variable(arena, terms, 0u32);
-    let inner_body: u32 = term_lambda(arena, terms, hypothesis_term, var_zero);
-    let theorem_body: u32 = wrap_lambdas(arena, terms, int_term, inner_body, int_binders);
-    push_checked_definition(arena, decls, theorem_type, theorem_body, layer_tag, int_binders + 1u8, conclusion_kind)
-}
-
-public machine push_arrow2_theorem(
-    arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [ProofDeclaration],
-    int_term: u32,
-    int_binders: u8,
-    first_hypothesis: u32,
-    second_hypothesis: u32,
-    conclusion_term: u32,
-    layer_tag: u8,
-    conclusion_kind: u8
-) -> u32
-    requires int_binders <= 20u8 {
-    let arrow_type: u32 = term_arrow2(arena, terms, first_hypothesis, second_hypothesis, conclusion_term);
-    let theorem_type: u32 = wrap_int_pis(arena, terms, int_term, arrow_type, int_binders);
-    let var_zero: u32 = term_variable(arena, terms, 0u32);
-    let shifted_second: u32 = term_shift(arena, terms, second_hypothesis, 0u32, 1u32);
-    let inner_body: u32 = term_lambda2(arena, terms, first_hypothesis, shifted_second, var_zero);
-    let theorem_body: u32 = wrap_lambdas(arena, terms, int_term, inner_body, int_binders);
-    push_checked_definition(arena, decls, theorem_type, theorem_body, layer_tag, int_binders + 2u8, conclusion_kind)
 }
 
 // --- Layer 1: IntegerCore (1:1 with `core.rs::emit_core`, 28 declarations) ---
@@ -3080,19 +2998,6 @@ public machine verify_theorem_signature_slice(
     }
 }
 
-public machine verify_theorem_signature(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @[ProofDeclaration],
-    core_table: IntegerCore
-) -> VerificationReport {
-    mutable term_stack: [u32; 128];
-    mutable depth_stack: [u32; 128];
-    verify_theorem_signature_slice(arena, terms, decls, core_table, @mutable term_stack[..], @mutable depth_stack[..], 4096u64, 64u64)
-}
-
-// Verifies that `declaration_index` is a non-assumption whose canonical type
-// structurally matches `expected_type_term` over caller-owned equality stacks.
 public machine verify_declaration_against_expected_type_slice(
     arena: @IntegerProofState,
     terms: @[|tw|::TermNode],
