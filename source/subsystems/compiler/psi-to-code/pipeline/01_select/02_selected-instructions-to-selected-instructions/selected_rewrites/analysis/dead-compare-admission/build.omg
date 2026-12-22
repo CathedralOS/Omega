@@ -1,8 +1,0 @@
-use dead_compare_admission_test.omg as test;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "dead_compare_admission" };
-    _ = builder.tests.group::<|test|::DeadCompareAdmissionTests::run, |test|::run_dead_compare_admission_test>();
-}
