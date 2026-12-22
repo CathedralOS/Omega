@@ -248,12 +248,6 @@ data WorkPushResult [copy] {
     next_sp: u64;
 }
 
-data StepUpdateResult [copy] {
-    status: u8;
-    next_len: u32;
-    next_vsp: u64;
-}
-
 // All three operations rebuild a DAG in postorder. A substitution
 // crossing a binder schedules a shift on this same stack.
 public data Remapping [copy] {
@@ -266,7 +260,10 @@ public data RemapFrame [copy] {
     term: u32;
     depth: u32;
     operation: Remapping;
-    rebuild: bool8;
+    // A fresh frame has next == 0. Each child writes its result into
+    // the waiting parent, which resumes after its last child returns.
+    next: u64;
+    node: TermNode;
 }
 
 machine remap_failure(
@@ -320,130 +317,54 @@ machine remap_leaf(
     }
 }
 
-machine push_children(
-    node: TermNode,
-    frame: RemapFrame,
-    remaining: u64,
+machine descend(
     work: @mutable [RemapFrame],
-    sp: u64
+    parent: u64
 ) -> WorkPushResult
-    requires remaining <= 4 && sp <= work.length
-    ensures result.next_sp <= work.length
-    terminates by remaining {
-    transition {
-        remaining == 0 -> WorkPushResult { status: KERNEL_OK, next_sp: sp },
+    requires parent < work.length
+    ensures result.next_sp <= work.length {
+    let frame: RemapFrame = work[parent];
+    let slot: u64 = frame.next;
+    let sp: u64 = parent + 1;
+    let binders: u32 = match frame.operation {
+        Remapping::Relocate { .. } -> 0u32,
+        _ -> term_child_binders(frame.node.tag, slot)
+    };
+    match {
+        slot >= term_child_count(frame.node.tag) -> WorkPushResult { status: KERNEL_OK, next_sp: sp },
         sp >= work.length -> WorkPushResult { status: KERNEL_ERR_STACK_OVERFLOW, next_sp: sp },
+        binders > |lv|::U32_MAX - frame.depth -> WorkPushResult { status: KERNEL_ERR_OVERFLOW, next_sp: sp },
         _ -> {
-            let slot: u64 = remaining - 1;
-            let binders: u32 = match frame.operation in Remapping::Relocate {
-                true -> 0,
-                false -> term_child_binders(node.tag, slot)
+            work[parent].next = slot + 1;
+            work[sp] = RemapFrame {
+                term: term_child_at(frame.node, slot),
+                depth: frame.depth + binders,
+                operation: frame.operation,
+                next: 0,
+                ..
             };
-            transition binders > |lv|::U32_MAX - frame.depth {
-                true -> WorkPushResult { status: KERNEL_ERR_OVERFLOW, next_sp: sp },
-                false -> {
-                    work[sp] = RemapFrame {
-                        term: term_child_at(node, slot),
-                        depth: frame.depth + binders,
-                        operation: frame.operation,
-                        rebuild: false
-                    };
-                    push_children(node, frame, slot, work, sp + 1)
-                }
-            }
+            WorkPushResult { status: KERNEL_OK, next_sp: sp + 1 }
         }
     }
 }
 
-machine rebuild_node(
+machine finish_node(
     nodes: @mutable [TermNode],
     len: u32,
-    h: u32,
-    node: TermNode,
-    vals: @mutable [u32],
-    vsp: u64
-) -> StepUpdateResult
-    requires vsp <= vals.length
-    ensures result.next_vsp <= vals.length {
-    let arity: u64 = term_child_count(node.tag);
-    match arity == 0u64 || vsp < arity {
-        true -> StepUpdateResult {
-                status: KERNEL_ERR_STACK_OVERFLOW,
+    frame: RemapFrame,
+    node: TermNode
+) -> TermOpResult {
+    let rebuilt: TermNode = frame.node;
+    match {
+        frame.next == 0 -> remap_leaf(nodes, len, frame, node),
+        rebuilt.c0 == node.c0 && rebuilt.c1 == node.c1 && rebuilt.c2 == node.c2 && rebuilt.c3 == node.c3 ->
+            TermOpResult {
+                status: KERNEL_OK,
+                handle: frame.term,
                 next_len: len,
-                next_vsp: vsp
+                budget: budget_default()
             },
-        _ -> {
-            let base: u64 = vsp - arity;
-            let r0: u32 = vals[base];
-            let r1: u32 = match arity >= 2u64 && base < vsp - 1u64 {
-                true -> {
-                    let i1: u64 = base + 1u64;
-                    match i1 < vals.length {
-                        true -> vals[i1],
-                        _ -> node.c1
-                    }
-                },
-                _ -> node.c1
-            };
-            let r2: u32 = match arity >= 3u64 && base < vsp - 2u64 {
-                true -> {
-                    let i2: u64 = base + 2u64;
-                    match i2 < vals.length {
-                        true -> vals[i2],
-                        _ -> node.c2
-                    }
-                },
-                _ -> node.c2
-            };
-            let r3: u32 = match arity >= 4u64 {
-                true -> vals[base + 3u64],
-                _ -> node.c3
-            };
-            let unchanged: bool8 = r0 == node.c0 && r1 == node.c1 && r2 == node.c2 && r3 == node.c3;
-            match unchanged {
-                true -> {
-                    vals[base] = h;
-                    StepUpdateResult { status: KERNEL_OK, next_len: len, next_vsp: base + 1u64 }
-                },
-                _ -> {
-                    let pushed: TermOpResult = term_push(nodes, len, TermNode { tag: node.tag, payload: node.payload, c0: r0, c1: r1, c2: r2, c3: r3 });
-                    match pushed.status != KERNEL_OK {
-                        true -> StepUpdateResult {
-                                status: pushed.status,
-                                next_len: pushed.next_len,
-                                next_vsp: vsp
-                            },
-                        _ -> {
-                            vals[base] = pushed.handle;
-                            StepUpdateResult {
-                                status: KERNEL_OK,
-                                next_len: pushed.next_len,
-                                next_vsp: base + 1u64
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine remember(
-    memo: @mutable |remap|::RemapMemoHeader,
-    slots: @mutable [|remap|::RemapSlot],
-    overflow: @mutable [|remap|::RemapOverflowEntry],
-    key: |handles|::GenHandle,
-    scope: |remap|::Scope,
-    values: @[u32],
-    depth: u64
-) {
-    match depth > 0u64 && depth <= values.length {
-        true -> {
-            let result: |handles|::GenHandle = |handles|::GenHandle { index: values[depth - 1u64], generation: 0u32 };
-            // If all overflow slots are taken the next visit simply recomputes.
-            _ = |remap|::rm_put(memo, slots, overflow, key, scope, result);
-        },
-        _ -> {}
+        _ -> term_push(nodes, len, rebuilt)
     }
 }
 
@@ -485,7 +406,6 @@ public machine remap_term(
     slots: @mutable [|remap|::RemapSlot],
     overflow: @mutable [|remap|::RemapOverflowEntry],
     work: @mutable [RemapFrame],
-    values: @mutable [u32],
     max_steps: u64
 ) -> TermOpResult {
     let identity: bool8 = match operation {
@@ -505,16 +425,11 @@ public machine remap_term(
                 next_len: len,
                 budget: budget_default()
             },
-        work.length == 0 || values.length == 0 -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, len),
+        work.length == 0 -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, len),
         _ -> {
-            work[0] = RemapFrame {
-                term: root,
-                depth: depth,
-                operation: operation,
-                rebuild: false
-            };
+            work[0] = RemapFrame { term: root, depth: depth, operation: operation, next: 0, .. };
             |remap|::rm_begin(memo, slots);
-            step(summaries, memo, slots, overflow, len, nodes, len, work, 1, values, 0, max_steps)
+            step(summaries, memo, slots, overflow, len, nodes, len, work, 1, max_steps)
         }
     }
 
@@ -528,19 +443,11 @@ public machine remap_term(
         len: u32,
         work: @mutable [RemapFrame],
         sp: u64,
-        values: @mutable [u32],
-        vsp: u64,
         remaining: u64
     ) -> TermOpResult
-        requires sp <= work.length && vsp <= values.length
+        requires sp <= work.length
         terminates by remaining {
         transition {
-            sp == 0 && vsp == 1 && values.length > 0 -> TermOpResult {
-                    status: KERNEL_OK,
-                    handle: values[0],
-                    next_len: len,
-                    budget: budget_default()
-                },
             sp == 0 -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, len),
             remaining == 0 -> remap_failure(KERNEL_ERR_STEP_CEILING, len),
             _ -> {
@@ -558,73 +465,84 @@ public machine remap_term(
                             _ -> 0u32
                         };
                         let scope: |remap|::Scope = |remap|::Scope { depth: frame.depth, lift: lift };
+                        let skip: bool8 = frame.next == 0 && (h as u64) < summaries.length && preserved(summaries[h as u64], frame);
                         let cached: |remap|::RemapLookup = |remap|::rm_get($memo, slots, overflow, key, scope);
-                        let arity: u64 = term_child_count(node.tag);
                         transition {
-                            frame.rebuild -> {
-                                let result: StepUpdateResult = rebuild_node(nodes, len, h, node, values, vsp);
-                                transition result.status != KERNEL_OK {
-                                    true -> remap_failure(result.status, result.next_len),
-                                    false -> {
-                                        remember(memo, slots, overflow, key, scope, values, result.next_vsp);
-                                        step(
-                                            summaries,
-                                            memo,
-                                            slots,
-                                            overflow,
-                                            input_len,
-                                            nodes,
-                                            result.next_len,
-                                            work,
-                                            top,
-                                            values,
-                                            result.next_vsp,
-                                            remaining - 1
-                                        )
-                                    }
-                                }
-                            },
-                            vsp >= values.length -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, len),
-                            (h as u64) < summaries.length && preserved(summaries[h as u64], frame) -> {
-                                values[vsp] = h;
-                                step(summaries, memo, slots, overflow, input_len, nodes, len, work, top, values, vsp + 1, remaining - 1)
-                            },
-                            cached.found -> {
-                                values[vsp] = cached.result.index;
-                                step(summaries, memo, slots, overflow, input_len, nodes, len, work, top, values, vsp + 1, remaining - 1)
-                            },
-                            arity > 0 -> {
-                                work[top].rebuild = true;
-                                let pushed: WorkPushResult = push_children(node, frame, arity, work, sp);
+                            frame.next == 0 && !skip && !cached.found && term_child_count(node.tag) > 0 -> {
+                                work[top].node = node;
+                                let pushed: WorkPushResult = descend(work, top);
                                 transition pushed.status == KERNEL_OK {
                                     false -> remap_failure(pushed.status, len),
-                                    true -> step(summaries, memo, slots, overflow, input_len, nodes, len, work, pushed.next_sp, values, vsp, remaining - 1)
+                                    true -> step(summaries, memo, slots, overflow, input_len, nodes, len, work, pushed.next_sp, remaining - 1)
                                 }
                             },
-                            node.tag == TERM_VARIABLE && node.payload == frame.depth && frame.depth > 0 && frame.operation in Remapping::Substitute -> {
-                                // The shifted argument supplies this leaf's value.
-                                // Reuse its work slot and charge the same budget.
+                            !skip && !cached.found && node.tag == TERM_VARIABLE && node.payload == frame.depth && frame.depth > 0 && frame.operation in Remapping::Substitute -> {
                                 match frame.operation {
                                     Remapping::Substitute { argument } -> {
                                         work[top] = RemapFrame {
                                             term: argument,
                                             depth: 0,
                                             operation: Remapping::Shift { amount: frame.depth },
-                                            rebuild: false
+                                            next: 0,
+                                            ..
                                         };
-                                        step(summaries, memo, slots, overflow, input_len, nodes, len, work, sp, values, vsp, remaining - 1)
+                                        step(summaries, memo, slots, overflow, input_len, nodes, len, work, sp, remaining - 1)
                                     },
                                     _ -> remap_failure(KERNEL_ERR_INVALID_HANDLE, len)
                                 }
                             },
                             _ -> {
-                                let leaf: TermOpResult = remap_leaf(nodes, len, frame, node);
-                                transition leaf.status != KERNEL_OK {
-                                    true -> leaf,
-                                    false -> {
-                                        values[vsp] = leaf.handle;
-                                        remember(memo, slots, overflow, key, scope, values, vsp + 1);
-                                        step(summaries, memo, slots, overflow, input_len, nodes, leaf.next_len, work, top, values, vsp + 1, remaining - 1)
+                                let result: TermOpResult = match {
+                                    skip -> TermOpResult {
+                                            status: KERNEL_OK,
+                                            handle: h,
+                                            next_len: len,
+                                            budget: budget_default()
+                                        },
+                                    cached.found -> TermOpResult {
+                                            status: KERNEL_OK,
+                                            handle: cached.result.index,
+                                            next_len: len,
+                                            budget: budget_default()
+                                        },
+                                    _ -> finish_node(nodes, len, frame, node)
+                                };
+                                transition {
+                                    result.status != KERNEL_OK || top == 0 -> result,
+                                    _ -> {
+                                        let parent: u64 = top - 1;
+                                        let next: u64 = work[parent].next;
+                                        transition next == 0 || next > 4 {
+                                            true -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, result.next_len),
+                                            false -> {
+                                                match !skip && !cached.found {
+                                                    true -> {
+                                                        let handle: |handles|::GenHandle = |handles|::GenHandle { index: result.handle, generation: 0 };
+                                                        // A full spill table only costs another traversal.
+                                                        _ = |remap|::rm_put(memo, slots, overflow, key, scope, handle);
+                                                    },
+                                                    false -> {}
+                                                };
+                                                work[parent].node = term_with_child(work[parent].node, next - 1, result.handle);
+                                                let pushed: WorkPushResult = descend(work, parent);
+                                                transition pushed.status == KERNEL_OK {
+                                                    false -> remap_failure(pushed.status, result.next_len),
+                                                    true ->
+                                                        step(
+                                                            summaries,
+                                                            memo,
+                                                            slots,
+                                                            overflow,
+                                                            input_len,
+                                                            nodes,
+                                                            result.next_len,
+                                                            work,
+                                                            pushed.next_sp,
+                                                            remaining - 1
+                                                        )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -648,7 +566,6 @@ public machine term_shift(
     mutable memo_overflow: [|remap|::RemapOverflowEntry; 32];
     |remap|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [RemapFrame; 64];
-    mutable values: [u32; 64];
     remap_term(
         @NO_SUMMARIES[..],
         nodes,
@@ -660,7 +577,6 @@ public machine term_shift(
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         65536
     )
 }
@@ -676,7 +592,6 @@ public machine term_substitute(
     mutable memo_overflow: [|remap|::RemapOverflowEntry; 32];
     |remap|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [RemapFrame; 64];
-    mutable values: [u32; 64];
     remap_term(
         @NO_SUMMARIES[..],
         nodes,
@@ -688,7 +603,6 @@ public machine term_substitute(
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         65536
     )
 }
@@ -718,31 +632,19 @@ public machine weak_head_normalize_slice(
     root: u32,
     budget: Budget,
     f_parent: @mutable [u32],
-    f_slot: @mutable [u64],
     memo: @mutable |remap|::RemapMemoHeader,
     slots: @mutable [|remap|::RemapSlot],
     overflow: @mutable [|remap|::RemapOverflowEntry],
     subst_work: @mutable [RemapFrame],
-    subst_vals: @mutable [u32],
     max_subst_steps: u64
 ) -> TermOpResult {
-    match f_parent.length != f_slot.length {
-        true -> TermOpResult {
-                status: KERNEL_ERR_STACK_OVERFLOW,
-                handle: 0u32,
-                next_len: len,
-                budget: budget
-            },
-        _ -> {
-            let steps_p1: u64 = (budget.remaining_steps as u64) + 1u64;
-            let per_step: u64 = match f_parent.length <= 2147483645u64 {
-                true -> f_parent.length * 2u64 + 2u64,
-                _ -> 4294967292u64
-            };
-            let work_budget: u64 = steps_p1 * per_step;
-            focus_loop(nodes, len, decls, root, budget, f_parent, f_slot, 0u64, memo, slots, overflow, subst_work, subst_vals, max_subst_steps, work_budget)
-        }
-    }
+    let steps_p1: u64 = (budget.remaining_steps as u64) + 1u64;
+    let per_step: u64 = match f_parent.length <= 2147483645u64 {
+        true -> f_parent.length * 2u64 + 2u64,
+        _ -> 4294967292u64
+    };
+    let work_budget: u64 = steps_p1 * per_step;
+    focus_loop(nodes, len, decls, root, budget, f_parent, 0u64, memo, slots, overflow, subst_work, max_subst_steps, work_budget)
 
     machine focus_loop(
         nodes: @mutable [TermNode],
@@ -751,17 +653,15 @@ public machine weak_head_normalize_slice(
         cur: u32,
         budget: Budget,
         f_parent: @mutable [u32],
-        f_slot: @mutable [u64],
         fsp: u64,
         memo: @mutable |remap|::RemapMemoHeader,
         slots: @mutable [|remap|::RemapSlot],
         overflow: @mutable [|remap|::RemapOverflowEntry],
         subst_work: @mutable [RemapFrame],
-        subst_vals: @mutable [u32],
         max_subst_steps: u64,
         remaining_work: u64
     ) -> TermOpResult
-        requires fsp <= f_parent.length && f_slot.length == f_parent.length
+        requires fsp <= f_parent.length
         terminates by remaining_work {
         transition remaining_work == 0u64 {
             true -> TermOpResult {
@@ -798,13 +698,11 @@ public machine weak_head_normalize_slice(
                                                             d.body,
                                                             Budget { remaining_steps: budget.remaining_steps - 1u32 },
                                                             f_parent,
-                                                            f_slot,
                                                             fsp,
                                                             memo,
                                                             slots,
                                                             overflow,
                                                             subst_work,
-                                                            subst_vals,
                                                             max_subst_steps,
                                                             remaining_work - 1u64
                                                         )
@@ -817,13 +715,11 @@ public machine weak_head_normalize_slice(
                                                     cur,
                                                     budget,
                                                     f_parent,
-                                                    f_slot,
                                                     fsp,
                                                     memo,
                                                     slots,
                                                     overflow,
                                                     subst_work,
-                                                    subst_vals,
                                                     max_subst_steps,
                                                     remaining_work - 1u64
                                                 )
@@ -844,7 +740,6 @@ public machine weak_head_normalize_slice(
                                         match fsp < f_parent.length {
                                             true -> {
                                                 f_parent[fsp] = cur;
-                                                f_slot[fsp] = slot;
                                                 focus_loop(
                                                     nodes,
                                                     len,
@@ -852,13 +747,11 @@ public machine weak_head_normalize_slice(
                                                     term_child_at(n, slot),
                                                     budget,
                                                     f_parent,
-                                                    f_slot,
                                                     fsp + 1u64,
                                                     memo,
                                                     slots,
                                                     overflow,
                                                     subst_work,
-                                                    subst_vals,
                                                     max_subst_steps,
                                                     remaining_work - 1u64
                                                 )
@@ -878,13 +771,11 @@ public machine weak_head_normalize_slice(
                                             cur,
                                             budget,
                                             f_parent,
-                                            f_slot,
                                             fsp,
                                             memo,
                                             slots,
                                             overflow,
                                             subst_work,
-                                            subst_vals,
                                             max_subst_steps,
                                             remaining_work - 1u64
                                         )
@@ -910,17 +801,15 @@ public machine weak_head_normalize_slice(
         cur: u32,
         budget: Budget,
         f_parent: @mutable [u32],
-        f_slot: @mutable [u64],
         fsp: u64,
         memo: @mutable |remap|::RemapMemoHeader,
         slots: @mutable [|remap|::RemapSlot],
         overflow: @mutable [|remap|::RemapOverflowEntry],
         subst_work: @mutable [RemapFrame],
-        subst_vals: @mutable [u32],
         max_subst_steps: u64,
         remaining_work: u64
     ) -> TermOpResult
-        requires fsp <= f_parent.length && f_slot.length == f_parent.length
+        requires fsp <= f_parent.length
         terminates by remaining_work {
         transition remaining_work == 0u64 {
             true -> TermOpResult {
@@ -934,12 +823,12 @@ public machine weak_head_normalize_slice(
                     true -> {
                         let nfsp: u64 = fsp - 1u64;
                         let ph: u32 = f_parent[nfsp];
-                        let slot: u64 = f_slot[nfsp];
                         let pi: u64 = ph as u64;
                         let ci: u64 = cur as u64;
                         match ph < len && pi < nodes.length && cur < len && ci < nodes.length {
                             true -> {
                                 let p: TermNode = nodes[pi];
+                                let slot: u64 = weak_head_focus_slot(p.tag);
                                 let c: TermNode = nodes[ci];
                                 match p.tag == TERM_APPLY && c.tag == TERM_LAMBDA {
                                     true ->
@@ -963,7 +852,6 @@ public machine weak_head_normalize_slice(
                                                     slots,
                                                     overflow,
                                                     subst_work,
-                                                    subst_vals,
                                                     max_subst_steps
                                                 );
                                                 match sub.status != KERNEL_OK {
@@ -981,13 +869,11 @@ public machine weak_head_normalize_slice(
                                                             sub.handle,
                                                             nb,
                                                             f_parent,
-                                                            f_slot,
                                                             nfsp,
                                                             memo,
                                                             slots,
                                                             overflow,
                                                             subst_work,
-                                                            subst_vals,
                                                             max_subst_steps,
                                                             remaining_work - 1u64
                                                         )
@@ -1026,13 +912,11 @@ public machine weak_head_normalize_slice(
                                                             target,
                                                             Budget { remaining_steps: budget.remaining_steps - 1u32 },
                                                             f_parent,
-                                                            f_slot,
                                                             nfsp,
                                                             memo,
                                                             slots,
                                                             overflow,
                                                             subst_work,
-                                                            subst_vals,
                                                             max_subst_steps,
                                                             remaining_work - 1u64
                                                         )
@@ -1079,13 +963,11 @@ public machine weak_head_normalize_slice(
                                                                             app.handle,
                                                                             nb,
                                                                             f_parent,
-                                                                            f_slot,
                                                                             nfsp,
                                                                             memo,
                                                                             slots,
                                                                             overflow,
                                                                             subst_work,
-                                                                            subst_vals,
                                                                             max_subst_steps,
                                                                             remaining_work - 1u64
                                                                         )
@@ -1103,13 +985,11 @@ public machine weak_head_normalize_slice(
                                                                     ph,
                                                                     budget,
                                                                     f_parent,
-                                                                    f_slot,
                                                                     nfsp,
                                                                     memo,
                                                                     slots,
                                                                     overflow,
                                                                     subst_work,
-                                                                    subst_vals,
                                                                     max_subst_steps,
                                                                     remaining_work - 1u64
                                                                 ),
@@ -1131,13 +1011,11 @@ public machine weak_head_normalize_slice(
                                                                             rebuilt.handle,
                                                                             budget,
                                                                             f_parent,
-                                                                            f_slot,
                                                                             nfsp,
                                                                             memo,
                                                                             slots,
                                                                             overflow,
                                                                             subst_work,
-                                                                            subst_vals,
                                                                             max_subst_steps,
                                                                             remaining_work - 1u64
                                                                         )
@@ -1179,13 +1057,11 @@ public machine weak_head_normalize(
     budget: Budget
 ) -> TermOpResult {
     mutable f_parent: [u32; 64];
-    mutable f_slot: [u64; 64];
     mutable memo_header: |remap|::RemapMemoHeader;
     mutable memo_slots: [|remap|::RemapSlot; 64];
     mutable memo_overflow: [|remap|::RemapOverflowEntry; 32];
     |remap|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable subst_work: [RemapFrame; 64];
-    mutable subst_vals: [u32; 64];
     weak_head_normalize_slice(
         nodes,
         len,
@@ -1193,12 +1069,10 @@ public machine weak_head_normalize(
         root,
         budget,
         @mutable f_parent[..],
-        @mutable f_slot[..],
         @mutable memo_header,
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable subst_work[..],
-        @mutable subst_vals[..],
         65536u64
     )
 }
