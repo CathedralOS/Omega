@@ -22,11 +22,12 @@ public machine test_execution_tags_and_sub_ops_round_trip()
     crashes? Trap {
     mutable buf: [u8; 64];
 
-    // Unit tags (access view, interrupt arrival frame) do not alias.
+    // Unit tags (access view, interrupt arrival frame, alpha console) do not alias.
     let e_view: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
         tag: |ssig|::TAG_EXEC_ACCESS_VIEW,
         sub_op: 0u8,
-        id_payload: 0u64
+        id_payload: 0u64,
+        secondary_id: 0u64
     };
     let w0: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 0u64, e_view);
     assert_true(w0.code == |ssig|::OK && w0.offset == 1u64 && buf[0u64] == 3u8);
@@ -36,7 +37,8 @@ public machine test_execution_tags_and_sub_ops_round_trip()
     let e_arr: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
         tag: |ssig|::TAG_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME,
         sub_op: 0u8,
-        id_payload: 0u64
+        id_payload: 0u64,
+        secondary_id: 0u64
     };
     let w1: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 1u64, e_arr);
     assert_true(w1.code == |ssig|::OK && w1.offset == 2u64 && buf[1u64] == 17u8);
@@ -47,24 +49,60 @@ public machine test_execution_tags_and_sub_ops_round_trip()
     let e_res: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
         tag: |ssig|::TAG_EXEC_CORE_RESIDENT,
         sub_op: |ssig|::TAG_CORE_RESIDENT_ADOPT_ZEROED,
-        id_payload: 0u64
+        id_payload: 0u64,
+        secondary_id: 0u64
     };
     let w2: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 2u64, e_res);
     assert_true(w2.code == |ssig|::OK && w2.offset == 4u64 && buf[2u64] == 21u8 && buf[3u64] == 12u8);
     let d2: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 2u64);
     assert_true(d2.code == |ssig|::OK && d2.value.tag == 21u8 && d2.value.sub_op == 12u8);
 
+    // CoreResident::Initialize (21, 0) and Relocate (21, 15) round-trip; 16 rejects.
+    let e_res_init: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
+        tag: |ssig|::TAG_EXEC_CORE_RESIDENT,
+        sub_op: |ssig|::TAG_CORE_RESIDENT_INITIALIZE,
+        id_payload: 0u64,
+        secondary_id: 0u64
+    };
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, e_res_init).code == |ssig|::OK);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 21u8, sub_op: 16u8, id_payload: 0u64, secondary_id: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
+
+    // AlphaConsole unit tags (19, 20) round-trip.
+    let w_ar: |ssig|::WireCursor = |ssig|::encode_execution(
+        @mutable buf[..],
+        6u64,
+        |ssig|::ExecutionRecord {
+            tag: |ssig|::TAG_EXEC_ALPHA_CONSOLE_READ_BYTE,
+            sub_op: 0u8,
+            id_payload: 0u64,
+            secondary_id: 0u64
+        }
+    );
+    let w_aw: |ssig|::WireCursor = |ssig|::encode_execution(
+        @mutable buf[..],
+        7u64,
+        |ssig|::ExecutionRecord {
+            tag: |ssig|::TAG_EXEC_ALPHA_CONSOLE_WRITE_BYTE,
+            sub_op: 0u8,
+            id_payload: 0u64,
+            secondary_id: 0u64
+        }
+    );
+    assert_true(w_ar.code == |ssig|::OK && w_aw.code == |ssig|::OK);
+    assert_true(|ssig|::decode_execution(@buf[..], 6u64).value.tag == 19u8 && |ssig|::decode_execution(@buf[..], 7u64).value.tag == 20u8);
+
     // Retired tags fail closed on encode and decode.
-    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 1u8, sub_op: 0u8, id_payload: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
-    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 4u8, sub_op: 0u8, id_payload: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
-    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 14u8, sub_op: 0u8, id_payload: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
-    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 18u8, sub_op: 0u8, id_payload: 1u64 }).code == |ssig|::ERR_INVALID_TAG);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 1u8, sub_op: 0u8, id_payload: 0u64, secondary_id: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 4u8, sub_op: 0u8, id_payload: 0u64, secondary_id: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 14u8, sub_op: 0u8, id_payload: 0u64, secondary_id: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 18u8, sub_op: 0u8, id_payload: 1u64, secondary_id: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
 
     // ActivationOp tag 1 is unassigned and refused both on encode and decode.
     let e_bad_act: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
         tag: |ssig|::TAG_EXEC_OWNED_ACTIVATION,
         sub_op: 1u8,
-        id_payload: 0u64
+        id_payload: 0u64,
+        secondary_id: 0u64
     };
     let w_bad: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 4u64, e_bad_act);
     assert_true(w_bad.code == |ssig|::ERR_INVALID_TAG && w_bad.offset == 4u64);
@@ -73,12 +111,40 @@ public machine test_execution_tags_and_sub_ops_round_trip()
     let e_hosted: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
         tag: |ssig|::TAG_EXEC_HOSTED_PRIMITIVE,
         sub_op: |ssig|::TAG_HOSTED_OP_PROCESS_EXIT,
-        id_payload: 42u64
+        id_payload: 42u64,
+        secondary_id: 0u64
     };
     let w3: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 8u64, e_hosted);
     assert_true(w3.code == |ssig|::OK && w3.offset == 18u64);
     let d3: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 8u64);
     assert_true(d3.code == |ssig|::OK && d3.offset == 18u64 && d3.value.id_payload == 42u64);
+
+    // CoreResidentPinnedFieldMut (22) encodes [22, u64(owner), u64(field)] and rejects zero ids.
+    let e_pinned: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
+        tag: |ssig|::TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT,
+        sub_op: 0u8,
+        id_payload: 11u64,
+        secondary_id: 29u64
+    };
+    let w4: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 20u64, e_pinned);
+    assert_true(w4.code == |ssig|::OK && w4.offset == 37u64);
+    let d4: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 20u64);
+    assert_true(d4.code == |ssig|::OK && d4.offset == 37u64 && d4.value.tag == 22u8 && d4.value.id_payload == 11u64 && d4.value.secondary_id == 29u64);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 20u64, |ssig|::ExecutionRecord { tag: 22u8, sub_op: 0u8, id_payload: 0u64, secondary_id: 5u64 }).code == |ssig|::ERR_ZERO_IDENTITY);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 20u64, |ssig|::ExecutionRecord { tag: 22u8, sub_op: 0u8, id_payload: 5u64, secondary_id: 0u64 }).code == |ssig|::ERR_ZERO_IDENTITY);
+
+    // CoreEach (23) accepts 0..=24 and rejects 25.
+    let e_each: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
+        tag: |ssig|::TAG_EXEC_CORE_EACH,
+        sub_op: |ssig|::TAG_CORE_EACH_SPARSE_BORROW_ONE_MUT,
+        id_payload: 0u64,
+        secondary_id: 0u64
+    };
+    let w5: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 40u64, e_each);
+    assert_true(w5.code == |ssig|::OK && w5.offset == 42u64 && buf[40u64] == 23u8 && buf[41u64] == 24u8);
+    let d5: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 40u64);
+    assert_true(d5.code == |ssig|::OK && d5.value.tag == 23u8 && d5.value.sub_op == 24u8);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 40u64, |ssig|::ExecutionRecord { tag: 23u8, sub_op: 25u8, id_payload: 0u64, secondary_id: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
 }
 
 public machine test_completion_access_origin_root_and_fail_fast_numeric()

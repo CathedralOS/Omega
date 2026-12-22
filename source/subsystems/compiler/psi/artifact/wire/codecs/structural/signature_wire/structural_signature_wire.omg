@@ -43,12 +43,54 @@ public const TAG_EXEC_NUMERIC_PRIMITIVE: u8 = 11u8;
 public const TAG_EXEC_LAYOUT_TARGET_FACTS: u8 = 12u8;
 public const TAG_EXEC_OWNED_ACTIVATION: u8 = 13u8;
 public const TAG_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME: u8 = 17u8;
+public const TAG_EXEC_ALPHA_CONSOLE_READ_BYTE: u8 = 19u8;
+public const TAG_EXEC_ALPHA_CONSOLE_WRITE_BYTE: u8 = 20u8;
 public const TAG_EXEC_CORE_RESIDENT: u8 = 21u8;
+public const TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 22u8;
+public const TAG_EXEC_CORE_EACH: u8 = 23u8;
 
+public const TAG_CORE_RESIDENT_INITIALIZE: u8 = 0u8;
+public const TAG_CORE_RESIDENT_INITIALIZE_PINNED: u8 = 1u8;
+public const TAG_CORE_RESIDENT_MOVE_OUT: u8 = 2u8;
+public const TAG_CORE_RESIDENT_DESTROY_TAKE: u8 = 3u8;
+public const TAG_CORE_RESIDENT_BORROW_SHARED: u8 = 4u8;
+public const TAG_CORE_RESIDENT_BORROW_MUT: u8 = 5u8;
+public const TAG_CORE_RESIDENT_BORROW_PINNED_MUT: u8 = 6u8;
+public const TAG_CORE_RESIDENT_PINNED_AS_REF: u8 = 7u8;
+public const TAG_CORE_RESIDENT_STACK_BACKING_OPEN: u8 = 8u8;
+public const TAG_CORE_RESIDENT_STACK_BACKING_CLOSE: u8 = 9u8;
 public const TAG_CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
 public const TAG_CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
 public const TAG_CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
+public const TAG_CORE_RESIDENT_ZERO_INITIALIZE: u8 = 13u8;
 public const TAG_CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
+public const TAG_CORE_RESIDENT_RELOCATE: u8 = 15u8;
+
+public const TAG_CORE_EACH_EMPTY_QUANTITY: u8 = 0u8;
+public const TAG_CORE_EACH_RETIRE_EMPTY_QUANTITY: u8 = 1u8;
+public const TAG_CORE_EACH_FROM_ONE_QUANTITY: u8 = 2u8;
+public const TAG_CORE_EACH_INTO_ONE_QUANTITY: u8 = 3u8;
+public const TAG_CORE_EACH_SPLIT_QUANTITY: u8 = 4u8;
+public const TAG_CORE_EACH_MERGE_QUANTITY: u8 = 5u8;
+public const TAG_CORE_EACH_EMPTY: u8 = 6u8;
+public const TAG_CORE_EACH_RETIRE_EMPTY: u8 = 7u8;
+public const TAG_CORE_EACH_FROM_ONE: u8 = 8u8;
+public const TAG_CORE_EACH_INTO_ONE: u8 = 9u8;
+public const TAG_CORE_EACH_SPLIT: u8 = 10u8;
+public const TAG_CORE_EACH_MERGE: u8 = 11u8;
+public const TAG_CORE_EACH_SHIFT_LEFT: u8 = 12u8;
+public const TAG_CORE_EACH_SHIFT_RIGHT: u8 = 13u8;
+public const TAG_CORE_EACH_BORROW_ONE: u8 = 14u8;
+public const TAG_CORE_EACH_BORROW_ONE_MUT: u8 = 15u8;
+public const TAG_CORE_EACH_SPARSE_EMPTY: u8 = 16u8;
+public const TAG_CORE_EACH_SPARSE_RETIRE_EMPTY: u8 = 17u8;
+public const TAG_CORE_EACH_SPARSE_FROM_ONE: u8 = 18u8;
+public const TAG_CORE_EACH_SPARSE_FROM_RANGE: u8 = 19u8;
+public const TAG_CORE_EACH_SPARSE_INTO_RANGE: u8 = 20u8;
+public const TAG_CORE_EACH_SPARSE_MERGE: u8 = 21u8;
+public const TAG_CORE_EACH_SPARSE_SPLIT_ONE: u8 = 22u8;
+public const TAG_CORE_EACH_SPARSE_BORROW_ONE: u8 = 23u8;
+public const TAG_CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
 
 public const TAG_ROLE_CALLABLE: u8 = 0u8;
 public const TAG_ROLE_CONTRACT_EVIDENCE: u8 = 1u8;
@@ -107,6 +149,7 @@ public data ExecutionRecord [copy] {
     tag: u8;
     sub_op: u8;
     id_payload: u64;
+    secondary_id: u64;
 }
 
 public data DecodeExecution [copy] {
@@ -243,50 +286,55 @@ public machine is_valid_activation_op(
 public machine is_valid_core_resident_op(
     op: u8
 ) -> bool8 {
-    op == TAG_CORE_RESIDENT_BORROW_SLICE || op == TAG_CORE_RESIDENT_BORROW_SLICE_MUT || op == TAG_CORE_RESIDENT_ADOPT_ZEROED || op == TAG_CORE_RESIDENT_RETIRE_PLAIN
+    op <= TAG_CORE_RESIDENT_RELOCATE
+}
+
+public machine is_valid_core_each_op(
+    op: u8
+) -> bool8 {
+    op <= TAG_CORE_EACH_SPARSE_BORROW_ONE_MUT
 }
 
 public machine is_unit_execution_tag(
     tag: u8
 ) -> bool8 {
     tag == TAG_EXEC_PROVIDER || tag == TAG_EXEC_ACCESS_VIEW || (tag >= TAG_EXEC_STATIC_INTERRUPT_INSTALL && tag <= TAG_EXEC_STATIC_INTERRUPT_FINISH_COMPLETION)
-        || tag == TAG_EXEC_NUMERIC_PRIMITIVE || tag == TAG_EXEC_LAYOUT_TARGET_FACTS || tag == TAG_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME
+        || tag == TAG_EXEC_NUMERIC_PRIMITIVE || tag == TAG_EXEC_LAYOUT_TARGET_FACTS || tag == TAG_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME || tag == TAG_EXEC_ALPHA_CONSOLE_READ_BYTE
+        || tag == TAG_EXEC_ALPHA_CONSOLE_WRITE_BYTE
 }
 
 public machine validate_execution_for_encode(
     exec: ExecutionRecord
 ) -> u32 {
-    match is_unit_execution_tag(exec.tag) {
-        true -> OK,
-        false ->
-            match exec.tag == TAG_EXEC_HOSTED_PRIMITIVE {
-                true ->
-                    match exec.sub_op != TAG_HOSTED_OP_PROCESS_EXIT {
-                        true -> ERR_INVALID_TAG,
-                        false ->
-                            match exec.id_payload == 0u64 {
-                                true -> ERR_ZERO_IDENTITY,
-                                false -> OK
-                            }
-                    },
-                false ->
-                    match exec.tag == TAG_EXEC_OWNED_ACTIVATION {
-                        true ->
-                            match is_valid_activation_op(exec.sub_op) {
-                                true -> OK,
-                                false -> ERR_INVALID_TAG
-                            },
-                        false ->
-                            match exec.tag == TAG_EXEC_CORE_RESIDENT {
-                                true ->
-                                    match is_valid_core_resident_op(exec.sub_op) {
-                                        true -> OK,
-                                        false -> ERR_INVALID_TAG
-                                    },
-                                false -> ERR_INVALID_TAG
-                            }
-                    }
-            }
+    match {
+        is_unit_execution_tag(exec.tag) -> OK,
+        exec.tag == TAG_EXEC_HOSTED_PRIMITIVE ->
+            match {
+                exec.sub_op != TAG_HOSTED_OP_PROCESS_EXIT -> ERR_INVALID_TAG,
+                exec.id_payload == 0u64 -> ERR_ZERO_IDENTITY,
+                _ -> OK
+            },
+        exec.tag == TAG_EXEC_OWNED_ACTIVATION ->
+            match is_valid_activation_op(exec.sub_op) {
+                true -> OK,
+                false -> ERR_INVALID_TAG
+            },
+        exec.tag == TAG_EXEC_CORE_RESIDENT ->
+            match is_valid_core_resident_op(exec.sub_op) {
+                true -> OK,
+                false -> ERR_INVALID_TAG
+            },
+        exec.tag == TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT ->
+            match {
+                exec.id_payload == 0u64 || exec.secondary_id == 0u64 -> ERR_ZERO_IDENTITY,
+                _ -> OK
+            },
+        exec.tag == TAG_EXEC_CORE_EACH ->
+            match is_valid_core_each_op(exec.sub_op) {
+                true -> OK,
+                false -> ERR_INVALID_TAG
+            },
+        _ -> ERR_INVALID_TAG
     }
 }
 
@@ -296,35 +344,42 @@ public machine encode_execution(
     exec: ExecutionRecord
 ) -> WireCursor {
     let check: u32 = validate_execution_for_encode(exec);
-    match check == OK {
-        false -> WireCursor { code: check, offset: offset },
-        true ->
-            match is_unit_execution_tag(exec.tag) {
-                true -> write_u8(buf, offset, exec.tag),
-                false ->
-                    match exec.tag == TAG_EXEC_HOSTED_PRIMITIVE {
-                        true -> {
-                            let r0: WireCursor = write_u8(buf, offset, exec.tag);
-                            match r0.code == OK {
-                                false -> r0,
-                                true -> {
-                                    let r1: WireCursor = write_u8(buf, r0.offset, exec.sub_op);
-                                    match r1.code == OK {
-                                        false -> r1,
-                                        true -> write_u64_le(buf, r1.offset, exec.id_payload)
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            let r0: WireCursor = write_u8(buf, offset, exec.tag);
-                            match r0.code == OK {
-                                false -> r0,
-                                true -> write_u8(buf, r0.offset, exec.sub_op)
-                            }
-                        }
+    match {
+        check != OK -> WireCursor { code: check, offset: offset },
+        is_unit_execution_tag(exec.tag) -> write_u8(buf, offset, exec.tag),
+        exec.tag == TAG_EXEC_HOSTED_PRIMITIVE -> {
+            let r0: WireCursor = write_u8(buf, offset, exec.tag);
+            match r0.code == OK {
+                false -> r0,
+                true -> {
+                    let r1: WireCursor = write_u8(buf, r0.offset, exec.sub_op);
+                    match r1.code == OK {
+                        false -> r1,
+                        true -> write_u64_le(buf, r1.offset, exec.id_payload)
                     }
+                }
             }
+        },
+        exec.tag == TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT -> {
+            let r0: WireCursor = write_u8(buf, offset, exec.tag);
+            match r0.code == OK {
+                false -> r0,
+                true -> {
+                    let r1: WireCursor = write_u64_le(buf, r0.offset, exec.id_payload);
+                    match r1.code == OK {
+                        false -> r1,
+                        true -> write_u64_le(buf, r1.offset, exec.secondary_id)
+                    }
+                }
+            }
+        },
+        _ -> {
+            let r0: WireCursor = write_u8(buf, offset, exec.tag);
+            match r0.code == OK {
+                false -> r0,
+                true -> write_u8(buf, r0.offset, exec.sub_op)
+            }
+        }
     }
 }
 
@@ -332,64 +387,90 @@ public machine decode_execution(
     buf: @[u8],
     offset: u64
 ) -> DecodeExecution {
-    let fallback: ExecutionRecord = ExecutionRecord { tag: 0u8, sub_op: 0u8, id_payload: 0u64 };
+    let fallback: ExecutionRecord = ExecutionRecord { tag: 0u8, sub_op: 0u8, id_payload: 0u64, secondary_id: 0u64 };
     let r0: ReadU8 = read_u8(buf, offset);
-    match r0.code == OK {
-        false -> DecodeExecution { code: r0.code, offset: offset, value: fallback },
-        true ->
-            match is_unit_execution_tag(r0.value) {
-                true -> DecodeExecution {
-                        code: OK,
-                        offset: r0.offset,
-                        value: ExecutionRecord { tag: r0.value, sub_op: 0u8, id_payload: 0u64 }
-                    },
-                false ->
-                    match r0.value == TAG_EXEC_HOSTED_PRIMITIVE {
-                        true -> {
-                            let r1: ReadU8 = read_u8(buf, r0.offset);
-                            match r1.code == OK {
-                                false -> DecodeExecution { code: r1.code, offset: offset, value: fallback },
-                                true ->
-                                    match r1.value != TAG_HOSTED_OP_PROCESS_EXIT {
-                                        true -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                        false -> {
-                                            let r2: ReadU64 = read_u64_le(buf, r1.offset);
-                                            match r2.code == OK {
-                                                false -> DecodeExecution { code: r2.code, offset: offset, value: fallback },
-                                                true ->
-                                                    match r2.value == 0u64 {
-                                                        true -> DecodeExecution { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                                        false ->
-                                                            DecodeExecution {
-                                                                code: OK,
-                                                                offset: r2.offset,
-                                                                value: ExecutionRecord { tag: r0.value, sub_op: r1.value, id_payload: r2.value }
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        },
-                        false ->
-                            match r0.value == TAG_EXEC_OWNED_ACTIVATION || r0.value == TAG_EXEC_CORE_RESIDENT {
-                                false -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                true -> {
-                                    let r1: ReadU8 = read_u8(buf, r0.offset);
-                                    match r1.code == OK {
-                                        false -> DecodeExecution { code: r1.code, offset: offset, value: fallback },
-                                        true -> {
-                                            let cand: ExecutionRecord = ExecutionRecord { tag: r0.value, sub_op: r1.value, id_payload: 0u64 };
-                                            match validate_execution_for_encode(cand) == OK {
-                                                true -> DecodeExecution { code: OK, offset: r1.offset, value: cand },
-                                                false -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback }
-                                            }
-                                        }
-                                    }
+    match {
+        r0.code != OK -> DecodeExecution { code: r0.code, offset: offset, value: fallback },
+        is_unit_execution_tag(r0.value) ->
+            DecodeExecution {
+                code: OK,
+                offset: r0.offset,
+                value: ExecutionRecord {
+                    tag: r0.value,
+                    sub_op: 0u8,
+                    id_payload: 0u64,
+                    secondary_id: 0u64
+                }
+            },
+        r0.value == TAG_EXEC_HOSTED_PRIMITIVE -> {
+            let r1: ReadU8 = read_u8(buf, r0.offset);
+            match {
+                r1.code != OK -> DecodeExecution { code: r1.code, offset: offset, value: fallback },
+                r1.value != TAG_HOSTED_OP_PROCESS_EXIT -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+                _ -> {
+                    let r2: ReadU64 = read_u64_le(buf, r1.offset);
+                    match {
+                        r2.code != OK -> DecodeExecution { code: r2.code, offset: offset, value: fallback },
+                        r2.value == 0u64 -> DecodeExecution { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                        _ ->
+                            DecodeExecution {
+                                code: OK,
+                                offset: r2.offset,
+                                value: ExecutionRecord {
+                                    tag: r0.value,
+                                    sub_op: r1.value,
+                                    id_payload: r2.value,
+                                    secondary_id: 0u64
                                 }
                             }
                     }
+                }
             }
+        },
+        r0.value == TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT -> {
+            let r1: ReadU64 = read_u64_le(buf, r0.offset);
+            match {
+                r1.code != OK -> DecodeExecution { code: r1.code, offset: offset, value: fallback },
+                r1.value == 0u64 -> DecodeExecution { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                _ -> {
+                    let r2: ReadU64 = read_u64_le(buf, r1.offset);
+                    match {
+                        r2.code != OK -> DecodeExecution { code: r2.code, offset: offset, value: fallback },
+                        r2.value == 0u64 -> DecodeExecution { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                        _ ->
+                            DecodeExecution {
+                                code: OK,
+                                offset: r2.offset,
+                                value: ExecutionRecord {
+                                    tag: r0.value,
+                                    sub_op: 0u8,
+                                    id_payload: r1.value,
+                                    secondary_id: r2.value
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        r0.value == TAG_EXEC_OWNED_ACTIVATION || r0.value == TAG_EXEC_CORE_RESIDENT || r0.value == TAG_EXEC_CORE_EACH -> {
+            let r1: ReadU8 = read_u8(buf, r0.offset);
+            match r1.code == OK {
+                false -> DecodeExecution { code: r1.code, offset: offset, value: fallback },
+                true -> {
+                    let cand: ExecutionRecord = ExecutionRecord {
+                        tag: r0.value,
+                        sub_op: r1.value,
+                        id_payload: 0u64,
+                        secondary_id: 0u64
+                    };
+                    match validate_execution_for_encode(cand) == OK {
+                        true -> DecodeExecution { code: OK, offset: r1.offset, value: cand },
+                        false -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback }
+                    }
+                }
+            }
+        },
+        _ -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback }
     }
 }
 

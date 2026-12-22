@@ -50,11 +50,51 @@ public const CP_BYTE_WORD_ACCESS: u8 = 13u8;
 public const CP_CPU_HINT: u8 = 14u8;
 public const CP_CPU_SUPPORTS: u8 = 15u8;
 public const CP_CORE_RESIDENT: u8 = 16u8;
+public const CP_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 17u8;
+public const CP_CORE_EACH: u8 = 18u8;
 
+public const CORE_RESIDENT_INITIALIZE: u8 = 0u8;
+public const CORE_RESIDENT_INITIALIZE_PINNED: u8 = 1u8;
+public const CORE_RESIDENT_MOVE_OUT: u8 = 2u8;
+public const CORE_RESIDENT_DESTROY_TAKE: u8 = 3u8;
+public const CORE_RESIDENT_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_BORROW_PINNED_MUT: u8 = 6u8;
+public const CORE_RESIDENT_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_STACK_BACKING_OPEN: u8 = 8u8;
+public const CORE_RESIDENT_STACK_BACKING_CLOSE: u8 = 9u8;
 public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
 public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
 public const CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_ZERO_INITIALIZE: u8 = 13u8;
 public const CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
+public const CORE_RESIDENT_RELOCATE: u8 = 15u8;
+
+public const CORE_EACH_EMPTY_QUANTITY: u8 = 0u8;
+public const CORE_EACH_RETIRE_EMPTY_QUANTITY: u8 = 1u8;
+public const CORE_EACH_FROM_ONE_QUANTITY: u8 = 2u8;
+public const CORE_EACH_INTO_ONE_QUANTITY: u8 = 3u8;
+public const CORE_EACH_SPLIT_QUANTITY: u8 = 4u8;
+public const CORE_EACH_MERGE_QUANTITY: u8 = 5u8;
+public const CORE_EACH_EMPTY: u8 = 6u8;
+public const CORE_EACH_RETIRE_EMPTY: u8 = 7u8;
+public const CORE_EACH_FROM_ONE: u8 = 8u8;
+public const CORE_EACH_INTO_ONE: u8 = 9u8;
+public const CORE_EACH_SPLIT: u8 = 10u8;
+public const CORE_EACH_MERGE: u8 = 11u8;
+public const CORE_EACH_SHIFT_LEFT: u8 = 12u8;
+public const CORE_EACH_SHIFT_RIGHT: u8 = 13u8;
+public const CORE_EACH_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_SPARSE_EMPTY: u8 = 16u8;
+public const CORE_EACH_SPARSE_RETIRE_EMPTY: u8 = 17u8;
+public const CORE_EACH_SPARSE_FROM_ONE: u8 = 18u8;
+public const CORE_EACH_SPARSE_FROM_RANGE: u8 = 19u8;
+public const CORE_EACH_SPARSE_INTO_RANGE: u8 = 20u8;
+public const CORE_EACH_SPARSE_MERGE: u8 = 21u8;
+public const CORE_EACH_SPARSE_SPLIT_ONE: u8 = 22u8;
+public const CORE_EACH_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
 
 // --- Detail codes (`aux` for CompilerPrimitive, `sub` for others) -----------
 
@@ -213,11 +253,47 @@ public machine sealed_intrinsic_eq(
     a.tag == b.tag && a.sub == b.sub && a.aux == b.aux
 }
 
+public machine core_each_is_borrow(
+    op: u8
+) -> bool8
+    reaches none {
+    op == CORE_EACH_BORROW_ONE || op == CORE_EACH_BORROW_ONE_MUT || op == CORE_EACH_SPARSE_BORROW_ONE || op == CORE_EACH_SPARSE_BORROW_ONE_MUT
+}
+
+public machine core_each_is_mutable_borrow(
+    op: u8
+) -> bool8
+    reaches none {
+    op == CORE_EACH_BORROW_ONE_MUT || op == CORE_EACH_SPARSE_BORROW_ONE_MUT
+}
+
+public machine core_each_is_merge(
+    op: u8
+) -> bool8
+    reaches none {
+    op == CORE_EACH_MERGE_QUANTITY || op == CORE_EACH_MERGE || op == CORE_EACH_SPARSE_MERGE
+}
+
+public machine core_each_is_unit_result(
+    op: u8
+) -> bool8
+    reaches none {
+    op == CORE_EACH_RETIRE_EMPTY_QUANTITY || op == CORE_EACH_RETIRE_EMPTY || op == CORE_EACH_SPARSE_RETIRE_EMPTY
+}
+
+public machine core_each_is_sparse(
+    op: u8
+) -> bool8
+    reaches none {
+    op >= CORE_EACH_SPARSE_EMPTY && op <= CORE_EACH_SPARSE_BORROW_ONE_MUT
+}
+
 public machine sealed_intrinsic_specializes_bodyless_header(
     si: SealedIntrinsic
 ) -> bool8
     reaches none {
-    si.tag == SI_OWNED_ACTIVATION || si.tag == SI_STATIC_INTERRUPT || (si.tag == SI_COMPILER_PRIMITIVE && (si.sub == CP_CORE_RESIDENT || si.sub == CP_COLLECTION))
+    si.tag == SI_OWNED_ACTIVATION || si.tag == SI_STATIC_INTERRUPT || (si.tag == SI_COMPILER_PRIMITIVE && (si.sub == CP_CORE_RESIDENT || si.sub == CP_CORE_RESIDENT_PINNED_FIELD_MUT
+        || si.sub == CP_CORE_EACH || si.sub == CP_COLLECTION))
 }
 
 public machine alpha_is_target(
@@ -453,17 +529,8 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        |files|::BF_CORE_RESIDENT -> {
-            transition {
-                bytes_eq(declaration, "borrow_slice") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE),
-                bytes_eq(declaration, "borrow_slice_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE),
-                bytes_eq(declaration, "borrow_slice_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE_MUT),
-                bytes_eq(declaration, "borrow_slice_mut_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE_MUT),
-                bytes_eq(declaration, "adopt_zeroed") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_ADOPT_ZEROED),
-                bytes_eq(declaration, "retire_plain") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_RETIRE_PLAIN),
-                _ -> none_si()
-            }
-        },
+        |files|::BF_CORE_RESIDENT -> classify_core_resident(declaration),
+        |files|::BF_CORE_EACH -> classify_core_each(declaration),
         |files|::BF_CORE_STATIC_INTERRUPT -> {
             transition {
                 bytes_eq(declaration, "X86StaticInterruptScope::run") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_INSTALL, 0u8),
@@ -580,6 +647,236 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
+        _ -> none_si()
+    }
+}
+
+machine classify_core_resident(
+    declaration: @[u8]
+) -> SealedIntrinsicResult
+    reaches none {
+    match declaration.length {
+        8u64 -> {
+            transition {
+                bytes_eq(declaration, "move_out") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_MOVE_OUT),
+                bytes_eq(declaration, "relocate") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_RELOCATE),
+                _ -> none_si()
+            }
+        },
+        10u64 ->
+            match bytes_eq(declaration, "initialize") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_INITIALIZE),
+                _ -> none_si()
+            },
+        11u64 -> {
+            transition {
+                bytes_eq(declaration, "move_out_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_MOVE_OUT),
+                bytes_eq(declaration, "relocate_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_RELOCATE),
+                _ -> none_si()
+            }
+        },
+        12u64 -> {
+            transition {
+                bytes_eq(declaration, "borrow_slice") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE),
+                bytes_eq(declaration, "adopt_zeroed") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_ADOPT_ZEROED),
+                bytes_eq(declaration, "retire_plain") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_RETIRE_PLAIN),
+                _ -> none_si()
+            }
+        },
+        13u64 -> {
+            transition {
+                bytes_eq(declaration, "initialize_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_INITIALIZE),
+                bytes_eq(declaration, "pinned_as_ref") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_PINNED_AS_REF),
+                _ -> none_si()
+            }
+        },
+        15u64 -> {
+            transition {
+                bytes_eq(declaration, "borrow_resident") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SHARED),
+                bytes_eq(declaration, "borrow_slice_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE),
+                bytes_eq(declaration, "zero_initialize") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_ZERO_INITIALIZE),
+                _ -> none_si()
+            }
+        },
+        16u64 -> {
+            transition {
+                bytes_eq(declaration, "destroy_take_raw") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_DESTROY_TAKE),
+                bytes_eq(declaration, "pinned_field_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8),
+                bytes_eq(declaration, "borrow_slice_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE_MUT),
+                _ -> none_si()
+            }
+        },
+        17u64 ->
+            match bytes_eq(declaration, "borrow_pinned_mut") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_PINNED_MUT),
+                _ -> none_si()
+            },
+        18u64 -> {
+            transition {
+                bytes_eq(declaration, "borrow_resident_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SHARED),
+                bytes_eq(declaration, "stack_backing_open") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_STACK_BACKING_OPEN),
+                bytes_eq(declaration, "zero_initialize_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_ZERO_INITIALIZE),
+                _ -> none_si()
+            }
+        },
+        19u64 -> {
+            transition {
+                bytes_eq(declaration, "destroy_take_in_raw") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_DESTROY_TAKE),
+                bytes_eq(declaration, "borrow_resident_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_MUT),
+                bytes_eq(declaration, "stack_backing_close") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_STACK_BACKING_CLOSE),
+                bytes_eq(declaration, "borrow_slice_mut_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE_MUT),
+                _ -> none_si()
+            }
+        },
+        20u64 ->
+            match bytes_eq(declaration, "borrow_pinned_mut_in") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_PINNED_MUT),
+                _ -> none_si()
+            },
+        22u64 ->
+            match bytes_eq(declaration, "borrow_resident_mut_in") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_MUT),
+                _ -> none_si()
+            },
+        23u64 ->
+            match bytes_eq(declaration, "initialize_in_place_raw") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_INITIALIZE_PINNED),
+                _ -> none_si()
+            },
+        26u64 ->
+            match bytes_eq(declaration, "initialize_in_place_in_raw") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_INITIALIZE_PINNED),
+                _ -> none_si()
+            },
+        _ -> none_si()
+    }
+}
+
+machine classify_core_each(
+    declaration: @[u8]
+) -> SealedIntrinsicResult
+    reaches none {
+    match declaration.length {
+        5u64 -> {
+            transition {
+                bytes_eq(declaration, "empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_EMPTY),
+                bytes_eq(declaration, "split") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPLIT),
+                bytes_eq(declaration, "merge") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_MERGE),
+                _ -> none_si()
+            }
+        },
+        8u64 -> {
+            transition {
+                bytes_eq(declaration, "from_one") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_FROM_ONE),
+                bytes_eq(declaration, "into_one") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_INTO_ONE),
+                bytes_eq(declaration, "empty_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_EMPTY),
+                bytes_eq(declaration, "split_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPLIT),
+                bytes_eq(declaration, "merge_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_MERGE),
+                _ -> none_si()
+            }
+        },
+        10u64 -> {
+            transition {
+                bytes_eq(declaration, "shift_left") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SHIFT_LEFT),
+                bytes_eq(declaration, "borrow_one") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_BORROW_ONE),
+                _ -> none_si()
+            }
+        },
+        11u64 -> {
+            transition {
+                bytes_eq(declaration, "shift_right") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SHIFT_RIGHT),
+                bytes_eq(declaration, "from_one_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_FROM_ONE),
+                bytes_eq(declaration, "into_one_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_INTO_ONE),
+                _ -> none_si()
+            }
+        },
+        12u64 -> {
+            transition {
+                bytes_eq(declaration, "retire_empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_RETIRE_EMPTY),
+                bytes_eq(declaration, "sparse_empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_EMPTY),
+                bytes_eq(declaration, "sparse_merge") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_MERGE),
+                _ -> none_si()
+            }
+        },
+        13u64 -> {
+            transition {
+                bytes_eq(declaration, "shift_left_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SHIFT_LEFT),
+                bytes_eq(declaration, "borrow_one_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_BORROW_ONE),
+                _ -> none_si()
+            }
+        },
+        14u64 -> {
+            transition {
+                bytes_eq(declaration, "empty_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_EMPTY_QUANTITY),
+                bytes_eq(declaration, "split_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPLIT_QUANTITY),
+                bytes_eq(declaration, "merge_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_MERGE_QUANTITY),
+                bytes_eq(declaration, "borrow_one_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_BORROW_ONE_MUT),
+                bytes_eq(declaration, "shift_right_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SHIFT_RIGHT),
+                _ -> none_si()
+            }
+        },
+        15u64 -> {
+            transition {
+                bytes_eq(declaration, "retire_empty_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_RETIRE_EMPTY),
+                bytes_eq(declaration, "sparse_from_one") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_FROM_ONE),
+                bytes_eq(declaration, "sparse_empty_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_EMPTY),
+                bytes_eq(declaration, "sparse_merge_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_MERGE),
+                _ -> none_si()
+            }
+        },
+        16u64 ->
+            match bytes_eq(declaration, "sparse_split_one") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_SPLIT_ONE),
+                _ -> none_si()
+            },
+        17u64 -> {
+            transition {
+                bytes_eq(declaration, "from_one_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_FROM_ONE_QUANTITY),
+                bytes_eq(declaration, "into_one_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_INTO_ONE_QUANTITY),
+                bytes_eq(declaration, "borrow_one_mut_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_BORROW_ONE_MUT),
+                bytes_eq(declaration, "sparse_from_range") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_FROM_RANGE),
+                bytes_eq(declaration, "sparse_into_range") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_INTO_RANGE),
+                bytes_eq(declaration, "sparse_borrow_one") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_BORROW_ONE),
+                _ -> none_si()
+            }
+        },
+        18u64 ->
+            match bytes_eq(declaration, "sparse_from_one_at") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_FROM_ONE),
+                _ -> none_si()
+            },
+        19u64 -> {
+            transition {
+                bytes_eq(declaration, "sparse_retire_empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_RETIRE_EMPTY),
+                bytes_eq(declaration, "sparse_split_one_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_SPLIT_ONE),
+                _ -> none_si()
+            }
+        },
+        20u64 -> {
+            transition {
+                bytes_eq(declaration, "sparse_from_range_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_FROM_RANGE),
+                bytes_eq(declaration, "sparse_into_range_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_INTO_RANGE),
+                bytes_eq(declaration, "sparse_borrow_one_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_BORROW_ONE),
+                _ -> none_si()
+            }
+        },
+        21u64 -> {
+            transition {
+                bytes_eq(declaration, "retire_empty_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_RETIRE_EMPTY_QUANTITY),
+                bytes_eq(declaration, "sparse_borrow_one_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_BORROW_ONE_MUT),
+                _ -> none_si()
+            }
+        },
+        22u64 ->
+            match bytes_eq(declaration, "sparse_retire_empty_at") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_RETIRE_EMPTY),
+                _ -> none_si()
+            },
+        24u64 ->
+            match bytes_eq(declaration, "sparse_borrow_one_mut_at") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_BORROW_ONE_MUT),
+                _ -> none_si()
+            },
         _ -> none_si()
     }
 }

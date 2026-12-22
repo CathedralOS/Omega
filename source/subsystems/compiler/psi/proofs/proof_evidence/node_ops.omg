@@ -122,7 +122,7 @@ machine same_rule(
     links: @mutable [u64]
 ) -> bool8 {
     transition {
-        a.rule_kind > |evidence|::RULE_FLOAT_MEANING_NORM || a.rule_kind != b.rule_kind -> false,
+        a.rule_kind > |evidence|::RULE_INT_MATH_REMAINDER_ZERO || a.rule_kind != b.rule_kind -> false,
         a.conclusion_id != b.conclusion_id || a.aux0 != b.aux0 || a.aux1 != b.aux1 -> false,
         a.children_len != b.children_len -> false,
         |evidence|::is_leaf_rule(a.rule_kind) -> leaf(a) && leaf(b),

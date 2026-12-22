@@ -706,3 +706,57 @@ public machine test_inline_assembly_refusal_classes()
         entry.entry_kind == |inline_asm|::ASM_CATALOG_REFUSED && entry.refusal == expected_refusal
     }
 }
+
+public machine test_core_resident_and_core_each_intrinsics()
+    satisfies LanguageCoreCatalogsTests::run
+    crashes? Trap {
+    let init_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_RESIDENT,
+        "initialize"
+    );
+    let pinned_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_RESIDENT,
+        "pinned_field_mut"
+    );
+    let reloc_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_RESIDENT,
+        "relocate_in"
+    );
+    let bad_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_RESIDENT,
+        "unknown_resident"
+    );
+
+    let each_qty: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_EACH,
+        "empty_quantity"
+    );
+    let each_borrow: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_EACH,
+        "borrow_one_mut_at"
+    );
+    let each_sparse: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_EACH,
+        "sparse_borrow_one_mut_at"
+    );
+    let each_retire: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_EACH,
+        "sparse_retire_empty_at"
+    );
+    let bad_each: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_EACH,
+        "unknown_each"
+    );
+
+    let ok: bool8 = init_res.found && init_res.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && init_res.intrinsic.sub == |sealed_intrinsics|::CP_CORE_RESIDENT
+        && init_res.intrinsic.aux == |sealed_intrinsics|::CORE_RESIDENT_INITIALIZE && |sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(init_res.intrinsic)
+        && pinned_res.found && pinned_res.intrinsic.sub == |sealed_intrinsics|::CP_CORE_RESIDENT_PINNED_FIELD_MUT && |sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(pinned_res.intrinsic)
+        && reloc_res.found && reloc_res.intrinsic.aux == |sealed_intrinsics|::CORE_RESIDENT_RELOCATE && !bad_res.found && each_qty.found && each_qty.intrinsic.sub == |sealed_intrinsics|::CP_CORE_EACH
+        && each_qty.intrinsic.aux == |sealed_intrinsics|::CORE_EACH_EMPTY_QUANTITY && |sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(each_qty.intrinsic)
+        && each_borrow.found && each_borrow.intrinsic.aux == |sealed_intrinsics|::CORE_EACH_BORROW_ONE_MUT && |sealed_intrinsics|::core_each_is_borrow(each_borrow.intrinsic.aux)
+        && |sealed_intrinsics|::core_each_is_mutable_borrow(each_borrow.intrinsic.aux) && !|sealed_intrinsics|::core_each_is_sparse(each_borrow.intrinsic.aux)
+        && each_sparse.found && each_sparse.intrinsic.aux == |sealed_intrinsics|::CORE_EACH_SPARSE_BORROW_ONE_MUT && |sealed_intrinsics|::core_each_is_sparse(each_sparse.intrinsic.aux)
+        && |sealed_intrinsics|::core_each_is_borrow(each_sparse.intrinsic.aux) && each_retire.found && |sealed_intrinsics|::core_each_is_unit_result(each_retire.intrinsic.aux)
+        && |sealed_intrinsics|::core_each_is_merge(|sealed_intrinsics|::CORE_EACH_SPARSE_MERGE) && !bad_each.found;
+    require_true(ok);
+}

@@ -30,6 +30,11 @@ public machine boundary_execution_and_contract_queries_test()
     expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::Provider) == |bm|::INTERRUPT_OP_NONE);
     expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::AccessView) == |bm|::PLACEMENT_OP_VIEW);
     expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::NumericPrimitive) == |bm|::PLACEMENT_OP_NONE);
+    expect(|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::CoreResident { op: 0u8 }));
+    expect(|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner: 7u64, field: 9u64 }));
+    expect(|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::CoreEach { op: 14u8 }));
+    expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner: 7u64, field: 9u64 }) == |bm|::INTERRUPT_OP_NONE);
+    expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::CoreEach { op: 24u8 }) == |bm|::PLACEMENT_OP_NONE);
 
     // Parameter order, external completion requirement, and structural/scalar results
     let param_orders: [|bm|::BoundaryParameterKind; 4] = [
