@@ -985,6 +985,7 @@ public machine test_publication_entry_bytes(
     unit_program(bufs);
     let canonical: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(canonical.ok && canonical.written == source.written && canonical.written <= bufs.artifact.length);
+    require_ok(source.optimization_mask == 0 && canonical.optimization_mask == source.optimization_mask);
     compare(@source_bytes[..source.written], @bufs.artifact[..canonical.written], 0);
 
     machine compare(

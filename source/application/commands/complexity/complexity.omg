@@ -68,6 +68,7 @@ data SingleAnalysisOutcome [copy] {
     rendered: |complexity_rep|::RenderedReport;
     report: |complexity_rep|::ComplexityReport;
     fingerprint: [u8; 32];
+    optimizations: [u8; 32];
 }
 
 machine write_stdout_chunks(
@@ -106,7 +107,7 @@ machine fail_analysis(
 // report. A refusal leaves no fingerprint for either side of a comparison.
 data AnalysisPublication [copy] {
     case Refused;
-    case Ready(selected_id: u32, fingerprint: [u8; 32]);
+    case Ready(selected_id: u32, fingerprint: [u8; 32], optimizations: [u8; 32]);
 }
 
 machine publish_for_analysis(
@@ -190,7 +191,11 @@ machine publish_for_analysis(
                     |diagnostics|::report_error(reason, request.verbose);
                     AnalysisPublication::Refused
                 },
-                _ -> AnalysisPublication::Ready { selected_id: selected_id, fingerprint: published.fingerprint }
+                _ -> AnalysisPublication::Ready {
+                        selected_id: selected_id,
+                        fingerprint: published.fingerprint,
+                        optimizations: published.optimizations
+                    }
             }
         }
     }
@@ -213,7 +218,7 @@ machine analyze_checked_workspace(
     let publication: AnalysisPublication = publish_for_analysis(checked_ref, target, request, @mutable ws.publication_workspace, @mutable ws.artifact_bytes[..]);
     transition publication {
         AnalysisPublication::Refused -> fail_analysis(),
-        AnalysisPublication::Ready { selected_id, fingerprint } -> {
+        AnalysisPublication::Ready { selected_id, fingerprint, optimizations } -> {
             transition |publication_api|::extract_complexity(checked_ref, @mutable ws.extraction) {
                 |publication_api|::Extraction::Invalid -> fail_analysis(),
                 |publication_api|::Extraction::Capacity -> {
@@ -225,7 +230,7 @@ machine analyze_checked_workspace(
                     fail_analysis()
                 },
                 |publication_api|::Extraction::Ready { count } ->
-                    analyze_extraction(request, effective_limit, write_baseline, selected_id, fingerprint, count, ws)
+                    analyze_extraction(request, effective_limit, write_baseline, selected_id, fingerprint, optimizations, count, ws)
             }
         }
     }
@@ -237,6 +242,7 @@ machine analyze_extraction(
     write_baseline: bool8,
     selected_id: u32,
     fingerprint: [u8; 32],
+    optimizations: [u8; 32],
     machine_count: u64,
     ws: @mutable ComplexityWorkspace
 ) -> SingleAnalysisOutcome
@@ -351,7 +357,12 @@ machine analyze_extraction(
                     |err|::ErrorConsole::write_line("complexity report exceeded output buffer");
                     fail_analysis()
                 },
-                false -> SingleAnalysisOutcome { rendered: rendered, report: report, fingerprint: fingerprint }
+                false -> SingleAnalysisOutcome {
+                        rendered: rendered,
+                        report: report,
+                        fingerprint: fingerprint,
+                        optimizations: optimizations
+                    }
             }
         }
     }
@@ -687,7 +698,9 @@ machine append_span(
 machine pack_measurement_identity(
     pool: @mutable [u8],
     target_name: @[u8],
-    zero_digest: @[u8],
+    compiler: @[u8],
+    baseline_optimizations: @[u8],
+    candidate_optimizations: @[u8],
     selection_kind: @[u8],
     baseline_selection: @[u8],
     candidate_selection: @[u8],
@@ -695,7 +708,7 @@ machine pack_measurement_identity(
     candidate_fingerprint: @[u8]
 ) -> |measure|::MeasurementIdentity {
     let target: AppendedSpan = append_span(pool, 0u64, target_name);
-    let digest: AppendedSpan = append_span(pool, target.end, zero_digest);
+    let digest: AppendedSpan = append_span(pool, target.end, compiler);
     let version: AppendedSpan = append_span(pool, digest.end, "0.1.0-dev");
     let commit: AppendedSpan = append_span(pool, version.end, "unrecorded");
     let kind: AppendedSpan = append_span(pool, commit.end, selection_kind);
@@ -703,6 +716,8 @@ machine pack_measurement_identity(
     let candidate: AppendedSpan = append_span(pool, baseline.end, candidate_selection);
     let baseline_psi: AppendedSpan = append_span(pool, candidate.end, baseline_fingerprint);
     let candidate_psi: AppendedSpan = append_span(pool, baseline_psi.end, candidate_fingerprint);
+    let before: AppendedSpan = append_span(pool, candidate_psi.end, baseline_optimizations);
+    let after: AppendedSpan = append_span(pool, before.end, candidate_optimizations);
     |measure|::MeasurementIdentity {
         target_name: target.span,
         compiler_digest_hex: digest.span,
@@ -713,8 +728,8 @@ machine pack_measurement_identity(
         candidate_selection: candidate.span,
         baseline_psi_fingerprint: baseline_psi.span,
         candidate_psi_fingerprint: candidate_psi.span,
-        baseline_optimizations_hex: digest.span,
-        candidate_optimizations_hex: digest.span
+        baseline_optimizations_hex: before.span,
+        candidate_optimizations_hex: after.span
     }
 }
 
@@ -758,6 +773,7 @@ machine analyze_argument(
 
 // Only two successfully rendered reports can produce comparison output.
 machine compare_reports(
+    compiler: |blake3|::HexDigest,
     request: |args|::ComplexityRequest,
     target: u8,
     baseline: @SingleAnalysisOutcome,
@@ -774,7 +790,10 @@ machine compare_reports(
     crashes? Trap
     crashes? Abort {
     let target_name: @[u8] = |targets|::profile_target_name(target);
-    let zero_digest: @[u8] = "0000000000000000000000000000000000000000000000000000000000000000";
+    let before: |blake3|::Hash = |blake3|::Hash { bytes: baseline.optimizations };
+    let after: |blake3|::Hash = |blake3|::Hash { bytes: current.optimizations };
+    let baseline_optimizations: |blake3|::HexDigest = |blake3|::hash_to_hex(@before);
+    let candidate_optimizations: |blake3|::HexDigest = |blake3|::hash_to_hex(@after);
     let baseline_hash: |blake3|::Hash = |blake3|::Hash { bytes: baseline.fingerprint };
     let candidate_hash: |blake3|::Hash = |blake3|::Hash { bytes: current.fingerprint };
     let baseline_fingerprint: |blake3|::HexDigest = |blake3|::hash_to_hex(@baseline_hash);
@@ -791,7 +810,7 @@ machine compare_reports(
     |console|::Console::write("target\t");
     |console|::Console::write_line(target_name);
     |console|::Console::write("compiler\t");
-    |console|::Console::write(zero_digest);
+    |console|::Console::write(@compiler.bytes[..]);
     |console|::Console::write_line("\t0.1.0-dev\tunrecorded");
     |console|::Console::write("selection\t");
     |console|::Console::write(selection_kind);
@@ -804,9 +823,9 @@ machine compare_reports(
     |console|::Console::write("\t");
     |console|::Console::write_line(@candidate_fingerprint.bytes[..]);
     |console|::Console::write("optimizations\t");
-    |console|::Console::write(zero_digest);
+    |console|::Console::write(@baseline_optimizations.bytes[..]);
     |console|::Console::write("\t");
-    |console|::Console::write_line(zero_digest);
+    |console|::Console::write_line(@candidate_optimizations.bytes[..]);
 
     |console|::Console::write_line("Baseline");
     write_stdout_chunks(baseline_text, 0u64);
@@ -821,7 +840,9 @@ machine compare_reports(
             let identity: |measure|::MeasurementIdentity = pack_measurement_identity(
                 identity_pool,
                 target_name,
-                zero_digest,
+                @compiler.bytes[..],
+                @baseline_optimizations.bytes[..],
+                @candidate_optimizations.bytes[..],
                 selection_kind,
                 baseline_selection,
                 candidate_selection,
@@ -920,18 +941,27 @@ machine execute_complexity_in_workspace(
                         false -> 1i32,
                         true -> {
                             transition request.has_compare {
-                                true ->
-                                    blocks? compare_reports(
-                                        request,
-                                        target,
-                                        @baseline,
-                                        @current,
-                                        @workspace.baseline_text[..baseline_length],
-                                        @workspace.current_text[..current_length],
-                                        @mutable workspace.artifact_bytes[..],
-                                        @mutable workspace.measurements_out[..],
-                                        @mutable workspace.seen_cases[..]
-                                    ),
+                                true -> {
+                                    transition blocks? |measurements|::compiler_identity(@mutable workspace.measurements_out[..]) {
+                                        |measurements|::CompilerIdentity::Unavailable -> {
+                                            |err|::ErrorConsole::write_line("error: cannot identify the hosted compiler executable");
+                                            1i32
+                                        },
+                                        |measurements|::CompilerIdentity::Known { digest } ->
+                                            blocks? compare_reports(
+                                                digest,
+                                                request,
+                                                target,
+                                                @baseline,
+                                                @current,
+                                                @workspace.baseline_text[..baseline_length],
+                                                @workspace.current_text[..current_length],
+                                                @mutable workspace.artifact_bytes[..],
+                                                @mutable workspace.measurements_out[..],
+                                                @mutable workspace.seen_cases[..]
+                                            )
+                                    }
+                                },
                                 false -> {
                                     write_stdout_chunks(@workspace.current_text[..current_length], 0u64);
                                     0i32
