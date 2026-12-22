@@ -29,6 +29,11 @@ public const INTRINSIC_ASM_PRIVILEGE_EXIT: u64 = 7u64;
 public const INTRINSIC_ASM_PRIVILEGED_CTRL: u64 = 8u64;
 public const INTRINSIC_ASM_PORT_IO: u64 = 9u64;
 public const INTRINSIC_PURE_STORAGE_OR_ARITH: u64 = 10u64;
+public const INTRINSIC_ALPHA_CONSOLE_READ: u64 = 11u64;
+public const INTRINSIC_ALPHA_CONSOLE_WRITE: u64 = 12u64;
+public const INTRINSIC_CORE_RESIDENT: u64 = 13u64;
+public const INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT: u64 = 14u64;
+public const INTRINSIC_CORE_EACH: u64 = 15u64;
 
 public const MECH_COMPILER_INTRINSIC: u64 = 0u64;
 public const MECH_NORMALIZED_FOREIGN: u64 = 1u64;
@@ -70,36 +75,21 @@ public data AuthorityLookup [copy] {
 public machine lookup_compiler_intrinsic_kind(
     kind: u64
 ) -> AuthorityLookup {
-    match kind == INTRINSIC_STATIC_INT_INSTALL || kind == INTRINSIC_TASK_OR_SEGMENT || kind == INTRINSIC_ASM_PRIVILEGED_CTRL {
-        true -> AuthorityLookup { known: true, classes: CLASS_MACHINE_CONTROL },
-        false ->
-            match kind == INTRINSIC_STATIC_INT_HELPER || kind == INTRINSIC_PURE_STORAGE_OR_ARITH {
-                true -> AuthorityLookup { known: true, classes: CLASS_NONE },
-                false ->
-                    match kind == INTRINSIC_HOSTED_EXIT {
-                        true -> AuthorityLookup { known: true, classes: CLASS_PROCESS_TERMINATION },
-                        false ->
-                            match kind == INTRINSIC_HOSTED_WRITE {
-                                true -> AuthorityLookup { known: true, classes: CLASS_PROCESS_OUTPUT },
-                                false ->
-                                    match kind == INTRINSIC_ASM_INT_MASK {
-                                        true -> AuthorityLookup { known: true, classes: CLASS_INTERRUPT_CONTROL },
-                                        false ->
-                                            match kind == INTRINSIC_ASM_PRIVILEGE_EXIT {
-                                                true -> AuthorityLookup {
-                                                        known: true,
-                                                        classes: CLASS_MACHINE_CONTROL | CLASS_INTERRUPT_CONTROL
-                                                    },
-                                                false ->
-                                                    match kind == INTRINSIC_ASM_PORT_IO {
-                                                        true -> AuthorityLookup { known: true, classes: CLASS_PORT_IO },
-                                                        false -> AuthorityLookup { known: false, classes: CLASS_NONE }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        kind == INTRINSIC_STATIC_INT_INSTALL || kind == INTRINSIC_TASK_OR_SEGMENT || kind == INTRINSIC_ASM_PRIVILEGED_CTRL ->
+            AuthorityLookup { known: true, classes: CLASS_MACHINE_CONTROL },
+        kind == INTRINSIC_STATIC_INT_HELPER || kind == INTRINSIC_PURE_STORAGE_OR_ARITH || kind == INTRINSIC_CORE_RESIDENT || kind == INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT || kind == INTRINSIC_CORE_EACH ->
+            AuthorityLookup { known: true, classes: CLASS_NONE },
+        kind == INTRINSIC_HOSTED_EXIT -> AuthorityLookup { known: true, classes: CLASS_PROCESS_TERMINATION },
+        kind == INTRINSIC_HOSTED_WRITE || kind == INTRINSIC_ALPHA_CONSOLE_WRITE -> AuthorityLookup { known: true, classes: CLASS_PROCESS_OUTPUT },
+        kind == INTRINSIC_ALPHA_CONSOLE_READ -> AuthorityLookup { known: true, classes: CLASS_PROCESS_INPUT },
+        kind == INTRINSIC_ASM_INT_MASK -> AuthorityLookup { known: true, classes: CLASS_INTERRUPT_CONTROL },
+        kind == INTRINSIC_ASM_PRIVILEGE_EXIT -> AuthorityLookup {
+                known: true,
+                classes: CLASS_MACHINE_CONTROL | CLASS_INTERRUPT_CONTROL
+            },
+        kind == INTRINSIC_ASM_PORT_IO -> AuthorityLookup { known: true, classes: CLASS_PORT_IO },
+        _ -> AuthorityLookup { known: false, classes: CLASS_NONE }
     }
 }
 
@@ -217,5 +207,5 @@ public machine permitted_filesystem_facets(
 public machine is_settled_compiler_builtin_kind(
     kind: u64
 ) -> bool8 {
-    kind != 4u64 && kind != INTRINSIC_TASK_OR_SEGMENT && kind <= INTRINSIC_PURE_STORAGE_OR_ARITH
+    kind != 4u64 && kind != INTRINSIC_TASK_OR_SEGMENT && kind <= INTRINSIC_CORE_EACH
 }

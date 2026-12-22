@@ -74,6 +74,8 @@ public data ParamQualRow [copy] {
     domain_id: u64;
     is_root_empty_steps: bool8;
     is_projected: bool8;
+    projected_path_len: u64;
+    projected_field_identity: u64;
 }
 
 public data ParamSupplyRow [copy] {
@@ -458,6 +460,52 @@ public machine parameter_has_root_qualification(
     match param.quals_start <= quals.length && param.quals_len <= quals.length - param.quals_start {
         false -> false,
         true -> quals_has_root_domain(quals, param.quals_start, param.quals_start + param.quals_len, domain_id)
+    }
+}
+
+machine quals_has_projected_field_domain(
+    quals: @[ParamQualRow],
+    index: u64,
+    end_index: u64,
+    region_field_identity: u64,
+    domain_id: u64
+) -> bool8
+    requires end_index <= quals.length
+    requires index <= end_index
+    terminates by end_index - index {
+    match index < end_index {
+        false -> false,
+        true -> {
+            let qual: ParamQualRow = quals[index];
+            match qual.is_projected && !qual.is_root_empty_steps && qual.projected_path_len == 1u64 && qual.projected_field_identity == region_field_identity
+                    && qual.domain_id == domain_id {
+                true -> true,
+                false -> quals_has_projected_field_domain(quals, index + 1u64, end_index, region_field_identity, domain_id)
+            }
+        }
+    }
+}
+
+// Mirrors `function_field.rs::parameter_has_backing_grant` (commit aeb5fc202f):
+// - When the carrier is a Region-backed `BackedRange` (`has_region_field == true`),
+//   requires `granted_domain_id` on the exact projected `[Field(region_field_identity)]`
+//   path (failing closed on zero `region_field_identity`, zero `granted_domain_id`,
+//   root-only grants, wrong field, or mismatched path depth).
+// - Otherwise requires a direct root qualification for `granted_domain_id`
+//   (failing closed on zero `granted_domain_id` or projected-only grants).
+public machine parameter_has_backing_grant(
+    param: ParamSupplyRow,
+    quals: @[ParamQualRow],
+    has_region_field: bool8,
+    region_field_identity: u64,
+    granted_domain_id: u64
+) -> bool8 {
+    transition {
+        granted_domain_id == 0u64 || param.quals_start > quals.length || param.quals_len > quals.length - param.quals_start -> false,
+        has_region_field && region_field_identity == 0u64 -> false,
+        has_region_field ->
+            quals_has_projected_field_domain(quals, param.quals_start, param.quals_start + param.quals_len, region_field_identity, granted_domain_id),
+        _ -> quals_has_root_domain(quals, param.quals_start, param.quals_start + param.quals_len, granted_domain_id)
     }
 }
 

@@ -74,13 +74,15 @@ public machine tbp_builtin_belongs_to(
     |blt|::builtin_belongs_to(builtin, selection_digest)
 }
 
-public machine tbp_settled_entry_call(
-    boundary_id: u32,
-    source_signature_digest: u64,
-    callee_machine_id: u32,
-    provider_plan_digest: u64
+public machine tbp_empty_selected_entry_call(
 ) -> |ec|::SelectedProgramEntryCall {
-    |ec|::settled_entry_call(boundary_id, source_signature_digest, callee_machine_id, provider_plan_digest)
+    |ec|::empty_selected_entry_call()
+}
+
+public machine tbp_validate_semantic_source_pairing(
+    input: |es|::PairedCallingPlanCheckInput
+) -> bool8 {
+    |es|::validate_semantic_source_pairing(input)
 }
 
 public machine tbp_empty_validated_settlement(

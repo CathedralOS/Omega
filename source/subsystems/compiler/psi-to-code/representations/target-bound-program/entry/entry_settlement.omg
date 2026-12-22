@@ -18,11 +18,31 @@ public const SETTLE_ERR_UEFI_CONTRACT_CHANGED: u32 = 10u32;
 public const SETTLE_ERR_COMPETING_ENTRY_ROWS: u32 = 11u32;
 public const SETTLE_ERR_COMPETING_ENTRY_BINDINGS: u32 = 12u32;
 public const SETTLE_ERR_ENTRY_SHAPE_MISMATCH: u32 = 13u32;
+public const SETTLE_ERR_PLAN_CUSTODY_MISALIGNED: u32 = 14u32;
+public const SETTLE_ERR_INTRINSIC_ROWS_MISALIGNED: u32 = 15u32;
 
 public const SCHEMA_HOSTED_APP: u8 = 0u8;
 public const SCHEMA_PROGRAM_STORAGE_APP: u8 = 1u8;
 public const SCHEMA_LINUX_CLI_APP: u8 = 2u8;
 public const SCHEMA_UEFI_PHYSICAL_IMAGE: u8 = 3u8;
+
+public data PairedCallingPlanCheckInput [copy] {
+    slot_schema: u8;
+    declared_type_sig_matches: bool8;
+    visible_parameter_count: u64;
+    semantic_shapes_match_visible: bool8;
+    semantic_method_param_count: u64;
+    semantic_method_param_identities_len: u64;
+    semantic_plan_param_count: u64;
+    semantic_sig_param_count: u64;
+    semantic_sig_has_result: bool8;
+    semantic_method_has_result: bool8;
+    semantic_method_result_type_valid: bool8;
+    semantic_plan_has_result: bool8;
+    physical_method_has_result: bool8;
+    physical_method_result_type_valid: bool8;
+    physical_plan_has_result: bool8;
+}
 
 public data ServiceMethodRecord [copy] {
     owner_id: u32;
@@ -91,22 +111,6 @@ public data BindEntryCallOutcome [copy] {
     status: u32;
     has_call: bool8;
     call: |ec|::SelectedProgramEntryCall;
-}
-
-public data EntryIntrinsicRow [copy] {
-    plan_digest: u64;
-    requirement_id: u32;
-    is_compiler_intrinsic: bool8;
-    is_program_storage_entry: bool8;
-}
-
-public data ModuleBoundaryOccurrence [copy] {
-    boundary_id: u32;
-    requirement_id: u32;
-    abi_matches: bool8;
-    scalar_params_len: u64;
-    structural_params_len: u64;
-    is_unit_result: bool8;
 }
 
 machine find_method_iter(
@@ -346,145 +350,66 @@ public machine admit_physical_entry(
     }
 }
 
-data MatchEntryRowOutcome [copy] {
-    count: u64;
-    plan_digest: u64;
-    requirement_id: u32;
+// Mirrors `entry_settlement/calling_plans.rs:77-115`: validates semantic source
+// pairing across ProgramStorageApplication, LinuxCliApplication, UefiPhysicalImage,
+// and 0-arg HostedApplication schemas, failing closed on unknown schema tags.
+public machine validate_semantic_source_pairing(
+    input: PairedCallingPlanCheckInput
+) -> bool8 {
+    transition {
+        input.slot_schema == SCHEMA_PROGRAM_STORAGE_APP || input.slot_schema == SCHEMA_LINUX_CLI_APP ->
+            input.declared_type_sig_matches && input.semantic_shapes_match_visible && !input.semantic_method_has_result && !input.semantic_method_result_type_valid
+                && !input.semantic_plan_has_result,
+        input.slot_schema == SCHEMA_UEFI_PHYSICAL_IMAGE ->
+            input.declared_type_sig_matches && input.semantic_shapes_match_visible && input.physical_method_has_result && input.physical_method_result_type_valid
+                && input.physical_plan_has_result,
+        input.slot_schema == SCHEMA_HOSTED_APP ->
+            input.visible_parameter_count == 0u64 && input.semantic_method_param_count == 0u64 && input.semantic_method_param_identities_len == 0u64
+                && input.semantic_plan_param_count == 0u64 && input.semantic_sig_param_count == 0u64 && !input.semantic_sig_has_result && !input.semantic_method_has_result
+                && !input.semantic_method_result_type_valid && !input.semantic_plan_has_result,
+        _ -> false
+    }
 }
 
-machine find_entry_row_for_req_iter(
-    rows: @[EntryIntrinsicRow],
-    req_id: u32,
-    idx: u64,
-    count: u64,
-    plan_digest: u64
-) -> MatchEntryRowOutcome
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition (idx >= rows.length) {
-        true -> MatchEntryRowOutcome {
-                count: count,
-                plan_digest: plan_digest,
-                requirement_id: req_id
+machine verify_plan_row_alignment_loop(
+    plan_row_counts: @[u64],
+    execution_row_counts: @[u64],
+    plan_index: u64
+) -> u32
+    requires plan_row_counts.length == execution_row_counts.length
+    requires plan_index <= plan_row_counts.length
+    terminates by plan_row_counts.length - plan_index {
+    transition (plan_index >= plan_row_counts.length) {
+        true -> SETTLE_OK,
+        false -> {
+            transition (plan_row_counts[plan_index] != execution_row_counts[plan_index]) {
+                true -> SETTLE_ERR_INTRINSIC_ROWS_MISALIGNED,
+                false -> verify_plan_row_alignment_loop(plan_row_counts, execution_row_counts, plan_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `entry_settlement/semantic_call.rs:10-29`:
+// Program storage entry is no longer supplied via a compiler intrinsic, so once
+// provider plan and intrinsic execution row counts align, this returns
+// `SETTLE_OK` with `has_call: false`.
+public machine bind_selected_program_entry_call(
+    plan_row_counts: @[u64],
+    execution_row_counts: @[u64]
+) -> BindEntryCallOutcome {
+    transition (plan_row_counts.length != execution_row_counts.length) {
+        true -> BindEntryCallOutcome {
+                status: SETTLE_ERR_PLAN_CUSTODY_MISALIGNED,
+                has_call: false,
+                call: |ec|::empty_selected_entry_call()
             },
         false -> {
-            let r: EntryIntrinsicRow = rows[idx];
-            let hit: bool8 = r.is_program_storage_entry && r.is_compiler_intrinsic && r.requirement_id == req_id;
-            transition (!hit) {
-                true -> find_entry_row_for_req_iter(rows, req_id, idx + 1u64, count, plan_digest),
-                false -> {
-                    transition (count == 0u64) {
-                        true -> find_entry_row_for_req_iter(rows, req_id, idx + 1u64, 1u64, r.plan_digest),
-                        false -> MatchEntryRowOutcome {
-                                count: 2u64,
-                                plan_digest: plan_digest,
-                                requirement_id: req_id
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine scan_entry_occurrences_iter(
-    rows: @[EntryIntrinsicRow],
-    occurrences: @[ModuleBoundaryOccurrence],
-    idx: u64,
-    has_sel: bool8,
-    sel_idx: u64,
-    sel_plan_digest: u64
-) -> BindEntryCallOutcome
-    requires idx <= occurrences.length
-    terminates by occurrences.length - idx {
-    transition (idx >= occurrences.length) {
-        true -> {
-            transition (!has_sel || sel_idx >= occurrences.length) {
-                true -> BindEntryCallOutcome {
-                        status: SETTLE_OK,
-                        has_call: false,
-                        call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
-                    },
-                false -> {
-                    let occ: ModuleBoundaryOccurrence = occurrences[sel_idx];
-                    let shape_ok: bool8 = occ.abi_matches && occ.scalar_params_len == 0u64 && occ.structural_params_len == 2u64 && occ.is_unit_result;
-                    transition (!shape_ok) {
-                        true ->
-                            BindEntryCallOutcome {
-                                status: SETTLE_ERR_ENTRY_SHAPE_MISMATCH,
-                                has_call: false,
-                                call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
-                            },
-                        false ->
-                            BindEntryCallOutcome {
-                                status: SETTLE_OK,
-                                has_call: true,
-                                call: |ec|::settled_entry_call(occ.boundary_id, 0u64, 0u32, sel_plan_digest)
-                            }
-                    }
-                }
-            }
-        },
-        false -> {
-            let occ: ModuleBoundaryOccurrence = occurrences[idx];
-            let m: MatchEntryRowOutcome = find_entry_row_for_req_iter(rows, occ.requirement_id, 0u64, 0u64, 0u64);
-            transition (m.count == 0u64) {
-                true -> scan_entry_occurrences_iter(rows, occurrences, idx + 1u64, has_sel, sel_idx, sel_plan_digest),
-                false -> {
-                    transition (m.count > 1u64) {
-                        true ->
-                            BindEntryCallOutcome {
-                                status: SETTLE_ERR_COMPETING_ENTRY_ROWS,
-                                has_call: false,
-                                call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
-                            },
-                        false -> {
-                            transition (has_sel && sel_idx < occurrences.length && (occurrences[sel_idx].boundary_id != occ.boundary_id || sel_plan_digest != m.plan_digest)) {
-                                true ->
-                                    BindEntryCallOutcome {
-                                        status: SETTLE_ERR_COMPETING_ENTRY_BINDINGS,
-                                        has_call: false,
-                                        call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
-                                    },
-                                false -> scan_entry_occurrences_iter(rows, occurrences, idx + 1u64, true, idx, m.plan_digest)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine bind_selected_program_entry_call(
-    settled: ValidatedEntrySettlement,
-    uefi_profile_id: u32,
-    rows: @[EntryIntrinsicRow],
-    occurrences: @[ModuleBoundaryOccurrence]
-) -> BindEntryCallOutcome {
-    let scanned: BindEntryCallOutcome = scan_entry_occurrences_iter(rows, occurrences, 0u64, false, 0u64, 0u64);
-    transition (scanned.status != SETTLE_OK || !scanned.has_call) {
-        true -> scanned,
-        false -> {
-            let ok_env: bool8 = settled.slot_owner_profile == uefi_profile_id && settled.has_physical_adapter && settled.slot_schema == SCHEMA_PROGRAM_STORAGE_APP;
-            transition (!ok_env) {
-                true ->
-                    BindEntryCallOutcome {
-                        status: SETTLE_ERR_ENTRY_SHAPE_MISMATCH,
-                        has_call: false,
-                        call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
-                    },
-                false ->
-                    BindEntryCallOutcome {
-                        status: SETTLE_OK,
-                        has_call: true,
-                        call: |ec|::settled_entry_call(
-                            scanned.call.boundary_id,
-                            settled.source_sig_digest,
-                            settled.checked_terminal_entry,
-                            scanned.call.provider_plan_digest
-                        )
-                    }
+            let align_status: u32 = verify_plan_row_alignment_loop(plan_row_counts, execution_row_counts, 0u64);
+            BindEntryCallOutcome {
+                status: align_status,
+                has_call: false,
+                call: |ec|::empty_selected_entry_call()
             }
         }
     }

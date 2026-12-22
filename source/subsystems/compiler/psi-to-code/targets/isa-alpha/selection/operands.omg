@@ -48,7 +48,7 @@ machine summarize_instruction(
         is_call: false
     };
     transition {
-        k == |ab|::INST_IMM ->
+        k == |ab|::INST_IMM || k == |ab|::INST_READ ->
             OperandSummary {
                 inst: AlphaScalarInstruction {
                     read_count: 0u8,

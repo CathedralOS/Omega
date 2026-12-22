@@ -163,6 +163,36 @@ public machine test_records_hfa_arrays_and_opaque_remapping(
             // Refusals: zero-sized record and >65535B array.
             let empty_r: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @recipes[..], @rfields[..], 9u16, 0u8);
             assert_true(empty_r.error == |bv|::BV_ERR_ZERO_SIZED);
+            assert_true(|bv|::is_zero_sized_record(@recipes[..], 9u16));
+            assert_true(!|bv|::is_zero_sized_record(@recipes[..], 7u16));
+            assert_true(!|bv|::is_zero_sized_record(@recipes[..], 99u16));
+
+            // Zero-sized unstored fields (e.g. Region/ticket inside AcquiredRegion) are skipped;
+            // explicit-offset zero-sized fields still fail with BV_ERR_ZERO_SIZED.
+            let zst_recipes: [|bv|::BoundaryValueRecipe; 6] = [
+                |bv|::recipe_record(0u16, 0u16, false, 0u64, 1u64),
+                |bv|::recipe_integer(8u16),
+                |bv|::recipe_float(4u16),
+                |bv|::recipe_record(0u16, 2u16, false, 0u64, 1u64),
+                |bv|::recipe_record(2u16, 3u16, false, 0u64, 1u64),
+                |bv|::recipe_record(5u16, 2u16, false, 0u64, 1u64)
+            ];
+            let zst_fields: [|bv|::BoundaryFieldRecipe; 7] = [
+                |bv|::BoundaryFieldRecipe { value: 0u16, has_byte_offset: false, byte_offset: 0u64 },
+                |bv|::BoundaryFieldRecipe { value: 1u16, has_byte_offset: false, byte_offset: 0u64 },
+                |bv|::BoundaryFieldRecipe { value: 2u16, has_byte_offset: false, byte_offset: 0u64 },
+                |bv|::BoundaryFieldRecipe { value: 0u16, has_byte_offset: false, byte_offset: 0u64 },
+                |bv|::BoundaryFieldRecipe { value: 2u16, has_byte_offset: false, byte_offset: 0u64 },
+                |bv|::BoundaryFieldRecipe { value: 0u16, has_byte_offset: true, byte_offset: 0u64 },
+                |bv|::BoundaryFieldRecipe { value: 1u16, has_byte_offset: true, byte_offset: 8u64 }
+            ];
+            let acq_reg: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @zst_recipes[..], @zst_fields[..], 3u16, 0u8);
+            assert_true(acq_reg.error == |bv|::BV_OK && acq_reg.shape.byte_size == 8u32 && acq_reg.shape.alignment == 8u16);
+            let hfa_zst: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @zst_recipes[..], @zst_fields[..], 4u16, 0u8);
+            assert_true(hfa_zst.error == |bv|::BV_OK && hfa_zst.shape.class_kind == |voc|::VAL_CLASS_HFA && hfa_zst.shape.aux_a == 2u8 && hfa_zst.shape.byte_size == 8u32);
+            let explicit_zst: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @zst_recipes[..], @zst_fields[..], 5u16, 0u8);
+            assert_true(explicit_zst.error == |bv|::BV_ERR_ZERO_SIZED);
+
             let wide_r: |bv|::ValueTypeResult = |bv|::layout_value_type(@mutable bufs.state_a, @recipes[..], @rfields[..], 10u16, 0u8);
             assert_true(wide_r.error == |bv|::BV_ERR_EXCEEDS_U16);
 

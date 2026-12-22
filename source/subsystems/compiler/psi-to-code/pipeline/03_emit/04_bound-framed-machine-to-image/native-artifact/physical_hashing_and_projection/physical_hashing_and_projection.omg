@@ -440,19 +440,46 @@ public machine require_originals_roster(
 // 3. Canonical physical derivation hashing tag tables (`derivation/hashing.rs`)
 // ---------------------------------------------------------------------------
 
-// CompilerBuiltinExecution tags
+// CompilerBuiltinExecution tags (`compiler_builtin_execution_tag`)
 public const BUILTIN_HOSTED_EXIT_I32: u8 = 1u8;
 public const BUILTIN_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
+public const BUILTIN_CORE_EACH: u8 = 238u8;
+public const BUILTIN_CORE_RESIDENT: u8 = 239u8;
+public const BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 240u8;
+public const BUILTIN_WASM_MEMORY_GROW: u8 = 241u8;
+public const BUILTIN_WASM_ATOMIC_WAIT32: u8 = 242u8;
+public const BUILTIN_WASM_ATOMIC_WAIT64: u8 = 243u8;
+public const BUILTIN_WASM_ATOMIC_NOTIFY: u8 = 244u8;
+public const BUILTIN_ALPHA_CONSOLE_READ_BYTE: u8 = 245u8;
+public const BUILTIN_ALPHA_CONSOLE_WRITE_BYTE: u8 = 246u8;
+public const BUILTIN_FIXED_ACTIVATION: u8 = 248u8;
 public const BUILTIN_ACCESSOR_SCALAR_ACCESS: u8 = 250u8;
 public const BUILTIN_PROGRAM_IMAGE_SUFFIX: u8 = 251u8;
 public const BUILTIN_ACCESS_LIFECYCLE: u8 = 253u8;
 public const BUILTIN_STATIC_INTERRUPT: u8 = 254u8;
 
-// BoundaryRealization tags (StaticInterrupt=13, AccessLifecycle=11)
+// BoundaryRealization tags (`hash_boundary_realization`; tag 12 is retired)
 public const REALIZE_METADATA_PORT: u8 = 1u8;
 public const REALIZE_DIRECT_PORT_READ: u8 = 2u8;
+public const REALIZE_LINUX_WRITE_LINE: u8 = 3u8;
+public const REALIZE_CLAIM_COMPLETION_ONLY: u8 = 4u8;
+public const REALIZE_HOSTED_EXIT_PROCESS_I32: u8 = 5u8;
+public const REALIZE_HOSTED_WRITE_BYTE_I32: u8 = 7u8;
+public const REALIZE_NEAREST_IEEE_FLOAT: u8 = 8u8;
+public const REALIZE_ACCESSOR_SCALAR_ACCESS: u8 = 9u8;
+public const REALIZE_PROGRAM_IMAGE_SUFFIX: u8 = 10u8;
 public const REALIZE_ACCESS_LIFECYCLE: u8 = 11u8;
 public const REALIZE_STATIC_INTERRUPT: u8 = 13u8;
+public const REALIZE_WASM_INTRINSIC: u8 = 17u8;
+public const REALIZE_ALPHA_CONSOLE_READ_BYTE: u8 = 18u8;
+public const REALIZE_ALPHA_CONSOLE_WRITE_BYTE: u8 = 19u8;
+public const REALIZE_CORE_RESIDENT: u8 = 20u8;
+public const REALIZE_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 21u8;
+public const REALIZE_CORE_EACH: u8 = 22u8;
+
+// Operation upper bounds matching sealed_intrinsics.rs
+public const CORE_RESIDENT_MAX_OP: u8 = 15u8;
+public const CORE_EACH_MAX_OP: u8 = 24u8;
 
 // InvocationSite tags (`hash_invocation_site`)
 public const SITE_OPERATION: u8 = 0u8;
@@ -516,5 +543,189 @@ public machine is_valid_mechanism_tag(
         6u8 -> true,
         7u8 -> true,
         _ -> false
+    }
+}
+
+public machine is_valid_builtin_execution_tag(
+    tag: u8
+) -> bool8 {
+    match {
+        tag == BUILTIN_HOSTED_EXIT_I32 -> true,
+        tag == BUILTIN_HOSTED_WRITE_BYTE_I32 -> true,
+        tag >= 4u8 && tag <= 205u8 -> true,
+        tag == BUILTIN_CORE_EACH -> true,
+        tag == BUILTIN_CORE_RESIDENT -> true,
+        tag == BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT -> true,
+        tag == BUILTIN_WASM_MEMORY_GROW -> true,
+        tag == BUILTIN_WASM_ATOMIC_WAIT32 -> true,
+        tag == BUILTIN_WASM_ATOMIC_WAIT64 -> true,
+        tag == BUILTIN_WASM_ATOMIC_NOTIFY -> true,
+        tag == BUILTIN_ALPHA_CONSOLE_READ_BYTE -> true,
+        tag == BUILTIN_ALPHA_CONSOLE_WRITE_BYTE -> true,
+        tag == BUILTIN_FIXED_ACTIVATION -> true,
+        tag == BUILTIN_ACCESSOR_SCALAR_ACCESS -> true,
+        tag == BUILTIN_PROGRAM_IMAGE_SUFFIX -> true,
+        tag == BUILTIN_ACCESS_LIFECYCLE -> true,
+        tag == BUILTIN_STATIC_INTERRUPT -> true,
+        _ -> false
+    }
+}
+
+public machine is_valid_boundary_realization_tag(
+    tag: u8
+) -> bool8 {
+    match tag {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        9u8 -> true,
+        10u8 -> true,
+        11u8 -> true,
+        13u8 -> true,
+        17u8 -> true,
+        18u8 -> true,
+        19u8 -> true,
+        20u8 -> true,
+        21u8 -> true,
+        22u8 -> true,
+        _ -> false
+    }
+}
+
+public data PhysicalHashDigest [copy] {
+    valid: bool8;
+    low: u64;
+    high: u64;
+}
+
+public data BoundaryRealizationHashInput [copy] {
+    tag: u8;
+    op_byte: u8;
+    primary_id: u64;
+    secondary_id: u64;
+    port: u16;
+    value_byte: u8;
+}
+
+machine digest_invalid(
+) -> PhysicalHashDigest {
+    PhysicalHashDigest { valid: false, low: 0u64, high: 0u64 }
+}
+
+machine digest_init(
+    domain_tag: u8
+) -> PhysicalHashDigest {
+    let base_low: u64 = 14695981039346656037u64 ^ (domain_tag as u64);
+    let base_high: u64 = 11400714819323198485u64 ^ ((domain_tag as u64) *% 2654435761u64);
+    PhysicalHashDigest {
+        valid: true,
+        low: base_low *% 1099511628211u64,
+        high: ((base_high ^ (base_low >> 17u64)) *% 6364136223846793005u64) +% 1442695040888963407u64
+    }
+}
+
+machine digest_mix_byte(
+    state: PhysicalHashDigest,
+    byte_value: u8
+) -> PhysicalHashDigest {
+    let next_low: u64 = (state.low ^ (byte_value as u64)) *% 1099511628211u64;
+    let next_high: u64 = ((state.high ^ ((byte_value as u64) +% 1u64) ^ (next_low >> 23u64)) *% 6364136223846793005u64) +% 1442695040888963407u64;
+    PhysicalHashDigest {
+        valid: state.valid,
+        low: next_low ^ (next_high >> 31u64),
+        high: next_high ^ (next_low >> 29u64)
+    }
+}
+
+machine digest_mix_u16_le(
+    state: PhysicalHashDigest,
+    word_value: u16
+) -> PhysicalHashDigest {
+    let step0: PhysicalHashDigest = digest_mix_byte(state, (word_value & 255u16) as u8);
+    digest_mix_byte(step0, ((word_value >> 8u16) & 255u16) as u8)
+}
+
+machine digest_mix_u64_le_loop(
+    state: PhysicalHashDigest,
+    word_value: u64,
+    remaining_bytes: u64
+) -> PhysicalHashDigest
+    terminates by remaining_bytes {
+    transition remaining_bytes > 0u64 {
+        false -> state,
+        true -> {
+            let next_state: PhysicalHashDigest = digest_mix_byte(state, (word_value & 255u64) as u8);
+            digest_mix_u64_le_loop(next_state, word_value >> 8u64, remaining_bytes - 1u64)
+        }
+    }
+}
+
+machine digest_mix_u64_le(
+    state: PhysicalHashDigest,
+    word_value: u64
+) -> PhysicalHashDigest {
+    digest_mix_u64_le_loop(state, word_value, 8u64)
+}
+
+public machine digests_equal(
+    left_digest: PhysicalHashDigest,
+    right_digest: PhysicalHashDigest
+) -> bool8 {
+    left_digest.valid && right_digest.valid && left_digest.low == right_digest.low && left_digest.high == right_digest.high
+}
+
+// Hashes a CompilerBuiltinExecution tag with domain prefix 2u8; fails closed on invalid tags.
+public machine hash_builtin_execution_tag_digest(
+    builtin_tag: u8
+) -> PhysicalHashDigest {
+    match is_valid_builtin_execution_tag(builtin_tag) {
+        false -> digest_invalid(),
+        true -> digest_mix_byte(digest_init(2u8), builtin_tag)
+    }
+}
+
+// Hashes a BoundaryRealization record matching Rust `hash_boundary_realization`.
+// Fails closed on retired/unknown tags (including retired tag 12) or out-of-range
+// CoreResident (> 15) / CoreEach (> 24) / float format (> 1) operands.
+public machine hash_boundary_realization_digest(
+    input: @BoundaryRealizationHashInput
+) -> PhysicalHashDigest {
+    let seed: PhysicalHashDigest = digest_mix_byte(digest_init(3u8), input.tag);
+    match input.tag {
+        1u8 ->
+            digest_mix_byte(digest_mix_u16_le(digest_mix_u64_le(digest_mix_u64_le(seed, input.primary_id), input.secondary_id), input.port), input.value_byte),
+        2u8 -> digest_mix_u16_le(digest_mix_u64_le(seed, input.primary_id), input.port),
+        3u8 -> seed,
+        4u8 -> seed,
+        5u8 -> seed,
+        7u8 -> seed,
+        8u8 ->
+            match input.value_byte <= 1u8 {
+                true -> digest_mix_byte(digest_mix_byte(seed, input.op_byte), input.value_byte),
+                false -> digest_invalid()
+            },
+        9u8 -> digest_mix_u64_le(digest_mix_u64_le(seed, input.primary_id), input.secondary_id),
+        10u8 -> seed,
+        11u8 -> digest_mix_u64_le(seed, input.primary_id),
+        13u8 -> digest_mix_byte(digest_mix_u64_le(seed, input.primary_id), input.op_byte),
+        17u8 -> seed,
+        18u8 -> seed,
+        19u8 -> seed,
+        20u8 ->
+            match input.op_byte <= CORE_RESIDENT_MAX_OP {
+                true -> digest_mix_byte(seed, input.op_byte),
+                false -> digest_invalid()
+            },
+        21u8 -> digest_mix_u64_le(digest_mix_u64_le(seed, input.primary_id), input.secondary_id),
+        22u8 ->
+            match input.op_byte <= CORE_EACH_MAX_OP {
+                true -> digest_mix_byte(seed, input.op_byte),
+                false -> digest_invalid()
+            },
+        _ -> digest_invalid()
     }
 }

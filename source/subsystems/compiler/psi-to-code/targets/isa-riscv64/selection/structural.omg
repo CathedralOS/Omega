@@ -838,3 +838,23 @@ public machine rv_select_byte_sequence_equal_into(
     let c17: u64 = push_selected(out, c16, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, done, 0u8, 0u8));
     push_selected(out, c17, make_selected(|bnd|::OP_ADD_IMM, dest, temp, zero, 0i64, 0u64, 0u8, 0u8))
 }
+
+// Lowered operations explicitly rejected by RISC-V structural selection (`selection/structural.rs:1535-1575`).
+public const RV_STRUCT_OP_CORE_RESIDENT_STORE: u8 = 0u8;
+public const RV_STRUCT_OP_CORE_RESIDENT_LOAD: u8 = 1u8;
+public const RV_STRUCT_OP_CORE_RESIDENT_PROJECT: u8 = 2u8;
+public const RV_STRUCT_OP_ALPHA_CONSOLE_READ_BYTE: u8 = 3u8;
+public const RV_STRUCT_OP_ALPHA_CONSOLE_WRITE_BYTE: u8 = 4u8;
+
+public machine rv_structural_select_handles_op(
+    op_kind: u8
+) -> bool8 {
+    transition {
+        op_kind == RV_STRUCT_OP_CORE_RESIDENT_STORE -> false,
+        op_kind == RV_STRUCT_OP_CORE_RESIDENT_LOAD -> false,
+        op_kind == RV_STRUCT_OP_CORE_RESIDENT_PROJECT -> false,
+        op_kind == RV_STRUCT_OP_ALPHA_CONSOLE_READ_BYTE -> false,
+        op_kind == RV_STRUCT_OP_ALPHA_CONSOLE_WRITE_BYTE -> false,
+        _ -> false
+    }
+}

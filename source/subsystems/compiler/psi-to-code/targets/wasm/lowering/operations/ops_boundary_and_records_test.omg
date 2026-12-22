@@ -191,4 +191,17 @@ public machine test_wasm_record_inits_and_folded_arg_resolvers(
     // 3. Folded resolve_slice_ptr_len uses LocalTee + folded offsets in exactly 6 ops.
     let r_sl: |am|::EmitStreamResult = |entry|::wasm_emit_resolve_slice_ptr_len(@mutable bufs.ops[..], 0u64, 16u64, 4u64, 7u32, 8u32, 9u32, false);
     require_ok(r_sl.ok && r_sl.count == 6u64 && bufs.ops[0u64].kind == |am|::OP_LOCAL_TEE && bufs.ops[1u64].mem_offset == 16u64 && bufs.ops[4u64].mem_offset == 20u64);
+
+    // 4. Boundary builtin classification (ops_ext.rs:175-209): Wasm builtins & registered fixed activations pass;
+    // CoreResident*, CoreEach, AlphaConsole*, unregistered FixedActivation, and unknown tags fail closed.
+    require_ok(|entry|::wasm_classify_boundary_builtin(|obr|::WASM_BOUNDARY_BUILTIN_MEMORY_GROW, false) == |obr|::WASM_BUILTIN_LOWER_OK);
+    require_ok(|entry|::wasm_classify_boundary_builtin(|obr|::WASM_BOUNDARY_BUILTIN_NEAREST_IEEE_FLOAT, false) == |obr|::WASM_BUILTIN_LOWER_OK);
+    require_ok(|entry|::wasm_classify_boundary_builtin(|obr|::WASM_BOUNDARY_BUILTIN_FIXED_ACTIVATION, true) == |obr|::WASM_BUILTIN_LOWER_OK);
+    require_ok(|entry|::wasm_classify_boundary_builtin(|obr|::WASM_BOUNDARY_BUILTIN_FIXED_ACTIVATION, false) == |obr|::WASM_BUILTIN_ERR_UNSUPPORTED_BUILTIN);
+    require_ok(|entry|::wasm_classify_boundary_builtin(|obr|::WASM_BOUNDARY_BUILTIN_CORE_RESIDENT, false) == |obr|::WASM_BUILTIN_ERR_UNSUPPORTED_CORE_RESIDENT);
+    require_ok(|entry|::wasm_classify_boundary_builtin(|obr|::WASM_BOUNDARY_BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT, false) == |obr|::WASM_BUILTIN_ERR_UNSUPPORTED_CORE_RESIDENT);
+    require_ok(|entry|::wasm_classify_boundary_builtin(|obr|::WASM_BOUNDARY_BUILTIN_CORE_EACH, false) == |obr|::WASM_BUILTIN_ERR_UNSUPPORTED_CORE_EACH);
+    require_ok(|entry|::wasm_classify_boundary_builtin(|obr|::WASM_BOUNDARY_BUILTIN_ALPHA_CONSOLE_READ_BYTE, false) == |obr|::WASM_BUILTIN_ERR_UNSUPPORTED_BUILTIN);
+    require_ok(|entry|::wasm_classify_boundary_builtin(|obr|::WASM_BOUNDARY_BUILTIN_ALPHA_CONSOLE_WRITE_BYTE, false) == |obr|::WASM_BUILTIN_ERR_UNSUPPORTED_BUILTIN);
+    require_ok(|entry|::wasm_classify_boundary_builtin(99u8, false) == |obr|::WASM_BUILTIN_ERR_UNSUPPORTED_BUILTIN);
 }

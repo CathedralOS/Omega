@@ -6,6 +6,9 @@ public const EXEC_HOSTED_PRIMITIVE: u8 = 1u8;
 public const EXEC_NUMERIC_PRIMITIVE: u8 = 2u8;
 public const EXEC_ACCESS_VIEW: u8 = 3u8;
 public const EXEC_OTHER_COMPILER: u8 = 4u8;
+public const EXEC_CORE_RESIDENT: u8 = 5u8;
+public const EXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 6u8;
+public const EXEC_CORE_EACH: u8 = 7u8;
 
 public const HOSTED_OP_PROCESS_EXIT: u8 = 1u8;
 public const HOSTED_OP_OTHER: u8 = 2u8;

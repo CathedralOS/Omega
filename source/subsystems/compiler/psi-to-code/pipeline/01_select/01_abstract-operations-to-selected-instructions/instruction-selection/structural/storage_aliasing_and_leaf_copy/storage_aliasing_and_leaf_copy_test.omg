@@ -1249,3 +1249,47 @@ public machine test_unbounded_leaf_copy_lowering_and_capacity_fail_closed()
     // 40 from first project + 40 from copy's project + 1 CopyBytes = 81 instructions (> former 64 cap).
     assert_true(hdr_op.inst_len == 81u64);
 }
+
+public machine test_core_resident_and_alpha_console_aliasing()
+    satisfies StorageAliasingAndLeafCopyTests::run
+    crashes? Trap {
+    // StoreStructural, ProjectPinnedField, and ProjectPlaceAddress mutate both result and source places + memory.
+    let store_struct: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_CORE_RESIDENT_STORE_STRUCTURAL);
+    assert_true(store_struct.valid && store_struct.mutates_result_place && store_struct.mutates_source_place && store_struct.mutates_memory);
+
+    let proj_pinned: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_CORE_RESIDENT_PROJECT_PINNED_FIELD);
+    assert_true(proj_pinned.valid && proj_pinned.mutates_result_place && proj_pinned.mutates_source_place && proj_pinned.mutates_memory);
+
+    let proj_place: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_CORE_RESIDENT_PROJECT_PLACE_ADDRESS);
+    assert_true(proj_place.valid && proj_place.mutates_result_place && proj_place.mutates_source_place && proj_place.mutates_memory);
+
+    // StoreScalar, StoreZeroBytes, StoreCopyBytes, Load, ProjectScalarAddress, and ProjectSlice mutate only result + memory.
+    let store_scalar: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_CORE_RESIDENT_STORE_SCALAR);
+    assert_true(store_scalar.valid && store_scalar.mutates_result_place && !store_scalar.mutates_source_place && store_scalar.mutates_memory);
+
+    let store_zero: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_CORE_RESIDENT_STORE_ZERO_BYTES);
+    assert_true(store_zero.valid && store_zero.mutates_result_place && !store_zero.mutates_source_place && store_zero.mutates_memory);
+
+    let store_copy: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_CORE_RESIDENT_STORE_COPY_BYTES);
+    assert_true(store_copy.valid && store_copy.mutates_result_place && !store_copy.mutates_source_place && store_copy.mutates_memory);
+
+    let load_effect: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_CORE_RESIDENT_LOAD);
+    assert_true(load_effect.valid && load_effect.mutates_result_place && !load_effect.mutates_source_place && load_effect.mutates_memory);
+
+    let proj_scalar: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_CORE_RESIDENT_PROJECT_SCALAR_ADDRESS);
+    assert_true(proj_scalar.valid && proj_scalar.mutates_result_place && !proj_scalar.mutates_source_place && proj_scalar.mutates_memory);
+
+    let proj_slice: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_CORE_RESIDENT_PROJECT_SLICE);
+    assert_true(proj_slice.valid && proj_slice.mutates_result_place && !proj_slice.mutates_source_place && proj_slice.mutates_memory);
+
+    // AlphaConsoleReadByte and AlphaConsoleWriteByte mutate memory without mutating structural places.
+    let alpha_read: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_ALPHA_CONSOLE_READ_BYTE);
+    assert_true(alpha_read.valid && !alpha_read.mutates_result_place && !alpha_read.mutates_source_place && alpha_read.mutates_memory);
+
+    let alpha_write: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(|aliasing|::ALIAS_ALPHA_CONSOLE_WRITE_BYTE);
+    assert_true(alpha_write.valid && !alpha_write.mutates_result_place && !alpha_write.mutates_source_place && alpha_write.mutates_memory);
+
+    // Negative twin: unknown aliasing tag fails closed with valid = false and conservative mutation flags.
+    let invalid_alias: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(99u8);
+    assert_true(!invalid_alias.valid && invalid_alias.mutates_result_place && invalid_alias.mutates_source_place && invalid_alias.mutates_memory);
+}

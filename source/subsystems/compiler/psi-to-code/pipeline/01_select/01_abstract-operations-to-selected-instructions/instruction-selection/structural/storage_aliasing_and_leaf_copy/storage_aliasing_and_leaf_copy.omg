@@ -811,3 +811,109 @@ public machine fragments_need_offset_sort(
 ) -> bool8 {
     fragments_need_offset_sort_loop(fragments, target_slot, 0u64, false, 0u64)
 }
+
+// =========================================================================
+// CoreResident & AlphaConsole place-aliasing rules
+// (1:1 port of place_aliasing.rs:449-493 and instruction_mutates_memory:2786-2794)
+// =========================================================================
+
+public const ALIAS_CORE_RESIDENT_STORE_SCALAR: u8 = 0u8;
+public const ALIAS_CORE_RESIDENT_STORE_STRUCTURAL: u8 = 1u8;
+public const ALIAS_CORE_RESIDENT_STORE_ZERO_BYTES: u8 = 2u8;
+public const ALIAS_CORE_RESIDENT_STORE_COPY_BYTES: u8 = 3u8;
+public const ALIAS_CORE_RESIDENT_LOAD: u8 = 4u8;
+public const ALIAS_CORE_RESIDENT_PROJECT_SCALAR_ADDRESS: u8 = 5u8;
+public const ALIAS_CORE_RESIDENT_PROJECT_SLICE: u8 = 6u8;
+public const ALIAS_CORE_RESIDENT_PROJECT_PINNED_FIELD: u8 = 7u8;
+public const ALIAS_CORE_RESIDENT_PROJECT_PLACE_ADDRESS: u8 = 8u8;
+public const ALIAS_ALPHA_CONSOLE_READ_BYTE: u8 = 9u8;
+public const ALIAS_ALPHA_CONSOLE_WRITE_BYTE: u8 = 10u8;
+
+public data CoreResidentAliasingEffect [copy] {
+    valid: bool8;
+    mutates_result_place: bool8;
+    mutates_source_place: bool8;
+    mutates_memory: bool8;
+}
+
+// Classifies mutated places and memory-mutation side effects for
+// CoreResidentStore/Load/Project and AlphaConsoleReadByte/WriteByte.
+// Fails closed (valid = false, conservative mutation flags true) on unknown tags.
+public machine classify_core_resident_aliasing(
+    aliasing_kind: u8
+) -> CoreResidentAliasingEffect {
+    match aliasing_kind {
+        0u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: true,
+                mutates_source_place: false,
+                mutates_memory: true
+            },
+        1u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: true,
+                mutates_source_place: true,
+                mutates_memory: true
+            },
+        2u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: true,
+                mutates_source_place: false,
+                mutates_memory: true
+            },
+        3u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: true,
+                mutates_source_place: false,
+                mutates_memory: true
+            },
+        4u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: true,
+                mutates_source_place: false,
+                mutates_memory: true
+            },
+        5u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: true,
+                mutates_source_place: false,
+                mutates_memory: true
+            },
+        6u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: true,
+                mutates_source_place: false,
+                mutates_memory: true
+            },
+        7u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: true,
+                mutates_source_place: true,
+                mutates_memory: true
+            },
+        8u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: true,
+                mutates_source_place: true,
+                mutates_memory: true
+            },
+        9u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: false,
+                mutates_source_place: false,
+                mutates_memory: true
+            },
+        10u8 -> CoreResidentAliasingEffect {
+                valid: true,
+                mutates_result_place: false,
+                mutates_source_place: false,
+                mutates_memory: true
+            },
+        _ -> CoreResidentAliasingEffect {
+                valid: false,
+                mutates_result_place: true,
+                mutates_source_place: true,
+                mutates_memory: true
+            }
+    }
+}

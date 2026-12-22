@@ -36,6 +36,7 @@ public const INST_CALL: u8 = 22u8;
 public const INST_JUMP: u8 = 23u8;
 public const INST_RETURN: u8 = 24u8;
 public const INST_TRAP: u8 = 25u8;
+public const INST_READ: u8 = 26u8;
 
 public const BIND_OK: u8 = 0u8;
 public const BIND_ERR_UNALIGNED_FRAME: u8 = 1u8;
@@ -653,6 +654,20 @@ machine lower_instruction(
                             )
                     }
                 }
+            }
+        },
+        k == INST_READ -> {
+            let dst_loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.dst);
+            match !dst_loc.found {
+                true -> EmitCursor { status: BIND_ERR_MISSING_HOME, written: cursor.written },
+                false ->
+                    match dst_loc.is_slot {
+                        false -> emit_inst(out, cursor, inst_reg1(INST_READ, reg_fixed(dst_loc.phys_reg))),
+                        true -> {
+                            let c1: EmitCursor = emit_inst(out, cursor, inst_reg1(INST_READ, reg_fixed(LEFT_REG)));
+                            emit_store(out, c1, frame_size_bytes, dst_loc.offset, LEFT_REG)
+                        }
+                    }
             }
         },
         k == INST_WRITE || k == INST_HALT -> {

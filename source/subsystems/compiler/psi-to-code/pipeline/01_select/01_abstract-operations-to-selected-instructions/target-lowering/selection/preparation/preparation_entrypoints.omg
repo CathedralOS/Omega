@@ -224,3 +224,24 @@ public machine prep_verify_read_only_alias_closure_csr(
         bfs_queue
     )
 }
+
+public machine prep_project_core_resident_operation(
+    spec: @|leg|::CoreResidentProjectionSpec
+) -> |leg|::ProjectionStatus {
+    |leg|::project_core_resident_operation(spec)
+}
+
+public machine prep_audit_core_op_invariant_block_params(
+    operation_kind: u8,
+    source_variant: u8
+) -> |inv|::InvariantCoreOpAuditOutcome {
+    |inv|::audit_core_op_invariant_block_params(operation_kind, source_variant)
+}
+
+public machine prep_remap_core_op_scalar_operands(
+    operands: @mutable |inv|::CoreOpScalarOperands,
+    replacements: @[|inv|::ScalarReplacementPair],
+    replacement_count: u64
+) -> bool8 {
+    |inv|::remap_core_op_scalar_operands(operands, replacements, replacement_count)
+}

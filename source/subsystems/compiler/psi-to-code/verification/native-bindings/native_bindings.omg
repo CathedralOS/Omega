@@ -54,6 +54,16 @@ public machine nb_dense_machine_set_contains(
     |ffp|::dense_machine_set_contains(words, overflow, overflow_len, id)
 }
 
+public machine nb_parameter_has_backing_grant(
+    param: |ffp|::ParamSupplyRow,
+    quals: @[|ffp|::ParamQualRow],
+    has_region_field: bool8,
+    region_field_identity: u64,
+    granted_domain_id: u64
+) -> bool8 {
+    |ffp|::parameter_has_backing_grant(param, quals, has_region_field, region_field_identity, granted_domain_id)
+}
+
 // 4. provenance.omg
 public machine nb_structural_type_contains_in_graph(
     type_count: u64,

@@ -62,6 +62,10 @@ public const BUILTIN_HOSTED_WRITE_BYTE_I32: u8 = 15u8;
 public const BUILTIN_CLAIM_COMPLETION_ONLY: u8 = 16u8;
 public const BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC: u8 = 17u8;
 public const BUILTIN_CORE_RESIDENT: u8 = 18u8;
+public const BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 19u8;
+public const BUILTIN_CORE_EACH: u8 = 20u8;
+public const BUILTIN_ALPHA_CONSOLE_READ_BYTE: u8 = 21u8;
+public const BUILTIN_ALPHA_CONSOLE_WRITE_BYTE: u8 = 22u8;
 
 const MAXIMUM_U32_AS_U64: u64 = 4294967295u64;
 
@@ -1255,8 +1259,9 @@ public machine realization_allows_scalar_boundary_arguments(
     match {
         realization_family == REALIZATION_FAMILY_NORMALIZED_FOREIGN_CALL -> true,
         realization_family == REALIZATION_FAMILY_BUILTIN ->
-            builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32 || builtin_kind == BUILTIN_HOSTED_WRITE_BYTE_I32 || builtin_kind == BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC
-                || builtin_kind == BUILTIN_ACCESSOR_SCALAR_ACCESS || builtin_kind == BUILTIN_CORE_RESIDENT,
+            builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32 || builtin_kind == BUILTIN_HOSTED_WRITE_BYTE_I32 || builtin_kind == BUILTIN_ALPHA_CONSOLE_WRITE_BYTE
+                || builtin_kind == BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC || builtin_kind == BUILTIN_ACCESSOR_SCALAR_ACCESS || builtin_kind == BUILTIN_CORE_RESIDENT
+                || builtin_kind == BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT || builtin_kind == BUILTIN_CORE_EACH,
         _ -> false
     }
 }

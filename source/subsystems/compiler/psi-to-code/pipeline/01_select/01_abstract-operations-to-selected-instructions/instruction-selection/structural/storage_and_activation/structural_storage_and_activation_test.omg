@@ -1,5 +1,6 @@
 use activation/structural_storage_and_activation.omg as ss;
 use activation/activation_and_local_storage_lowering.omg as als;
+use lowering/core_resident_lowering.omg as crl;
 use lowering/primitive_locals_lowering.omg as pl;
 use lowering/entry_block_views_and_dispatch.omg as ebd;
 use storage_and_activation.omg as ssae;
@@ -1528,4 +1529,246 @@ public machine test_wired_all_structural_storage_and_activation_entrypoints()
     // 4. structural_storage_and_activation.omg (fail-closed zero case count)
     let div_bad: |ss|::ActivationDivisionPlan = |ssae|::ssa_plan_activation_division(true, 1u64, true, 0u64, 0u64);
     assert_true(!div_bad.valid);
+}
+
+machine mk_crl_state(
+) -> |crl|::CoreResidentLoweringState {
+    |crl|::CoreResidentLoweringState {
+        keys: |crl|::CoreResidentLoweringKeys {
+            frame_address: 10u32,
+            load64: 11u32,
+            store_scalar: 12u32,
+            store_wide: 13u32,
+            byte_copy: 14u32,
+            zero_bytes: 15u32,
+            copy_bytes: 16u32,
+            address_offset: 17u32,
+            materialize_i64: 18u32,
+            write_descriptor: 19u32
+        },
+        next_vreg: 500u32,
+        slot_len: 0u64,
+        inst_len: 0u64,
+        footprint_len: 0u64,
+        pointer_len: 0u64
+    }
+}
+
+public machine test_core_resident_dispatch_and_lowering()
+    satisfies StructuralStorageAndActivationTests::run
+    crashes? Trap {
+    // 1. Structural dispatch routes CoreResidentStore/Load/Project to CoreResident.
+    mutable disp_state: |ebd|::StructuralTransportState = mk_ebd_state(true);
+    mutable settlements: [|ebd|::BoundarySettlementEntry; 4];
+    mutable row: |ebd|::StructuralOpRowSpec = |ebd|::StructuralOpRowSpec {
+        kind: |ebd|::StructuralOpKind::CoreResidentStore,
+        block_id: 1u64,
+        block_start: 0u64,
+        operation: 100u64,
+        has_result: false,
+        upgrade_target_is_view_descriptor: false,
+        settlement_operation_matches: false,
+        settlement_metadata_matches: false
+    };
+    let d_store: |ebd|::StructuralDispatchResult = |ebd|::dispatch_structural_operation(@mutable disp_state, @mutable settlements[..], row);
+    assert_true(d_store.status == |als|::ST_OK && d_store.handled && (d_store.target in |ebd|::StructuralDispatchTarget::CoreResident) == true);
+    row.kind = |ebd|::StructuralOpKind::CoreResidentLoad;
+    let d_load: |ebd|::StructuralDispatchResult = |ebd|::dispatch_structural_operation(@mutable disp_state, @mutable settlements[..], row);
+    assert_true(d_load.status == |als|::ST_OK && d_load.handled && (d_load.target in |ebd|::StructuralDispatchTarget::CoreResident) == true);
+    row.kind = |ebd|::StructuralOpKind::CoreResidentProject;
+    let d_proj: |ebd|::StructuralDispatchResult = |ebd|::dispatch_structural_operation(@mutable disp_state, @mutable settlements[..], row);
+    assert_true(d_proj.status == |als|::ST_OK && d_proj.handled && (d_proj.target in |ebd|::StructuralDispatchTarget::CoreResident) == true);
+
+    // 2. emit_core_resident: Store (Scalar GPR, Scalar Wide, Structural with pointer chain, ZeroBytes, CopyBytes)
+    mutable slots: [|als|::SelectedLocalSlot; 16];
+    mutable insts: [|crl|::CoreResidentInst; 32];
+    mutable fps: [|als|::StorageFootprint; 32];
+    mutable ptrs: [|als|::StoragePointerEntry; 16];
+    let empty_offsets: [u32; 0] = [];
+    let chain_offsets: [u32; 1] = [16u32];
+
+    mutable st: |crl|::CoreResidentLoweringState = mk_crl_state();
+    mutable spec: |crl|::CoreResidentEmitSpec;
+    spec.op_kind = |crl|::CoreResidentOpKind::Store;
+    spec.operation = 10u64;
+    spec.result_place = 100u64;
+    spec.result_byte_size = 0u32;
+    spec.result_alignment = 1u32;
+    spec.address_resolved = true;
+    spec.address_vreg = 70u32;
+    spec.value_source_kind = |crl|::CoreResidentValueSourceKind::Scalar;
+    spec.scalar_resolved = true;
+    spec.scalar_type_matches = true;
+    spec.scalar_vreg_or_slot = 71u32;
+    spec.value_byte_size = 8u32;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @empty_offsets[..],
+        @spec
+    ) == |als|::ST_OK);
+    assert_true(st.inst_len == 2u64 && (insts[0u64].kind in |crl|::CoreResidentInstKind::StoreScalar) == true && st.slot_len == 1u64 && slots[0u64].byte_size == 1u32);
+
+    // Negative twin: row_has_result == true fails closed.
+    spec.row_has_result = true;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @empty_offsets[..],
+        @spec
+    ) == |als|::ST_ERR_INVALID);
+    spec.row_has_result = false;
+
+    // Store Wide scalar
+    st = mk_crl_state();
+    spec.scalar_is_wide = true;
+    spec.value_byte_size = 16u32;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @empty_offsets[..],
+        @spec
+    ) == |als|::ST_OK);
+    assert_true(st.inst_len == 2u64 && (insts[0u64].kind in |crl|::CoreResidentInstKind::StoreWide) == true);
+
+    // Store Structural with pointer chain -> Load64 + ByteCopy + FrameAddressLocal
+    st = mk_crl_state();
+    ptrs[0u64] = |als|::StoragePointerEntry { place: 20u64, vreg: 80u32 };
+    st.pointer_len = 1u64;
+    spec.value_source_kind = |crl|::CoreResidentValueSourceKind::Structural;
+    spec.source_place = 20u64;
+    spec.value_byte_offset = 4u32;
+    spec.value_byte_size = 32u32;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @chain_offsets[..],
+        @spec
+    ) == |als|::ST_OK);
+    assert_true(st.inst_len == 3u64 && (insts[0u64].kind in |crl|::CoreResidentInstKind::Load64) == true && (insts[1u64].kind in |crl|::CoreResidentInstKind::ByteCopy) == true);
+
+    // Store ZeroBytes & CopyBytes
+    st = mk_crl_state();
+    spec.value_source_kind = |crl|::CoreResidentValueSourceKind::ZeroBytes;
+    spec.byte_length_resolved = true;
+    spec.byte_length_vreg = 72u32;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @empty_offsets[..],
+        @spec
+    ) == |als|::ST_OK);
+    assert_true(st.inst_len == 2u64 && (insts[0u64].kind in |crl|::CoreResidentInstKind::ZeroBytes) == true);
+
+    st = mk_crl_state();
+    spec.value_source_kind = |crl|::CoreResidentValueSourceKind::CopyBytes;
+    spec.source_address_resolved = true;
+    spec.source_address_vreg = 73u32;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @empty_offsets[..],
+        @spec
+    ) == |als|::ST_OK);
+    assert_true(st.inst_len == 2u64 && (insts[0u64].kind in |crl|::CoreResidentInstKind::CopyBytes) == true);
+
+    // 3. Load: allocates local home + emits ByteCopy when value_byte_size > 0, skips when 0.
+    st = mk_crl_state();
+    spec.op_kind = |crl|::CoreResidentOpKind::Load;
+    spec.result_byte_size = 16u32;
+    spec.result_alignment = 8u32;
+    spec.value_byte_offset = 0u32;
+    spec.value_byte_size = 16u32;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @empty_offsets[..],
+        @spec
+    ) == |als|::ST_OK);
+    assert_true(st.inst_len == 2u64 && (insts[1u64].kind in |crl|::CoreResidentInstKind::ByteCopy) == true);
+
+    st = mk_crl_state();
+    spec.value_byte_size = 0u32;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @empty_offsets[..],
+        @spec
+    ) == |als|::ST_OK);
+    assert_true(st.inst_len == 1u64);
+
+    // 4. Project: PinnedField + offset + scalar_codec -> Load64 + AddressOffset + MaterializeI64 + FrameAddressLocal + WriteDescriptor
+    st = mk_crl_state();
+    ptrs[0u64] = |als|::StoragePointerEntry { place: 20u64, vreg: 80u32 };
+    st.pointer_len = 1u64;
+    spec.op_kind = |crl|::CoreResidentOpKind::Project;
+    spec.address_source_kind = |crl|::CoreResidentAddressSourceKind::PinnedField;
+    spec.source_place = 20u64;
+    spec.pinned_addr_offset = 0u32;
+    spec.field_byte_offset = 12u32;
+    spec.has_scalar_codec = true;
+    spec.scalar_codec_bits = 64u64;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @empty_offsets[..],
+        @spec
+    ) == |als|::ST_OK);
+    assert_true(st.inst_len == 5u64 && (insts[4u64].kind in |crl|::CoreResidentInstKind::WriteDescriptor) == true && insts[4u64].has_second_word);
+
+    // Negative twin: Slice + scalar_codec both present fails closed (matches Rust core_resident.rs:292).
+    st = mk_crl_state();
+    spec.address_source_kind = |crl|::CoreResidentAddressSourceKind::Slice;
+    spec.slice_count_resolved = true;
+    spec.slice_count_vreg = 74u32;
+    spec.has_scalar_codec = true;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @empty_offsets[..],
+        @spec
+    ) == |als|::ST_ERR_INVALID);
+
+    // Positive twin: Slice without scalar_codec succeeds with 16-byte descriptor.
+    spec.has_scalar_codec = false;
+    assert_true(|ssae|::ssa_emit_core_resident(
+        @mutable st,
+        @mutable slots[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable ptrs[..],
+        @empty_offsets[..],
+        @spec
+    ) == |als|::ST_OK);
+    assert_true(st.inst_len == 2u64 && insts[1u64].has_second_word && insts[1u64].byte_width == 16u32);
 }
