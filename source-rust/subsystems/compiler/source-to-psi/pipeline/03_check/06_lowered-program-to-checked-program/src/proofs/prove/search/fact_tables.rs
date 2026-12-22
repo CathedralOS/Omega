@@ -445,6 +445,50 @@ impl<S: BuildHasher> ExactFacts<S> {
             activity,
         )
     }
+
+    pub(in crate::proofs::prove) fn contains_without_accounting(
+        &self,
+        facts: &[Fact],
+        target: &Proposition,
+    ) -> bool {
+        let key = self.key(target);
+        let start = self.positions.partition_point(|(stored, _)| *stored < key);
+        self.positions[start..]
+            .iter()
+            .take_while(|(stored, _)| *stored == key)
+            .any(|&(_, ordinal)| facts[ordinal].proposition() == target)
+    }
+
+    pub(in crate::proofs::prove) fn has_negation(
+        &self,
+        facts: &[Fact],
+        target: &Proposition,
+    ) -> bool {
+        let key = ExactKey::Fallback(10, 0);
+        let start = self.positions.partition_point(|(stored, _)| *stored < key);
+        self.positions[start..]
+            .iter()
+            .take_while(|(stored, _)| *stored == key)
+            .any(|&(_, ordinal)| {
+                let Proposition::Implication {
+                    premise,
+                    conclusion,
+                } = facts[ordinal].proposition()
+                else {
+                    return false;
+                };
+                if !matches!(conclusion.as_ref(), Proposition::Falsehood) {
+                    return false;
+                }
+                if premise.as_ref() == target {
+                    return true;
+                }
+                matches!(
+                    (premise.as_ref(), target),
+                    (Proposition::Equal(a, b), Proposition::Equal(c, d)) if a == d && b == c
+                )
+            })
+    }
 }
 
 #[cfg(test)]

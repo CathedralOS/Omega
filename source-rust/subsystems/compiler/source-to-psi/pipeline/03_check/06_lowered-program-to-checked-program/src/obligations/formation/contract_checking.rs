@@ -117,6 +117,7 @@ pub fn prepare_contract_checking<'source>(
     crate::nominal_calls::validate(elaboration)?;
     prepare_contract_checking_collecting(
         elaboration,
+        None,
         activity,
         &mut Vec::new(),
         &crate::reports::slow_check::SlowCheckMonitor::disabled(),
@@ -126,6 +127,7 @@ pub fn prepare_contract_checking<'source>(
 /// The caller validates nominal calls before entering contract formation.
 pub(crate) fn prepare_contract_checking_collecting<'source>(
     elaboration: &'source mut terminal_check_tables::program::Elaboration,
+    pass_one_reuse: Option<&crate::PassOneMachineReuse>,
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
@@ -344,9 +346,23 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
     // instructions, storage paths, descriptor signatures and write frames
     // used to locate a read or write are already fixed here.
     let tables = &elaboration.tables.machines;
-    let form = |id, tables: &terminal_check_tables::MachineTables| {
+    let form = |id: MachineId, tables: &terminal_check_tables::MachineTables| {
         let _guard = monitor.machine("machine_structure", id, tables.obligations.len(), 0);
         let machine = crate::terminal_machine(&elaboration.module.machines, id, id)?;
+        if let Some(reuse) = pass_one_reuse
+            && let Ok(slot) = usize::try_from(id.get() - 1)
+            && reuse.changed_structure.get(slot).copied() == Some(false)
+            && (reuse.changed_machines.get(slot).copied() == Some(false)
+                || machine.ranked_scc.is_none())
+            && let Some(reused) = reuse.structures.get(slot).and_then(|entry| entry.as_ref())
+            && reused.types.len() == tables.values.len()
+        {
+            reused.join_plan.release_caches();
+            return Ok(crate::FormedMachine {
+                structure: std::sync::Arc::clone(reused),
+                inputs: Default::default(),
+            });
+        }
         crate::MachineStructure::new(machine, tables, &elaboration.module.types.structural_types)
             .map(|structure| crate::FormedMachine {
                 structure: std::sync::Arc::new(structure),

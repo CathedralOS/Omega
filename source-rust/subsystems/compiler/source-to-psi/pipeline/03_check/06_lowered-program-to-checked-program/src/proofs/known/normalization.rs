@@ -1,12 +1,14 @@
 // Caches parent-branch normalized premises (`NormalizedPremises`) so child
 // case splits reuse identically-derived facts and share their `ProofCell` slots.
 
-use super::{Fact, Proposition, ValueFamily};
+use super::{Fact, Proposition, ValueFamily, ValueRows};
+use semantic_vocabulary::ValueId;
 use std::ops::Range;
 use std::sync::Arc;
 
 struct ResultRow {
     equations: Range<usize>, // Slice into `NormalizedPremises::equation_facts` for the equations that derived `result`.
+    undefined: Range<usize>, // Slice into `NormalizedPremises::undefined_values` for values left undefined in this fact/derivation.
     result: usize, // Parent fact index of the normalized outcome (equals the input index when unchanged).
 }
 
@@ -15,6 +17,12 @@ pub(crate) struct NormalizedPremises {
     assumption_count: usize,
     rows: Vec<Option<ResultRow>>,
     equation_facts: Vec<usize>,
+    undefined_values: Vec<ValueId>,
+    /// Parent's initial defined `(ValueId, parent_fact_idx)` entries before
+    /// `normalize` ran, plus whether any `ScalarTerm::Application` equation
+    /// was present in `parent`.
+    initial_defined_facts: Vec<(ValueId, usize)>,
+    has_application_equations: bool,
 }
 
 pub(super) enum Inherited<'parent> {
@@ -23,6 +31,12 @@ pub(super) enum Inherited<'parent> {
         proposition: Arc<Proposition>,
         shared_parent: Option<(&'parent [Fact<'parent>], usize)>,
     },
+}
+
+pub(super) struct FastInherited<'parent> {
+    pub(super) outcome: Inherited<'parent>,
+    pub(super) undefined: &'parent [ValueId],
+    pub(super) child_equations: Vec<usize>,
 }
 
 pub(crate) struct BranchPreparation<'parent> {
@@ -61,6 +75,110 @@ impl<'parent> BranchPreparation<'parent> {
         self.prepared.rows.resize_with(declared, || None);
     }
 
+    pub(super) fn record_initial_definitions(
+        &mut self,
+        facts: &[Fact],
+        defined: &ValueRows<Option<usize>>,
+        equations: &[usize],
+        has_application_equations: bool,
+    ) {
+        self.prepared.has_application_equations = has_application_equations;
+        self.prepared.initial_defined_facts.clear();
+        for (eq_idx, &fact_idx) in equations.iter().enumerate() {
+            if let Proposition::Equal(semantic_vocabulary::ScalarTerm::Value { id, .. }, _) =
+                facts[fact_idx].proposition()
+                && defined.get(*id) == Some(&Some(eq_idx))
+            {
+                self.prepared.initial_defined_facts.push((*id, fact_idx));
+            }
+        }
+    }
+
+    pub(super) fn mark_application_equations(&mut self) {
+        self.prepared.has_application_equations = true;
+    }
+
+    /// Build a per-equation map from parent equation fact index -> active child
+    /// equation index (into `child_equations`) when neither parent nor child has
+    /// application equations. An entry `map[old_eq_fact] = Some(child_eq_idx)`
+    /// holds only when `child_defined` still maps that equation's subject to an
+    /// identical equation proposition; values overridden in the child branch
+    /// stay `None` so only facts citing them fall back to full normalization.
+    pub(super) fn build_fast_equation_map(
+        &self,
+        child_facts: &[Fact],
+        child_equations: &[usize],
+        child_defined: &ValueRows<Option<usize>>,
+        child_has_application_equations: bool,
+    ) -> Option<Vec<Option<usize>>> {
+        let (parent_facts, parent_prepared, _) = self.parent?;
+        if parent_prepared.has_application_equations || child_has_application_equations {
+            return None;
+        }
+        let mut map: Vec<Option<usize>> = vec![None; parent_facts.len()];
+        for &(value, parent_fact_idx) in &parent_prepared.initial_defined_facts {
+            let Some(Some(child_eq_idx)) = child_defined.get(value).copied() else {
+                continue;
+            };
+            let child_fact_idx = child_equations[child_eq_idx];
+            let parent_prop = parent_facts[parent_fact_idx].proposition();
+            let child_prop = child_facts[child_fact_idx].proposition();
+            if (self.parent_declaration(child_fact_idx, parent_prepared) == Some(parent_fact_idx)
+                || std::ptr::eq(parent_prop, child_prop)
+                || parent_prop == child_prop)
+                && parent_fact_idx < map.len()
+            {
+                map[parent_fact_idx] = Some(child_eq_idx);
+            }
+        }
+        Some(map)
+    }
+
+    pub(super) fn try_fast_inherit(
+        &self,
+        index: usize,
+        child_facts: &[Fact],
+        child_equations: &[usize],
+        child_defined: &ValueRows<Option<usize>>,
+        parent_eq_to_child_eq: &[Option<usize>],
+    ) -> Option<FastInherited<'parent>> {
+        let (parent_facts, parent_prepared, _) = self.parent?;
+        let old = self.parent_declaration(index, parent_prepared)?;
+        let row = parent_prepared.rows.get(old)?.as_ref()?;
+        if !child_facts[index].shares_proof_cell_with(&parent_facts[old]) {
+            return None;
+        }
+        let undefined = &parent_prepared.undefined_values[row.undefined.clone()];
+        for &value_id in undefined {
+            if matches!(child_defined.get(value_id), Some(Some(_))) {
+                return None;
+            }
+        }
+        let previous = &parent_prepared.equation_facts[row.equations.clone()];
+        let mut mapped = Vec::with_capacity(previous.len());
+        let mut all_shared = true;
+        for &old_eq_fact in previous {
+            let child_eq_idx = parent_eq_to_child_eq.get(old_eq_fact).copied().flatten()?;
+            let child_fact_idx = child_equations[child_eq_idx];
+            all_shared &=
+                child_facts[child_fact_idx].shares_proof_cell_with(&parent_facts[old_eq_fact]);
+            mapped.push(child_eq_idx);
+        }
+        let outcome = if row.result == old {
+            Inherited::Unchanged
+        } else {
+            Inherited::Derived {
+                proposition: parent_facts[row.result].shared_proposition(),
+                shared_parent: all_shared.then_some((parent_facts, row.result)),
+            }
+        };
+        Some(FastInherited {
+            outcome,
+            undefined,
+            child_equations: mapped,
+        })
+    }
+
     fn parent_declaration(&self, index: usize, parent: &NormalizedPremises) -> Option<usize> {
         if index >= self.prepared.rows.len() {
             return None;
@@ -81,7 +199,8 @@ impl<'parent> BranchPreparation<'parent> {
         for (index, fact) in facts.iter_mut().enumerate() {
             if let Some(old) = self.parent_declaration(index, prepared)
                 && let Some(parent_fact) = parent.get(old)
-                && parent_fact.proposition() == fact.proposition()
+                && (std::ptr::eq(parent_fact.proposition(), fact.proposition())
+                    || parent_fact.proposition() == fact.proposition())
             {
                 fact.share_proof_cell_with(parent_fact);
             }
@@ -127,15 +246,22 @@ impl<'parent> BranchPreparation<'parent> {
         result: usize,
         equations: &[usize],
         selected: &[usize],
+        undefined: &[ValueId],
     ) {
         let Some(slot) = self.prepared.rows.get_mut(index) else {
             return;
         };
         let inputs = &mut self.prepared.equation_facts;
-        let start = inputs.len();
+        let eq_start = inputs.len();
         inputs.extend(selected.iter().map(|&i| equations[i]));
+        let eq_end = inputs.len();
+        let undef = &mut self.prepared.undefined_values;
+        let undef_start = undef.len();
+        undef.extend_from_slice(undefined);
+        let undef_end = undef.len();
         *slot = Some(ResultRow {
-            equations: start..inputs.len(),
+            equations: eq_start..eq_end,
+            undefined: undef_start..undef_end,
             result,
         });
     }

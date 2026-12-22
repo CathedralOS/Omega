@@ -2,7 +2,8 @@
 
 use super::knowledge_index::{
     KnowledgeIndex, NarrowedKnowledge, SharedKnowledgeIndex, formed_observation_axioms,
-    search_proof_evidence, search_proof_evidence_full_budget, search_proof_evidence_with_witnesses,
+    search_proof_evidence, search_proof_evidence_compact_fast_path,
+    search_proof_evidence_full_budget, search_proof_evidence_with_witnesses,
 };
 use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
 use super::verification::{
@@ -727,6 +728,77 @@ pub(crate) enum ArrivalOutcome {
 
 const ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD: usize = 16;
 
+fn proposition_present_in_bucket<Available: std::borrow::Borrow<Proposition>>(
+    knowledge: Option<&SharedKnowledgeIndex>,
+    needed: &Proposition,
+    needed_hash: u64,
+    available_propositions: &[Available],
+    available_rows: &[terminal_check_tables::KnowledgeId],
+) -> bool {
+    use std::hash::BuildHasher;
+    for (&row_id, available) in available_rows.iter().zip(available_propositions.iter()) {
+        let available_prop = available.borrow();
+        let hash = match knowledge {
+            Some(index) => index.row_prop_hash(row_id, available_prop),
+            None => arena::BuildIndexHasher.hash_one(available_prop) | 1,
+        };
+        if hash == needed_hash && available_prop == needed {
+            return true;
+        }
+    }
+    false
+}
+
+/// Checks that every needed proposition is admitted at the query point across
+/// either `assumptions` or `axioms`. Used only for verified-only / seal-reuse
+/// Pass 2 hits (never for retained `ProofEvidence` whose `ProofNode` embeds
+/// bucket-specific `Assumption(i)` vs `Axiom(j)` indices), so scalar-folded
+/// facts promoted from branch assumptions to operation-semantics axioms still
+/// reuse their Pass 1 verification or kernel seal.
+fn all_propositions_admitted_in_hypotheses(
+    knowledge: Option<&SharedKnowledgeIndex>,
+    needed_propositions: &[Proposition],
+    needed_hashes: &[u64],
+    hypotheses: &Hypotheses<&Proposition>,
+    collect_retained: bool,
+) -> Option<(Vec<Proposition>, Vec<Proposition>)> {
+    if needed_propositions.is_empty() {
+        return Some((Vec::new(), Vec::new()));
+    }
+    let mut in_assumptions = if collect_retained {
+        Vec::with_capacity(needed_propositions.len())
+    } else {
+        Vec::new()
+    };
+    let mut in_axioms = Vec::new();
+    for (needed, &needed_hash) in needed_propositions.iter().zip(needed_hashes) {
+        if proposition_present_in_bucket(
+            knowledge,
+            needed,
+            needed_hash,
+            &hypotheses.assumptions,
+            &hypotheses.assumption_rows,
+        ) {
+            if collect_retained {
+                in_assumptions.push(needed.clone());
+            }
+        } else if proposition_present_in_bucket(
+            knowledge,
+            needed,
+            needed_hash,
+            &hypotheses.axioms,
+            &hypotheses.axiom_rows,
+        ) {
+            if collect_retained {
+                in_axioms.push(needed.clone());
+            }
+        } else {
+            return None;
+        }
+    }
+    Some((in_assumptions, in_axioms))
+}
+
 fn resolve_hypothesis_rows_hashed<Available: std::borrow::Borrow<Proposition>>(
     knowledge: Option<&SharedKnowledgeIndex>,
     needed_propositions: &[Proposition],
@@ -1174,6 +1246,37 @@ pub(crate) fn decide_indexed_with_arrivals(
                     goal: &Proposition,
                     hypotheses: &Hypotheses<&Proposition>|
      -> Option<ArrivalOutcome> {
+        if let ArrivalDisposition::VerifyOnly {
+            cache: retain_verified,
+        } = disposition
+        {
+            let (mut retained_assumptions, mut retained_axioms) =
+                all_propositions_admitted_in_hypotheses(
+                    Some(knowledge),
+                    &hint.used_assumptions,
+                    &hint.used_assumption_hashes,
+                    hypotheses,
+                    retain_verified,
+                )?;
+            let (more_assumptions, more_axioms) = all_propositions_admitted_in_hypotheses(
+                Some(knowledge),
+                &hint.used_axioms,
+                &hint.used_axiom_hashes,
+                hypotheses,
+                retain_verified,
+            )?;
+            if retain_verified && let Some(entry) = verified_arrivals.get(slot) {
+                retained_assumptions.extend(more_assumptions);
+                retained_axioms.extend(more_axioms);
+                let mut cell = entry.lock().expect("verified arrival");
+                *cell = Some(VerifiedArrivalEvidence::new(
+                    retained_assumptions,
+                    retained_axioms,
+                    ArrivalProof::Verified(goal.clone()),
+                ));
+            }
+            return Some(ArrivalOutcome::Verified);
+        }
         let assumption_rows = resolve_hypothesis_rows_hashed(
             Some(knowledge),
             &hint.used_assumptions,
@@ -1302,7 +1405,7 @@ pub(crate) fn decide_indexed_with_arrivals(
         (capture_sink.is_some() || verified_goals.is_some()).then(std::time::Instant::now);
     if let Some((assumption_rows, assumptions)) = compact_arrival_assumptions(&goal, hypotheses) {
         let mut probe = activity.continuation();
-        let result = search_proof_evidence(
+        let result = search_proof_evidence_compact_fast_path(
             context,
             &tables.values,
             id,
@@ -1312,8 +1415,6 @@ pub(crate) fn decide_indexed_with_arrivals(
             &hypotheses.axioms_for(&goal),
             unreached,
             &mut probe,
-            None,
-            false,
         );
         activity.record_continuation_work(&mut probe);
         if let Ok(proof) = result {
@@ -1547,10 +1648,54 @@ pub(crate) fn decide_indexed_discharged(
         && hints.context_matches(context)
         && let Some(hint) = hints.find(obligation, point, &goal)
     {
+        let reusable_verified_or_seal = match seal_mode {
+            SealHintMode::None => Some(None),
+            SealHintMode::OperationSafety => pass1_seals
+                .binary_search_by_key(&obligation, |seal| seal.obligation)
+                .ok()
+                .and_then(|pos| pass1_seals.get(pos))
+                .filter(|seal| {
+                    seal.machine == id && seal.obligation == obligation && seal.goal == goal
+                })
+                .map(Some),
+            SealHintMode::CollectionRequirement => pass1_seals
+                .binary_search_by_key(&obligation, |seal| seal.obligation)
+                .ok()
+                .and_then(|pos| pass1_seals.get(pos))
+                .filter(|seal| {
+                    seal.machine == id
+                        && seal.obligation == obligation
+                        && (allow_collection_seal_reuse || seal.goal == goal)
+                })
+                .map(Some),
+            SealHintMode::Retained => None,
+        };
         let try_hint =
             |knowledge: &SharedKnowledgeIndex,
              hypotheses: &Hypotheses<&Proposition>|
              -> Option<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)> {
+                if let Some(maybe_seal) = reusable_verified_or_seal {
+                    if all_propositions_admitted_in_hypotheses(
+                        Some(knowledge),
+                        &hint.used_assumptions,
+                        &hint.used_assumption_hashes,
+                        hypotheses,
+                        false,
+                    )
+                    .is_some()
+                        && all_propositions_admitted_in_hypotheses(
+                            Some(knowledge),
+                            &hint.used_axioms,
+                            &hint.used_axiom_hashes,
+                            hypotheses,
+                            false,
+                        )
+                        .is_some()
+                    {
+                        return Some((Discharged::Verified, maybe_seal.cloned()));
+                    }
+                    return None;
+                }
                 let assumption_rows = resolve_hypothesis_rows_hashed(
                     Some(knowledge),
                     &hint.used_assumptions,

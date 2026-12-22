@@ -146,6 +146,20 @@ impl<'a> Prover<'a> {
     }
 
     fn is_trivially_contradicted_atom(&self, proposition: &Proposition) -> bool {
+        if self.exact_facts.has_negation(&self.facts, proposition) {
+            return true;
+        }
+        if let Proposition::Implication {
+            premise,
+            conclusion,
+        } = proposition
+            && matches!(conclusion.as_ref(), Proposition::Falsehood)
+            && self
+                .exact_facts
+                .contains_without_accounting(&self.facts, premise)
+        {
+            return true;
+        }
         match proposition {
             Proposition::Falsehood => true,
             Proposition::Equal(

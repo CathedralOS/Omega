@@ -5904,3 +5904,161 @@ fn open_order_disjunction_unit_propagates_strict_order_from_le() {
     let mut neg_prover = Prover::new(&context, &neg_assumptions, &[], &values, &mut neg_activity);
     assert!(neg_prover.prove(&goal).is_err());
 }
+
+#[test]
+fn batch_unit_propagation_unwraps_multiple_disjunctions_with_kernel_accepted_evidence() {
+    let integer = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let tag_a = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 0 },
+        rigid: None,
+    });
+    let tag_b = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 1 },
+        rigid: None,
+    });
+    let tag_c = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 2 },
+        rigid: None,
+    });
+    let sum_id = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 3 },
+        rigid: None,
+    });
+    let context = PropositionContext::from_value_types([
+        (tag_a, scalar_type),
+        (tag_b, scalar_type),
+        (tag_c, scalar_type),
+        (sum_id, scalar_type),
+    ])
+    .unwrap();
+    let va = ScalarTerm::value(tag_a, scalar_type);
+    let vb = ScalarTerm::value(tag_b, scalar_type);
+    let vc = ScalarTerm::value(tag_c, scalar_type);
+    let vs = ScalarTerm::value(sum_id, scalar_type);
+    let lit = |value| ScalarTerm::Integer {
+        scalar_type: integer,
+        value: IntegerValue::Unsigned(value),
+    };
+    let assumptions = [
+        Proposition::Equal(va.clone(), lit(1)),
+        Proposition::Equal(vb.clone(), lit(2)),
+        Proposition::Equal(vc.clone(), lit(3)),
+        Proposition::Disjunction(vec![
+            Proposition::Equal(va.clone(), lit(0)),
+            Proposition::LessOrEqual(lit(10), vs.clone()),
+        ]),
+        Proposition::Disjunction(vec![
+            Proposition::Equal(vb.clone(), lit(0)),
+            Proposition::LessOrEqual(vs.clone(), lit(20)),
+        ]),
+        Proposition::Disjunction(vec![
+            Proposition::Equal(vc.clone(), lit(0)),
+            Proposition::LessOrEqual(lit(15), vs.clone()),
+        ]),
+    ];
+    let goal = Proposition::Conjunction(vec![
+        Proposition::LessOrEqual(lit(15), vs.clone()),
+        Proposition::LessOrEqual(vs.clone(), lit(20)),
+    ]);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover
+        .prove(&goal)
+        .expect("simultaneously unit-propagatable disjunctions prove combined bounds");
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+
+    // Negative twin: dropping `tag_c == 3` leaves the third disjunction ambiguous.
+    let mut neg_activity = ProofSearchActivity::default();
+    let neg_assumptions = [
+        assumptions[0].clone(),
+        assumptions[1].clone(),
+        assumptions[3].clone(),
+        assumptions[4].clone(),
+        assumptions[5].clone(),
+    ];
+    let mut neg_prover = Prover::new(&context, &neg_assumptions, &[], &values, &mut neg_activity);
+    assert!(neg_prover.prove(&goal).is_err());
+}
+
+#[test]
+fn wide_disjunction_skips_explicitly_negated_arms_and_still_proves_live_arm() {
+    let integer = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let tag_id = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 0 },
+        rigid: None,
+    });
+    let payload_id = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 1 },
+        rigid: None,
+    });
+    let context =
+        PropositionContext::from_value_types([(tag_id, scalar_type), (payload_id, scalar_type)])
+            .unwrap();
+    let tag = ScalarTerm::value(tag_id, scalar_type);
+    let payload = ScalarTerm::value(payload_id, scalar_type);
+    let lit = |value| ScalarTerm::Integer {
+        scalar_type: integer,
+        value: IntegerValue::Unsigned(value),
+    };
+    let assumptions = [
+        Proposition::Implication {
+            premise: Box::new(Proposition::Equal(tag.clone(), lit(0))),
+            conclusion: Box::new(Proposition::Falsehood),
+        },
+        Proposition::Implication {
+            premise: Box::new(Proposition::Equal(tag.clone(), lit(1))),
+            conclusion: Box::new(Proposition::Falsehood),
+        },
+        Proposition::Equal(tag.clone(), lit(2)),
+        Proposition::LessOrEqual(payload.clone(), lit(42)),
+    ];
+    let goal = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::Equal(tag.clone(), lit(0)),
+            Proposition::LessOrEqual(payload.clone(), lit(10)),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(tag.clone(), lit(1)),
+            Proposition::LessOrEqual(payload.clone(), lit(20)),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(tag.clone(), lit(2)),
+            Proposition::LessOrEqual(payload.clone(), lit(100)),
+        ]),
+    ]);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover
+        .prove(&goal)
+        .expect("live third arm proves wide disjunction after skipping negated arms");
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+
+    // Negative twin: when the live arm's payload bound fails, the disjunction is unprovable.
+    let tighter_goal = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::Equal(tag.clone(), lit(0)),
+            Proposition::LessOrEqual(payload.clone(), lit(10)),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(tag.clone(), lit(1)),
+            Proposition::LessOrEqual(payload.clone(), lit(20)),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(tag, lit(2)),
+            Proposition::LessOrEqual(payload, lit(30)),
+        ]),
+    ]);
+    let mut neg_activity = ProofSearchActivity::default();
+    let mut neg_prover = Prover::new(&context, &assumptions, &[], &values, &mut neg_activity);
+    assert!(neg_prover.prove(&tighter_goal).is_err());
+}

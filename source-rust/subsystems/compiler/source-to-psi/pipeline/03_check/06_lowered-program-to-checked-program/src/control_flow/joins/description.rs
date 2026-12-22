@@ -424,6 +424,7 @@ pub(super) fn describe(
     snapshot_bindings: Vec<Proposition>,
     entry_reads: &[ValueId],
     bounds: Vec<Proposition>,
+    allow_nested_parallel: bool,
 ) -> Checked<Proposition> {
     let rename_error = |detail| {
         refusal(
@@ -839,7 +840,32 @@ pub(super) fn describe(
             // inferred predicate; no storage observation is re-read here.
             let mut renamed_pushed = false;
             let mut renamed_out_of_scope = None;
-            if let Some(stated) =
+            if !path && matches!(proposition, Proposition::Conjunction(_)) {
+                let hits = renaming
+                    .iter()
+                    .any(|(from, to)| from != to && inputs.binary_search(from).is_ok());
+                if hits {
+                    let mut pending = vec![proposition];
+                    while let Some(part) = pending.pop() {
+                        if let Proposition::Conjunction(conjuncts) = part {
+                            pending.extend(conjuncts.iter().rev());
+                            continue;
+                        }
+                        if !part.any_value_id(|value| {
+                            renaming
+                                .iter()
+                                .any(|&(from, to)| from != to && from == value)
+                        }) {
+                            continue;
+                        }
+                        let renamed = rename(part.clone(), &renaming).map_err(rename_error)?;
+                        if renamed != *part && in_scope_fast(&renamed) {
+                            parts.push(renamed);
+                            renamed_pushed = true;
+                        }
+                    }
+                }
+            } else if let Some(stated) =
                 rename_if_changed(proposition, inputs, &renaming).map_err(rename_error)?
             {
                 if in_scope_fast(&stated) {
@@ -913,7 +939,8 @@ pub(super) fn describe(
         Ok(())
     };
     const PARALLEL_INVARIANTS: usize = 8;
-    if worker_budget::current_workers() > 1
+    if allow_nested_parallel
+        && worker_budget::current_workers() > 1
         && available
             .iter()
             .filter(|(source, _, _, _, _)| matches!(source, Justification::BlockInvariant { .. }))

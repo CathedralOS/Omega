@@ -2038,12 +2038,11 @@ impl<'source> Known<'source> {
                         pending.push(*index);
                     }
                 }
-                Some(None) => {
+                Some(None) | None => {
                     if let Some(undefined) = undefined.as_deref_mut() {
                         undefined.push(id);
                     }
                 }
-                None => {}
             },
             ScalarTerm::Application {
                 application,
@@ -2106,14 +2105,19 @@ impl<'source> Known<'source> {
         while let Some(eq_index) = pending.pop() {
             if let Proposition::Equal(_, definition) = facts[equations[eq_index]].proposition() {
                 definition.visit_terms(|term| match *term {
-                    ScalarTerm::Value { id, .. } => {
-                        if let Some(Some(index)) = defined.get(id)
-                            && !std::mem::replace(&mut used[*index], true)
-                        {
-                            inputs.push(*index);
-                            pending.push(*index);
+                    ScalarTerm::Value { id, .. } => match defined.get(id) {
+                        Some(Some(index)) => {
+                            if !std::mem::replace(&mut used[*index], true) {
+                                inputs.push(*index);
+                                pending.push(*index);
+                            }
                         }
-                    }
+                        Some(None) | None => {
+                            if let Some(undefined) = undefined.as_deref_mut() {
+                                undefined.push(id);
+                            }
+                        }
+                    },
                     ScalarTerm::Application {
                         application,
                         scalar_type,
@@ -2247,10 +2251,172 @@ impl<'source> Known<'source> {
                 }
             }
         };
+        let has_app_equations = self.equations.iter().any(|&eq_fact| {
+            matches!(
+                self.facts[eq_fact].proposition(),
+                Proposition::Equal(ScalarTerm::Application { .. }, _)
+            )
+        });
+        if let Some(scope) = branch.as_deref_mut() {
+            scope.record_initial_definitions(
+                &self.facts,
+                defined,
+                &self.equations,
+                has_app_equations,
+            );
+        }
+        let mut fast_eq_map = branch.as_ref().and_then(|scope| {
+            scope.build_fast_equation_map(&self.facts, &self.equations, defined, has_app_equations)
+        });
         let mut transport = TransportInputs::new(self.equations.len());
         let mut undefined_ids = Vec::new();
         while let Some(index) = pending.pop_front() {
             queued[index] = false;
+            if let (Some(eq_map), Some(scope)) = (&fast_eq_map, branch.as_deref_mut())
+                && let Some(fast) =
+                    scope.try_fast_inherit(index, &self.facts, &self.equations, defined, eq_map)
+            {
+                for &id in fast.undefined {
+                    push_user(&mut user_heads, &mut user_nodes, id, index);
+                }
+                match fast.outcome {
+                    normalization::Inherited::Unchanged => {
+                        scope.record(
+                            index,
+                            index,
+                            &self.equations,
+                            &fast.child_equations,
+                            fast.undefined,
+                        );
+                        continue;
+                    }
+                    normalization::Inherited::Derived {
+                        proposition,
+                        shared_parent,
+                    } => {
+                        let origin = Origin::Transport {
+                            premise: index,
+                            equalities: fast
+                                .child_equations
+                                .iter()
+                                .map(|&eq_idx| self.equations[eq_idx])
+                                .collect(),
+                        };
+                        let first = self.facts.len();
+                        let result =
+                            flatten_shared(proposition, origin, None, &mut self.facts, conjuncts);
+                        if let Some((parent_facts, parent_result)) = shared_parent {
+                            let count = result + 1 - first;
+                            if parent_result + 1 >= count {
+                                let parent_first = parent_result + 1 - count;
+                                for offset in 0..count {
+                                    let parent_fact = &parent_facts[parent_first + offset];
+                                    let child_fact = &mut self.facts[first + offset];
+                                    if std::ptr::eq(
+                                        child_fact.proposition(),
+                                        parent_fact.proposition(),
+                                    ) || child_fact.proposition() == parent_fact.proposition()
+                                    {
+                                        child_fact.share_proof_cell_with(parent_fact);
+                                    }
+                                }
+                            }
+                        }
+                        scope.record(
+                            index,
+                            result,
+                            &self.equations,
+                            &fast.child_equations,
+                            fast.undefined,
+                        );
+                        self.integer_equalities(first, defined);
+                        let mut cursor = first;
+                        while cursor < self.facts.len() {
+                            let derived = cursor;
+                            cursor += 1;
+                            if let Proposition::Implication {
+                                premise,
+                                conclusion,
+                            } = self.facts[derived].proposition()
+                                && let Some(proof) = prove_closed_premise(context, premise)
+                            {
+                                let premise_prop = premise.as_ref().clone();
+                                let conclusion = conclusion.as_ref().clone();
+                                let premise_index = self.facts.len();
+                                self.facts.push(Fact {
+                                    proposition: FactProp::Shared(Arc::new(premise_prop)),
+                                    origin: Origin::Closed(Arc::new(proof)),
+                                    proof_cell: ProofCell::new(),
+                                    axiom: None,
+                                });
+                                let emitted = self.facts.len();
+                                flatten_owned(
+                                    conclusion,
+                                    Origin::ImplicationElimination {
+                                        implication: derived,
+                                        premise: premise_index,
+                                    },
+                                    None,
+                                    &mut self.facts,
+                                    conjuncts,
+                                );
+                                self.integer_equalities(emitted, defined);
+                                continue;
+                            }
+                            if let Proposition::Equal(
+                                ScalarTerm::Application {
+                                    application,
+                                    scalar_type,
+                                },
+                                rhs,
+                            ) = self.facts[derived].proposition()
+                                && matches!(
+                                    rhs,
+                                    semantic_vocabulary::scalar_integer_literal!()
+                                        | ScalarTerm::Boolean(_)
+                                        | ScalarTerm::IeeeFloatLiteral(_)
+                                )
+                                && !self.equations.iter().any(|&eq_idx| {
+                                    matches!(
+                                        self.facts[eq_idx].proposition(),
+                                        Proposition::Equal(
+                                            ScalarTerm::Application {
+                                                application: existing,
+                                                scalar_type: existing_type,
+                                            },
+                                            _,
+                                        ) if existing == application && existing_type == scalar_type
+                                    )
+                                })
+                            {
+                                self.equations.push(derived);
+                                fast_eq_map = None;
+                                scope.mark_application_equations();
+                                continue;
+                            }
+                            if let Some(value) = self
+                                .add_literal(derived, defined)
+                                .or_else(|| self.add_integer_alias(derived, defined, values))
+                                && let Some(head) = user_heads.get_mut(value)
+                            {
+                                user_drain_scratch.clear();
+                                let mut node = std::mem::replace(head, EMPTY_USER_NODE);
+                                while node != EMPTY_USER_NODE {
+                                    let (fact_u32, next) = user_nodes[node as usize];
+                                    user_drain_scratch.push(fact_u32 as usize);
+                                    node = next;
+                                }
+                                for user in user_drain_scratch.drain(..).rev() {
+                                    if !std::mem::replace(&mut queued[user], true) {
+                                        pending.push_back(user);
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
             let fact = &self.facts[index];
             Self::transport_inputs_with_undefined(
                 &self.facts,
@@ -2260,6 +2426,12 @@ impl<'source> Known<'source> {
                 &mut transport,
                 Some(&mut undefined_ids),
             );
+            if undefined_ids.len() > 1 {
+                if !undefined_ids.is_sorted() {
+                    undefined_ids.sort_unstable();
+                }
+                undefined_ids.dedup();
+            }
             let inherited = branch.as_ref().and_then(|scope| {
                 scope.inherited(index, &self.facts, &self.equations, &transport.selected)
             });
@@ -2271,7 +2443,13 @@ impl<'source> Known<'source> {
                     push_user(&mut user_heads, &mut user_nodes, id, index);
                 }
                 if let Some(scope) = branch.as_deref_mut() {
-                    scope.record(index, index, &self.equations, &transport.selected);
+                    scope.record(
+                        index,
+                        index,
+                        &self.equations,
+                        &transport.selected,
+                        &undefined_ids,
+                    );
                 }
                 continue;
             }
@@ -2287,13 +2465,21 @@ impl<'source> Known<'source> {
                     }
                 }
             }
+            let is_inherited_derived =
+                matches!(inherited, Some(normalization::Inherited::Derived { .. }));
             let (transported, shared_parent) = match inherited {
                 Some(normalization::Inherited::Unchanged) => {
                     for &id in &undefined_ids {
                         push_user(&mut user_heads, &mut user_nodes, id, index);
                     }
                     if let Some(scope) = branch.as_deref_mut() {
-                        scope.record(index, index, &self.equations, &transport.selected);
+                        scope.record(
+                            index,
+                            index,
+                            &self.equations,
+                            &transport.selected,
+                            &undefined_ids,
+                        );
                     }
                     continue;
                 }
@@ -2319,15 +2505,25 @@ impl<'source> Known<'source> {
                     (TransportedProp::Owned(result), None)
                 }
             };
-            // Only values still undefined in `transported` can simplify it later.
+            // Only values still undefined in `transported` can simplify it later;
+            // keep `undefined_ids` comprehensive for fast child inheritance.
             transported.as_ref().visit_value_ids(|id| {
-                if defined.get(id) == Some(&None) {
+                if !matches!(defined.get(id), Some(Some(_))) {
                     push_user(&mut user_heads, &mut user_nodes, id, index);
+                    if !undefined_ids.contains(&id) {
+                        undefined_ids.push(id);
+                    }
                 }
             });
-            if transported.as_ref() == fact.proposition() {
+            if !is_inherited_derived && transported.as_ref() == fact.proposition() {
                 if let Some(scope) = branch.as_deref_mut() {
-                    scope.record(index, index, &self.equations, &transport.selected);
+                    scope.record(
+                        index,
+                        index,
+                        &self.equations,
+                        &transport.selected,
+                        &undefined_ids,
+                    );
                 }
                 continue;
             }
@@ -2357,14 +2553,22 @@ impl<'source> Known<'source> {
                     for offset in 0..count {
                         let parent_fact = &parent_facts[parent_first + offset];
                         let child_fact = &mut self.facts[first + offset];
-                        if child_fact.proposition() == parent_fact.proposition() {
+                        if std::ptr::eq(child_fact.proposition(), parent_fact.proposition())
+                            || child_fact.proposition() == parent_fact.proposition()
+                        {
                             child_fact.share_proof_cell_with(parent_fact);
                         }
                     }
                 }
             }
             if let Some(scope) = branch.as_deref_mut() {
-                scope.record(index, result, &self.equations, &transport.selected);
+                scope.record(
+                    index,
+                    result,
+                    &self.equations,
+                    &transport.selected,
+                    &undefined_ids,
+                );
             }
             self.integer_equalities(first, defined);
             let mut cursor = first;
@@ -2427,6 +2631,10 @@ impl<'source> Known<'source> {
                     })
                 {
                     self.equations.push(derived);
+                    fast_eq_map = None;
+                    if let Some(scope) = branch.as_deref_mut() {
+                        scope.mark_application_equations();
+                    }
                 }
                 if let Some(value) = self
                     .add_literal(derived, defined)

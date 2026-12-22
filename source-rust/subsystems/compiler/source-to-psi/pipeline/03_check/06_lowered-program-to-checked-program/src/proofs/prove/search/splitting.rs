@@ -4,6 +4,11 @@
 
 use super::super::*;
 
+enum SplitSelection {
+    Branch(usize),
+    UnitBatch(Vec<(usize, Vec<Option<ProofNode>>)>),
+}
+
 impl<'a> Prover<'a> {
     /// `goal` at a point no execution reaches: what is known there is
     /// contradictory, so anything follows (`wiki/spec/proofs/contracts.md`,
@@ -345,7 +350,10 @@ impl<'a> Prover<'a> {
                         .iter()
                         .map(|&index| self.equations[index])
                         .collect();
+                    let saved_transport = self.in_transport_at;
+                    self.in_transport_at = Some((self.active_goals.len() + 1, 1u8));
                     let premise = self.prove_direct_subgoal(&denotation);
+                    self.in_transport_at = saved_transport;
                     premise.ok().map(|premise| {
                         node(
                             untaken.clone(),
@@ -369,8 +377,13 @@ impl<'a> Prover<'a> {
                 None => {
                     // When `condition` has no definition (as at a Boolean join) or
                     // its unfolded form does not close alone, check direct
-                    // hypotheses on `condition` itself.
-                    self.prove_direct_subgoal(&untaken).ok()?
+                    // hypotheses on `condition` itself without re-running the
+                    // identical normal-equation denotation just attempted above.
+                    let saved_transport = self.in_transport_at;
+                    self.in_transport_at = Some((self.active_goals.len() + 1, 1u8));
+                    let direct = self.prove_direct_subgoal(&untaken).ok();
+                    self.in_transport_at = saved_transport;
+                    direct?
                 }
             }
         };
@@ -411,41 +424,159 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         local_only: bool,
     ) -> Option<ProofNode> {
-        let (index, pre_refuted) = self.split_candidate(goal, local_only)?;
-        let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
-            unreachable!("a split candidate is a disjunctive fact");
-        };
+        match self.split_candidate(goal, local_only)? {
+            SplitSelection::Branch(index) => {
+                let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
+                    unreachable!("a split candidate is a disjunctive fact");
+                };
+                let Some(before) = reserve_cases(
+                    &mut self.remaining_case_combinations,
+                    &mut self.case_combinations_exhausted,
+                    parts.len(),
+                ) else {
+                    self.subgoal_case_exhausted = true;
+                    return None;
+                };
+                let parts = parts.clone();
+                self.active_cuts.push(ActiveCut {
+                    proposition: self.facts[index].proposition().clone(),
+                    origin: self.facts[index].disjunction_origin(&self.facts),
+                });
+                let branches = self.prove_alternatives_with_refutations(&parts, goal, before, None);
+                self.active_cuts.pop();
+                let branches = branches?;
+                let disjunction = self.facts[index].proof_arc(&self.facts);
+                #[cfg(test)]
+                {
+                    self.activity.disjunction_materializations += 1;
+                }
+                Some(node(
+                    goal.clone(),
+                    ProofRule::DisjunctionElimination {
+                        disjunction,
+                        branches,
+                    },
+                ))
+            }
+            SplitSelection::UnitBatch(batch) => self.prove_unit_batch(batch, goal),
+        }
+    }
+
+    /// Unwrap a batch of simultaneously unit-propagatable disjunctions in a
+    /// single child `Prover` frame (avoiding O(k) nested `Known::normalize`
+    /// passes), then wrap the resulting proof back through nested
+    /// `DisjunctionElimination` nodes in reverse order. Each entry's refuted
+    /// arms were already proved at `base_scoped_depth + j`, matching its exact
+    /// kernel assumption stack depth.
+    fn prove_unit_batch(
+        &mut self,
+        mut batch: Vec<(usize, Vec<Option<ProofNode>>)>,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let total_extra: usize = batch
+            .iter()
+            .map(|(_, refutations)| refutations.len().saturating_sub(1))
+            .sum();
         let Some(before) = reserve_cases(
             &mut self.remaining_case_combinations,
             &mut self.case_combinations_exhausted,
-            parts.len(),
+            total_extra.saturating_add(1),
         ) else {
             self.subgoal_case_exhausted = true;
             return None;
         };
-        let parts = parts.clone();
-        self.active_cuts.push(ActiveCut {
-            proposition: self.facts[index].proposition().clone(),
-            origin: self.facts[index].disjunction_origin(&self.facts),
-        });
-        let branches = self.prove_alternatives_with_refutations(&parts, goal, before, pre_refuted);
-        self.active_cuts.pop();
-        let branches = branches?;
-        // Failed cuts need no owned derivation of the disjunction. Facts
-        // stay fixed while branches are checked, so expand this exact
-        // selected source only after every alternative has proved the goal.
-        let disjunction = self.facts[index].proof_arc(&self.facts);
-        #[cfg(test)]
-        {
-            self.activity.disjunction_materializations += 1;
+        let last_all_refuted = batch
+            .last()
+            .is_some_and(|(_, refutations)| refutations.iter().all(Option::is_some));
+        let mut body = if last_all_refuted {
+            let (last_index, last_refutations) = batch.pop().expect("non-empty unit batch");
+            let branches: Vec<Arc<ProofNode>> = last_refutations
+                .into_iter()
+                .map(|entry| {
+                    let absurd = entry.expect("all arms refuted");
+                    Arc::new(if *goal == Proposition::Falsehood {
+                        absurd
+                    } else {
+                        ex_falso(absurd, goal)
+                    })
+                })
+                .collect();
+            let disjunction = self.facts[last_index].proof_arc(&self.facts);
+            #[cfg(test)]
+            {
+                self.activity.disjunction_materializations += 1;
+            }
+            node(
+                goal.clone(),
+                ProofRule::DisjunctionElimination {
+                    disjunction,
+                    branches,
+                },
+            )
+        } else {
+            let mut surviving_arms = Vec::with_capacity(batch.len());
+            for &(index, ref refutations) in &batch {
+                let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
+                    unreachable!("a unit batch entry is a disjunctive fact");
+                };
+                let surviving_pos = refutations
+                    .iter()
+                    .position(Option::is_none)
+                    .expect("non-empty unit entry has one surviving arm");
+                surviving_arms.push(parts[surviving_pos].clone());
+            }
+            let cut_base = self.active_cuts.len();
+            for &(index, _) in &batch {
+                self.active_cuts.push(ActiveCut {
+                    proposition: self.facts[index].proposition().clone(),
+                    origin: self.facts[index].disjunction_origin(&self.facts),
+                });
+            }
+            let surviving_refs: Vec<&Proposition> = surviving_arms.iter().collect();
+            let (proof, found_ce) = self.prove_under_many_with_outcome(&surviving_refs, goal);
+            self.active_cuts.truncate(cut_base);
+            match proof {
+                Ok(proof) => proof,
+                Err(_) => {
+                    if found_ce {
+                        self.child_counterexample_for_goal = true;
+                    }
+                    self.remaining_case_combinations = before;
+                    return None;
+                }
+            }
+        };
+        for (index, refutations) in batch.into_iter().rev() {
+            let mut body_slot = Some(body);
+            let branches: Vec<Arc<ProofNode>> = refutations
+                .into_iter()
+                .map(|entry| match entry {
+                    Some(absurd) => Arc::new(if *goal == Proposition::Falsehood {
+                        absurd
+                    } else {
+                        ex_falso(absurd, goal)
+                    }),
+                    None => Arc::new(
+                        body_slot
+                            .take()
+                            .expect("unit disjunction has exactly one surviving arm"),
+                    ),
+                })
+                .collect();
+            let disjunction = self.facts[index].proof_arc(&self.facts);
+            #[cfg(test)]
+            {
+                self.activity.disjunction_materializations += 1;
+            }
+            body = node(
+                goal.clone(),
+                ProofRule::DisjunctionElimination {
+                    disjunction,
+                    branches,
+                },
+            );
         }
-        Some(node(
-            goal.clone(),
-            ProofRule::DisjunctionElimination {
-                disjunction,
-                branches,
-            },
-        ))
+        Some(body)
     }
 
     pub(in crate::proofs::prove) fn prove_alternatives(
@@ -640,11 +771,8 @@ impl<'a> Prover<'a> {
     /// scope (such as `Vec::pop` combining `split` and `merge_vacant_extents`),
     /// because every decided disjunction collapses linearly before any real
     /// branch clones `self.facts`.
-    pub(in crate::proofs::prove) fn split_candidate(
-        &mut self,
-        goal: &Proposition,
-        local_only: bool,
-    ) -> Option<(usize, Option<Vec<Option<ProofNode>>>)> {
+    fn split_candidate(&mut self, goal: &Proposition, local_only: bool) -> Option<SplitSelection> {
+        const MAX_UNIT_BATCH: usize = 16;
         let mut connected_values: Option<Vec<ValueId>> = None;
         let goal_has_cpu_feature = proposition_has_cpu_feature(goal);
         // `None` for `Falsehood` unless an advisory branch probe supplies its
@@ -662,6 +790,9 @@ impl<'a> Prover<'a> {
         let mut best_branch: Option<(u8, usize)> = None;
         let mut cut_subjects = None;
         let mut unrelated_refutable = Vec::new();
+        let base_scoped_depth = self.assumptions.scoped_depth;
+        let mut unit_batch: Vec<(usize, Vec<Option<ProofNode>>)> = Vec::new();
+        let mut reserved_unit_cases = 0usize;
         let disjunction_count = self.bound_facts().all_disjunctions().len();
         for pos in 0..disjunction_count {
             if self.steps_exhausted {
@@ -761,13 +892,32 @@ impl<'a> Prover<'a> {
                         .count()
                         + 1
                         >= parts.len()
+                    && unit_batch.is_empty()
                 {
                     unrelated_refutable.push(index);
                 }
                 continue;
             };
             let parts_len = parts.len();
-            let can_unit = self.unit_disjunction_state.get(index) != Some(&2)
+            let extra_cases = parts_len.saturating_sub(1);
+            let fits_batch = unit_batch.is_empty()
+                || (unit_batch.len() < MAX_UNIT_BATCH
+                    && self.remaining_case_combinations / 2
+                        >= reserved_unit_cases.saturating_add(extra_cases));
+            let dup_in_batch = !unit_batch.is_empty()
+                && unit_batch.iter().any(|&(prev_idx, _)| {
+                    prev_idx == index
+                        || self.facts[prev_idx].proposition() == fact.proposition()
+                        || origin.as_ref().is_some_and(|origin| {
+                            self.facts[prev_idx]
+                                .disjunction_origin(&self.facts)
+                                .as_ref()
+                                == Some(origin)
+                        })
+                });
+            let can_unit = fits_batch
+                && !dup_in_batch
+                && self.unit_disjunction_state.get(index) != Some(&2)
                 && parts_len >= 2
                 && parts
                     .iter()
@@ -776,25 +926,75 @@ impl<'a> Prover<'a> {
                     + 1
                     >= parts_len;
             if can_unit && let Some(refuted) = self.unit_disjunction_fact_refutations(index) {
-                return Some((index, Some(refuted)));
+                let all_refuted = refuted.iter().all(Option::is_some);
+                reserved_unit_cases = reserved_unit_cases.saturating_add(extra_cases);
+                unit_batch.push((index, refuted));
+                if all_refuted {
+                    self.assumptions.scoped_depth = base_scoped_depth;
+                    return Some(SplitSelection::UnitBatch(unit_batch));
+                }
+                self.assumptions.scoped_depth = base_scoped_depth + unit_batch.len();
+                if unit_batch.len() >= MAX_UNIT_BATCH {
+                    break;
+                }
+                continue;
             }
-            if let Some((best_relevance, _)) = best_branch {
-                if relevance < best_relevance {
+            if unit_batch.is_empty() {
+                if let Some((best_relevance, _)) = best_branch {
+                    if relevance < best_relevance {
+                        best_branch = Some((relevance, index));
+                    }
+                } else {
                     best_branch = Some((relevance, index));
                 }
-            } else {
-                best_branch = Some((relevance, index));
             }
+        }
+        if !unit_batch.is_empty() {
+            self.assumptions.scoped_depth = base_scoped_depth;
+            return Some(SplitSelection::UnitBatch(unit_batch));
         }
         for index in unrelated_refutable {
-            if self.steps_exhausted {
+            if self.steps_exhausted || unit_batch.len() >= MAX_UNIT_BATCH {
                 break;
             }
+            let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
+                continue;
+            };
+            let extra_cases = parts.len().saturating_sub(1);
+            if !unit_batch.is_empty()
+                && self.remaining_case_combinations / 2
+                    < reserved_unit_cases.saturating_add(extra_cases)
+            {
+                continue;
+            }
+            let origin = self.facts[index].disjunction_origin(&self.facts);
+            if unit_batch.iter().any(|&(prev_idx, _)| {
+                prev_idx == index
+                    || self.facts[prev_idx].proposition() == self.facts[index].proposition()
+                    || origin.as_ref().is_some_and(|origin| {
+                        self.facts[prev_idx]
+                            .disjunction_origin(&self.facts)
+                            .as_ref()
+                            == Some(origin)
+                    })
+            }) {
+                continue;
+            }
             if let Some(refuted) = self.unit_disjunction_fact_refutations(index) {
-                return Some((index, Some(refuted)));
+                let all_refuted = refuted.iter().all(Option::is_some);
+                reserved_unit_cases = reserved_unit_cases.saturating_add(extra_cases);
+                unit_batch.push((index, refuted));
+                if all_refuted {
+                    break;
+                }
+                self.assumptions.scoped_depth = base_scoped_depth + unit_batch.len();
             }
         }
-        best_branch.map(|(_, idx)| (idx, None))
+        self.assumptions.scoped_depth = base_scoped_depth;
+        if !unit_batch.is_empty() {
+            return Some(SplitSelection::UnitBatch(unit_batch));
+        }
+        best_branch.map(|(_, idx)| SplitSelection::Branch(idx))
     }
 
     fn unit_disjunction_fact_refutations(
@@ -970,6 +1170,14 @@ impl<'a> Prover<'a> {
         premise: &Proposition,
         goal: &Proposition,
     ) -> (Result<ProofNode, Unproven>, bool) {
+        self.prove_under_many_with_outcome(std::slice::from_ref(&premise), goal)
+    }
+
+    fn prove_under_many_with_outcome(
+        &mut self,
+        premises: &[&Proposition],
+        goal: &Proposition,
+    ) -> (Result<ProofNode, Unproven>, bool) {
         // A branch re-prepares every known fact, so it costs a step for
         // each of them as well as one for its goal.
         let Some(remaining) = self.remaining_steps.checked_sub(self.facts.len()) else {
@@ -988,7 +1196,7 @@ impl<'a> Prover<'a> {
             .local
             .resize(assumptions.local.len() + assumptions.scoped_depth, &TRUTH);
         assumptions.scoped_depth = 0;
-        assumptions.local.push(premise);
+        assumptions.local.extend_from_slice(premises);
         crate::known::Fact::share_proof_cells(&mut self.facts);
         let mut branch = Prover::prepare(
             self.context,
@@ -1002,6 +1210,7 @@ impl<'a> Prover<'a> {
                 self.definitions.family(),
             )),
         );
+        branch.speculative_step_limit = self.speculative_step_limit;
         branch.mode = self.mode;
         branch.case_split = self.case_split;
         branch.refuting = self.refuting;
@@ -1014,6 +1223,7 @@ impl<'a> Prover<'a> {
         branch.speculative_step_limit = self.speculative_step_limit;
         branch.interior_sum_search = self.interior_sum_search;
         branch.landing_depth = self.landing_depth;
+        branch.in_landed_transport = self.in_landed_transport;
         // The parent resumes after this branch. Nested cuts are popped by
         // split on both a successful proof and a failed alternative.
         // Widths depend only on the identical value environment. Lend the lazy

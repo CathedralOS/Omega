@@ -213,10 +213,15 @@ pub(super) fn examine_with_retention_and_reuse(
         crate::owned_cleanup::materialize(&mut elaboration).map_err(fall_back_or_defect)?;
     }
     let mut formation_refusals = Vec::new();
+    let reuse_for_prepare = match &pass_one_reuse {
+        crate::PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
+        crate::PassOneDischargeReuse::None | crate::PassOneDischargeReuse::Capture(_) => None,
+    };
     let mut prepared = match crate::prepare_discharge_collecting(
         &mut elaboration,
         laws,
         identities,
+        reuse_for_prepare,
         activity,
         &mut formation_refusals,
         monitor.handle(),
