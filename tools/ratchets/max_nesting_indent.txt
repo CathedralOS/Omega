@@ -1061,7 +1061,6 @@
 92 source/subsystems/compiler/source-to-psi/driver/source_batch/build_edit.omg
 52 source/subsystems/compiler/source-to-psi/driver/source_batch/entry/entry_plan.omg
 52 source/subsystems/compiler/source-to-psi/driver/source_batch/lower_source_batch.omg
-68 source/subsystems/compiler/source-to-psi/driver/source_batch/multi_file_compile.omg
 56 source/subsystems/compiler/source-to-psi/driver/source_batch/prepare_source_batch.omg
 60 source/subsystems/compiler/source-to-psi/driver/source_batch/provider_members.omg
 56 source/subsystems/compiler/source-to-psi/driver/source_batch/resolve_source_batch.omg

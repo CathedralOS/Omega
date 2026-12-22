@@ -7,7 +7,7 @@ public const MAX_TAPE_BYTES: u64 = |native_driver|::MAX_TAPE_BYTES;
 public const ARTIFACT_CAPACITY: u64 = |native_driver|::MAX_ARTIFACT_BYTES;
 
 public data Workspace {
-    frontend: |multi_file|::ScaledMultiFileCompileWorkspace;
+    frontend: |multi_file|::MultiFileCompileWorkspace;
     artifact: [u8; ARTIFACT_CAPACITY];
     backend: |native_driver|::AlphaNativeWorkspace;
 }
@@ -29,7 +29,7 @@ public machine compile(
     output: @mutable [u8]
 ) -> Outcome
     crashes? Trap {
-    let publication: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file_scaled_to_canonical_psiart_v4(
+    let publication: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file(
         source,
         files,
         edges,
