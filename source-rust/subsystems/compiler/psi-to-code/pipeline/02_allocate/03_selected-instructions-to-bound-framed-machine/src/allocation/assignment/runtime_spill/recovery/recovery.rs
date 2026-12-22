@@ -50,7 +50,7 @@ pub(crate) use single_function::{
 use single_function::{SingleFunctionRecovered, recover_single_function_no_candidate_views};
 
 use super::{
-    RuntimeSpillAllocation, RuntimeSpillAllocationError, RuntimeSpillFacts,
+    ReleasedSpillSource, RuntimeSpillAllocation, RuntimeSpillAllocationError, RuntimeSpillFacts,
     RuntimeSpillManifestBase, RuntimeSpillSource, RuntimeSpillStep, RuntimeSpillStepRewrite,
 };
 use crate::allocation::assignment::home_assignment::compute::FunctionHomeReuse;
@@ -135,35 +135,21 @@ fn reanalyze_unsealed(
 }
 
 fn seal_recovery_facts(
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    availability: &ValidatedAllocatorAvailability,
-    anchor_selected: &impl ValidatedSelectedAnalysis,
-    anchor_ranges: &ValidatedLiveRanges,
-    anchor_legality: Option<&ValidatedAllocationLegality>,
+    source: &ReleasedSpillSource,
     unsealed: UnsealedRecoveryFacts,
     selected: &impl ValidatedSelectedAnalysis,
     retain_liveness: bool,
 ) -> Result<RuntimeSpillFacts, RuntimeSpillAllocationError> {
-    let (liveness, ranges, legality) = match anchor_legality {
-        Some(anchor_legality) => unsealed.seal_with_liveness(
-            anchor_selected,
-            anchor_ranges,
-            anchor_legality,
+    let (liveness, ranges, legality) = unsealed
+        .seal_with_anchor_counts(
+            &source.anchor_range_counts,
+            source.anchor_legality_counts.as_ref(),
             selected,
-            availability,
-            environment.identity(),
+            &source.availability,
+            source.environment.identity(),
             retain_liveness,
-        ),
-        None => unsealed.seal_from_live_ranges_with_liveness(
-            anchor_selected,
-            anchor_ranges,
-            selected,
-            availability,
-            environment.identity(),
-            retain_liveness,
-        ),
-    }
-    .map_err(RuntimeSpillAllocationError::Legality)?;
+        )
+        .map_err(RuntimeSpillAllocationError::Legality)?;
     Ok(RuntimeSpillFacts {
         liveness,
         ranges,
@@ -278,35 +264,23 @@ fn project_recovery_manifest(
 }
 
 fn publish_recovery(
-    source: RuntimeSpillSource,
+    source: ReleasedSpillSource,
     rewrite: RuntimeSpillStepRewrite,
     facts: UnsealedRecoveryFacts,
     home_reuse: &mut FunctionHomeReuse,
     recorded: &[PostAllocationSelectedTransformation],
     retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
-    let resolved = source.resolve();
-    let environment = resolved.environment;
-    let availability = resolved.availability;
-    let facts = seal_recovery_facts(
-        environment,
-        availability,
-        &resolved.base,
-        resolved.ranges,
-        resolved.legality,
-        facts,
-        &rewrite.selected(),
-        retain_liveness,
-    )?;
+    let facts = seal_recovery_facts(&source, facts, &rewrite.selected(), retain_liveness)?;
     let homes = assign_reusing(
-        environment,
+        &source.environment,
         &facts.ranges,
         &facts.legality,
         Some(home_reuse),
     )
     .map_err(RuntimeSpillAllocationError::Homes)?;
     let manifest = project_recovery_manifest(
-        &resolved.manifest,
+        &source.manifest,
         recorded,
         &facts.ranges,
         &facts.legality,

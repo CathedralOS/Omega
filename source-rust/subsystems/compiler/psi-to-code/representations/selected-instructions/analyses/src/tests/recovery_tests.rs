@@ -509,3 +509,111 @@ fn rewritten_function_reanalysis_equals_a_fresh_analysis_and_carries_the_rest() 
         ))
     ));
 }
+
+#[test]
+fn compact_live_ranges_and_anchor_count_sealing_match_materialized_path() {
+    use optimization_core::{
+        OptimizationSelectionIdentity, OptimizationSelections, OptimizationWorkBudget,
+    };
+    use register_environment::baseline_target_register_environment;
+    use register_homes::AllocatorAvailabilityPolicy;
+    use selected_instructions::StagedOptimizedCustodyCore;
+    use semantic_vocabulary::MachineId;
+    use target::NativeTarget;
+    use target_vocabulary::NativeCallTarget;
+
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.allocation_constraint_keys();
+    let availability = materialize_allocator_availability(
+        environment.identity(),
+        target,
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &keys,
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+    )
+    .unwrap();
+    let original = machine_effects::indirect_call_tests::selected_call(
+        &environment,
+        target,
+        NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+    );
+    let budget = OptimizationWorkBudget::new(1000, 1000, 10000, 1000, 1000).unwrap();
+    let custody = StagedOptimizedCustodyCore {
+        psi: original.plan.psi,
+        target: original.plan.target,
+        entry: original.plan.entry,
+        selection: OptimizationSelectionIdentity::from_bytes([3; 32]),
+        budget_per_pass: budget,
+        optimization_unit: original.optimization_unit,
+        work_schedule: original.work_schedule,
+        register_environment: environment.identity(),
+    };
+    let make_input = || SelectedOptimizationInput {
+        program: original.clone(),
+        custody,
+        register_environment: environment.clone(),
+        selections: OptimizationSelections::default(),
+        budget_per_pass: budget,
+        record: SelectedOptimizationRecord::default(),
+    };
+
+    let full_liveness = stage_optimized_liveness(make_input()).unwrap();
+    let full_ranges = stage_optimized_live_ranges(full_liveness).unwrap();
+    let compact_ranges = stage_optimized_live_ranges_compact(make_input()).unwrap();
+    assert_eq!(compact_ranges.ranges(), full_ranges.ranges());
+    assert_eq!(
+        compact_ranges.ranges().receipt(),
+        full_ranges.ranges().receipt()
+    );
+    assert!(
+        compact_ranges.liveness().plan().functions[0]
+            .blocks
+            .is_empty()
+    );
+
+    // Reanalyze through PartialLegalityRecoveryFacts and seal using only anchor counts:
+    // materialized sealing still reconstructs full FunctionLiveness from compact inputs,
+    // and live ranges + legality match the full anchor path identically.
+    let partial = PartialLegalityRecoveryFacts::analyze_from_live_ranges(
+        compact_ranges.liveness(),
+        compact_ranges.ranges(),
+        compact_ranges.selected(),
+        &original,
+        &availability,
+        environment.physical(),
+        environment.reservations(),
+    )
+    .unwrap();
+    let unsealed = partial
+        .into_unsealed(original.shared_selected_plan(), std::iter::empty())
+        .unwrap();
+    let anchor_counts = compact_ranges.ranges().anchor_counts();
+    let (sealed_liveness, sealed_ranges, sealed_legality) = unsealed
+        .clone()
+        .seal_with_anchor_counts(
+            &anchor_counts,
+            None,
+            &original,
+            &availability,
+            environment.identity(),
+            true,
+        )
+        .unwrap();
+    let (reference_liveness, reference_ranges, reference_legality) = unsealed
+        .seal_from_live_ranges_with_liveness(
+            full_ranges.selected(),
+            full_ranges.ranges(),
+            &original,
+            &availability,
+            environment.identity(),
+            true,
+        )
+        .unwrap();
+    assert_eq!(sealed_liveness, reference_liveness);
+    assert_eq!(sealed_liveness, *full_ranges.liveness());
+    assert_eq!(sealed_ranges, reference_ranges);
+    assert_eq!(sealed_legality, reference_legality);
+}

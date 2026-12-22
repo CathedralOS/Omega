@@ -10,7 +10,11 @@
 
 mod compute;
 
-use crate::{LiveRangeError, StagedOptimizedLiveness, ValidatedLiveRanges, ValidatedLiveness};
+use crate::{
+    LiveRangeError, LivenessError, OptimizedLivenessCustodyError, SelectedOptimizationInput,
+    SelectedProgramView, StagedOptimizedLiveness, ValidatedLiveRanges, ValidatedLiveness,
+    admit_optimized_liveness,
+};
 use optimization_core::{
     OptimizationSelectionIdentity, OptimizationSelections, OptimizationUnitIdentity,
     OptimizationWorkBudget,
@@ -46,6 +50,17 @@ pub fn admit_optimized_live_ranges(
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompactLiveRangeStageError {
+    Liveness(OptimizedLivenessCustodyError),
+    LiveRanges(OptimizedLiveRangeCustodyError),
+}
+
+failed_display!(
+    CompactLiveRangeStageError,
+    "compact optimized live-range staging failed"
+);
+
 pub fn stage_optimized_live_ranges(
     liveness: StagedOptimizedLiveness,
 ) -> Result<StagedOptimizedLiveRanges, OptimizedLiveRangeCustodyError> {
@@ -58,6 +73,119 @@ pub fn stage_optimized_live_ranges(
         ranges,
         custody,
     })
+}
+
+/// Compute and stage validated live ranges directly from compact bitset
+/// liveness flow, skipping full per-block `FunctionLiveness` materialization
+/// when downstream stages do not need retained liveness replay evidence.
+pub fn stage_optimized_live_ranges_compact(
+    selected: SelectedOptimizationInput,
+) -> Result<StagedOptimizedLiveRanges, CompactLiveRangeStageError> {
+    let selected_view = selected.selected();
+    let plan = selected_view.selected_plan();
+    if plan.work_schedule != selected_view.work_schedule_identity() {
+        return Err(CompactLiveRangeStageError::Liveness(
+            OptimizedLivenessCustodyError::Analysis(LivenessError::RootMismatch),
+        ));
+    }
+    let function_count = plan.functions.len();
+    let compute_one = |function_index: usize| -> Result<
+        (
+            std::sync::Arc<selected_instructions::FunctionLiveness>,
+            std::sync::Arc<selected_instructions::FunctionLiveRanges>,
+        ),
+        CompactLiveRangeStageError,
+    > {
+        let function = &plan.functions[function_index];
+        let abi = plan.contracts.function_abi(function.machine);
+        let flow =
+            crate::liveness::compute::compute_function_flow_compact(function_index, function)
+                .map_err(|error| {
+                    CompactLiveRangeStageError::Liveness(OptimizedLivenessCustodyError::Analysis(
+                        error,
+                    ))
+                })?;
+        let ranges = crate::live_ranges::compute::compute_function_from_flow(
+            function_index,
+            function,
+            &flow,
+            abi,
+        )
+        .map_err(|error| {
+            CompactLiveRangeStageError::LiveRanges(OptimizedLiveRangeCustodyError::Analysis(error))
+        })?;
+        let placeholder = selected_instructions::FunctionLiveness {
+            machine: function.machine,
+            entry_definitions: Vec::new(),
+            operand_positions: arena::Arena::new(),
+            blocks: Vec::new(),
+        };
+        Ok((
+            std::sync::Arc::new(placeholder),
+            std::sync::Arc::new(ranges),
+        ))
+    };
+    let computed: Vec<_> = if function_count > 1 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        let mut order: Vec<usize> = (0..function_count).collect();
+        order.sort_unstable_by(|&left, &right| {
+            let left_function = &plan.functions[left];
+            let right_function = &plan.functions[right];
+            (
+                right_function.virtual_registers.len(),
+                right_function.blocks.len(),
+                left,
+            )
+                .cmp(&(
+                    left_function.virtual_registers.len(),
+                    left_function.blocks.len(),
+                    right,
+                ))
+        });
+        let mut indexed: Vec<_> = order
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|function_index| (function_index, compute_one(function_index)))
+            .collect();
+        indexed.sort_unstable_by_key(|(function_index, _)| *function_index);
+        indexed.into_iter().map(|(_, result)| result).collect()
+    } else {
+        (0..function_count).map(compute_one).collect()
+    };
+    let mut liveness_functions = Vec::with_capacity(function_count);
+    let mut range_functions = Vec::with_capacity(function_count);
+    for result in computed {
+        let (function_liveness, function_ranges) = result?;
+        liveness_functions.push(function_liveness);
+        range_functions.push(function_ranges);
+    }
+    let shared_plan = selected_view.shared_selected_plan();
+    let optimization_unit = selected_view.optimization_unit_identity();
+    let work_schedule = selected_view.work_schedule_identity();
+    let target = plan.target;
+    let liveness =
+        crate::liveness::validate::admit_validated_liveness(selected_instructions::LivenessPlan {
+            selected: std::sync::Arc::clone(&shared_plan),
+            optimization_unit,
+            work_schedule,
+            target,
+            functions: liveness_functions,
+        });
+    let ranges = crate::live_ranges::validate::admit(
+        selected_instructions::LiveRangePlan {
+            selected: shared_plan,
+            optimization_unit,
+            work_schedule,
+            target,
+            functions: range_functions,
+        },
+        &[],
+        &[],
+    );
+    let staged_liveness = admit_optimized_liveness(selected, liveness)
+        .map_err(CompactLiveRangeStageError::Liveness)?;
+    admit_optimized_live_ranges(staged_liveness, ranges)
+        .map_err(CompactLiveRangeStageError::LiveRanges)
 }
 
 #[derive(Debug)]

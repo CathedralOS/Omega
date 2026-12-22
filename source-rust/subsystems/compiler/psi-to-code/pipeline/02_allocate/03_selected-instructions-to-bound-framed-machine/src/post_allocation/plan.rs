@@ -339,10 +339,31 @@ fn build_functions(
         };
     if worker_budget::current_workers() > 1 && selected.functions.len() >= 2 {
         use worker_budget::prelude::*;
-        (0..selected.functions.len())
+        let mut order: Vec<usize> = (0..selected.functions.len()).collect();
+        order.sort_unstable_by(|&left, &right| {
+            let left_function = &selected.functions[left];
+            let right_function = &selected.functions[right];
+            (
+                right_function.blocks.len(),
+                right_function.virtual_registers.len(),
+                left,
+            )
+                .cmp(&(
+                    left_function.blocks.len(),
+                    left_function.virtual_registers.len(),
+                    right,
+                ))
+        });
+        let mut indexed: Vec<_> = order
             .into_par_iter()
-            .map(|index| build_one((index, &selected.functions[index])))
-            .collect()
+            .with_max_len(1)
+            .map(|function_index| {
+                build_one((function_index, &selected.functions[function_index]))
+                    .map(|built| (function_index, built))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        indexed.sort_unstable_by_key(|(function_index, _)| *function_index);
+        Ok(indexed.into_iter().map(|(_, built)| built).collect())
     } else {
         let mut built = Vec::with_capacity(selected.functions.len());
         for (index, function) in selected.functions.iter().enumerate() {

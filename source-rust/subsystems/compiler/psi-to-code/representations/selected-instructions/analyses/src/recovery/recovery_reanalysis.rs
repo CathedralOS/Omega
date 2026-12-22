@@ -7,9 +7,10 @@
 use std::sync::Arc;
 
 use crate::{
-    AllocationLegalityError, LiveRangeError, LivenessError, SelectedProgramView,
-    ValidatedAllocationLegality, ValidatedAllocatorAvailability, ValidatedLiveRanges,
-    ValidatedLiveness, allocation_legality, live_ranges, liveness,
+    AllocationLegalityAnchorCounts, AllocationLegalityError, LiveRangeAnchorCounts, LiveRangeError,
+    LivenessError, SelectedProgramView, ValidatedAllocationLegality,
+    ValidatedAllocatorAvailability, ValidatedLiveRanges, ValidatedLiveness, allocation_legality,
+    live_ranges, liveness,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,7 @@ pub struct PartialLegalityRecoveryFacts {
     liveness_functions: Vec<Arc<selected_instructions::FunctionLiveness>>, // Empty placeholder when `liveness_materialized[i]` is `false`.
     liveness_materialized: Vec<bool>, // `false` for recomputed functions whose full `FunctionLiveness` is deferred until `seal_inner`.
     range_functions: Vec<Arc<selected_instructions::FunctionLiveRanges>>,
+    range_carried_from_anchor: Vec<bool>, // `true` while function `i` still holds the untouched anchor live ranges.
     legality_functions: Vec<Option<Arc<register_homes::FunctionAllocationLegality>>>, // `None` for functions that hit `NoCandidateViews`.
     no_candidate_views: Vec<NoCandidateViewsSite>,
 }
@@ -118,9 +120,10 @@ impl PartialLegalityRecoveryFacts {
                 && (Arc::ptr_eq(&prev_plan.contracts, &next_plan.contracts)
                     || prev_plan.contracts.function_abi(function.machine) == abi);
             let (liveness, materialized, ranges) = if function_unchanged {
+                let base_live = &base_liveness_functions[index];
                 (
-                    Arc::clone(&base_liveness_functions[index]),
-                    true,
+                    Arc::clone(base_live),
+                    base_live.blocks.len() == function.blocks.len(),
                     Arc::clone(&base_range_functions[index]),
                 )
             } else {
@@ -180,7 +183,13 @@ impl PartialLegalityRecoveryFacts {
                     Err(error) => return Err(RecoveryReanalysisError::Legality(error)),
                 }
             };
-            Ok::<_, RecoveryReanalysisError>((liveness, materialized, ranges, legality))
+            Ok::<_, RecoveryReanalysisError>((
+                liveness,
+                materialized,
+                ranges,
+                function_unchanged,
+                legality,
+            ))
         };
         let functions: Vec<_> = if count > 1 && worker_budget::current_workers() > 1 {
             use worker_budget::prelude::*;
@@ -214,13 +223,15 @@ impl PartialLegalityRecoveryFacts {
         let mut liveness_functions = Vec::with_capacity(count);
         let mut liveness_materialized = Vec::with_capacity(count);
         let mut range_functions = Vec::with_capacity(count);
+        let mut range_carried_from_anchor = Vec::with_capacity(count);
         let mut legality_functions = Vec::with_capacity(count);
         let mut no_candidate_views = Vec::new();
         for result in functions {
-            let (liveness, materialized, ranges, (legality, missing)) = result?;
+            let (liveness, materialized, ranges, carried, (legality, missing)) = result?;
             liveness_functions.push(liveness);
             liveness_materialized.push(materialized);
             range_functions.push(ranges);
+            range_carried_from_anchor.push(carried);
             legality_functions.push(legality);
             if let Some(site) = missing {
                 no_candidate_views.push(site);
@@ -232,6 +243,7 @@ impl PartialLegalityRecoveryFacts {
             liveness_functions,
             liveness_materialized,
             range_functions,
+            range_carried_from_anchor,
             legality_functions,
             no_candidate_views,
         })
@@ -262,6 +274,7 @@ impl PartialLegalityRecoveryFacts {
             self.liveness_functions[index] = liveness;
             self.liveness_materialized[index] = materialized;
             self.range_functions[index] = ranges;
+            self.range_carried_from_anchor[index] = false;
             self.legality_functions[index] = Some(legality);
         }
         let legality_functions = self
@@ -269,13 +282,16 @@ impl PartialLegalityRecoveryFacts {
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or(AllocationLegalityError::RootMismatch)?;
+        let count = legality_functions.len();
         Ok(UnsealedRecoveryFacts {
             selected: self.selected,
             availability: self.availability,
             liveness_functions: self.liveness_functions,
             liveness_materialized: self.liveness_materialized,
             range_functions: self.range_functions,
+            range_carried_from_anchor: self.range_carried_from_anchor,
             legality_functions,
+            legality_carried_from_anchor: vec![false; count],
         })
     }
 }
@@ -327,7 +343,9 @@ pub fn reanalyze_single_function_legality(
                 liveness_functions: vec![Arc::new(placeholder)],
                 liveness_materialized: vec![false],
                 range_functions: vec![Arc::new(ranges)],
+                range_carried_from_anchor: vec![false],
                 legality_functions: vec![Arc::new(legality)],
+                legality_carried_from_anchor: vec![false],
             }))
         }
         Err(AllocationLegalityError::NoCandidateViews {
@@ -352,7 +370,9 @@ pub struct UnsealedRecoveryFacts {
     liveness_functions: Vec<Arc<selected_instructions::FunctionLiveness>>, // Empty placeholder when `liveness_materialized[i]` is `false`.
     liveness_materialized: Vec<bool>, // `false` for functions rebuilt via compact flow; materialized on demand in `seal_inner`.
     range_functions: Vec<Arc<selected_instructions::FunctionLiveRanges>>,
+    range_carried_from_anchor: Vec<bool>, // `true` while function `i` still holds the untouched anchor live ranges.
     legality_functions: Vec<Arc<register_homes::FunctionAllocationLegality>>,
+    legality_carried_from_anchor: Vec<bool>, // `true` while function `i` still holds the untouched anchor legality.
 }
 
 impl UnsealedRecoveryFacts {
@@ -361,14 +381,28 @@ impl UnsealedRecoveryFacts {
         ranges: &ValidatedLiveRanges,
         legality: &ValidatedAllocationLegality,
     ) -> Self {
+        let plan = &liveness.plan().selected;
         let count = liveness.plan().functions.len();
+        let liveness_materialized = liveness
+            .plan()
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(function_index, function_liveness)| {
+                plan.functions
+                    .get(function_index)
+                    .is_some_and(|function| function_liveness.blocks.len() == function.blocks.len())
+            })
+            .collect();
         Self {
-            selected: Arc::clone(&liveness.plan().selected),
+            selected: Arc::clone(plan),
             availability: legality.plan().allocator_availability,
             liveness_functions: liveness.plan().functions.clone(),
-            liveness_materialized: vec![true; count],
+            liveness_materialized,
             range_functions: ranges.plan().functions.clone(),
+            range_carried_from_anchor: vec![true; count],
             legality_functions: legality.plan().functions.clone(),
+            legality_carried_from_anchor: vec![true; count],
         }
     }
 
@@ -431,7 +465,9 @@ impl UnsealedRecoveryFacts {
             liveness_functions: Vec::with_capacity(count),
             liveness_materialized: Vec::with_capacity(count),
             range_functions: Vec::with_capacity(count),
+            range_carried_from_anchor: Vec::with_capacity(count),
             legality_functions: Vec::with_capacity(count),
+            legality_carried_from_anchor: Vec::with_capacity(count),
         };
         let analyze = |index: usize| {
             let function = &next_plan.functions[index];
@@ -467,12 +503,16 @@ impl UnsealedRecoveryFacts {
                 };
                 (Arc::new(placeholder), false, Arc::new(ranges))
             };
+            let range_carried = function_unchanged && self.range_carried_from_anchor[index];
             // Changing a caller can change a private callee's VL proof.
-            let legality = if function_unchanged
+            let (legality, legality_carried) = if function_unchanged
                 && availability_unchanged
                 && evex.entry_features(index) == previous_evex.entry_features(index)
             {
-                Arc::clone(&self.legality_functions[index])
+                (
+                    Arc::clone(&self.legality_functions[index]),
+                    self.legality_carried_from_anchor[index],
+                )
             } else {
                 let prior = self
                     .range_functions
@@ -493,9 +533,16 @@ impl UnsealedRecoveryFacts {
                 .map_err(RecoveryReanalysisError::Legality)?;
                 allocation_legality::validate::count_function(&legality, index)
                     .map_err(RecoveryReanalysisError::Legality)?;
-                Arc::new(legality)
+                (Arc::new(legality), false)
             };
-            Ok::<_, RecoveryReanalysisError>((liveness, materialized, ranges, legality))
+            Ok::<_, RecoveryReanalysisError>((
+                liveness,
+                materialized,
+                ranges,
+                range_carried,
+                legality,
+                legality_carried,
+            ))
         };
         let functions: Vec<_> = if count > 1 && worker_budget::current_workers() > 1 {
             use worker_budget::prelude::*;
@@ -525,11 +572,14 @@ impl UnsealedRecoveryFacts {
             (0..count).map(analyze).collect()
         };
         for result in functions {
-            let (liveness, materialized, ranges, legality) = result?;
+            let (liveness, materialized, ranges, range_carried, legality, legality_carried) =
+                result?;
             next.liveness_functions.push(liveness);
             next.liveness_materialized.push(materialized);
             next.range_functions.push(ranges);
+            next.range_carried_from_anchor.push(range_carried);
             next.legality_functions.push(legality);
+            next.legality_carried_from_anchor.push(legality_carried);
         }
         Ok(next)
     }
@@ -545,7 +595,9 @@ impl UnsealedRecoveryFacts {
             liveness_functions: vec![Arc::clone(&self.liveness_functions[index])],
             liveness_materialized: vec![self.liveness_materialized[index]],
             range_functions: vec![Arc::clone(&self.range_functions[index])],
+            range_carried_from_anchor: vec![self.range_carried_from_anchor[index]],
             legality_functions: vec![Arc::clone(&self.legality_functions[index])],
+            legality_carried_from_anchor: vec![self.legality_carried_from_anchor[index]],
         }
     }
 
@@ -583,7 +635,9 @@ impl UnsealedRecoveryFacts {
             self.liveness_functions[index] = liveness;
             self.liveness_materialized[index] = materialized;
             self.range_functions[index] = ranges;
+            self.range_carried_from_anchor[index] = false;
             self.legality_functions[index] = legality;
+            self.legality_carried_from_anchor[index] = false;
         }
         self
     }
@@ -593,7 +647,9 @@ impl UnsealedRecoveryFacts {
         self.liveness_functions.len() == count
             && self.liveness_materialized.len() == count
             && self.range_functions.len() == count
+            && self.range_carried_from_anchor.len() == count
             && self.legality_functions.len() == count
+            && self.legality_carried_from_anchor.len() == count
             && (Arc::ptr_eq(&self.selected, &selected.shared_selected_plan())
                 || *self.selected == *selected.selected_plan())
     }
@@ -706,6 +762,44 @@ impl UnsealedRecoveryFacts {
         )
     }
 
+    /// Seal recovery facts using only the anchor's retained validation counts,
+    /// allowing the caller to drop the pre-recovery selected program, liveness,
+    /// and live-range tables before recovery runs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal_with_anchor_counts(
+        self,
+        anchor_range_counts: &LiveRangeAnchorCounts,
+        anchor_legality_counts: Option<&AllocationLegalityAnchorCounts>,
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        register_environment: register_model::TargetRegisterEnvironmentIdentity,
+        materialize_liveness: bool,
+    ) -> Result<
+        (
+            ValidatedLiveness,
+            ValidatedLiveRanges,
+            ValidatedAllocationLegality,
+        ),
+        AllocationLegalityError,
+    > {
+        let range_carried = self.range_carried_from_anchor.clone();
+        let (legality_carried, legality_counts) = match anchor_legality_counts {
+            Some(counts) => (self.legality_carried_from_anchor.clone(), counts.0.as_ref()),
+            None => (Vec::new(), &[][..]),
+        };
+        self.seal_with_carried(
+            &range_carried,
+            anchor_range_counts.0.as_ref(),
+            &legality_carried,
+            legality_counts,
+            selected,
+            availability,
+            register_environment,
+            materialize_liveness,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn seal_inner(
         self,
         anchor_selected: &impl SelectedProgramView,
@@ -730,6 +824,85 @@ impl UnsealedRecoveryFacts {
             return Err(AllocationLegalityError::RootMismatch);
         }
         let anchor_plan = anchor_selected.selected_plan();
+        let next_plan = selected.selected_plan();
+        // A function whose body and range rows are unchanged keeps the
+        // anchor's range counts; legality rows are carried only when an
+        // anchor legality analysis is available.
+        let range_carried: Vec<bool> = next_plan
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(index, function)| {
+                (anchor_plan
+                    .functions
+                    .shares_function_storage(&next_plan.functions, index)
+                    || anchor_plan.functions.get(index) == Some(function))
+                    && anchor_ranges.plan().functions.get(index).is_some_and(|a| {
+                        self.range_functions
+                            .get(index)
+                            .is_some_and(|b| Arc::ptr_eq(a, b) || a == b)
+                    })
+            })
+            .collect();
+        let (legality_carried, legality_counts) = match anchor_legality {
+            Some(anchor_legality) => {
+                let carried = range_carried
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &range_ok)| {
+                        range_ok
+                            && anchor_legality
+                                .plan()
+                                .functions
+                                .get(index)
+                                .is_some_and(|a| {
+                                    self.legality_functions
+                                        .get(index)
+                                        .is_some_and(|b| Arc::ptr_eq(a, b) || a == b)
+                                })
+                    })
+                    .collect();
+                (carried, anchor_legality.function_counts.as_ref())
+            }
+            None => (Vec::new(), &[][..]),
+        };
+        self.seal_with_carried(
+            &range_carried,
+            anchor_ranges.function_counts.as_ref(),
+            &legality_carried,
+            legality_counts,
+            selected,
+            availability,
+            register_environment,
+            materialize_liveness,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn seal_with_carried(
+        self,
+        range_carried: &[bool],
+        anchor_range_counts: &[live_ranges::validate::FunctionCounts],
+        legality_carried: &[bool],
+        anchor_legality_counts: &[allocation_legality::validate::FunctionCounts],
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        register_environment: register_model::TargetRegisterEnvironmentIdentity,
+        materialize_liveness: bool,
+    ) -> Result<
+        (
+            ValidatedLiveness,
+            ValidatedLiveRanges,
+            ValidatedAllocationLegality,
+        ),
+        AllocationLegalityError,
+    > {
+        if !self.belongs_to(selected)
+            || self.availability != availability.receipt().identity()
+            || availability.receipt().register_environment() != register_environment
+        {
+            return Err(AllocationLegalityError::RootMismatch);
+        }
         let next_plan = selected.selected_plan();
         let mut liveness_functions = self.liveness_functions;
         if materialize_liveness {
@@ -776,25 +949,6 @@ impl UnsealedRecoveryFacts {
                 }
             }
         }
-        // A function whose body and range rows are unchanged keeps the
-        // anchor's range counts; legality rows are carried only when an
-        // anchor legality analysis is available.
-        let range_carried: Vec<bool> = next_plan
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(index, function)| {
-                (anchor_plan
-                    .functions
-                    .shares_function_storage(&next_plan.functions, index)
-                    || anchor_plan.functions.get(index) == Some(function))
-                    && anchor_ranges.plan().functions.get(index).is_some_and(|a| {
-                        self.range_functions
-                            .get(index)
-                            .is_some_and(|b| Arc::ptr_eq(a, b) || a == b)
-                    })
-            })
-            .collect();
         let liveness_plan = selected_instructions::LivenessPlan {
             selected: selected.shared_selected_plan(),
             optimization_unit: selected.optimization_unit_identity(),
@@ -816,58 +970,26 @@ impl UnsealedRecoveryFacts {
             allocator_availability: availability.receipt().identity(),
             functions: self.legality_functions,
         };
-        let (legality_carried, anchor_counts) = match anchor_legality {
-            Some(anchor_legality) => {
-                let carried = range_carried
-                    .iter()
-                    .enumerate()
-                    .map(|(index, &range_ok)| {
-                        range_ok
-                            && anchor_legality
-                                .plan()
-                                .functions
-                                .get(index)
-                                .is_some_and(|a| {
-                                    legality_plan
-                                        .functions
-                                        .get(index)
-                                        .is_some_and(|b| Arc::ptr_eq(a, b) || a == b)
-                                })
-                    })
-                    .collect();
-                (carried, anchor_legality.function_counts.as_ref())
-            }
-            None => (Vec::new(), &[][..]),
-        };
         let (validated_ranges, validated_legality) =
             if next_plan.functions.len() > 1 && worker_budget::current_workers() > 1 {
                 let (ranges, legality) = worker_budget::join(
-                    || {
-                        live_ranges::validate::admit(
-                            range_plan,
-                            &range_carried,
-                            &anchor_ranges.function_counts,
-                        )
-                    },
+                    || live_ranges::validate::admit(range_plan, range_carried, anchor_range_counts),
                     || {
                         allocation_legality::validate::admit(
                             legality_plan,
-                            &legality_carried,
-                            anchor_counts,
+                            legality_carried,
+                            anchor_legality_counts,
                         )
                     },
                 );
                 (ranges, legality?)
             } else {
-                let ranges = live_ranges::validate::admit(
-                    range_plan,
-                    &range_carried,
-                    &anchor_ranges.function_counts,
-                );
+                let ranges =
+                    live_ranges::validate::admit(range_plan, range_carried, anchor_range_counts);
                 let legality = allocation_legality::validate::admit(
                     legality_plan,
-                    &legality_carried,
-                    anchor_counts,
+                    legality_carried,
+                    anchor_legality_counts,
                 )?;
                 (ranges, legality)
             };

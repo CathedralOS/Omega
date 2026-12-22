@@ -112,10 +112,31 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
     // split; single-function plans stay inline without rayon dispatch overhead.
     let functions = if worker_budget::current_workers() > 1 && source.functions.len() >= 2 {
         use worker_budget::prelude::*;
-        (0..source.functions.len())
+        let mut order: Vec<usize> = (0..source.functions.len()).collect();
+        order.sort_unstable_by(|&left, &right| {
+            let left_function = &source.functions[left];
+            let right_function = &source.functions[right];
+            (
+                right_function.blocks.len(),
+                right_function.virtual_registers.len(),
+                left,
+            )
+                .cmp(&(
+                    left_function.blocks.len(),
+                    left_function.virtual_registers.len(),
+                    right,
+                ))
+        });
+        let mut indexed: Vec<_> = order
             .into_par_iter()
-            .map(|index| compute_one(&source.functions[index]))
-            .collect::<Result<Vec<_>, _>>()?
+            .with_max_len(1)
+            .map(|function_index| {
+                compute_one(&source.functions[function_index])
+                    .map(|effects| (function_index, effects))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        indexed.sort_unstable_by_key(|(function_index, _)| *function_index);
+        indexed.into_iter().map(|(_, effects)| effects).collect()
     } else {
         source
             .functions

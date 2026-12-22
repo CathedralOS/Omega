@@ -52,9 +52,10 @@ use crate::selected_rewrites::structural_rewrites::{
     is_structural, run_structural_rewrites_in_place,
 };
 use crate::selected_rewrites::{
-    SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput, SelectedProgramView,
-    SelectedStageRuleRows, run_pre_allocation_optimizations, run_selected_lowering_optimizations,
-    stage_optimized_live_ranges, stage_optimized_liveness,
+    CompactLiveRangeStageError, SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput,
+    SelectedProgramView, SelectedStageRuleRows, run_pre_allocation_optimizations,
+    run_selected_lowering_optimizations, stage_optimized_live_ranges,
+    stage_optimized_live_ranges_compact, stage_optimized_liveness,
 };
 use optimization_core::{OptimizationExecutionPhase, OptimizationSelections};
 pub use selected_instruction_analyses::loop_optimization::probe_diagnostics::LoopFeatureProbeDiagnostic;
@@ -163,11 +164,22 @@ pub fn optimize_selected_instructions_strict(
         budget_per_pass,
         record,
     };
-    let liveness =
-        stage_optimized_liveness(input).map_err(SelectedInstructionOptimizationError::Liveness)?;
-    let ranges = stage_optimized_live_ranges(liveness)
-        .map_err(SelectedInstructionOptimizationError::LiveRanges)?;
     let retains_inputs = retained.is_some();
+    let ranges = if retains_inputs {
+        let liveness = stage_optimized_liveness(input)
+            .map_err(SelectedInstructionOptimizationError::Liveness)?;
+        stage_optimized_live_ranges(liveness)
+            .map_err(SelectedInstructionOptimizationError::LiveRanges)?
+    } else {
+        stage_optimized_live_ranges_compact(input).map_err(|error| match error {
+            CompactLiveRangeStageError::Liveness(error) => {
+                SelectedInstructionOptimizationError::Liveness(error)
+            }
+            CompactLiveRangeStageError::LiveRanges(error) => {
+                SelectedInstructionOptimizationError::LiveRanges(error)
+            }
+        })?
+    };
     let publish = |facts: selected_body::SelectedFactsParts| {
         simd_lowering_verifier::verify_plan(&facts.selected.plan, requests)
             .map_err(SelectedInstructionOptimizationError::SimdLowering)?;
