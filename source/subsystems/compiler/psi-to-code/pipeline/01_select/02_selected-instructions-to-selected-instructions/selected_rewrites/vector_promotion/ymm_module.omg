@@ -1,0 +1,246 @@
+// Upper-YMM state at function boundaries. Dirty and clean-entry facts
+// propagate to callers. Foreign returns follow tail calls, and dirty entry
+// propagates only to callees whose entry is AVX-proven.
+public data Function [copy] {
+    directly_dirties_ymm: bool8;
+    has_indirect_callable_call: bool8;
+    is_callable_root: bool8;
+    is_entry_machine: bool8;
+    is_asm_boundary: bool8;
+    external_win64: bool8;
+    calls_system_v: bool8;
+    entry_avx_proven: bool8;
+    touches_non_gpr: bool8;
+    has_foreign_call: bool8;
+}
+
+public data Call [copy] {
+    caller_index: u64;
+    callee_index: u64;
+    is_tail_call: bool8;
+}
+
+public data Policy [copy] {
+    may_dirty_ymm: bool8;
+    returns_to_foreign: bool8;
+    requires_clean_entry: bool8;
+    may_enter_dirty: bool8;
+    emit_before_return: bool8;
+}
+
+public data Analysis [copy] {
+    valid: bool8;
+    any_dirty: bool8;
+}
+
+public data Links [copy] {
+    incoming: u64;
+    outgoing: u64;
+}
+
+public data Vertex [copy] {
+    first: Links;
+    unproven_caller: bool8;
+    reached: u8;
+    pending: u8;
+    next: u64;
+}
+
+const NONE: u64 = 18446744073709551615u64;
+const DIRTY: u8 = 1u8;
+const FOREIGN: u8 = 2u8;
+const CLEAN_ENTRY: u8 = 4u8;
+const DIRTY_ENTRY: u8 = 8u8;
+
+public machine analyze(functions: @[Function], calls: @[Call], contracts: bool8,
+    policies: @mutable [Policy], vertices: @mutable [Vertex], links: @mutable [Links]) -> Analysis {
+    let n: u64 = functions.length;
+    transition n == policies.length && n == vertices.length && calls.length <= links.length && n <= NONE / 4u64 {
+        false -> reject(policies),
+        true -> {
+            let dirty: bool8 = initialize(functions, policies, vertices, 0u64, false);
+            transition {
+                !connect(functions,calls,vertices,links,0u64) -> reject(policies),
+                !dirty -> Analysis { valid:true, .. },
+                _ -> {
+                    let head: u64 = seed(functions, contracts, vertices, 0u64, NONE);
+                    transition drain(functions,calls,vertices,@links[..],head,n*4u64) {
+                        false -> reject(policies),
+                        true -> {
+                            publish(functions,@vertices[..],policies,0u64);
+                            Analysis { valid:true, any_dirty:true }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reject(policies: @mutable [Policy]) -> Analysis {
+    invalidate(policies,0u64);
+    Analysis { valid:false, any_dirty:true }
+}
+
+machine invalidate(policies: @mutable [Policy], i: u64)
+    requires i <= policies.length
+    terminates by policies.length - i {
+    transition i < policies.length {
+        false -> {},
+        true -> {
+            policies[i] = Policy { may_dirty_ymm:true, returns_to_foreign:true, requires_clean_entry:true, emit_before_return:true, .. };
+            invalidate(policies,i+1u64)
+        }
+    }
+}
+
+machine initialize(functions: @[Function], policies: @mutable [Policy], vertices: @mutable [Vertex], i: u64, dirty: bool8) -> bool8
+    requires functions.length == policies.length && functions.length == vertices.length && i <= functions.length
+    terminates by functions.length - i {
+    transition i < functions.length {
+        false -> dirty,
+        true -> {
+            policies[i] = Policy { .. };
+            vertices[i] = Vertex { first: Links { incoming:NONE, outgoing:NONE }, .. };
+            initialize(functions,policies,vertices,i+1u64,dirty || functions[i].directly_dirties_ymm)
+        }
+    }
+}
+
+machine connect(functions: @[Function], calls: @[Call], vertices: @mutable [Vertex], links: @mutable [Links], i:u64) -> bool8
+    requires i <= calls.length && calls.length <= links.length && functions.length == vertices.length
+    terminates by calls.length - i {
+    transition i < calls.length {
+        false -> true,
+        true -> {
+            let src:u64 = calls[i].caller_index;
+            let dst:u64 = calls[i].callee_index;
+            transition src < vertices.length && dst < vertices.length {
+                false -> false,
+                true -> {
+                    links[i] = Links { incoming:vertices[dst].first.incoming,outgoing:vertices[src].first.outgoing };
+                    vertices[src].first.outgoing = i;
+                    vertices[dst].first.incoming = i;
+                    vertices[dst].unproven_caller = vertices[dst].unproven_caller || !functions[src].entry_avx_proven;
+                    connect(functions,calls,vertices,links,i+1u64)
+                }
+            }
+        }
+    }
+}
+
+// Hide a fact from the worklist once it has been seen, even in a cycle.
+// Multiple discoveries before the next pop share a single pending entry.
+machine push(vertices: @mutable [Vertex], head:u64, node:u64, facts:u8) -> u64
+    requires node < vertices.length {
+    let old:Vertex = vertices[node];
+    let fresh:u8 = facts & ~old.reached;
+    transition {
+        fresh == 0u8 -> head,
+        _ -> {
+            vertices[node].reached = old.reached | fresh;
+            vertices[node].pending = old.pending | fresh;
+            transition old.pending == 0u8 {
+                false -> head,
+                true -> {
+                    vertices[node].next = head;
+                    node
+                }
+            }
+        }
+    }
+}
+
+machine seed(functions: @[Function], contracts:bool8, vertices:@mutable [Vertex], i:u64, head:u64) -> u64
+    requires functions.length == vertices.length && i <= functions.length
+    terminates by functions.length - i {
+    transition i < functions.length {
+        false -> head,
+        true -> {
+            let f: Function = functions[i];
+            let external:bool8 = !contracts || f.is_entry_machine || f.is_callable_root || f.is_asm_boundary || f.external_win64 || vertices[i].first.incoming == NONE;
+            let legacy_sse:bool8 = f.touches_non_gpr || (f.external_win64 && f.calls_system_v);
+            let clean:bool8 = !f.entry_avx_proven && (legacy_sse || f.has_foreign_call || f.has_indirect_callable_call);
+            let a:u8 = match external {true -> FOREIGN, false -> 0u8};
+            let b:u8 = match clean {true -> CLEAN_ENTRY, false -> 0u8};
+            let c:u8 = match f.directly_dirties_ymm || f.has_indirect_callable_call {true -> DIRTY,false -> 0u8};
+            let next:u64 = push(vertices,head,i,a|b|c);
+            seed(functions,contracts,vertices,i+1u64,next)
+        }
+    }
+}
+
+machine drain(functions:@[Function],calls:@[Call],vertices:@mutable [Vertex],links:@[Links],head:u64,remaining:u64) -> bool8
+    requires functions.length == vertices.length && calls.length <= links.length
+    terminates by remaining {
+    transition {
+        head == NONE -> true,
+        remaining == 0u64 || head >= vertices.length -> false,
+        _ -> {
+            let row: Vertex = vertices[head];
+            vertices[head].pending = 0u8;
+            let back:u64 = spread(functions,calls,vertices,links,row.next,row.first.incoming,row.pending,true,calls.length);
+            let next:u64 = spread(functions,calls,vertices,links,back,row.first.outgoing,row.pending,false,calls.length);
+            drain(functions,calls,vertices,links,next,remaining-1u64)
+        }
+    }
+}
+
+machine transfer(delta:u8, backward:bool8, tail:bool8, proven:bool8) -> u8 {
+    transition backward {
+        true -> {
+            let mask:u8 = match proven { true -> DIRTY, false -> DIRTY | CLEAN_ENTRY };
+            delta & mask
+        },
+        false -> {
+            let foreign:u8 = match tail {true -> delta & FOREIGN, false -> 0u8};
+            transition proven && (delta & (DIRTY | DIRTY_ENTRY)) != 0u8 {
+                true -> foreign | DIRTY_ENTRY,
+                false -> foreign
+            }
+        }
+    }
+}
+
+machine spread(functions:@[Function],calls:@[Call],vertices:@mutable [Vertex],links:@[Links],head:u64,
+    edge:u64,delta:u8,backward:bool8,remaining:u64) -> u64
+    requires functions.length == vertices.length && calls.length <= links.length
+    terminates by remaining {
+    transition {
+        edge == NONE || head == vertices.length -> head,
+        remaining == 0u64 || edge >= calls.length -> vertices.length,
+        _ -> {
+            let call:Call = calls[edge];
+            let node:u64 = match backward {true -> call.caller_index, false -> call.callee_index};
+            let next:u64 = match backward {true -> links[edge].incoming, false -> links[edge].outgoing};
+            transition node < vertices.length {
+                false -> vertices.length,
+                true -> {
+                    let facts:u8 = transfer(delta,backward,call.is_tail_call,functions[node].entry_avx_proven);
+                    let work:u64 = push(vertices,head,node,facts);
+                    spread(functions,calls,vertices,links,work,next,delta,backward,remaining-1u64)
+                }
+            }
+        }
+    }
+}
+
+machine publish(functions:@[Function],vertices:@[Vertex],policies:@mutable [Policy],i:u64)
+    requires functions.length == policies.length && vertices.length == policies.length && i <= policies.length
+    terminates by policies.length-i {
+    transition i < policies.length {
+        false -> {},
+        true -> {
+            let bits:u8 = vertices[i].reached;
+            let foreign:bool8 = (bits & FOREIGN) != 0u8;
+            policies[i] = Policy {
+                may_dirty_ymm:(bits & DIRTY) != 0u8,
+                returns_to_foreign:foreign,
+                requires_clean_entry:(bits & CLEAN_ENTRY) != 0u8,
+                may_enter_dirty:(bits & DIRTY_ENTRY) != 0u8,
+                emit_before_return:foreign || !functions[i].entry_avx_proven || vertices[i].unproven_caller
+            };
+            publish(functions,vertices,policies,i+1u64)
+        }
+    }
+}
