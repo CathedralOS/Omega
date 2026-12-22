@@ -51,7 +51,7 @@ use {stage05_statements_and_transitions}/transitions.omg as s5_trans;
 use {stage05_statements_and_transitions}/statements.omg as s5_stmt;
 use {stage05_lower_conditions_content_joins}/conditions.omg as s5_cond;
 
-const WORKLIST_CAP: u64 = 512u64;
+public const WORKLIST_CAP: u64 = 512u64;
 const WORKLIST_FUEL: u64 = 8192u64;
 
 const WORK_STMT: u8 = 1u8;
@@ -137,13 +137,64 @@ data LowerWorkStack {
     len: u64;
 }
 
-data ExprValueMap {
+// A row belongs to the current instance only when its epoch matches.
+public data ExpressionValue [copy] {
+    epoch: u32;
+    value: u32;
+}
+
+public data PredicateBinding [copy] {
+    symbol: u32;
+    value: u32;
+}
+
+public data FieldOperand [copy] {
+    symbol: u32;
+    value: u32;
+}
+
+// One map serves every machine in a batch. begin_instance starts a new epoch,
+// so no value or binding from an earlier machine is visible. Bindings and
+// operands are live prefixes. Rows after their counts are never read.
+public data ExprValueMap {
     calls_open_callable: bool8;
     owner_spec: u32;
     substitutions: |instance_types|::Substitution;
-    bindings: [u32; |tside|::MAX_TYPED_SYMBOLS];
     fact_result: u32;
-    values: [u32; |pside|::MAX_PREPARED_EXPRS];
+    epoch: u32;
+    values: [ExpressionValue; |pside|::MAX_PREPARED_EXPRS];
+    // Every binding has its own pending return in the work stack.
+    binding_count: u64;
+    bindings: [PredicateBinding; WORKLIST_CAP];
+    operands: [FieldOperand; |exprs|::STRUCT_FIELD_CAPACITY];
+}
+
+public machine begin_instance(
+    values: @mutable ExprValueMap,
+    spec_id: u32
+) {
+    values.calls_open_callable = false;
+    values.owner_spec = spec_id;
+    values.fact_result = |lpir|::VALUE_NONE;
+    values.binding_count = 0;
+    match values.epoch < 4294967295 {
+        true -> {
+            values.epoch = values.epoch + 1;
+        },
+        false -> {
+            values.values = zero_value::<[ExpressionValue; |pside|::MAX_PREPARED_EXPRS]>();
+            values.epoch = 1;
+        }
+    };
+}
+
+public machine set_expression_value(
+    values: @mutable ExprValueMap,
+    slot: u64,
+    value: u32
+)
+    requires slot < |pside|::MAX_PREPARED_EXPRS {
+    values.values[slot] = ExpressionValue { epoch: values.epoch, value: value };
 }
 
 machine domain_symbol_from_type_ref(
@@ -305,7 +356,7 @@ machine finish(
     }
 }
 
-machine get_expr_val(
+public machine get_expr_val(
     map: @ExprValueMap,
     handle: |rel|::PageHandle
 ) -> u32 {
@@ -314,20 +365,84 @@ machine get_expr_val(
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
             transition slot < map.values.length {
-                true -> map.values[slot],
+                true ->
+                    match map.values[slot].epoch == map.epoch {
+                        true -> map.values[slot].value,
+                        false -> |lpir|::VALUE_NONE
+                    },
                 false -> |lpir|::VALUE_NONE
             }
         }
     }
 }
 
-machine predicate_value(
+// The latest binding of a symbol shadows the earlier ones.
+public machine predicate_value(
     values: @ExprValueMap,
     symbol: u32
 ) -> u32 {
-    transition symbol > 0 && (symbol as u64) <= values.bindings.length {
-        true -> values.bindings[(symbol - 1) as u64],
-        false -> |lpir|::VALUE_NONE
+    search(@values.bindings[..], symbol, values.binding_count)
+
+    machine search(
+        bindings: @[PredicateBinding],
+        symbol: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining {
+        transition {
+            symbol == 0 || remaining == 0 || remaining > bindings.length -> |lpir|::VALUE_NONE,
+            bindings[remaining - 1].symbol == symbol -> bindings[remaining - 1].value,
+            _ -> search(bindings, symbol, remaining - 1)
+        }
+    }
+}
+
+// False means the binding stack is full. The caller owns the refusal.
+public machine push_predicate_binding(
+    values: @mutable ExprValueMap,
+    symbol: u32,
+    value: u32
+) -> bool8 {
+    let slot: u64 = values.binding_count;
+    transition slot < WORKLIST_CAP {
+        false -> false,
+        true -> {
+            values.bindings[slot] = PredicateBinding { symbol: symbol, value: value };
+            values.binding_count = slot + 1;
+            true
+        }
+    }
+}
+
+// Returns run in the reverse order of their bindings. False means this
+// return does not belong to the latest binding.
+public machine pop_predicate_binding(
+    values: @mutable ExprValueMap,
+    symbol: u32
+) -> bool8 {
+    let count: u64 = values.binding_count;
+    transition {
+        symbol == 0 || count == 0 || count > WORKLIST_CAP -> false,
+        values.bindings[count - 1].symbol != symbol -> false,
+        _ -> {
+            values.binding_count = count - 1;
+            true
+        }
+    }
+}
+
+// Zero is absent. Only operands supplied by the current literal are passed.
+machine operand_value(
+    operands: @[FieldOperand],
+    symbol: u32,
+    index: u64
+) -> u32
+    requires index <= operands.length
+    terminates by operands.length - index {
+    transition {
+        index == operands.length -> |lpir|::VALUE_NONE,
+        operands[index].symbol == symbol -> operands[index].value,
+        _ -> operand_value(operands, symbol, index + 1)
     }
 }
 
@@ -882,7 +997,7 @@ machine emit_literal(
     type_id: u32,
     fields: |rel|::PageHandleSpan,
     zero_omitted: bool8,
-    values: @ExprValueMap,
+    values: @mutable ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) -> u32 {
     let variant: bool8 = |tside|::is_variant(typed, constructor);
@@ -896,19 +1011,18 @@ machine emit_literal(
         false -> 0u64
     };
     let limit: u64 = resolved.symbol_count as u64;
-    mutable operands: [u32; |rside|::MAX_SYMBOLS] = zero_value::<[u32; |rside|::MAX_SYMBOLS]>();
     transition {
-        owner == 0 || owner > resolved.symbol_count || limit > |rside|::MAX_SYMBOLS || (count > 0 && fields.start.arena_index == 0) || base > tables.expressions.fields.length || count > tables.expressions.fields.length - base -> {
+        owner == 0 || owner > resolved.symbol_count || limit > |rside|::MAX_SYMBOLS || (count > 0 && fields.start.arena_index == 0) || base > tables.expressions.fields.length || count > tables.expressions.fields.length - base || count > values.operands.length -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
             |lpir|::VALUE_NONE
         },
-        !collect(source, tables, resolved, typed, prepared, program, owner, values, base, 0, count, @mutable operands[..]) -> {
+        !collect(source, tables, resolved, typed, prepared, program, owner, values, base, 0, count) -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
             |lpir|::VALUE_NONE
         },
         _ -> {
             let start: u32 = program.arg_count;
-            emit(tables, resolved, typed, block, owner, variant, zero_omitted, @operands, 0, limit, program);
+            emit(tables, resolved, typed, block, owner, variant, zero_omitted, @values.operands[..count], 0, limit, program);
             let end: u32 = program.arg_count;
             transition |lpir|::is_ok(program) && end >= start {
                 false -> |lpir|::VALUE_NONE,
@@ -931,11 +1045,10 @@ machine emit_literal(
         prepared: @|pside|::PreparedSyntaxSideTable,
         program: @mutable |lpir|::LoweredProgram,
         owner: u32,
-        values: @ExprValueMap,
+        values: @mutable ExprValueMap,
         base: u64,
         offset: u64,
-        count: u64,
-        ordered: @mutable [u32]
+        count: u64
     ) -> bool8
         requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
         terminates by count - offset {
@@ -950,19 +1063,13 @@ machine emit_literal(
                     false -> field
                 };
                 let value: u32 = get_expr_val(values, init.value);
-                let symbol: u64 = child as u64;
-                transition symbol == 0 || value == |lpir|::VALUE_NONE {
-                    true -> false,
-                    false -> {
-                        let pos: u64 = symbol - 1;
-                        transition pos < ordered.length && ordered[pos] == |lpir|::VALUE_NONE && valid_binding(resolved, typed, child, init.value) {
-                            false -> false,
-                            true -> {
-                                _ = land_integer_destination(tables, typed, prepared, init.value, value, get_sym_type(typed, child), program);
-                                ordered[pos] = value;
-                                collect(source, tables, resolved, typed, prepared, program, owner, values, base, offset + 1, count, ordered)
-                            }
-                        }
+                transition {
+                    child == 0 || (child as u64) > |rside|::MAX_SYMBOLS || value == |lpir|::VALUE_NONE || offset >= |exprs|::STRUCT_FIELD_CAPACITY -> false,
+                    operand_value(@values.operands[..offset], child, 0) != |lpir|::VALUE_NONE || !valid_binding(resolved, typed, child, init.value) -> false,
+                    _ -> {
+                        _ = land_integer_destination(tables, typed, prepared, init.value, value, get_sym_type(typed, child), program);
+                        values.operands[offset] = FieldOperand { symbol: child, value: value };
+                        collect(source, tables, resolved, typed, prepared, program, owner, values, base, offset + 1, count)
                     }
                 }
             }
@@ -999,7 +1106,7 @@ machine emit_literal(
         owner: u32,
         variant: bool8,
         zero_omitted: bool8,
-        operands: @[u32; |rside|::MAX_SYMBOLS],
+        operands: @[FieldOperand],
         slot: u64,
         limit: u64,
         program: @mutable |lpir|::LoweredProgram
@@ -1033,13 +1140,14 @@ machine emit_literal(
         owner: u32,
         variant: bool8,
         zero_omitted: bool8,
-        operands: @[u32; |rside|::MAX_SYMBOLS],
+        operands: @[FieldOperand],
         slot: u64,
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot < |rside|::MAX_SYMBOLS {
+        let supplied: u32 = operand_value(operands, (slot + 1) as u32, 0);
         let operand: u32 = match {
-            operands[slot] != |lpir|::VALUE_NONE -> operands[slot],
+            supplied != |lpir|::VALUE_NONE -> supplied,
             zero_omitted -> omitted_field(tables, resolved, typed, block, owner, variant, slot, program),
             _ -> |lpir|::VALUE_NONE
         };
@@ -1059,7 +1167,7 @@ machine emit_literal(
         owner: u32,
         variant: bool8,
         zero_omitted: bool8,
-        operands: @[u32; |rside|::MAX_SYMBOLS],
+        operands: @[FieldOperand],
         symbol: u32,
         remaining: u64,
         limit: u64,
@@ -1101,7 +1209,7 @@ machine emit_literal(
         owner: u32,
         variant: bool8,
         zero_omitted: bool8,
-        operands: @[u32; |rside|::MAX_SYMBOLS],
+        operands: @[FieldOperand],
         slot: u64,
         limit: u64,
         program: @mutable |lpir|::LoweredProgram
@@ -3131,7 +3239,7 @@ machine finish_lower_expr(
                         }
                     };
                     retain_origin(program, before, emitted, tables.expressions.spans[slot], initializer, suspension_position);
-                    val_map.values[slot] = emitted;
+                    set_expression_value(val_map, slot, emitted);
                 }
             }
         }
@@ -3720,13 +3828,13 @@ machine bind_predicate_value(
     values: @mutable ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    transition symbol > 0 && (symbol as u64) <= values.bindings.length && value != 0 {
+    transition symbol > 0 && (symbol as u64) <= |tside|::MAX_TYPED_SYMBOLS && value != 0 {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-        true -> {
-            let slot: u64 = (symbol - 1) as u64;
-            push_work_ext(stack, on_return, destination, |rel|::PageHandle { .. }, symbol, values.bindings[slot], program);
-            values.bindings[slot] = value;
-        }
+        true ->
+            match push_predicate_binding(values, symbol, value) {
+                true -> push_work_ext(stack, on_return, destination, |rel|::PageHandle { .. }, symbol, 0, program),
+                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol)
+            }
     }
 }
 
@@ -3915,9 +4023,7 @@ machine publish_membership(
         index == 0 -> {
             values.fact_result = result;
         },
-        index <= values.values.length -> {
-            values.values[index - 1] = result;
-        },
+        index <= |pside|::MAX_PREPARED_EXPRS -> set_expression_value(values, index - 1, result),
         _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
     }
 }
@@ -4340,10 +4446,9 @@ machine drain_lower_worklist(
                             block_id
                         },
                         work.kind == WORK_DOMAIN_RETURN || work.kind == WORK_INDEX_RETURN -> {
-                            match work.local_id > 0 && (work.local_id as u64) <= val_map.bindings.length {
+                            match pop_predicate_binding(val_map, work.local_id) {
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, work.local_id),
                                 true -> {
-                                    val_map.bindings[(work.local_id - 1) as u64] = work.aux_u32;
                                     match work.kind == WORK_DOMAIN_RETURN {
                                         true -> {
                                             let result: u32 = val_map.fact_result;
@@ -4637,9 +4742,7 @@ machine drain_lower_worklist(
                                 false -> |lpir|::VALUE_NONE
                             };
                             match work.handle.arena_index > 0u32 && ((work.handle.arena_index - 1u32) as u64) < |pside|::MAX_PREPARED_EXPRS {
-                                true -> {
-                                    val_map.values[(work.handle.arena_index - 1u32) as u64] = join_val;
-                                },
+                                true -> set_expression_value(val_map, (work.handle.arena_index - 1u32) as u64, join_val),
                                 false -> {}
                             };
                             join_blk
@@ -4853,10 +4956,11 @@ machine instance_type(
 // Recursive inductive data types (such as core `Nat` and `Seq<T>`) have no
 // finite runtime storage layout. Proof-only machines and boundary axioms that
 // carry recursive inductive parameters or results emit no runtime code.
-machine is_recursive_inductive_type(
+public machine is_recursive_inductive_type(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    ty: u32
+    ty: u32,
+    search: @mutable |lpir|::InductiveSearch
 ) -> bool8 {
     let root: u32 = data_owner(typed, ty);
     transition {
@@ -4865,8 +4969,8 @@ machine is_recursive_inductive_type(
             // Each symbol is examined as a child at most once and each
             // entered owner finishes once. Include the initial root step.
             let budget: u64 = (resolved.symbol_count as u64) * 2u64 + 1u64;
-            mutable incoming: [u32; |rside|::MAX_SYMBOLS];
-            walk(resolved, typed, root, root, 0u32, @mutable incoming[..], budget)
+            |lpir|::begin_inductive_search(search);
+            walk(resolved, typed, root, root, 0u32, search, budget)
         }
     }
 
@@ -4881,33 +4985,6 @@ machine is_recursive_inductive_type(
         }
     }
 
-    // Hand-built symbol tables can lack the parent index. In that case
-    // continue the same child enumeration in declaration order.
-    machine next_member(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        owner: u32,
-        after: u32
-    ) -> u32 {
-        transition {
-            !|rside|::child_list_ready(resolved) -> scan(resolved, owner, after as u64),
-            after == 0 -> |rside|::first_child_symbol(resolved, owner),
-            _ -> |rside|::next_sibling_symbol(resolved, after)
-        }
-
-        machine scan(
-            resolved: @|rside|::ResolvedSyntaxSideTable,
-            owner: u32,
-            slot: u64
-        ) -> u32
-            terminates by 18446744073709551615u64 - slot {
-            transition {
-                slot >= resolved.symbol_parent.length || slot >= (resolved.symbol_count as u64) -> 0u32,
-                resolved.symbol_parent[slot] == owner -> (slot + 1u64) as u32,
-                _ -> scan(resolved, owner, slot + 1u64)
-            }
-        }
-    }
-
     // The incoming field or variant doubles as the parent's resume point.
     // Zero is unseen, a live edge marks the current path, and a completed
     // owner can be shared by several branches without forming a cycle.
@@ -4917,23 +4994,23 @@ machine is_recursive_inductive_type(
         root: u32,
         owner: u32,
         after: u32,
-        incoming: @mutable [u32],
+        search: @mutable |lpir|::InductiveSearch,
         fuel: u64
     ) -> bool8
         terminates by fuel {
-        let member: u32 = next_member(resolved, owner, after);
+        let member: u32 = |rside|::next_child_symbol(resolved, owner, after);
         let owner_slot: u64 = (owner as u64) -| 1u64;
         let slot: u64 = (member as u64) -| 1u64;
         transition {
-            fuel == 0 || owner == 0 || owner_slot >= incoming.length -> false,
+            fuel == 0 || owner == 0 || owner_slot >= search.edges.length -> false,
             member == 0 && owner == root -> false,
             member == 0 -> {
-                let edge: u32 = incoming[owner_slot];
+                let edge: u32 = |lpir|::inductive_edge(search, owner_slot);
                 let previous: u64 = (edge as u64) -| 1u64;
-                incoming[owner_slot] = 4294967295u32;
+                |lpir|::set_inductive_edge(search, owner_slot, 4294967295u32);
                 transition {
                     edge == 0 || previous >= resolved.symbol_parent.length -> false,
-                    _ -> walk(resolved, typed, root, resolved.symbol_parent[previous], edge, incoming, fuel - 1u64)
+                    _ -> walk(resolved, typed, root, resolved.symbol_parent[previous], edge, search, fuel - 1u64)
                 }
             },
             slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length -> false,
@@ -4952,13 +5029,13 @@ machine is_recursive_inductive_type(
                 let child_slot: u64 = (child as u64) -| 1u64;
                 transition {
                     recursive_result -> true,
-                    child == 0 || child > resolved.symbol_count || child_slot >= incoming.length ->
-                        walk(resolved, typed, root, owner, member, incoming, fuel - 1u64),
-                    incoming[child_slot] == 4294967295u32 -> walk(resolved, typed, root, owner, member, incoming, fuel - 1u64),
-                    child == root || incoming[child_slot] != 0 -> true,
+                    child == 0 || child > resolved.symbol_count || child_slot >= search.edges.length ->
+                        walk(resolved, typed, root, owner, member, search, fuel - 1u64),
+                    |lpir|::inductive_edge(search, child_slot) == 4294967295u32 -> walk(resolved, typed, root, owner, member, search, fuel - 1u64),
+                    child == root || |lpir|::inductive_edge(search, child_slot) != 0 -> true,
                     _ -> {
-                        incoming[child_slot] = member;
-                        walk(resolved, typed, root, child, 0u32, incoming, fuel - 1u64)
+                        |lpir|::set_inductive_edge(search, child_slot, member);
+                        walk(resolved, typed, root, child, 0u32, search, fuel - 1u64)
                     }
                 }
             }
@@ -4969,19 +5046,20 @@ machine is_recursive_inductive_type(
 machine is_proof_only_inductive_machine(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    machine_sym: u32
+    machine_sym: u32,
+    search: @mutable |lpir|::InductiveSearch
 ) -> bool8 {
     let sig: u32 = get_sym_type(typed, machine_sym);
     transition |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE {
         true -> false,
         false -> {
             let ret_ty: u32 = |tside|::type_data_c(@typed.pool, sig);
-            transition is_recursive_inductive_type(resolved, typed, ret_ty) {
+            transition is_recursive_inductive_type(resolved, typed, ret_ty, search) {
                 true -> true,
                 false -> {
                     let first: u64 = |tside|::type_data_a(@typed.pool, sig) as u64;
                     let count: u64 = |tside|::type_data_b(@typed.pool, sig) as u64;
-                    check_params(resolved, typed, first, 0u64, count)
+                    check_params(resolved, typed, first, 0u64, count, search)
                 }
             }
         }
@@ -4992,7 +5070,8 @@ machine is_proof_only_inductive_machine(
         typed: @|tside|::TypedSyntaxSideTable,
         first: u64,
         offset: u64,
-        count: u64
+        count: u64,
+        search: @mutable |lpir|::InductiveSearch
     ) -> bool8
         requires offset <= count
         terminates by count - offset {
@@ -5000,8 +5079,8 @@ machine is_proof_only_inductive_machine(
             offset == count -> false,
             first >= typed.pool.args.length || offset >= typed.pool.args.length - first -> false,
             first + offset >= (typed.pool.args_count as u64) -> false,
-            is_recursive_inductive_type(resolved, typed, typed.pool.args[first + offset]) -> true,
-            _ -> check_params(resolved, typed, first, offset + 1u64, count)
+            is_recursive_inductive_type(resolved, typed, typed.pool.args[first + offset], search) -> true,
+            _ -> check_params(resolved, typed, first, offset + 1u64, count, search)
         }
     }
 }
@@ -5018,12 +5097,13 @@ machine lower_single_machine(
     clauses: @|machines|::ClausePage,
     declaration: |machines|::Machine,
     machine_sym: u32,
+    val_map: @mutable ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) {
     let count: u64 = prepared.specs.count as u64;
     transition {
         !|lpir|::is_ok(program) -> {},
-        is_proof_only_inductive_machine(resolved, typed, machine_sym) -> {},
+        is_proof_only_inductive_machine(resolved, typed, machine_sym, @mutable program.inductive_search) -> {},
         // Check the declaration even if this generic has no applications.
         // An installed header is available to its own intrinsic reader. It
         // never supplies an empty implementation for OP_CALL.
@@ -5031,7 +5111,7 @@ machine lower_single_machine(
         declaration.bodyless || declaration.boundary ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY, declaration.span.span.start, declaration.span.span.end, machine_sym),
         count > |pside|::MAX_SPECS -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
-        _ -> emit_instances(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, 0, count, program)
+        _ -> emit_instances(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, 0, count, val_map, program)
     }
 
     machine emit_instances(
@@ -5048,6 +5128,7 @@ machine lower_single_machine(
         machine_sym: u32,
         slot: u64,
         count: u64,
+        val_map: @mutable ExprValueMap,
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= count && count <= |pside|::MAX_SPECS
@@ -5080,6 +5161,7 @@ machine lower_single_machine(
                                     declaration,
                                     machine_sym,
                                     (slot + 1) as u32,
+                                    val_map,
                                     program
                                 )
                         };
@@ -5100,6 +5182,7 @@ machine lower_single_machine(
                     machine_sym,
                     slot + 1,
                     count,
+                    val_map,
                     program
                 )
             }
@@ -5401,10 +5484,10 @@ machine lower_instance(
     declaration: |machines|::Machine,
     machine_sym: u32,
     spec_id: u32,
+    val_map: @mutable ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    mutable val_map: ExprValueMap = zero_value::<ExprValueMap>();
-    val_map.owner_spec = spec_id;
+    begin_instance(val_map, spec_id);
     |instance_types|::bind(resolved, typed, prepared, spec_id, @mutable val_map.substitutions);
     let result: u32 = |tside|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym));
     let ret_ty: u32 = |tside|::runtime_carrier(typed, instance_type(@val_map.substitutions, result, program));
@@ -5459,7 +5542,7 @@ machine lower_instance(
                         pspan,
                         0,
                         arity as u64,
-                        @mutable val_map,
+                        val_map,
                         program
                     );
 
@@ -5512,7 +5595,7 @@ machine lower_instance(
                         entry_block,
                         local_start,
                         @mutable stack,
-                        @mutable val_map,
+                        val_map,
                         program,
                         WORKLIST_FUEL
                     );
@@ -5837,7 +5920,8 @@ machine lower_instance(
     }
 }
 
-// Lowers a root machine and all its nested machines into `program`.
+// Lowers a root machine and all its nested machines into `program`. A batch
+// keeps one value map and calls lower_machine_with_core directly.
 public machine lower_machine(
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -5850,7 +5934,21 @@ public machine lower_machine(
     machine_sym: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    lower_machine_with_core(CoreRankings { .. }, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program)
+    mutable values: ExprValueMap;
+    lower_machine_with_core(
+        CoreRankings { .. },
+        decoded,
+        tables,
+        resolved,
+        typed,
+        prepared,
+        parameters,
+        clauses,
+        declaration,
+        machine_sym,
+        @mutable values,
+        program
+    )
 }
 
 public data CoreRankings [copy] {
@@ -5869,13 +5967,14 @@ public machine lower_machine_with_core(
     clauses: @|machines|::ClausePage,
     declaration: |machines|::Machine,
     machine_sym: u32,
+    val_map: @mutable ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
-    match is_proof_only_inductive_machine(resolved, typed, machine_sym) {
+    match is_proof_only_inductive_machine(resolved, typed, machine_sym, @mutable program.inductive_search) {
         true -> {},
         false -> {
-            lower_single_machine(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program);
+            lower_single_machine(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, val_map, program);
             mutable nested_stack: MachineLowerStack;
             nested_stack.len = 0u64;
             enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable nested_stack, program);
@@ -5890,6 +5989,7 @@ public machine lower_machine_with_core(
                 parameters,
                 clauses,
                 @mutable nested_stack,
+                val_map,
                 program,
                 |lpir|::MAX_LOWERED_MACHINES
             );
@@ -5908,6 +6008,7 @@ public machine lower_machine_with_core(
         parameters: @|machines|::ParameterPage,
         clauses: @|machines|::ClausePage,
         stack: @mutable MachineLowerStack,
+        val_map: @mutable ExprValueMap,
         program: @mutable |lpir|::LoweredProgram,
         fuel: u64
     )
@@ -5943,6 +6044,7 @@ public machine lower_machine_with_core(
                                     clauses,
                                     nested_decl,
                                     item.machine_sym,
+                                    val_map,
                                     program
                                 );
                                 enqueue_nested_lower(tables, resolved, nested_decl.nested_machines, item.machine_sym, stack, program);
@@ -5952,7 +6054,7 @@ public machine lower_machine_with_core(
                     },
                     false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
                 };
-                drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, stack, program, fuel - 1u64)
+                drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, stack, val_map, program, fuel - 1u64)
             }
         }
     }
