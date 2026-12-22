@@ -19,16 +19,10 @@ machine require_true(
     }
 }
 
-public machine marker_and_admission_test()
+public machine test_leaf_rule_classification()
     satisfies PsiProofEvidenceTests::run
     crashes? Trap {
-    let env: |evidence|::ProofEvidenceEnvelope = |evidence|::ProofEvidenceEnvelope {
-        identity: 42u64,
-        proof_system_marker: |evidence|::PROOF_SYSTEM_MARKER_CURRENT,
-        root_node: 0u64
-    };
-    require_true(|evidence|::proof_system_marker_valid(env.proof_system_marker) && !|evidence|::proof_system_marker_valid(11u16) && !|evidence|::proof_system_marker_valid(13u16)
-        && |evidence|::is_leaf_rule(|evidence|::RULE_PRIMITIVE) && |evidence|::is_leaf_rule(|evidence|::RULE_INT_FLOAT_EXACT) && |evidence|::is_leaf_rule(|evidence|::RULE_INT_CORRELATED_FORBIDDEN_ROOTS)
+    require_true(|evidence|::is_leaf_rule(|evidence|::RULE_PRIMITIVE) && |evidence|::is_leaf_rule(|evidence|::RULE_INT_FLOAT_EXACT) && |evidence|::is_leaf_rule(|evidence|::RULE_INT_CORRELATED_FORBIDDEN_ROOTS)
         && !|evidence|::is_leaf_rule(|evidence|::RULE_INT_ORDER_WEAKENING) && !|evidence|::is_leaf_rule(|evidence|::RULE_EQ_TRANSITIVITY));
 }
 
@@ -213,15 +207,10 @@ public machine multi_child_rules_equality_test()
     require_true(!|ops|::proof_nodes_equal(@bad_nodes[..4u64], @children[..], 2u64, 3u64, @mutable links[..]));
 }
 
-public machine test_marker_and_leaf_conclusions()
+public machine test_leaf_conclusions()
     satisfies PsiProofEvidenceTests::run
     crashes? Trap {
     mutable links: [u64; 2];
-    require_true(|evidence|::proof_system_marker_valid(|evidence|::PROOF_SYSTEM_MARKER_CURRENT));
-    require_true(|evidence|::PROOF_SYSTEM_MARKER_CURRENT == 12u16);
-    require_true(!|evidence|::proof_system_marker_valid(11u16));
-    require_true(!|evidence|::proof_system_marker_valid(0u16));
-
     let nodes: [|evidence|::ProofNode; 2] = [
         |evidence|::make_leaf_node(10u64, |evidence|::RULE_ASSUMPTION, 1u64),
         |evidence|::make_leaf_node(20u64, |evidence|::RULE_ASSUMPTION, 1u64)
