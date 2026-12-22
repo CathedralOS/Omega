@@ -1603,6 +1603,22 @@ public machine test_decoded_bytes_from_distinct_pages()
     check(program.literal_count == 0 && program.inst_count == 0 && program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
 }
 
+public machine test_clamped_record_field_distance()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let scan: @[u8] = "data Row [copy] { end: u64; } machine scan(row: Row, i: u64) terminates by row.end -| i { transition { i >= row.end -> {}, _ -> scan(row, i + 1) } }";
+    let result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(scan, @mutable work);
+    check(work.lowered.rank_component_count == 1 && work.lowered.rank_components[0].bounded_distance);
+    check(work.lowered.rank_components[0].rank_upper_field_symbol != 0);
+    check(result in |envelope|::ParseThroughCheckResult::Complete);
+    let other: @[u8] = "data Row [copy] { end: u64; other: u64; } machine scan(row: Row, i: u64) terminates by row.end -| i { transition { i < row.other -> scan(row, i + 1), _ -> {} } }";
+    check(|envelope|::parse_through_check_text(other, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    let exact: @[u8] = "data Row [copy] { end: u64; } machine scan(row: Row, i: u64) requires i <= row.end terminates by row.end - i { transition { i < row.end -> scan(row, i + 1), _ -> {} } }";
+    check(|envelope|::parse_through_check_text(exact, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
 public machine test_lexicographic_rank_calls()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {

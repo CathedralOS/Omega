@@ -293,7 +293,7 @@ machine component(
                                 // Keep the distinction between an exact
                                 // subtraction and a distance clamped to zero.
                                 match {
-                                    distance.rank_upper_field_symbol != 0 && (scl.inner_id != root_id || expression.policy != |numeric|::ARITH_EXACT) ->
+                                    distance.rank_upper_field_symbol != 0 && (scl.inner_id != root_id || (expression.policy != |numeric|::ARITH_EXACT && expression.policy != |numeric|::ARITH_SATURATING)) ->
                                         |lpir|::RankingComponent { .. },
                                     distance.fixed_limit != 0 && expression.policy != |numeric|::ARITH_EXACT && expression.policy != |numeric|::ARITH_SATURATING ->
                                         |lpir|::RankingComponent { .. },
@@ -335,7 +335,7 @@ machine component(
                     |exprs|::ExpressionNode::Member { value } -> {
                         let receiver: u64 = value.receiver.arena_index as u64;
                         let generation: u32 = tables.text.sources[0].generation;
-                        match field == 0 || (!bounded && receiver <= left_slot && generation != 0 && value.receiver.generation == generation && upper.generation == generation
+                        match field == 0 || (receiver <= left_slot && generation != 0 && value.receiver.generation == generation && upper.generation == generation
                                 && cursor.generation == generation) {
                             true -> receiver,
                             false -> 0
@@ -371,7 +371,7 @@ machine component(
     }
 }
 
-// A dynamic upper bound must name a parameter or its built-in length.
+// A dynamic upper bound names a parameter, its length or a u64 field.
 // distance_progress binds the names and Stage 06 verifies their carriers.
 machine clamped_upper(
     tables: @|trees|::SyntaxTreeTables,
@@ -383,7 +383,7 @@ machine clamped_upper(
         id == 0 || id > tables.expressions.nodes.length -> false,
         tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Name -> true,
         tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Member ->
-            id <= typed.member_fields.length && typed.member_fields[id - 1] == 0 && id <= typed.expr_types.length && typed.expr_types[id - 1] == |tside|::TYPE_U64,
+            id <= typed.member_fields.length && id <= typed.expr_types.length && typed.expr_types[id - 1] == |tside|::TYPE_U64,
         _ -> is_integer_literal(tables, handle)
     }
 }
