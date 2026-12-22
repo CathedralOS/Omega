@@ -914,6 +914,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             10 -> case_marker_tail_token()
             11 -> case_end_token(1)
             12 -> field_colon_token()
+            267 -> field_relevance()
+            268 -> field_relevance_end()
             13 -> type_token()
             14 -> type_end_token()
             15 -> case_payload_token()
@@ -1238,6 +1240,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             264 -> incomplete_at_end()
             265 -> incomplete_at_end()
             266 -> incomplete_at_end()
+            267 -> incomplete_at_end()
+            268 -> incomplete_at_end()
             251 -> requirement_failure(source.len, source.len)
             252 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstName, source.len, source.len)
             253 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstColon, source.len, source.len)
@@ -13886,20 +13890,28 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.punctuation {
             OmegaPunctuationKind::Greater -> finish_type_parameter()
             OmegaPunctuationKind::Comma -> finish_type_parameter()
-            OmegaPunctuationKind::Colon -> math_let_typed_static_parameter()
+            OmegaPunctuationKind::Colon -> typed_parameter()
             OmegaPunctuationKind::LeftBracket -> type_property_owner()
             _ -> unsupported_parameter_suffix()
         }
     }
-    machine math_let_typed_static_parameter() {
-        transition self.static_list_owner {
-            OmegaStaticParameterOwner::MathematicalLet -> promote_math_let_static_parameter()
+    // A colon disambiguates a value binder from a type parameter.
+    // Only a mathematical let makes its unprefixed values constant.
+    machine typed_parameter() {
+        transition self.static_parameter_kind {
+            OmegaStaticParameterKind::Type -> value_parameter()
             _ -> unsupported_parameter_suffix()
         }
     }
-    machine promote_math_let_static_parameter() {
-        self.static_parameter_kind = OmegaStaticParameterKind::Const;
-        self.static_parameters[self.static_parameter_count].kind = OmegaStaticParameterKind::Const;
+    machine value_parameter() {
+        transition self.static_list_owner {
+            OmegaStaticParameterOwner::MathematicalLet -> bind_value(OmegaStaticParameterKind::Const)
+            _ -> bind_value(OmegaStaticParameterKind::Value)
+        }
+    }
+    machine bind_value(kind: OmegaStaticParameterKind) {
+        self.static_parameter_kind = kind;
+        self.static_parameters[self.static_parameter_count].kind = kind;
         transition true { true -> begin_static_parameter_type() }
     }
     machine type_property_owner() {
@@ -13995,6 +14007,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaStaticParameterKind::Lifetime -> scan_semantic(155)
             OmegaStaticParameterKind::Type -> scan_semantic(155)
             OmegaStaticParameterKind::Const -> scan_semantic(153)
+            OmegaStaticParameterKind::Value -> scan_semantic(153)
         }
     }
     machine static_parameter_colon() {
@@ -15687,6 +15700,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_field(consumer: OmegaTypeConsumer) {
+        self.field_erased = 0;
         self.type_subject_start = self.member_start;
         self.type_subject_name_start = self.scan.token_start;
         self.type_subject_name_end = self.scan.token_end;
@@ -15696,6 +15710,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine contextual_case_field() {
+        self.field_erased = 0;
         self.type_subject_start = self.case_start;
         self.type_subject_name_start = self.case_keyword.start;
         self.type_subject_name_end = self.case_keyword.end;
@@ -15718,13 +15733,46 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.punctuation {
             OmegaPunctuationKind::Colon -> begin_type()
             OmegaPunctuationKind::Hash -> incomplete_root()
-            OmegaPunctuationKind::LeftBracket -> incomplete_root()
+            OmegaPunctuationKind::LeftBracket -> field_property()
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedDataFieldColon,
                 self.scan.token_start,
                 self.scan.token_end
             )
         }
+    }
+
+    machine field_property() {
+        transition self.field_erased {
+            0 -> scan_field_property(267)
+            _ -> incomplete_root()
+        }
+    }
+    machine field_relevance() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "erased") {
+            1 -> scan_field_property(268)
+            _ -> incomplete_root()
+        }
+    }
+    machine field_relevance_end() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> field_relevance_delimiter()
+            _ -> incomplete_root()
+        }
+    }
+    machine field_relevance_delimiter() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::RightBracket -> mark_erased_field()
+            _ -> incomplete_root()
+        }
+    }
+    machine mark_erased_field() {
+        self.field_erased = 1;
+        transition true { true -> scan_field_property(12) }
+    }
+    machine scan_field_property(purpose: i32) {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(purpose) }
     }
 
     machine begin_type() {
@@ -17897,6 +17945,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_direct_data_field_bounded_row(member_end: i32, next_cursor: i32) {
+        self.data_fields[self.data_field_count].is_erased = self.field_erased;
         self.data_fields[self.data_field_count].identity = self.member_identity;
         self.data_fields[self.data_field_count].name.start =
             self.type_subject_name_start;
@@ -17927,6 +17976,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_case_payload_field_bounded_row(member_end: i32, next_cursor: i32) {
+        self.data_payload_fields[self.data_payload_field_count].is_erased = self.field_erased;
         self.data_payload_fields[self.data_payload_field_count].identity = self.member_identity;
         self.data_payload_fields[self.data_payload_field_count].name.start =
             self.type_subject_name_start;

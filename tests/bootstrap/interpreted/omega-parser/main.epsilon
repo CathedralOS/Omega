@@ -12,6 +12,12 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.check_unit_ownership();
+    self.check_field_relevance("data Page { base: address; proof [erased]: Region; length: u64; } data Result { case Ready(proof [erased]: Region, size: u64); }");
+    self.check_value_binders("data Area<base:address, length:u64> { size:u64; } machine grant<T, n:u64, const width:u64>() {}");
+    self.parser.parse_view("data Page { proof [erased] [erased]: u8; }");
+    self.check_incomplete(27, 28);
+    self.parser.parse_view("data Page { proof [unknown]: u8; }");
+    self.check_incomplete(19, 26);
     self.check_static_value_list("public domain X::Y access Policy<2, [|functions|::id(A::first), |functions|::id(B::second)]>;");
     self.parser.parse_view("trait Bad = Base {machine op reaches <= Clock;}");
     self.check_syntax_refused(37, 39);
@@ -3256,6 +3262,42 @@ machine Main::check_ranking_arguments(@mutable self, source: @[u8]) {
     let argument: i32 = self.parser.call_arguments[rank.first_view_argument + 1];
     self.check_integer_pattern_span(source, argument, "7u64");
     self.check_span_bounds(source, rank.start, rank.end, "terminates by n -> View::Bound(f(n), 7u64)");
+}
+
+machine Main::check_field_relevance(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.data_field_count == 3 && self.parser.data_payload_field_count == 2;
+    assert self.parser.data_fields[0].is_erased == 0;
+    assert self.parser.data_fields[1].is_erased == 1;
+    assert self.parser.data_fields[2].is_erased == 0;
+    assert self.parser.data_payload_fields[0].is_erased == 1;
+    assert self.parser.data_payload_fields[1].is_erased == 0;
+    self.check_type_name(source, self.parser.data_fields[1].type_reference, "Region");
+}
+
+machine Main::check_value_binders(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.static_parameter_count == 5;
+    self.check_static_parameter(source, 0, "base", "address");
+    self.check_static_parameter(source, 1, "length", "u64");
+    self.check_type_binder(source, 2, "T");
+    self.check_static_parameter(source, 3, "n", "u64");
+    self.check_static_parameter(source, 4, "width", "u64");
+    transition self.parser.static_parameters[4].kind {
+        OmegaStaticParameterKind::Const -> value(0)
+        _ -> self.console.exit_process(1)
+    }
+    machine value(index: i32) {
+        transition self.parser.static_parameters[index].kind {
+            OmegaStaticParameterKind::Value -> next(index)
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine next(index: i32) {
+        transition index { 0 -> value(1) 1 -> value(3) _ -> {} }
+    }
 }
 
 machine Main::check_implementation_parameters(@mutable self, source: @[u8]) {

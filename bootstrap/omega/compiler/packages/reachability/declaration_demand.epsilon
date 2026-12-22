@@ -176,6 +176,21 @@ machine OmegaScalarCompiler::demand_push_expr(@mutable self, expr_index: i32) {
     }
 }
 
+// An erased binding still needs ownership and proof checks. Never let
+// parsing an unselected dependency give that binding a runtime slot.
+machine OmegaScalarCompiler::demand_field(@mutable self, source: @[u8], field: OmegaDataFieldSyntax) -> i32 {
+    transition field.is_erased {
+        0 -> runtime()
+        _ -> unsupported()
+    }
+    machine runtime() {
+        self.demand_push_type(field.type_reference);
+        self.demand_drain_stacks(source);
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, field.name.start); return 0; }
+}
+
 machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
     transition true { true -> step() }
     machine step() {
@@ -1037,9 +1052,10 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         }
     }
     machine data_field(index: i32, row: OmegaDataSyntax, offset: i32) {
-        self.demand_push_type(self.parser.data_fields[row.first_field + offset].type_reference);
-        self.demand_drain_stacks(source);
-        transition true { true -> data_fields(index, row, offset + 1) }
+        transition self.demand_field(source, self.parser.data_fields[row.first_field + offset]) {
+            1 -> data_fields(index, row, offset + 1)
+            _ -> 0
+        }
     }
     machine data_cases(index: i32, row: OmegaDataSyntax, offset: i32) {
         transition offset < row.case_count {
@@ -1054,9 +1070,10 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         }
     }
     machine data_case_payload(index: i32, row: OmegaDataSyntax, offset: i32, c: OmegaDataCaseSyntax, p: i32) {
-        self.demand_push_type(self.parser.data_payload_fields[c.first_payload_field + p].type_reference);
-        self.demand_drain_stacks(source);
-        transition true { true -> data_case_payloads(index, row, offset, c, p + 1) }
+        transition self.demand_field(source, self.parser.data_payload_fields[c.first_payload_field + p]) {
+            1 -> data_case_payloads(index, row, offset, c, p + 1)
+            _ -> 0
+        }
     }
     machine data_reqs(index: i32, row: OmegaDataSyntax, offset: i32) {
         transition offset < row.requirement_count {
