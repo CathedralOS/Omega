@@ -1,0 +1,272 @@
+// A checked body uses machine-local indices. Retain only the populated
+// prefixes, and restore those same indices when checking a call or lowering
+// one machine. A scalar-only program has no places, fields or domains.
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/layout/native_record_places.omg as homes;
+use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+
+public data Clauses [copy] {
+    first: u64;
+    count: u64;
+}
+
+public data Span [copy] {
+    parameters: |inputs|::Formals;
+    byte_views: |sets|::PlaceSet;
+    first_place: u64;
+    place_count: u64;
+    first_field: u64;
+    field_count: u64;
+    first_domain: u64;
+    domain_count: u64;
+}
+
+data Place [copy] {
+    first: u16;
+    element: |scalar|::ScalarType;
+    frame: bool8;
+}
+
+data Field [copy] {
+    ty: |scalar|::ScalarType;
+    key: |homes|::FieldKey;
+    source: u16;
+}
+
+// Preserve the previous aggregate storage for 1,024 maximal record layouts.
+// Owners share each pool independently, including empty ranges.
+public data Tables {
+    place_count: u64;
+    places: [Place; 262144];
+    field_count: u64;
+    fields: [Field; 327680];
+    domain_count: u64;
+    domains: [|homes|::Domain; 65536];
+    clause_count: u64;
+    clauses: [|conditions|::Comparison; 65536];
+}
+
+public machine reset(
+    tables: @mutable Tables
+) {
+    tables.place_count = 0;
+    tables.field_count = 0;
+    tables.domain_count = 0;
+    tables.clause_count = 0;
+}
+
+public machine retain(
+    tables: @mutable Tables,
+    layout: @|scalar|::FieldLayout,
+    span: @mutable Span
+) -> bool8 {
+    transition {
+        layout.place_count > layout.first.length || tables.place_count > tables.places.length || layout.place_count > tables.places.length - tables.place_count -> false,
+        layout.field_count > layout.fields.length || tables.field_count > tables.fields.length || layout.field_count > tables.fields.length - tables.field_count -> false,
+        layout.domains.count > layout.domains.rows.length || tables.domain_count > tables.domains.length || layout.domains.count > tables.domains.length - tables.domain_count -> false,
+        _ -> {
+            span.parameters = layout.parameters;
+            span.byte_views = layout.byte_views;
+            span.first_place = tables.place_count;
+            span.place_count = layout.place_count;
+            store_places(@mutable tables.places[tables.place_count..tables.place_count + layout.place_count], layout, layout.place_count);
+            tables.place_count = tables.place_count + layout.place_count;
+            span.first_field = tables.field_count;
+            span.field_count = layout.field_count;
+            store_fields(@mutable tables.fields[tables.field_count..tables.field_count + layout.field_count], layout, layout.field_count);
+            tables.field_count = tables.field_count + layout.field_count;
+            span.first_domain = tables.domain_count;
+            span.domain_count = layout.domains.count;
+            store_domains(@mutable tables.domains[tables.domain_count..tables.domain_count + layout.domains.count], layout, layout.domains.count);
+            tables.domain_count = tables.domain_count + layout.domains.count;
+            true
+        }
+    }
+}
+
+public machine restore(
+    tables: @Tables,
+    span: @Span,
+    layout: @mutable |scalar|::FieldLayout
+) -> bool8 {
+    transition {
+        tables.place_count > tables.places.length || span.first_place > tables.place_count || span.place_count > tables.place_count - span.first_place || span.place_count > layout.first.length -> false,
+        tables.field_count > tables.fields.length || span.first_field > tables.field_count || span.field_count > tables.field_count - span.first_field || span.field_count > layout.fields.length -> false,
+        tables.domain_count > tables.domains.length || span.first_domain > tables.domain_count || span.domain_count > tables.domain_count - span.first_domain || span.domain_count > layout.domains.rows.length -> false,
+        _ -> {
+            layout.parameters = span.parameters;
+            layout.byte_views = span.byte_views;
+            layout.place_count = span.place_count;
+            load_places(@tables.places[span.first_place..span.first_place + span.place_count], layout, span.place_count);
+            layout.field_count = span.field_count;
+            load_fields(@tables.fields[span.first_field..span.first_field + span.field_count], layout, span.field_count);
+            layout.domains.count = span.domain_count;
+            load_domains(@tables.domains[span.first_domain..span.first_domain + span.domain_count], layout, span.domain_count);
+            true
+        }
+    }
+}
+
+machine store_places(
+    rows: @mutable [Place],
+    layout: @|scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.first.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            rows[i].first = layout.first[i];
+            rows[i].element = layout.array_elements[i];
+            rows[i].frame = layout.frame_required[i];
+            store_places(rows, layout, i)
+        }
+    }
+}
+
+machine load_places(
+    rows: @[Place],
+    layout: @mutable |scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.first.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            layout.first[i] = rows[i].first;
+            layout.array_elements[i] = rows[i].element;
+            layout.frame_required[i] = rows[i].frame;
+            load_places(rows, layout, i)
+        }
+    }
+}
+
+machine store_fields(
+    rows: @mutable [Field],
+    layout: @|scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.fields.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            rows[i].ty = layout.fields[i];
+            rows[i].key = layout.field_keys[i];
+            rows[i].source = layout.element_sources[i];
+            store_fields(rows, layout, i)
+        }
+    }
+}
+
+machine load_fields(
+    rows: @[Field],
+    layout: @mutable |scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.fields.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            layout.fields[i] = rows[i].ty;
+            layout.field_keys[i] = rows[i].key;
+            layout.element_sources[i] = rows[i].source;
+            load_fields(rows, layout, i)
+        }
+    }
+}
+
+machine store_domains(
+    rows: @mutable [|homes|::Domain],
+    layout: @|scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.domains.rows.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            rows[i] = layout.domains.rows[i];
+            store_domains(rows, layout, i)
+        }
+    }
+}
+
+machine load_domains(
+    rows: @[|homes|::Domain],
+    layout: @mutable |scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.domains.rows.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            layout.domains.rows[i] = rows[i];
+            load_domains(rows, layout, i)
+        }
+    }
+}
+
+public machine retain_clauses(
+    tables: @mutable Tables,
+    input: @|conditions|::Conditions,
+    span: @mutable Clauses
+) -> bool8 {
+    let first: u64 = tables.clause_count;
+    let count: u64 = input.count;
+    transition {
+        count > input.rows.length || first > tables.clauses.length || count > tables.clauses.length - first -> false,
+        _ -> {
+            copy_clauses(@input.rows[..count], @mutable tables.clauses[first..first + count], count);
+            span.first = first;
+            span.count = count;
+            tables.clause_count = first + count;
+            true
+        }
+    }
+}
+
+public machine restore_clauses(
+    tables: @Tables,
+    span: Clauses,
+    output: @mutable |conditions|::Conditions
+) -> bool8 {
+    let first: u64 = span.first;
+    let count: u64 = span.count;
+    transition {
+        count > output.rows.length || tables.clause_count > tables.clauses.length || first > tables.clause_count || count > tables.clause_count - first -> false,
+        _ -> {
+            copy_clauses(@tables.clauses[first..first + count], @mutable output.rows[..count], count);
+            output.count = count;
+            true
+        }
+    }
+}
+
+machine copy_clauses(
+    source: @[|conditions|::Comparison],
+    destination: @mutable [|conditions|::Comparison],
+    left: u64
+)
+    requires left <= source.length && left <= destination.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            destination[left - 1] = source[left - 1];
+            copy_clauses(source, destination, left - 1)
+        }
+    }
+}

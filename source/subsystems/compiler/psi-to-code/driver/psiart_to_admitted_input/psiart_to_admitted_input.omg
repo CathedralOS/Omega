@@ -1260,7 +1260,7 @@ machine translate_machines(
                 total_ops: op_cursor
             },
         true -> {
-            let machine_summary: |scalar_inspection|::MachineSummary = summary.machines[machine_index];
+            let machine_summary: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(summary, machine_index);
             let machine_param_base: u64 = machine_summary.first_parameter;
             let machine_op_base: u64 = machine_summary.first_operation;
             let machine_op_count: u64 = machine_summary.body.operation_count;

@@ -3,6 +3,7 @@
 // composed canonical `compiler/psi` invariant verifiers.
 
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -1708,7 +1709,8 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
         }
     );
 
-    mutable body: |scalar_body|::ScalarBodyResult = buffers.workspace.state.inspection.summary.machines[0].body;
+    let loaded: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(@buffers.workspace.state.inspection.summary, 0);
+    mutable body: |scalar_body|::ScalarBodyResult = loaded.body;
     body.entry_block = 66;
     require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_MISSING_ENTRY);
     body.entry_block = 1;
