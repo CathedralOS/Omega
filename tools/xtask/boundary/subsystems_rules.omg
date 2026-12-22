@@ -223,7 +223,8 @@ machine rule_allows_second_half(
             ) || |byte_buffers|::slice_equal(package_name, "omega_bignum") || |byte_buffers|::slice_equal(package_name, "source_admission") || |byte_buffers|::slice_equal(
                 package_name,
                 "source_declarations"
-            ) || |byte_buffers|::slice_equal(package_name, "psi_tokens") || |byte_buffers|::slice_equal(package_name, "syntax_trees_text"),
+            ) || |byte_buffers|::slice_equal(package_name, "psi_descriptor_locations") || |byte_buffers|::slice_equal(package_name, "psi_tokens")
+                || |byte_buffers|::slice_equal(package_name, "syntax_trees_text"),
         24u64 ->
             |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
                 package_name,
