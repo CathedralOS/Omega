@@ -38,11 +38,25 @@ public machine intern(
     len: u32,
     node: |tw|::TermNode
 ) -> |tw|::TermOpResult {
+    canonicalize(scratch, cursor, nodes, len, node, len)
+}
+
+// When importing a DAG, unchanged nodes already in the destination can
+// supply their own storage. A handle equal to len requests fresh storage.
+public machine canonicalize(
+    scratch: @mutable [Slot],
+    cursor: @mutable u64,
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    node: |tw|::TermNode,
+    original: u32
+) -> |tw|::TermOpResult {
     let n: u64 = $cursor;
+    let present: bool8 = original < len && (original as u64) < nodes.length && equal(nodes[original as u64], node);
     transition {
         node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT || (len as u64) > nodes.length || n > scratch.length ->
             |tw|::TermOpResult { status: |tw|::KERNEL_ERR_INVALID_HANDLE, next_len: len, .. },
-        scratch.length == 0 || scratch.length >(|lv|::U32_MAX as u64) -> |tw|::term_push(nodes, len, node),
+        scratch.length == 0 || scratch.length >(|lv|::U32_MAX as u64) -> materialize(nodes, len, node, original, present),
         _ -> {
             let bucket: u64 = syntax_hash(node) % scratch.length;
             let head: u32 = scratch[bucket].head;
@@ -57,12 +71,12 @@ public machine intern(
                 false -> {
                     // A full index costs sharing opportunities. Only the term
                     // arena controls how many new terms can be constructed.
-                    let added: |tw|::TermOpResult = |tw|::term_push(nodes, len, node);
+                    let added: |tw|::TermOpResult = materialize(nodes, len, node, original, present);
                     match added.status == |tw|::KERNEL_OK && n < scratch.length && n < (|lv|::U32_MAX as u64) && bucket < (|lv|::U32_MAX as u64) {
                         true -> {
                             scratch[n].previous = head;
                             scratch[n].home = bucket as u32;
-                            scratch[n].handle = len;
+                            scratch[n].handle = added.handle;
                             scratch[bucket].head = (n as u32) + 1;
                             $cursor = n + 1;
                         },
@@ -71,6 +85,24 @@ public machine intern(
                     added
                 }
             }
+        }
+    }
+
+    machine materialize(
+        nodes: @mutable [|tw|::TermNode],
+        len: u32,
+        node: |tw|::TermNode,
+        original: u32,
+        present: bool8
+    ) -> |tw|::TermOpResult {
+        transition present {
+            true -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: original,
+                    next_len: len,
+                    budget: |tw|::budget_default()
+                },
+            false -> |tw|::term_push(nodes, len, node)
         }
     }
 

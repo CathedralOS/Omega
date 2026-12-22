@@ -1,0 +1,105 @@
+use proof_evidence/abstraction.omg;
+use proof_evidence/postorder.omg;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+
+public trait AbstractionTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_dependency_marks_belong_to_one_signature()
+    satisfies AbstractionTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 3];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 1, c1: 1, .. };
+    mutable declarations: [|tw|::Declaration; 2];
+    declarations[0] = |tw|::Declaration { ty: 0, kind: |tw|::DeclarationKind::Ordinary, .. };
+    declarations[1] = |tw|::Declaration {
+        ty: 0,
+        has_body: true,
+        body: 2,
+        kind: |tw|::DeclarationKind::Ordinary,
+        ..
+    };
+    let selected: [u32; 1] = [0];
+    mutable bindings: [|abstraction|::AbsBinding; 2];
+    mutable dependencies: [bool8; 3];
+    mutable marks: [|postorder|::Mark; 3];
+    mutable pending: [|postorder|::Visit; 3];
+    mutable ordered: [|postorder|::Ordered; 3];
+    let valid: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
+        @terms[..],
+        3,
+        @declarations[..],
+        @selected[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable ordered[..],
+        16
+    );
+    let inlined: bool8 = bindings[1].kind == |abstraction|::BINDING_DEFINITION && bindings[1].value == 2;
+    terms[1].payload = 1;
+    let forward: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
+        @terms[..],
+        3,
+        @declarations[..],
+        @selected[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable ordered[..],
+        16
+    );
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: 2, .. };
+    let cycle: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
+        @terms[..],
+        3,
+        @declarations[..],
+        @selected[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable ordered[..],
+        16
+    );
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
+    let short: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
+        @terms[..],
+        3,
+        @declarations[..],
+        @selected[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable ordered[..],
+        1
+    );
+    let independent: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
+        @terms[..],
+        3,
+        @declarations[..],
+        @selected[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable ordered[..],
+        16
+    );
+    match valid.status == |abstraction|::ABS_OK && inlined && forward.status == |abstraction|::ABS_ERR_UNKNOWN_DECL && forward.offending_decl == 1
+            && cycle.status == |abstraction|::ABS_ERR_DUMMY_TERM && cycle.offending_decl == 1 && short.status == |abstraction|::ABS_ERR_BUDGET_EXHAUSTED
+            && independent.status == |abstraction|::ABS_OK && independent.global_count == 1 && bindings[1].kind == |abstraction|::BINDING_GLOBAL
+            && bindings[1].value == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
