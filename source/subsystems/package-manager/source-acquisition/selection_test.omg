@@ -1,3 +1,4 @@
+use {package_manager_source_acquisition_identity}/immutable_resolution.omg as acq_id;
 use selection.omg as sel;
 use source_acquisition.omg as ae;
 
@@ -388,7 +389,7 @@ public machine test_wired_source_acquisition_subpackages()
     mutable oid_hex: [u8; 64];
     oid_hex[0u64] = 48u8;
     // All-zero bytes fails hex decode; 40 ASCII '0' bytes passes.
-    require_true(|ae|::acq_parse_git_oid_status(@oid_hex, 40u64) != 0u64);
+    require_true(|acq_id|::parse_git_object_id(@oid_hex[..40]) in |acq_id|::GitObjectId::Invalid);
     let all_zero_ascii: [u8; 64] = [
         48u8,
         48u8,
@@ -455,8 +456,8 @@ public machine test_wired_source_acquisition_subpackages()
         48u8,
         48u8
     ];
-    require_true(|ae|::acq_parse_git_oid_status(@all_zero_ascii, 40u64) == 0u64);
-    require_true(|ae|::acq_parse_git_oid_status(@all_zero_ascii, 39u64) != 0u64);
+    require_true(|acq_id|::parse_git_object_id(@all_zero_ascii[..40]) in |acq_id|::GitObjectId::Sha1);
+    require_true(|acq_id|::parse_git_object_id(@all_zero_ascii[..39]) in |acq_id|::GitObjectId::Invalid);
 
     // 3. local (transitively reaches local's 5 child subpackages)
     require_true(|ae|::acq_local_capture_worker_count(3u64, 8u64, false) == 3u64);
@@ -589,8 +590,8 @@ public machine test_wired_source_acquisition_subpackages()
     // 26. Unbounded slice-backed facade entrypoints across source-acquisition
     require_true(|ae|::acq_validate_entry_path_slice("packages/subsystems/source-acquisition/captured-tree/main.omg") == 0u64);
     require_true(|ae|::acq_validate_entry_path_slice("packages/../escape.omg") != 0u64);
-    require_true(|ae|::acq_parse_git_oid_status_slice("0123456789abcdef0123456789abcdef01234567") == 0u64);
-    require_true(|ae|::acq_parse_git_oid_status_slice("not-an-oid") != 0u64);
+    require_true(|acq_id|::parse_git_object_id("0123456789abcdef0123456789abcdef01234567") in |acq_id|::GitObjectId::Sha1);
+    require_true(|acq_id|::parse_git_object_id("not-an-oid") in |acq_id|::GitObjectId::Invalid);
     let snap_outcomes: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     require_true(|ae|::acq_resolve_snapshot_parent_plan_slice(@snap_outcomes[..]).dir_syscalls == 7u64);
     require_true(|ae|::acq_git_batch_validate_oid_slice("0123456789abcdef0123456789abcdef01234567"));

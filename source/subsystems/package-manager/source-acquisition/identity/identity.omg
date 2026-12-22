@@ -5,7 +5,6 @@
 // - `immutable_resolution.omg`    — immutable revision resolution
 
 use git_locator_and_lineage.omg as gl;
-use immutable_resolution.omg as ir;
 
 public machine identity_parse_git_locator(
     locator: |gl|::Str64
@@ -23,17 +22,4 @@ public machine identity_normalize_git_lineage_slice(
     locator: @[u8]
 ) -> |gl|::NormalizedGitLineageSpan {
     |gl|::normalize_git_lineage_slice(locator)
-}
-
-public machine identity_parse_git_object_id_slice(
-    hex: @[u8]
-) -> |ir|::GitObjectId {
-    |ir|::parse_git_object_id_slice(hex)
-}
-
-public machine identity_resolution_matches_lineage(
-    res_family: u64,
-    lineage_family: u64
-) -> bool8 {
-    |ir|::resolution_matches_lineage(res_family, lineage_family)
 }

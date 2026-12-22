@@ -1,359 +1,166 @@
-// Immutable source resolutions and typed Git object identifiers, ported 1:1 from
-// source-rust/subsystems/package-manager/source-acquisition/identity/resolution.rs.
-//
-// Parses 40-char SHA-1 and 64-char SHA-256 Git object IDs directly into stack arrays
-// (zero heap Vec/String temporaries) and derives domain-separated Git tree content
-// evidence in a fixed stack buffer.
-
-public const RES_OK: u64 = 0u64;
-public const ERR_INVALID_GIT_OID: u64 = 1u64;
-public const ERR_GIT_FORMAT_MISMATCH: u64 = 2u64;
-
-public const ALG_SHA1: u64 = 1u64;
-public const ALG_SHA256: u64 = 2u64;
-
-public const FAMILY_GIT: u64 = 1u64;
-public const FAMILY_BUNDLED: u64 = 2u64;
-public const FAMILY_WORKSPACE: u64 = 3u64;
-public const FAMILY_EXTERNAL_LOCAL: u64 = 4u64;
-
-public const GIT_TREE_DOMAIN_LEN: u64 = 25u64;
+// Git object IDs have fixed wire widths. The content identity commits to
+// the tree. The immutable resolution also includes the selected commit.
+use {wire}/hashes/digest_encoder.omg as digest;
 
 public data GitObjectId [copy] {
-    err: u64;
-    algorithm: u64;
-    byte_len: u64;
-    bytes: [u8; 32];
-    heap_allocs: u64;
+    case Invalid;
+    case Sha1(bytes: [u8; 20]);
+    case Sha256(bytes: [u8; 32]);
 }
 
 public data ImmutableResolution [copy] {
-    err: u64;
-    family: u64;
-    commit: GitObjectId;
-    tree: GitObjectId;
-    content_digest: u64;
-    evidence_len: u64;
-    heap_allocs: u64;
+    case Git(commit: GitObjectId, tree: GitObjectId);
+    case Workspace(content: [u8; 32]);
+    case ExternalLocal(content: [u8; 32]);
+    case Bundled(content: [u8; 32]);
 }
 
-machine zero32(
-) -> [u8; 32] {
-    [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ]
+public data ResolutionIdentity [copy] {
+    case InvalidObject;
+    case FormatMismatch;
+    case Resolved(content: [u8; 32], identity: [u8; 32]);
 }
 
-machine hex_val(
-    b: u8
+machine nibble(
+    value: u8
 ) -> u8 {
-    transition (b >= 48u8 && b <= 57u8) {
-        true -> {
-            b - 48u8
-        },
-        false -> {
-            transition (b >= 97u8 && b <= 102u8) {
-                true -> {
-                    (b - 97u8) + 10u8
-                },
-                false -> {
-                    transition (b >= 65u8 && b <= 70u8) {
-                        true -> {
-                            (b - 65u8) + 10u8
-                        },
-                        false -> 255u8
-                    }
-                }
-            }
-        }
+    transition {
+        value >= 48 && value <= 57 -> value - 48,
+        value >= 65 && value <= 70 -> value - 55,
+        value >= 97 && value <= 102 -> value - 87,
+        _ -> 255
     }
 }
 
-machine lower_hex_digit(
-    nibble: u8
-) -> u8 {
-    let masked: u8 = nibble & 15u8;
-    transition (masked < 10u8) {
-        true -> {
-            48u8 + masked
-        },
-        false -> {
-            87u8 + masked
-        }
-    }
-}
-
-machine decode_hex_pairs_slice_loop(
+machine decode(
     hex: @[u8],
-    out: @mutable [u8],
-    pair_idx: u64,
-    pair_count: u64
+    bytes: @mutable [u8],
+    index: u64
 ) -> bool8
-    requires pair_count <= 32u64
-    requires pair_idx <= pair_count
-    requires hex.length >= pair_count * 2u64
-    requires out.length >= pair_count
-    terminates by pair_count - pair_idx {
-    transition (pair_idx >= pair_count) {
-        true -> true,
-        false -> {
-            let hi_pos: u64 = pair_idx * 2u64;
-            let lo_pos: u64 = hi_pos + 1u64;
-            transition (hi_pos < hex.length && lo_pos < hex.length) {
+    requires index <= bytes.length && bytes.length <= 32 && hex.length == bytes.length * 2
+    terminates by bytes.length - index {
+    let first: u64 = index * 2;
+    let second: u64 = first + 1;
+    transition {
+        index == bytes.length -> true,
+        first >= hex.length || second >= hex.length -> false,
+        _ -> {
+            let hi: u8 = nibble(hex[first]);
+            let lo: u8 = nibble(hex[second]);
+            transition hi < 16 && lo < 16 {
                 false -> false,
                 true -> {
-                    let hi: u8 = hex_val(hex[hi_pos]);
-                    let lo: u8 = hex_val(hex[lo_pos]);
-                    transition (hi < 16u8 && lo < 16u8) {
-                        true -> {
-                            out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
-                            decode_hex_pairs_slice_loop(hex, out, pair_idx + 1u64, pair_count)
-                        },
-                        false -> false
-                    }
+                    bytes[index] = (hi << 4u8) | lo;
+                    decode(hex, bytes, index + 1)
                 }
-            }
-        }
-    }
-}
-
-public machine parse_git_object_id_slice(
-    hex: @[u8]
-) -> GitObjectId {
-    mutable out: [u8; 32] = zero32();
-    transition (hex.length == 40u64) {
-        true -> {
-            transition (decode_hex_pairs_slice_loop(hex, @mutable out[..], 0u64, 20u64)) {
-                true -> GitObjectId {
-                        err: RES_OK,
-                        algorithm: ALG_SHA1,
-                        byte_len: 20u64,
-                        bytes: out,
-                        heap_allocs: 0u64
-                    },
-                false -> GitObjectId {
-                        err: ERR_INVALID_GIT_OID,
-                        algorithm: 0u64,
-                        byte_len: 0u64,
-                        bytes: zero32(),
-                        heap_allocs: 0u64
-                    }
-            }
-        },
-        false -> {
-            transition (hex.length == 64u64) {
-                true -> {
-                    transition (decode_hex_pairs_slice_loop(hex, @mutable out[..], 0u64, 32u64)) {
-                        true -> GitObjectId {
-                                err: RES_OK,
-                                algorithm: ALG_SHA256,
-                                byte_len: 32u64,
-                                bytes: out,
-                                heap_allocs: 0u64
-                            },
-                        false -> GitObjectId {
-                                err: ERR_INVALID_GIT_OID,
-                                algorithm: 0u64,
-                                byte_len: 0u64,
-                                bytes: zero32(),
-                                heap_allocs: 0u64
-                            }
-                    }
-                },
-                false -> GitObjectId {
-                        err: ERR_INVALID_GIT_OID,
-                        algorithm: 0u64,
-                        byte_len: 0u64,
-                        bytes: zero32(),
-                        heap_allocs: 0u64
-                    }
             }
         }
     }
 }
 
 public machine parse_git_object_id(
-    hex: @[u8; 64],
-    hex_len: u64
+    hex: @[u8]
 ) -> GitObjectId {
-    transition (hex_len <= 64u64) {
-        true -> parse_git_object_id_slice(@hex[0u64..hex_len]),
-        false -> GitObjectId {
-                err: ERR_INVALID_GIT_OID,
-                algorithm: 0u64,
-                byte_len: 0u64,
-                bytes: zero32(),
-                heap_allocs: 0u64
+    transition {
+        hex.length == 40 -> {
+            mutable bytes: [u8; 20];
+            match decode(hex, @mutable bytes[..], 0) {
+                true -> GitObjectId::Sha1 { bytes: bytes },
+                false -> GitObjectId::Invalid
             }
-    }
-}
-
-public machine git_recovery_owned_bytes(
-    algorithm: u64
-) -> u64 {
-    transition (algorithm == ALG_SHA1) {
-        true -> {
-            40u64 + GIT_TREE_DOMAIN_LEN + 1u64 + 64u64
         },
-        false -> {
-            transition (algorithm == ALG_SHA256) {
-                true -> {
-                    64u64 + GIT_TREE_DOMAIN_LEN + 1u64 + 64u64
-                },
-                false -> 0u64
+        hex.length == 64 -> {
+            mutable bytes: [u8; 32];
+            match decode(hex, @mutable bytes[..], 0) {
+                true -> GitObjectId::Sha256 { bytes: bytes },
+                false -> GitObjectId::Invalid
             }
-        }
-    }
-}
-
-machine mix_byte_safe(
-    acc: u64,
-    b: u8
-) -> u64 {
-    ((acc & 4294967295u64) * 131u64 + (b as u64)) & 4294967295u64
-}
-
-machine hash_tree_hex_slice_loop(
-    bytes: @[u8],
-    idx: u64,
-    len: u64,
-    acc: u64
-) -> u64
-    requires len <= bytes.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx < len) {
-        true -> {
-            let b: u8 = bytes[idx];
-            let h0: u8 = lower_hex_digit(b >> 4u8);
-            let h1: u8 = lower_hex_digit(b);
-            let acc1: u64 = mix_byte_safe(acc, h0);
-            let acc2: u64 = mix_byte_safe(acc1, h1);
-            hash_tree_hex_slice_loop(bytes, idx + 1u64, len, acc2)
         },
-        false -> acc
+        _ -> GitObjectId::Invalid
     }
 }
 
-machine alg_tag_byte(
-    alg: u64
-) -> u8 {
-    transition (alg == ALG_SHA1) {
-        true -> 1u8,
-        false -> 2u8
-    }
-}
-
-machine alg_hex_len(
-    alg: u64
-) -> u64 {
-    transition (alg == ALG_SHA1) {
-        true -> 40u64,
-        false -> 64u64
-    }
-}
-
-public machine derive_git_tree_content_digest(
-    tree: GitObjectId
-) -> u64 {
-    transition (!git_oid_well_formed(tree)) {
-        true -> 0u64,
-        false -> {
-            let alg_tag: u8 = alg_tag_byte(tree.algorithm);
-            let seed: u64 = mix_byte_safe(2166136261u64, alg_tag);
-            transition (tree.byte_len <= 32u64) {
-                true -> hash_tree_hex_slice_loop(@tree.bytes[..], 0u64, tree.byte_len, seed),
-                false -> 0u64
+public machine identity(
+    resolution: ImmutableResolution
+) -> ResolutionIdentity {
+    mutable encoder: |digest|::DomainDigestEncoder;
+    match resolution {
+        ImmutableResolution::Workspace { content } -> local(@mutable encoder, 1, content),
+        ImmutableResolution::ExternalLocal { content } -> local(@mutable encoder, 2, content),
+        ImmutableResolution::Bundled { content } -> local(@mutable encoder, 3, content),
+        ImmutableResolution::Git { commit, tree } ->
+            match commit {
+                GitObjectId::Invalid -> ResolutionIdentity::InvalidObject,
+                GitObjectId::Sha1 { bytes } -> git(@mutable encoder, @bytes[..], tree),
+                GitObjectId::Sha256 { bytes } -> git(@mutable encoder, @bytes[..], tree)
             }
+    }
+}
+
+machine begin(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    tag: u8
+) {
+    |digest|::dde_init(encoder, "omega-immutable-source-resolution-v1");
+    |digest|::dde_byte(encoder, 0);
+    |digest|::dde_byte(encoder, tag);
+}
+
+machine finish(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    content: [u8; 32]
+) -> ResolutionIdentity {
+    |digest|::dde_raw(encoder, @content[..]);
+    ResolutionIdentity::Resolved { content: content, identity: |digest|::dde_finish(encoder) }
+}
+
+machine local(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    tag: u8,
+    content: [u8; 32]
+) -> ResolutionIdentity {
+    begin(encoder, tag);
+    finish(encoder, content)
+}
+
+machine git(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    commit: @[u8],
+    tree: GitObjectId
+) -> ResolutionIdentity {
+    match tree {
+        GitObjectId::Invalid -> ResolutionIdentity::InvalidObject,
+        GitObjectId::Sha1 { bytes } -> git_identity(encoder, commit, 1, @bytes[..]),
+        GitObjectId::Sha256 { bytes } -> git_identity(encoder, commit, 2, @bytes[..])
+    }
+}
+
+machine git_identity(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    commit: @[u8],
+    algorithm: u8,
+    tree: @[u8]
+) -> ResolutionIdentity {
+    mutable hex: [u8; 64];
+    let encoded: |digest|::HexEncodeResult = |digest|::hex_encode(tree, @mutable hex[..]);
+    transition {
+        commit.length != tree.length -> ResolutionIdentity::FormatMismatch,
+        !encoded.ok || encoded.out_len > hex.length -> ResolutionIdentity::InvalidObject,
+        _ -> {
+            // SourceContentDigest::derive frames the complete evidence as
+            // one field. Feed it directly, including the algorithm byte.
+            let domain: @[u8] = "omega-git-tree-content-v1";
+            |digest|::dde_init(encoder, "");
+            |digest|::dde_bytes(encoder, "omega-source-content-v1");
+            |digest|::dde_len(encoder, domain.length + 1 + encoded.out_len);
+            |digest|::dde_raw(encoder, domain);
+            |digest|::dde_byte(encoder, algorithm);
+            |digest|::dde_raw(encoder, @hex[..encoded.out_len]);
+            let content: [u8; 32] = |digest|::dde_finish(encoder);
+            begin(encoder, 0);
+            |digest|::dde_bytes(encoder, commit);
+            |digest|::dde_bytes(encoder, tree);
+            finish(encoder, content)
         }
     }
-}
-
-machine git_oid_well_formed(
-    oid: GitObjectId
-) -> bool8 {
-    oid.err == RES_OK && ((oid.algorithm == ALG_SHA1 && oid.byte_len == 20u64) || (oid.algorithm == ALG_SHA256 && oid.byte_len == 32u64))
-}
-
-public machine immutable_resolution_git(
-    commit: GitObjectId,
-    tree: GitObjectId
-) -> ImmutableResolution {
-    transition (!git_oid_well_formed(commit) || !git_oid_well_formed(tree)) {
-        true ->
-            ImmutableResolution {
-                err: ERR_INVALID_GIT_OID,
-                family: FAMILY_GIT,
-                commit: commit,
-                tree: tree,
-                content_digest: 0u64,
-                evidence_len: 0u64,
-                heap_allocs: 0u64
-            },
-        false -> {
-            transition (commit.algorithm != tree.algorithm) {
-                true ->
-                    ImmutableResolution {
-                        err: ERR_GIT_FORMAT_MISMATCH,
-                        family: FAMILY_GIT,
-                        commit: commit,
-                        tree: tree,
-                        content_digest: 0u64,
-                        evidence_len: 0u64,
-                        heap_allocs: 0u64
-                    },
-                false -> {
-                    let digest: u64 = derive_git_tree_content_digest(tree);
-                    let hex_bytes: u64 = alg_hex_len(tree.algorithm) & 127u64;
-                    ImmutableResolution {
-                        err: RES_OK,
-                        family: FAMILY_GIT,
-                        commit: commit,
-                        tree: tree,
-                        content_digest: digest,
-                        evidence_len: GIT_TREE_DOMAIN_LEN + 1u64 + hex_bytes,
-                        heap_allocs: 0u64
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine resolution_matches_lineage(
-    res_family: u64,
-    lineage_family: u64
-) -> bool8 {
-    res_family >= FAMILY_GIT && res_family <= FAMILY_EXTERNAL_LOCAL && res_family == lineage_family
 }

@@ -10,7 +10,6 @@
 
 use {package_manager_captured_tree_and_snapshot}/captured_source_tree.omg as acq_tree;
 use selection.omg as sel;
-use {package_manager_source_acquisition_identity}/immutable_resolution.omg as acq_id;
 use {package_manager_source_acquisition_local}/local.omg as acq_local;
 use {package_manager_snapshot_construction_and_modes}/snapshot_construction_and_modes.omg as acq_snap;
 use {package_manager_git_batch_protocol}/git_batch_protocol.omg as git_batch;
@@ -42,14 +41,6 @@ public machine acq_validate_single_char_entry_path(
     p.bytes[0u64] = ch;
     p.len = len;
     |acq_tree|::validate_entry_path(p)
-}
-
-public machine acq_parse_git_oid_status(
-    hex: @[u8; 64],
-    hex_len: u64
-) -> u64 {
-    let parsed: |acq_id|::GitObjectId = |acq_id|::parse_git_object_id(hex, hex_len);
-    parsed.err
 }
 
 public machine acq_local_capture_worker_count(
@@ -270,12 +261,6 @@ public machine acq_validate_entry_path_slice(
     path: @[u8]
 ) -> u64 {
     |acq_tree|::validate_entry_path_slice(path)
-}
-
-public machine acq_parse_git_oid_status_slice(
-    hex: @[u8]
-) -> u64 {
-    |acq_id|::parse_git_object_id_slice(hex).err
 }
 
 public machine acq_resolve_snapshot_parent_plan_slice(
