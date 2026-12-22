@@ -1,0 +1,52 @@
+// Standalone CLI executable for `xtask check-boundary` Phase X4 parity
+// checks (`--ownership`, default, and evaluated checks).
+
+use main.omg;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_omg_boundary}/host_platform.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "xtask_omg_boundary_cli" };
+    let allowed: [BoundaryServiceReference; 13] = [
+        Build::service::<|process_authority|::ProcessArguments>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_authority|::StandardError>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|program_launch|::ProgramLaunch>(builder),
+        Build::service::<|time_host|::TimeHost>(builder),
+        Build::service::<|virtual_memory|::OsPageMemory>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentRead>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentWrite>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataQuery>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataMutation>(builder),
+        Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|filesystem_authority|::DirectoryEnumeration>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+
+    let boundary_pkg: DependencyDescription = |dependency|::from_source(Source::Path { location: ".." });
+    _ = |dependency|::add(builder, boundary_pkg, @allowed[..]);
+
+    Build::bind(builder, windows_x86_64::ProgramEntry, |main|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |main|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |main|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |main|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |main|::main);
+
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsX86_64Platform>(builder, windows_x86_64);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsArm64Platform>(builder, windows_arm64);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxX86_64Platform>(builder, linux_x86_64);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxArm64Platform>(builder, linux_arm64);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosArm64Platform>(builder, macos_arm64);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosX86_64Platform>(builder, macos_x86_64);
+}

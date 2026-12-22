@@ -1,0 +1,1108 @@
+// Phase X4 Rust audit, lexer, driver-calls, Psi IR, linear-pipeline, and evaluated-stage tests (`AuditSuite::run`).
+
+use byte_buffers.omg;
+use dependencies.omg;
+use driver_calls.omg;
+use evaluated.omg;
+use host_platform.omg;
+use linear_pipeline.omg;
+use paths.omg;
+use psi_ir.omg;
+use representations.omg;
+use runtime.omg;
+use rust_audit.omg;
+use rust_lexer.omg;
+use source_graph.omg;
+use source_pipeline.omg;
+use x4_tests_helpers.omg;
+
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait AuditSuite {
+    machine run()
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |virtual_memory|::OsPageMemory;
+}
+
+public machine run_rust_audit_and_lexer_tests()
+    satisfies AuditSuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let function_text: @[u8] = "pub fn stage<Source: Into<(u8, u8)>>(\n    source: Source,\n) -> Result<(), ()> {}\npub fn joined(a: &[u8], b: Map<K, (V, W)>, c: impl Fn(u8, u8),) {}";
+    let stage_count_matched: bool8 = match |rust_audit|::public_function_parameter_count(function_text, "stage") {
+        |rust_audit|::ParameterCountOutcome::Found { count } -> count == 1u64,
+        |rust_audit|::ParameterCountOutcome::Missing -> false
+    };
+    let joined_count_matched: bool8 = match |rust_audit|::public_function_parameter_count(function_text, "joined") {
+        |rust_audit|::ParameterCountOutcome::Found { count } -> count == 3u64,
+        |rust_audit|::ParameterCountOutcome::Missing -> false
+    };
+    let absent_matched: bool8 = match |rust_audit|::public_function_parameter_count(function_text, "absent") {
+        |rust_audit|::ParameterCountOutcome::Missing -> true,
+        |rust_audit|::ParameterCountOutcome::Found { count as _ } -> false
+    };
+    let prefix_matched: bool8 = match |rust_audit|::public_function_parameter_count(function_text, "stag") {
+        |rust_audit|::ParameterCountOutcome::Missing -> true,
+        |rust_audit|::ParameterCountOutcome::Found { count as _ } -> false
+    };
+    |x4_tests_helpers|::require_true(stage_count_matched && joined_count_matched && absent_matched && prefix_matched);
+
+    let plan_entries: [@[u8]; 2] = [
+        "verify_execution_plan(",
+        "verify_target_operation_plan_with_closed_module("
+    ];
+    let accessors: [@[u8]; 1] = [".working_program_for_validation("];
+    let retired_setters: [@[u8]; 2] = [
+        "with_installed_stack_requirements",
+        "with_installed_entry_execution"
+    ];
+    let calls_matched: bool8 = |rust_audit|::line_calls_any("    native_preparation::verify_execution_plan(plan, target)?;", @plan_entries[..])
+        && |rust_audit|::line_calls_any("let _ = verify_target_operation_plan_with_closed_module(", @plan_entries[..]) && !|rust_audit|::line_calls_any(
+        "    /// (`native_preparation::verify_execution_plan(...)`).",
+        @plan_entries[..]
+    ) && !|rust_audit|::line_calls_any("    native_preparation::prepare_execution_plan(target, evidence)?;", @plan_entries[..]) && |rust_audit|::is_test_source("source-rust/subsystems/compiler/psi-to-code/tests/physical_publication/mod.rs")
+        && |rust_audit|::line_calls_any("        .working_program_for_validation()", @accessors[..]) && !|rust_audit|::line_calls_any(
+        "    /// `working_program_for_validation()` is for validators.",
+        @accessors[..]
+    ) && |rust_audit|::is_test_source("source-rust/subsystems/compiler/tests/executed_fixture_discovery.rs") && !|rust_audit|::is_test_source("source-rust/subsystems/compiler/psi-to-code/driver/driver.rs")
+        && |rust_audit|::line_calls_any("let changed = target.with_installed_stack_requirements(rows)?;", @retired_setters[..]) && |rust_audit|::line_calls_any(
+        "use legacy::with_installed_entry_execution as attach;",
+        @retired_setters[..]
+    ) && !|rust_audit|::line_calls_any("let receipt = bind_installation_authority(program);", @retired_setters[..]);
+    |x4_tests_helpers|::require_true(calls_matched);
+
+    let spelling_matched: bool8 = |rust_audit|::line_has_retired_string_representation_spelling("if symbol.as_str() == \"string\" {") && |rust_audit|::line_has_retired_string_representation_spelling("if name == \"string\" {")
+        && |rust_audit|::line_has_retired_string_representation_spelling("matches!(ty.as_str(table), \"u8\" | \"string\")") && !|rust_audit|::line_has_retired_string_representation_spelling("let label = \"string\";");
+    |x4_tests_helpers|::require_true(spelling_matched);
+}
+
+public machine test_audit_rust_texts()
+    satisfies AuditSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let image_source_file: @[u8] = "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/production.rs";
+    let image_source_text: @[u8] = "use crate::retained_working_program as old;\nuse super::source::{retained_source_validation as audit};\nlet read = TargetStageOutput::working_program_for_validation;\nlet plan = TargetStageOutput::execution_plan;\n";
+    let driver_source_file: @[u8] = "source-rust/subsystems/compiler/psi-to-code/driver/driver.rs";
+    let driver_source_text: @[u8] = "let pair = SemanticEmissionFacts::retain_target_operations;\nuse source_provider_publication::issue_target_provider_demand as forge;\n";
+    let interpreter_source_file: @[u8] = "source-rust/subsystems/interpreter/other.rs";
+    let interpreter_source_text: @[u8] = "fn other() { verify_execution_plan(); }";
+    transition |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list as violations_step_zero } -> {
+            let violations_step_one: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|rust_audit|::audit_rust_file_text(
+                image_source_file,
+                image_source_text,
+                move violations_step_zero
+            ));
+            let violations_step_two: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|rust_audit|::audit_rust_file_text(
+                driver_source_file,
+                driver_source_text,
+                move violations_step_one
+            ));
+            let violations_step_three: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|rust_audit|::audit_rust_file_text(
+                interpreter_source_file,
+                interpreter_source_text,
+                move violations_step_two
+            ));
+            let matched: bool8 = violations_step_three.entries.count == 7u64 && |x4_tests_helpers|::violations_count_matching_both(
+                @violations_step_three,
+                "production.rs:3:",
+                "target-operation working program"
+            ) == 1u64 && |x4_tests_helpers|::violations_count_matching_both(@violations_step_three, "driver.rs:2:", "target provider demand") == 1u64
+                && |x4_tests_helpers|::violations_count_matching(@violations_step_three, "other.rs:1:") == 1u64;
+            |dependencies|::violations_release(move violations_step_three);
+            |x4_tests_helpers|::require_true(matched);
+        }
+    }
+}
+
+public machine test_driver_calls_audit()
+    satisfies AuditSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let skipped_source: @[u8] = "// comment ResolveAndTypeRequest\nlet raw = \"ResolveAndTypeRequest\";\n#[cfg(test)]\nmod tests {\n    fn t() { let _ = judge_terminal_source(); }\n}\n#[cfg(all(unix, test))]\nfn helper_test() { let _ = retain_native_derivation_inputs(); }\n#[cfg(all(test, feature = \"legacy-typed-trees\"))]\nmod legacy_tests {\n    fn fixture() { let _ = TerminalSourceCompilation {}; }\n}\nfn prod() { let _ = 1; }\n";
+    let bad_source: @[u8] = "fn bad() {\n    let _ = judge_terminal_source();\n    let _ = ResolveAndTypeRequest;\n    let _ = retain_native_derivation_inputs();\n}\n#[cfg(any(test, feature = \"legacy-typed-trees\"))]\nmod production_reachable_tests {\n    fn leaked() { let _ = prepare_lower_and_check(); }\n}\n";
+    let non_driver: @[u8] = "source-rust/subsystems/compiler/psi-to-code/helper.rs";
+    let lexer_matched: bool8 = |rust_lexer|::skip_ws_and_comments("  // hi\n  foo", 0u64) == 10u64 && |rust_lexer|::is_ident_start(97u8) && |rust_lexer|::read_ident_end(
+        "foo_bar ",
+        0u64
+    ) == 7u64 && |rust_lexer|::skip_quoted_string("abc\" rest", 0u64) == 4u64 && |driver_calls|::contains_any_watched_symbol(skipped_source);
+    transition |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list as violations_step_zero } -> {
+            let violations_step_one: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|driver_calls|::audit_source_text(
+                non_driver,
+                skipped_source,
+                move violations_step_zero
+            ));
+            let clean_skip: bool8 = violations_step_one.entries.count == 0u64;
+            let violations_step_two: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|driver_calls|::audit_source_text(
+                non_driver,
+                bad_source,
+                move violations_step_one
+            ));
+            let caught_bad: bool8 = violations_step_two.entries.count == 4u64 && |x4_tests_helpers|::violations_count_matching(
+                @violations_step_two,
+                "judge_terminal_source"
+            ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations_step_two, "ResolveAndTypeRequest") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+                @violations_step_two,
+                "retain_native_derivation_inputs"
+            ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations_step_two, "prepare_lower_and_check") == 1u64;
+            |dependencies|::violations_release(move violations_step_two);
+            |x4_tests_helpers|::require_true(lexer_matched && clean_skip && caught_bad);
+        }
+    }
+}
+
+public machine test_psi_ir_audit()
+    satisfies AuditSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let valid_psi_source: @[u8] = "pub struct Psi {\n    pub types: TypeCatalog,\n    pub contracts: ContractTable,\n}\nmod machines;\n";
+    let path_module_psi_source: @[u8] = "pub struct Psi { pub types: TypeCatalog }\n#[path = \"other.rs\"]\npub mod machines;\n";
+    let enum_source: @[u8] = "pub enum CallKind { Direct, Indirect }\n";
+    let psi_fields: [@[u8]; 2] = ["types", "contracts"];
+    let record_fields: [@[u8]; 2] = ["entry", "machines"];
+    let ownership_reexport: @[u8] = "pub use hidden::TerminalModule as Psi;\n";
+    let ownership_tuple_wrapper: @[u8] = "pub struct Psi(pub hidden::TerminalModule);\n";
+    let ownership_missing_field: @[u8] = "pub struct Psi {\n    pub machines: Vec<Machine>,\n}\n";
+    let ownership_nested_struct: @[u8] = "mod hidden {\n    pub struct Psi {\n        pub entry: Entry,\n        pub machines: Vec<Machine>,\n    }\n}\n";
+    let ownership_valid_struct: @[u8] = "pub struct Psi {\n    pub entry: Entry,\n    pub machines: Vec<Machine>,\n}\n";
+    let basic_matched: bool8 = |psi_ir|::has_top_level_pub_struct(valid_psi_source, "Psi", @psi_fields[..]) && |psi_ir|::has_group(
+        valid_psi_source,
+        "types",
+        "TypeCatalog"
+    ) && !|psi_ir|::has_group(valid_psi_source, "missing", "TypeCatalog") && |psi_ir|::has_top_level_pub_enum(enum_source, "CallKind") && |psi_ir|::loads_module(
+        valid_psi_source,
+        "machines.rs"
+    );
+    let ownership_matched: bool8 = !|psi_ir|::has_top_level_pub_struct(ownership_reexport, "Psi", @record_fields[..]) && !|psi_ir|::has_top_level_pub_struct(
+        ownership_tuple_wrapper,
+        "Psi",
+        @record_fields[..]
+    ) && !|psi_ir|::has_top_level_pub_struct(ownership_missing_field, "Psi", @record_fields[..]) && !|psi_ir|::has_top_level_pub_struct(
+        ownership_nested_struct,
+        "Psi",
+        @record_fields[..]
+    ) && |psi_ir|::has_top_level_pub_struct(ownership_valid_struct, "Psi", @record_fields[..]);
+    transition |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list as violations_step_zero } -> {
+            let violations_step_one: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|psi_ir|::check_psi_rs_direct_mods(
+                path_module_psi_source,
+                "source-rust/subsystems/compiler/psi",
+                move violations_step_zero
+            ));
+            let bad_matched: bool8 = violations_step_one.entries.count == 1u64 && |x4_tests_helpers|::violations_count_matching(
+                @violations_step_one,
+                "declare field modules directly"
+            ) == 1u64;
+            |dependencies|::violations_release(move violations_step_one);
+            |x4_tests_helpers|::require_true(basic_matched && ownership_matched && bad_matched);
+        }
+    }
+}
+
+public machine test_linear_pipeline_and_representations()
+    satisfies AuditSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let metadata_initial: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_with_recycled: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(
+            move metadata_initial,
+            "recycled-pkg",
+            "source-rust/subsystems/compiler/_recycling/old"
+        ) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
+            |dependencies|::metadata_release(move failed_metadata);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as metadata_step_zero, package_index as _ } -> move metadata_step_zero
+    };
+    transition |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_with_recycled);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list as violations_step_zero } -> {
+            let violations_step_one: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|linear_pipeline|::violations_in_memory(
+                @metadata_with_recycled,
+                move violations_step_zero
+            ));
+            let linear_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@violations_step_one, "_recycling") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+                @violations_step_one,
+                "streaming frontend boundary has no package"
+            ) == 5u64;
+            let representations_matched: bool8 = match |representations|::violations(@metadata_with_recycled, move violations_step_one) {
+                |dependencies|::ViolationListOutcome::Ok { list as unexpected_matched } -> {
+                    |dependencies|::violations_release(move unexpected_matched);
+                    false
+                },
+                |dependencies|::ViolationListOutcome::Failed { list as failed_representations } -> {
+                    let has_absent: bool8 = |x4_tests_helpers|::violations_count_matching(@failed_representations, "is absent from the workspace") >= 1u64;
+                    |dependencies|::violations_release(move failed_representations);
+                    has_absent
+                }
+            };
+            |dependencies|::metadata_release(move metadata_with_recycled);
+            |x4_tests_helpers|::require_true(linear_matched && representations_matched);
+        }
+    }
+}
+
+public machine test_single_form_entry_and_layout_regressions()
+    satisfies AuditSuite::run
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-x4-entry-layout");
+    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
+
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs",
+        "pub fn select_instructions(program: AbstractOperations) -> SelectedInstructions { loop {} }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/encoding/encode.rs",
+        "pub fn encode(form: BoundFramedMachine) -> Encoded { loop {} }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/validate_encoding.rs",
+        "pub fn validate_optimized_layout_independent_selected_form_encoding(form: Encoded) -> bool { true }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/resolve_layout.rs",
+        "pub fn publish(input: Resolved) -> Image { loop {} }\npub fn publish_function_body(body: Body, layout: Layout) -> Bytes { loop {} }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/layout/layout.rs",
+        "pub fn validate_optimized_resolved_selected_form_layout(input: Resolved) -> bool { true }\n"
+    );
+
+    let clean_entry_violations: |dependencies|::ViolationList = blocks? run_single_form_audit(root_slice);
+    let clean_entry_matched: bool8 = clean_entry_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_entry_violations);
+
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs",
+        "pub fn select_instructions(program: AbstractOperations, extra: ExtraInput) -> SelectedInstructions { loop {} }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/encoding/encode.rs",
+        "pub fn retired_encode(form: BoundFramedMachine) -> Encoded { loop {} }\n"
+    );
+
+    let broken_entry_violations: |dependencies|::ViolationList = blocks? run_single_form_audit(root_slice);
+    let broken_entry_matched: bool8 = broken_entry_violations.entries.count == 2u64 && |x4_tests_helpers|::violations_count_matching_both(
+        @broken_entry_violations,
+        "`select_instructions`",
+        "takes 2 parameters, not 1"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching_both(@broken_entry_violations, "`pub fn encode`", "is not defined here") == 1u64;
+    |dependencies|::violations_release(move broken_entry_violations);
+
+    blocks? seed_valid_stage_markers(root_slice, 0u64, true);
+    blocks? seed_valid_stage_markers(root_slice, 0u64, false);
+    let clean_layout_violations: |dependencies|::ViolationList = blocks? run_layout_audit(root_slice);
+    let clean_layout_matched: bool8 = clean_layout_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_layout_violations);
+
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/source-to-psi/pipeline/bogus-stage/marker.txt", "unexpected");
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/unexpected-stage/marker.txt",
+        "unexpected"
+    );
+    let broken_layout_violations: |dependencies|::ViolationList = blocks? run_layout_audit(root_slice);
+    let broken_layout_matched: bool8 = broken_layout_violations.entries.count == 2u64 && |x4_tests_helpers|::violations_count_matching(
+        @broken_layout_violations,
+        "bogus-stage"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@broken_layout_violations, "unexpected-stage") == 1u64;
+    |dependencies|::violations_release(move broken_layout_violations);
+
+    blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+    |byte_buffers|::buffer_release(move temporary_directory);
+    |x4_tests_helpers|::require_true(clean_entry_matched && broken_entry_matched && clean_layout_matched && broken_layout_matched);
+
+    machine seed_valid_stage_markers(
+        repository_root: @[u8],
+        stage_index: u64,
+        is_psi: bool8
+    )
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        let total: u64 = match is_psi {
+            true -> |paths|::PSI_STAGES_COUNT,
+            false -> |paths|::NATIVE_STAGES_COUNT
+        };
+        transition stage_index < total {
+            false -> {},
+            true -> {
+                let stage_path: @[u8] = match is_psi {
+                    true -> |paths|::psi_stage_at(stage_index),
+                    false -> |paths|::native_stage_at(stage_index)
+                };
+                match |byte_buffers|::buffer_allocate(stage_path.length +| 16u64) {
+                    |byte_buffers|::BufferCreateOutcome::Failed -> {
+                        crash Trap;
+                    },
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                        mutable relative_buffer: |byte_buffers|::DynamicBytes = move buffer;
+                        let wrote_ok: bool8 = |byte_buffers|::buffer_write_joined2(@mutable relative_buffer, stage_path, "/marker.txt");
+                        match wrote_ok {
+                            false -> {
+                                |byte_buffers|::buffer_release(move relative_buffer);
+                                crash Trap;
+                            },
+                            true -> {
+                                let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@relative_buffer.run);
+                                blocks? |x4_tests_helpers|::write_relative_file(
+                                    repository_root,
+                                    @backing_bytes[0..|byte_buffers|::min_u64(relative_buffer.length, backing_bytes.length)],
+                                    "ok"
+                                );
+                                |byte_buffers|::buffer_release(move relative_buffer);
+                                blocks? seed_valid_stage_markers(repository_root, stage_index +| 1u64, is_psi)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_single_form_audit(
+        repository_root: @[u8]
+    ) -> |dependencies|::ViolationList
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_create() {
+            |dependencies|::ViolationCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                |x4_tests_helpers|::require_ok_violations(blocks? |rust_audit|::single_form_entry_violations(repository_root, move list))
+        }
+    }
+
+    machine run_layout_audit(
+        repository_root: @[u8]
+    ) -> |dependencies|::ViolationList
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_create() {
+            |dependencies|::ViolationCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                |x4_tests_helpers|::require_ok_violations(blocks? |linear_pipeline|::layout_violations(repository_root, move list))
+        }
+    }
+}
+
+public machine test_evaluated_pipeline_stages_on_disk()
+    satisfies AuditSuite::run
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-x4-evaluated-stages");
+    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
+
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "build.omg", "machine build(builder: @mutable BuildPlan) {}\n");
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source/subsystems/compiler/psi/build.omg", "machine build(builder: @mutable BuildPlan) {}\n");
+
+    let canonical_root_buffer: |byte_buffers|::DynamicBytes = match blocks? |runtime|::resolve_canonical_root(root_slice) {
+        |byte_buffers|::BufferCreateOutcome::Failed -> {
+            blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+            |byte_buffers|::buffer_release(move temporary_directory);
+            crash Trap;
+        },
+        |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> move buffer
+    };
+    let canonical_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@canonical_root_buffer.run);
+    let canonical_native_slice: @[u8] = @canonical_backing[0..|byte_buffers|::min_u64(canonical_root_buffer.length, canonical_backing.length)];
+    let canonical_slash_buffer: |byte_buffers|::DynamicBytes = normalize_to_forward_slashes(canonical_native_slice);
+    let slash_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@canonical_slash_buffer.run);
+    let canonical_slash_slice: @[u8] = @slash_backing[0..|byte_buffers|::min_u64(canonical_slash_buffer.length, slash_backing.length)];
+
+    let relative_valid_arguments: [@[u8]; 1] = ["source/subsystems/compiler/psi/build.omg"];
+    let relative_valid: bool8 = blocks? expect_entry_valid(canonical_native_slice, canonical_slash_slice, @relative_valid_arguments[..]);
+
+    let absolute_entry_buffer: |byte_buffers|::DynamicBytes = join_absolute_entry_path(canonical_slash_slice, "/source/subsystems/compiler/psi/build.omg");
+    let absolute_entry_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@absolute_entry_buffer.run);
+    let absolute_entry_slice: @[u8] = @absolute_entry_backing[0..|byte_buffers|::min_u64(absolute_entry_buffer.length, absolute_entry_backing.length)];
+    let absolute_valid_arguments: [@[u8]; 1] = [absolute_entry_slice];
+    let absolute_valid: bool8 = blocks? expect_entry_valid(canonical_native_slice, canonical_slash_slice, @absolute_valid_arguments[..]);
+    |byte_buffers|::buffer_release(move absolute_entry_buffer);
+
+    let missing_arguments: [@[u8]; 1] = ["source/subsystems/missing/build.omg"];
+    let missing_rejected: bool8 = blocks? expect_entry_invalid(canonical_native_slice, canonical_slash_slice, @missing_arguments[..], ": path does not exist");
+
+    let non_subsystem_arguments: [@[u8]; 1] = ["build.omg"];
+    let non_subsystem_rejected: bool8 = blocks? expect_entry_invalid(
+        canonical_native_slice,
+        canonical_slash_slice,
+        @non_subsystem_arguments[..],
+        "expected a build.omg under source/subsystems"
+    );
+
+    let batch_arguments: [@[u8]; 8] = [
+        "source/subsystems/compiler/psi/build.omg",
+        "source/subsystems/compiler/psi/build.omg",
+        "--target",
+        "linux_x86_64",
+        "--profile",
+        "ci_profile",
+        "--",
+        "arg\\one\ttwo\nthree\rfour"
+    ];
+    let batch_options: |evaluated|::EvaluatedOptions = parse_options_unwrap(@batch_arguments[..]);
+    let batch_path_buffer: |byte_buffers|::DynamicBytes = match blocks? |evaluated|::create_batch_file_with_tag_in_directory(
+            canonical_native_slice,
+            1u64,
+            canonical_native_slice,
+            @batch_options,
+            1u64
+        ) {
+        |byte_buffers|::BufferCreateOutcome::Failed -> {
+            |evaluated|::options_release(move batch_options);
+            crash Trap;
+        },
+        |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> move buffer
+    };
+    |evaluated|::options_release(move batch_options);
+    let batch_path_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@batch_path_buffer.run);
+    let batch_path_slice: @[u8] = @batch_path_backing[0..|byte_buffers|::min_u64(batch_path_buffer.length, batch_path_backing.length)];
+    let batch_contents_buffer: |byte_buffers|::DynamicBytes = blocks? read_file_unwrap(batch_path_slice);
+    blocks? |x4_tests_helpers|::remove_test_file(batch_path_slice);
+    |byte_buffers|::buffer_release(move batch_path_buffer);
+    let batch_text_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@batch_contents_buffer.run);
+    let batch_text_slice: @[u8] = @batch_text_backing[0..|byte_buffers|::min_u64(batch_contents_buffer.length, batch_text_backing.length)];
+    let batch_matched: bool8 = |x4_tests_helpers|::bytes_contain(batch_text_slice, "source/subsystems/compiler/psi/build.omg\n--root\n") && |x4_tests_helpers|::bytes_contain(
+        batch_text_slice,
+        "--target\nlinux_x86_64\n"
+    ) && |x4_tests_helpers|::bytes_contain(batch_text_slice, "--profile\nci_profile\n") && |x4_tests_helpers|::bytes_contain(
+        batch_text_slice,
+        "--\narg\\\\one\\ttwo\\nthree\\rfour\n"
+    );
+    |byte_buffers|::buffer_release(move batch_contents_buffer);
+
+    let single_options: |evaluated|::EvaluatedOptions = parse_options_unwrap(@relative_valid_arguments[..]);
+    let clean_audit_tsv: @[u8] = "TARGETS\t1\nTARGET\tsource/subsystems/compiler/psi/build.omg\nSUBJECT_BEGIN\t0\tsource/subsystems/compiler/psi/build.omg\nTARGET_BEGIN\tsource/subsystems/compiler/psi/build.omg\tlinux_x86_64\nCLOSURE_BEGIN\tmain\nNODE\t0\t0\tsource/subsystems/compiler/psi\t1\tcompiler_psi\nNODE\t1\t0\tsource/subsystems/compiler/foundation\t1\tcompiler_foundation\nEDGE\t0\t1\t1\tproduct\nCLOSURE_END\nTARGET_END\nSUBJECT_END\t0\nENTRY_END\t0\t0\n";
+    let clean_finish_matched: bool8 = check_tsv_and_finish(@single_options, clean_audit_tsv);
+
+    let forbidden_edge_tsv: @[u8] = "TARGETS\t1\nTARGET\tsource/subsystems/compiler/psi/build.omg\nSUBJECT_BEGIN\t0\tsource/subsystems/compiler/psi/build.omg\nTARGET_BEGIN\tsource/subsystems/compiler/psi/build.omg\tlinux_x86_64\nCLOSURE_BEGIN\tmain\nNODE\t0\t0\tsource/subsystems/compiler/psi\t1\tcompiler_psi\nNODE\t1\t0\tsource/subsystems/compiler/source-to-psi\t1\tomega_source_to_psi\nEDGE\t0\t1\t1\tproduct\nCLOSURE_END\nTARGET_END\nSUBJECT_END\t0\nENTRY_END\t0\t0\n";
+    let forbidden_edge_matched: bool8 = check_tsv_produces_violation(@single_options, forbidden_edge_tsv, "source/subsystems/compiler/source-to-psi");
+    |evaluated|::options_release(move single_options);
+
+    |byte_buffers|::buffer_release(move canonical_slash_buffer);
+    |byte_buffers|::buffer_release(move canonical_root_buffer);
+    blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+    |byte_buffers|::buffer_release(move temporary_directory);
+    |x4_tests_helpers|::require_true(relative_valid && absolute_valid && missing_rejected && non_subsystem_rejected && batch_matched && clean_finish_matched
+        && forbidden_edge_matched);
+
+    machine parse_options_unwrap(
+        arguments: @[@[u8]]
+    ) -> |evaluated|::EvaluatedOptions
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        transition |evaluated|::options_parse_slice(arguments) {
+            |evaluated|::OptionsParseOutcome::Ok { options } -> move options,
+            |evaluated|::OptionsParseOutcome::Error { message } -> {
+                match move message {
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer),
+                    |byte_buffers|::BufferCreateOutcome::Failed -> {}
+                };
+                crash Trap;
+            }
+        }
+    }
+
+    machine read_file_unwrap(
+        file_path: @[u8]
+    ) -> |byte_buffers|::DynamicBytes
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |byte_buffers|::buffer_allocate(1024u64) {
+            |byte_buffers|::BufferCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |byte_buffers|::BufferCreateOutcome::Ok { buffer } ->
+                match blocks? |runtime|::read_file_exact(file_path, move buffer) {
+                    |runtime|::FileReadOutcome::Failed { contents } -> {
+                        |byte_buffers|::buffer_release(move contents);
+                        crash Trap;
+                    },
+                    |runtime|::FileReadOutcome::Ok { contents } -> move contents
+                }
+        }
+    }
+
+    machine normalize_to_forward_slashes(
+        path: @[u8]
+    ) -> |byte_buffers|::DynamicBytes
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        transition |byte_buffers|::buffer_allocate(path.length +| 4u64) {
+            |byte_buffers|::BufferCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                mutable output_buffer: |byte_buffers|::DynamicBytes = move buffer;
+                let normalized_ok: bool8 = |evaluated|::normalize_canonical_forward_slashes(path, @mutable output_buffer);
+                match normalized_ok {
+                    true -> move output_buffer,
+                    false -> {
+                        |byte_buffers|::buffer_release(move output_buffer);
+                        crash Trap;
+                    }
+                }
+            }
+        }
+    }
+
+    machine join_absolute_entry_path(
+        canonical_root_slash: @[u8],
+        relative_suffix: @[u8]
+    ) -> |byte_buffers|::DynamicBytes
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        transition |byte_buffers|::buffer_allocate(canonical_root_slash.length +| relative_suffix.length +| 4u64) {
+            |byte_buffers|::BufferCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                mutable joined_buffer: |byte_buffers|::DynamicBytes = move buffer;
+                match |byte_buffers|::buffer_write_joined2(@mutable joined_buffer, canonical_root_slash, relative_suffix) {
+                    true -> move joined_buffer,
+                    false -> {
+                        |byte_buffers|::buffer_release(move joined_buffer);
+                        crash Trap;
+                    }
+                }
+            }
+        }
+    }
+
+    machine expect_entry_valid(
+        canonical_root_native: @[u8],
+        canonical_root_slash: @[u8],
+        arguments: @[@[u8]]
+    ) -> bool8
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        let parsed_options: |evaluated|::EvaluatedOptions = parse_options_unwrap(arguments);
+        let outcome: |evaluated|::EntryValidationOutcome = blocks? |evaluated|::validate_entry_paths(
+            canonical_root_native,
+            canonical_root_slash,
+            @parsed_options
+        );
+        |evaluated|::options_release(move parsed_options);
+        transition move outcome {
+            |evaluated|::EntryValidationOutcome::Valid -> true,
+            |evaluated|::EntryValidationOutcome::Invalid { message } -> {
+                |byte_buffers|::buffer_release(move message);
+                false
+            },
+            |evaluated|::EntryValidationOutcome::Failed -> false
+        }
+    }
+
+    machine expect_entry_invalid(
+        canonical_root_native: @[u8],
+        canonical_root_slash: @[u8],
+        arguments: @[@[u8]],
+        expected_substring: @[u8]
+    ) -> bool8
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        let parsed_options: |evaluated|::EvaluatedOptions = parse_options_unwrap(arguments);
+        let outcome: |evaluated|::EntryValidationOutcome = blocks? |evaluated|::validate_entry_paths(
+            canonical_root_native,
+            canonical_root_slash,
+            @parsed_options
+        );
+        |evaluated|::options_release(move parsed_options);
+        transition move outcome {
+            |evaluated|::EntryValidationOutcome::Valid -> false,
+            |evaluated|::EntryValidationOutcome::Failed -> false,
+            |evaluated|::EntryValidationOutcome::Invalid { message } -> {
+                let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@message.run);
+                let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(message.length, backing_bytes.length)];
+                let matched: bool8 = |x4_tests_helpers|::bytes_contain(slice, expected_substring);
+                |byte_buffers|::buffer_release(move message);
+                matched
+            }
+        }
+    }
+
+    machine check_tsv_and_finish(
+        options: @|evaluated|::EvaluatedOptions,
+        tsv_bytes: @[u8]
+    ) -> bool8
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_create() {
+            |dependencies|::ViolationCreateOutcome::Failed -> false,
+            |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                match |evaluated|::process_tsv_output(tsv_bytes, options, 0u64, 0u64, 0u64, move list) {
+                    |evaluated|::BatchParseResult::Completed { reused_total, target_count, violations } -> {
+                        let is_empty: bool8 = violations.entries.count == 0u64;
+                        let exit_code: u64 = |evaluated|::finish_evaluated_audit(1u64, target_count, reused_total, move violations);
+                        is_empty && exit_code == 0u64
+                    },
+                    |evaluated|::BatchParseResult::ResetAndContinue { next_entry_index as _, reused_total as _, target_count as _, violations } -> {
+                        |dependencies|::violations_release(move violations);
+                        false
+                    },
+                    |evaluated|::BatchParseResult::OperationalError { message, violations } -> {
+                        |dependencies|::violations_release(move violations);
+                        match move message {
+                            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer),
+                            |byte_buffers|::BufferCreateOutcome::Failed -> {}
+                        };
+                        false
+                    }
+                }
+        }
+    }
+
+    machine check_tsv_produces_violation(
+        options: @|evaluated|::EvaluatedOptions,
+        tsv_bytes: @[u8],
+        expected_substring: @[u8]
+    ) -> bool8
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_create() {
+            |dependencies|::ViolationCreateOutcome::Failed -> false,
+            |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                match |evaluated|::process_tsv_output(tsv_bytes, options, 0u64, 0u64, 0u64, move list) {
+                    |evaluated|::BatchParseResult::Completed { reused_total as _, target_count as _, violations } -> {
+                        let matched: bool8 = violations.entries.count >= 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, expected_substring) >= 1u64;
+                        |dependencies|::violations_release(move violations);
+                        matched
+                    },
+                    |evaluated|::BatchParseResult::ResetAndContinue { next_entry_index as _, reused_total as _, target_count as _, violations } -> {
+                        |dependencies|::violations_release(move violations);
+                        false
+                    },
+                    |evaluated|::BatchParseResult::OperationalError { message, violations } -> {
+                        |dependencies|::violations_release(move violations);
+                        match move message {
+                            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer),
+                            |byte_buffers|::BufferCreateOutcome::Failed -> {}
+                        };
+                        false
+                    }
+                }
+        }
+    }
+}
+
+public machine test_image_production_replay_gateways_on_disk()
+    satisfies AuditSuite::run
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-image-replay-boundary");
+    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
+
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/Cargo.toml", "[package]\nname=\"c\"\n");
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/interpreter/Cargo.toml", "[package]\nname=\"i\"\n");
+    let missing_directory_list: |dependencies|::ViolationList = blocks? run_rust_audit_disk(root_slice);
+    let missing_directory_matched: bool8 = |x4_tests_helpers|::violations_count_matching(
+        @missing_directory_list,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image: implementation directory is missing"
+    ) == 1u64;
+    |dependencies|::violations_release(move missing_directory_list);
+
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/_recycling/parked.rs",
+        "crate::retained_working_program::target_operations(original);\noriginal.execution_plan();\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/package-manager/review/evidence/src/projection.rs",
+        "let recalculate = AcceptedTerminalSource::publish_package_review_numeric_requirements;\nlet pair = SemanticEmissionFacts::retain_target_operations;\nlet read = RetainedTargetOperations::target_for_correspondence;\nlet retained = ObjectArtifact::retained_target_operations;\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs",
+        "current.working_program_for_validation();\ncurrent.execution_plan();\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/driver/driver.rs",
+        "let pair = SemanticEmissionFacts::retain_target_operations;\nuse source_provider_publication::issue_target_provider_demand as forge;\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/lib.rs",
+        "mod retained_working_program;\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/function_fragments.rs",
+        "pub(super) mod retained_source_validation;\nfn produce() { crate::retained_working_program::target_operations(input); }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/production.rs",
+        "use crate::retained_working_program as old;\nuse super::source::{retained_source_validation as audit};\nlet read = TargetStageOutput::working_program_for_validation;\nlet plan = TargetStageOutput::execution_plan;\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/another_producer.rs",
+        "mod retained_working_program;\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/replay/validation.rs",
+        "crate::retained_working_program::target_operations(input);\ncurrent.execution_plan();\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/source/retained_source_validation.rs",
+        "use crate::retained_working_program as retained;\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/validation/validation.rs",
+        "source::retained_source_validation::admit(input)?;\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/replay/validation.rs_extra.rs",
+        "crate::retained_working_program::target_operations(input);\ncurrent.execution_plan();\n"
+    );
+
+    let full_violations: |dependencies|::ViolationList = blocks? run_rust_audit_disk(root_slice);
+    blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+    |byte_buffers|::buffer_release(move temporary_directory);
+
+    let expected_sites: bool8 = full_violations.entries.count == 19u64 && |x4_tests_helpers|::violations_count_matching(
+        @full_violations,
+        "image-emission/src/lib.rs:1:"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@full_violations, "function_fragments.rs:1:") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @full_violations,
+        "function_fragments.rs:2:"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@full_violations, "retained_source_validation.rs:1:") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @full_violations,
+        "production.rs:"
+    ) == 4u64 && |x4_tests_helpers|::violations_count_matching(@full_violations, "production.rs:3:") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @full_violations,
+        "production.rs:4:"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@full_violations, "another_producer.rs:1:") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @full_violations,
+        "function_fragments/replay/validation.rs:1:"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@full_violations, "function_fragments/replay/validation.rs:2:") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @full_violations,
+        "validation.rs_extra.rs:1:"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@full_violations, "validation.rs_extra.rs:2:") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @full_violations,
+        "projection.rs:"
+    ) == 4u64 && |x4_tests_helpers|::violations_count_matching(@full_violations, "psi-to-code/driver/driver.rs:") == 2u64 && |x4_tests_helpers|::violations_count_matching_both(
+        @full_violations,
+        "psi-to-code/driver/driver.rs:2:",
+        "target provider demand"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@full_violations, "verify_published_objects.rs") == 0u64 && |x4_tests_helpers|::violations_count_matching(
+        @full_violations,
+        "validation/validation.rs"
+    ) == 0u64 && |x4_tests_helpers|::violations_count_matching(@full_violations, "_recycling") == 0u64;
+    |dependencies|::violations_release(move full_violations);
+    |x4_tests_helpers|::require_true(missing_directory_matched && expected_sites);
+
+    machine run_rust_audit_disk(
+        repository_root: @[u8]
+    ) -> |dependencies|::ViolationList
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_create() {
+            |dependencies|::ViolationCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                |x4_tests_helpers|::require_ok_violations(blocks? |rust_audit|::source_rust_audit_violations(repository_root, move list))
+        }
+    }
+}
+
+public machine test_unreadable_production_source_reported_by_both_audits()
+    satisfies AuditSuite::run
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-boundary-reads");
+    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
+
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/build/Cargo.toml", "[package]\nname=\"b\"\n");
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/package-manager/Cargo.toml", "[package]\nname=\"pm\"\n");
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/source-to-psi/Cargo.toml", "[package]\nname=\"sd\"\n");
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/psi-to-code/Cargo.toml", "[package]\nname=\"nd\"\n");
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/input.rs", "fn valid() {}\n");
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/interpreter/clean.rs", "fn clean() {}\n");
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/placeholder.rs",
+        "fn placeholder() {}\n"
+    );
+
+    let clean_calls: |dependencies|::ViolationList = blocks? run_driver_calls_disk(root_slice);
+    let clean_audit: |dependencies|::ViolationList = blocks? run_spelling_audit_disk(root_slice);
+    let initially_clean: bool8 = clean_calls.entries.count == 0u64 && clean_audit.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_calls);
+    |dependencies|::violations_release(move clean_audit);
+
+    let invalid_utf8_bytes: [u8; 1] = [255u8];
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/input.rs", @invalid_utf8_bytes[..]);
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/interpreter/other.rs", "fn other() { judge_terminal_source(); }\n");
+
+    let bad_calls: |dependencies|::ViolationList = blocks? run_driver_calls_disk(root_slice);
+    let bad_audit: |dependencies|::ViolationList = blocks? run_spelling_audit_disk(root_slice);
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "outside-audit/other.rs", "fn other() { judge_terminal_source(); }\n");
+    match |byte_buffers|::buffer_allocate(1024u64) {
+        |byte_buffers|::BufferCreateOutcome::Failed -> {
+            |dependencies|::violations_release(move bad_calls);
+            |dependencies|::violations_release(move bad_audit);
+            blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+            |byte_buffers|::buffer_release(move temporary_directory);
+            crash Trap;
+        },
+        |byte_buffers|::BufferCreateOutcome::Ok { buffer as interpreter_directory_initial } ->
+            match |byte_buffers|::path_join_to_buffer(
+                    move interpreter_directory_initial,
+                    root_slice,
+                    "source-rust/subsystems/interpreter",
+                    |host_platform|::HostPlatform::is_windows()
+                ) {
+                |byte_buffers|::BufferReuseOutcome::Failed { buffer as failed_interpreter_buffer } -> {
+                    |byte_buffers|::buffer_release(move failed_interpreter_buffer);
+                    |dependencies|::violations_release(move bad_calls);
+                    |dependencies|::violations_release(move bad_audit);
+                    blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+                    |byte_buffers|::buffer_release(move temporary_directory);
+                    crash Trap;
+                },
+                |byte_buffers|::BufferReuseOutcome::Ok { buffer as interpreter_directory_buffer } -> {
+                    let interpreter_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@interpreter_directory_buffer.run);
+                    let interpreter_slice: @[u8] = @interpreter_backing[0..|byte_buffers|::min_u64(interpreter_directory_buffer.length, interpreter_backing.length)];
+                    blocks? |x4_tests_helpers|::remove_test_directory_all(interpreter_slice);
+                    |byte_buffers|::buffer_release(move interpreter_directory_buffer);
+                }
+            }
+    };
+    let missing_owner_audit: |dependencies|::ViolationList = blocks? run_spelling_audit_disk(root_slice);
+    blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+    |byte_buffers|::buffer_release(move temporary_directory);
+
+    let missing_hit: bool8 = |x4_tests_helpers|::violations_count_matching(@missing_owner_audit, "source-rust/subsystems/interpreter") >= 1u64;
+    match missing_hit {
+        false -> {
+            |dependencies|::violations_release(move bad_calls);
+            |dependencies|::violations_release(move bad_audit);
+            |dependencies|::violations_release(move missing_owner_audit);
+            crash Abort;
+        },
+        true -> {}
+    };
+    let checks_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@bad_calls, "source-rust/subsystems/compiler/input.rs") >= 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@bad_calls, "other.rs:", "judge_terminal_source") >= 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @bad_audit,
+        "source-rust/subsystems/compiler/input.rs"
+    ) >= 1u64 && missing_hit;
+    |dependencies|::violations_release(move bad_calls);
+    |dependencies|::violations_release(move bad_audit);
+    |dependencies|::violations_release(move missing_owner_audit);
+    |x4_tests_helpers|::require_true(initially_clean && checks_matched);
+
+    machine run_driver_calls_disk(
+        repository_root: @[u8]
+    ) -> |dependencies|::ViolationList
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_create() {
+            |dependencies|::ViolationCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                |x4_tests_helpers|::require_ok_violations(blocks? |driver_calls|::violations(repository_root, move list))
+        }
+    }
+
+    machine run_spelling_audit_disk(
+        repository_root: @[u8]
+    ) -> |dependencies|::ViolationList
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_create() {
+            |dependencies|::ViolationCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                |x4_tests_helpers|::require_ok_violations(blocks? |rust_audit|::representation_spelling_violations(repository_root, move list))
+        }
+    }
+}
+
+public machine test_source_pipeline_canonical_root_layout_regression()
+    satisfies AuditSuite::run
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-x4-source-pipeline-verbatim");
+    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
+
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/psi-to-code/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"compiler_psi_to_code\" }; }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/psi-to-code/pipeline/00_admit/unexpected-stage/build.omg",
+        "machine build(builder: @mutable BuildPlan) {}\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/psi-to-code/pipeline/99_unexpected_phase/build.omg",
+        "machine build(builder: @mutable BuildPlan) {}\n"
+    );
+
+    let canonical_root_buffer: |byte_buffers|::DynamicBytes = match blocks? |runtime|::resolve_canonical_root(root_slice) {
+        |byte_buffers|::BufferCreateOutcome::Failed -> {
+            blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+            |byte_buffers|::buffer_release(move temporary_directory);
+            crash Trap;
+        },
+        |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> move buffer
+    };
+    let canonical_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@canonical_root_buffer.run);
+    let canonical_native_slice: @[u8] = @canonical_backing[0..|byte_buffers|::min_u64(canonical_root_buffer.length, canonical_backing.length)];
+
+    let layout_violations: |dependencies|::ViolationList = blocks? run_source_pipeline_check(canonical_native_slice);
+    let matched_unexpected_stage: bool8 = |x4_tests_helpers|::violations_count_matching(
+        @layout_violations,
+        "source/subsystems/compiler/psi-to-code/pipeline/00_admit/unexpected-stage: undeclared stage directory"
+    ) == 1u64;
+    let matched_unexpected_phase: bool8 = |x4_tests_helpers|::violations_count_matching(
+        @layout_violations,
+        "source/subsystems/compiler/psi-to-code/pipeline/99_unexpected_phase: undeclared pipeline phase directory"
+    ) == 1u64;
+
+    |dependencies|::violations_release(move layout_violations);
+    |byte_buffers|::buffer_release(move canonical_root_buffer);
+    blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+    |byte_buffers|::buffer_release(move temporary_directory);
+    |x4_tests_helpers|::require_true(matched_unexpected_stage && matched_unexpected_phase);
+
+    machine run_source_pipeline_check(
+        repository_root: @[u8]
+    ) -> |dependencies|::ViolationList
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_create() {
+            |dependencies|::ViolationCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                match |source_graph|::source_graph_create_sized(4u64, 4u64, 4u64) {
+                    |source_graph|::SourceGraphCreateOutcome::Failed -> {
+                        |dependencies|::violations_release(move list);
+                        crash Trap;
+                    },
+                    |source_graph|::SourceGraphCreateOutcome::Ok { graph } -> {
+                        let outcome: |dependencies|::ViolationListOutcome = blocks? |source_pipeline|::check(repository_root, @graph, move list);
+                        |source_graph|::source_graph_release(move graph);
+                        |x4_tests_helpers|::require_ok_violations(outcome)
+                    }
+                }
+        }
+    }
+}

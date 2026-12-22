@@ -1,0 +1,2003 @@
+// Rust implementation audits: single-form stage entries, retired string
+// representation spelling, retired installation setters, and stage-scoped calls.
+// Mirrors `tools/xtask/src/boundary/rust_audit.rs`.
+
+use byte_buffers.omg;
+use dependencies.omg;
+use host_platform.omg;
+use runtime.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+data RustFileStepOutcome {
+    succeeded: bool8;
+    file_text: |byte_buffers|::DynamicBytes;
+    violations: |dependencies|::ViolationList;
+}
+
+public machine is_test_source(
+    relative: @[u8]
+) -> bool8
+    reaches none {
+    let last_span: |runtime|::TextSpan = |runtime|::path_last_component_span(relative);
+    let last_name: @[u8] = @relative[last_span.offset..(last_span.offset + last_span.length)];
+    contains_bytes(relative, "/tests/") || |byte_buffers|::slice_equal(last_name, "tests.rs")
+}
+
+public machine line_calls_any(
+    line: @[u8],
+    entries: @[@[u8]]
+) -> bool8
+    reaches none {
+    let lead_span: |runtime|::TextSpan = trim_leading_whitespace_span(line);
+    let trimmed: @[u8] = @line[lead_span.offset..(lead_span.offset + lead_span.length)];
+    transition |byte_buffers|::starts_with(trimmed, "//") {
+        true -> false,
+        false -> any_needle(trimmed, entries, 0u64)
+    }
+
+    machine any_needle(
+        haystack: @[u8],
+        entries: @[@[u8]],
+        index: u64
+    ) -> bool8
+        requires index <= entries.length
+        reaches none
+        terminates by entries.length - index {
+        transition index < entries.length {
+            false -> false,
+            true ->
+                match contains_bytes(haystack, entries[index]) {
+                    true -> true,
+                    false -> any_needle(haystack, entries, index + 1u64)
+                }
+        }
+    }
+}
+
+public machine line_has_retired_string_representation_spelling(
+    line: @[u8]
+) -> bool8
+    reaches none {
+    transition contains_bytes(line, "\"string\"") {
+        false -> false,
+        true -> {
+            let has_name_comparison: bool8 = contains_compact(line, "name==\"string\"") || contains_compact(line, "name!=\"string\"") || contains_compact(
+                line,
+                "\"string\"==name"
+            ) || contains_compact(line, "\"string\"!=name");
+            let has_as_str_comparison: bool8 = (contains_compact(line, ")==\"string\"") || contains_compact(line, ")!=\"string\"") || contains_compact(
+                line,
+                "\"string\"=="
+            ) || contains_compact(line, "\"string\"!=")) && contains_compact(line, ".as_str(");
+            let has_matches: bool8 = contains_compact(line, "matches!(") && contains_compact(line, ".as_str(") && contains_compact(line, "\"string\"");
+            has_name_comparison || has_as_str_comparison || has_matches
+        }
+    }
+
+    // Matches `needle` (assumed non-whitespace) against `line` while ignoring ASCII whitespace in `line`.
+    machine contains_compact(
+        line: @[u8],
+        needle: @[u8]
+    ) -> bool8
+        reaches none {
+        transition needle.length == 0u64 {
+            true -> true,
+            false -> try_start(line, needle, 0u64)
+        }
+
+        machine try_start(
+            line: @[u8],
+            needle: @[u8],
+            match_start_offset: u64
+        ) -> bool8
+            requires match_start_offset <= line.length
+            reaches none
+            terminates by line.length - match_start_offset {
+            transition match_start_offset < line.length {
+                false -> false,
+                true ->
+                    match is_ascii_whitespace(line[match_start_offset]) {
+                        true -> try_start(line, needle, match_start_offset + 1u64),
+                        false ->
+                            match match_at(line, match_start_offset, needle, 0u64) {
+                                true -> true,
+                                false -> try_start(line, needle, match_start_offset + 1u64)
+                            }
+                    }
+            }
+        }
+
+        machine match_at(
+            line: @[u8],
+            line_offset: u64,
+            needle: @[u8],
+            needle_offset: u64
+        ) -> bool8
+            requires line_offset <= line.length && needle_offset <= needle.length
+            reaches none
+            terminates by line.length - line_offset {
+            transition needle_offset == needle.length {
+                true -> true,
+                false ->
+                    match line_offset < line.length {
+                        false -> false,
+                        true ->
+                            match is_ascii_whitespace(line[line_offset]) {
+                                true -> match_at(line, line_offset + 1u64, needle, needle_offset),
+                                false ->
+                                    match line[line_offset] == needle[needle_offset] {
+                                        true -> match_at(line, line_offset + 1u64, needle, needle_offset + 1u64),
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public data ParameterCountOutcome [copy] {
+    case Found(count: u64);
+    case Missing;
+}
+
+// Counts top-level comma-separated parameters of `pub fn <name>(...)` without allocations.
+public machine public_function_parameter_count(
+    text: @[u8],
+    name: @[u8]
+) -> ParameterCountOutcome
+    reaches none
+    terminates? {
+    let prefix: @[u8] = "pub fn ";
+    find_signature(text, prefix, name, 0u64)
+
+    machine find_signature(
+        text: @[u8],
+        prefix: @[u8],
+        name: @[u8],
+        position: u64
+    ) -> ParameterCountOutcome
+        requires position <= text.length
+        reaches none
+        terminates? {
+        transition prefix.length < text.length && position < text.length - prefix.length {
+            false -> ParameterCountOutcome::Missing,
+            true -> {
+                let prefix_end: u64 = position + prefix.length;
+                match name.length < text.length {
+                    false -> ParameterCountOutcome::Missing,
+                    true ->
+                        match prefix_end < text.length - name.length {
+                            false -> ParameterCountOutcome::Missing,
+                            true -> {
+                                let name_end: u64 = prefix_end +| name.length;
+                                match prefix_end <= name_end && name_end < text.length && (name_end - prefix_end) == name.length {
+                                    false -> find_signature(text, prefix, name, position + 1u64),
+                                    true ->
+                                        match |byte_buffers|::slice_equal(@text[position..prefix_end], prefix) && |byte_buffers|::slice_equal(
+                                                @text[prefix_end..name_end],
+                                                name
+                                            ) && (text[name_end] == 60u8 || text[name_end] == 40u8) {
+                                            false -> find_signature(text, prefix, name, position + 1u64),
+                                            true ->
+                                                match find_param_open(text, name_end, 0u64) {
+                                                    |byte_buffers|::FindOutcome::NotFound -> find_signature(text, prefix, name, position + 1u64),
+                                                    |byte_buffers|::FindOutcome::Found { index as open_paren } ->
+                                                        match open_paren < text.length {
+                                                            true -> count_params(text, open_paren + 1u64, 0u64, 0u64, false),
+                                                            false -> ParameterCountOutcome::Missing
+                                                        }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_param_open(
+        text: @[u8],
+        position: u64,
+        angle_depth: u64
+    ) -> |byte_buffers|::FindOutcome
+        requires position <= text.length
+        reaches none
+        terminates by text.length - position {
+        transition position < text.length {
+            false -> |byte_buffers|::FindOutcome::NotFound,
+            true -> {
+                let byte: u8 = text[position];
+                match byte == 60u8 {
+                    true -> find_param_open(text, position + 1u64, angle_depth +| 1u64),
+                    false ->
+                        match byte == 62u8 {
+                            true -> {
+                                let next_depth: u64 = match angle_depth > 0u64 {
+                                    true -> angle_depth - 1u64,
+                                    false -> 0u64
+                                };
+                                find_param_open(text, position + 1u64, next_depth)
+                            },
+                            false ->
+                                match byte == 40u8 && angle_depth == 0u64 {
+                                    true -> |byte_buffers|::FindOutcome::Found { index: position },
+                                    false -> find_param_open(text, position + 1u64, angle_depth)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine count_params(
+        text: @[u8],
+        position: u64,
+        nesting: u64,
+        completed_count: u64,
+        current_non_whitespace: bool8
+    ) -> ParameterCountOutcome
+        requires position <= text.length
+        reaches none
+        terminates by text.length - position {
+        transition position < text.length {
+            false -> {
+                let total: u64 = match current_non_whitespace {
+                    true -> completed_count +| 1u64,
+                    false -> completed_count
+                };
+                ParameterCountOutcome::Found { count: total }
+            },
+            true -> {
+                let byte: u8 = text[position];
+                match byte == 40u8 || byte == 60u8 || byte == 91u8 || byte == 123u8 {
+                    true -> count_params(text, position + 1u64, nesting +| 1u64, completed_count, true),
+                    false ->
+                        match byte == 41u8 && nesting == 0u64 {
+                            true -> {
+                                let total: u64 = match current_non_whitespace {
+                                    true -> completed_count +| 1u64,
+                                    false -> completed_count
+                                };
+                                ParameterCountOutcome::Found { count: total }
+                            },
+                            false ->
+                                match byte == 41u8 || byte == 62u8 || byte == 93u8 || byte == 125u8 {
+                                    true -> {
+                                        let next_nest: u64 = match nesting > 0u64 {
+                                            true -> nesting - 1u64,
+                                            false -> 0u64
+                                        };
+                                        count_params(text, position + 1u64, next_nest, completed_count, true)
+                                    },
+                                    false ->
+                                        match byte == 44u8 && nesting == 0u64 {
+                                            true -> {
+                                                let next_completed: u64 = match current_non_whitespace {
+                                                    true -> completed_count +| 1u64,
+                                                    false -> completed_count
+                                                };
+                                                count_params(text, position + 1u64, 0u64, next_completed, false)
+                                            },
+                                            false -> {
+                                                let next_non_whitespace: bool8 = current_non_whitespace || !is_ascii_whitespace(byte);
+                                                count_params(text, position + 1u64, nesting, completed_count, next_non_whitespace)
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine is_ascii_whitespace(
+    byte: u8
+) -> bool8
+    reaches none {
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+}
+
+public machine trim_leading_whitespace_span(
+    line: @[u8]
+) -> |runtime|::TextSpan
+    reaches none
+    ensures result.offset <= line.length && result.length <= line.length - result.offset {
+    scan(line, 0u64)
+
+    machine scan(
+        line: @[u8],
+        position: u64
+    ) -> |runtime|::TextSpan
+        requires position <= line.length
+        reaches none
+        ensures result.offset <= line.length && result.length <= line.length - result.offset
+        terminates by line.length - position {
+        transition position < line.length && is_ascii_whitespace(line[position]) {
+            true -> scan(line, position + 1u64),
+            false -> |runtime|::TextSpan { offset: position, length: line.length - position }
+        }
+    }
+}
+
+public machine trim_ascii_whitespace_span(
+    line: @[u8]
+) -> |runtime|::TextSpan
+    reaches none
+    ensures result.offset <= line.length && result.length <= line.length - result.offset {
+    let front_span: |runtime|::TextSpan = trim_leading_whitespace_span(line);
+    let front: u64 = front_span.offset;
+    trim_back(line, front, front + front_span.length)
+
+    machine trim_back(
+        line: @[u8],
+        front: u64,
+        end_offset: u64
+    ) -> |runtime|::TextSpan
+        requires front <= end_offset && end_offset <= line.length
+        reaches none
+        ensures result.offset <= line.length && result.length <= line.length - result.offset
+        terminates by end_offset - front {
+        transition end_offset > front && is_ascii_whitespace(line[end_offset - 1u64]) {
+            true -> trim_back(line, front, end_offset - 1u64),
+            false -> |runtime|::TextSpan { offset: front, length: end_offset - front }
+        }
+    }
+}
+
+public machine contains_bytes(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool8
+    reaches none {
+    transition needle.length == 0u64 {
+        true -> true,
+        false ->
+            match haystack.length >= needle.length {
+                false -> false,
+                true -> scan(haystack, needle, 0u64, haystack.length - needle.length)
+            }
+    }
+
+    machine scan(
+        haystack: @[u8],
+        needle: @[u8],
+        position: u64,
+        limit: u64
+    ) -> bool8
+        requires limit <= haystack.length && haystack.length >= needle.length && limit == haystack.length - needle.length && position <= limit
+        reaches none
+        terminates by limit - position {
+        transition |byte_buffers|::slice_equal(@haystack[position..(position + needle.length)], needle) {
+            true -> true,
+            false ->
+                match position < limit {
+                    true -> scan(haystack, needle, position + 1u64, limit),
+                    false -> false
+                }
+        }
+    }
+}
+
+// --- `SINGLE_FORM_ENTRIES` (`single_form_entry_violations`) ---
+
+public const SINGLE_FORM_COUNT: u64 = 6u64;
+
+public machine single_form_file_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 ->
+            "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs",
+        1u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/encoding/encode.rs",
+        2u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/validate_encoding.rs",
+        3u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/resolve_layout.rs",
+        4u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/layout/layout.rs",
+        5u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/resolve_layout.rs",
+        _ -> ""
+    }
+}
+
+public machine single_form_name_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "select_instructions",
+        1u64 -> "encode",
+        2u64 -> "validate_optimized_layout_independent_selected_form_encoding",
+        3u64 -> "publish",
+        4u64 -> "validate_optimized_resolved_selected_form_layout",
+        5u64 -> "publish_function_body",
+        _ -> ""
+    }
+}
+
+public machine single_form_arity_at(
+    index: u64
+) -> u64
+    reaches none {
+    transition index {
+        5u64 -> 2u64,
+        _ -> 1u64
+    }
+}
+
+public machine check_single_form_text(
+    file: @[u8],
+    name: @[u8],
+    allowed: u64,
+    text: @[u8],
+    violations_list: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition public_function_parameter_count(text, name) {
+        ParameterCountOutcome::Missing -> push_four(move violations_list, file, ": `pub fn ", name, "` is not defined here"),
+        ParameterCountOutcome::Found { count } ->
+            match count != allowed {
+                false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
+                true -> push_arity_mismatch(move violations_list, file, name, count, allowed)
+            }
+    }
+
+    machine push_four(
+        violations_list: |dependencies|::ViolationList,
+        part_one: @[u8],
+        part_two: @[u8],
+        part_three: @[u8],
+        part_four: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_push_joined3(move violations_list, part_one, part_two, part_three) {
+            |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
+            |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
+                match with_prefix.entries.count >= 1u64 {
+                    false -> |dependencies|::ViolationListOutcome::Failed { list: move with_prefix },
+                    true -> {
+                        let last_index: u64 = with_prefix.entries.count - 1u64;
+                        let prefix_span: |runtime|::TextSpan = |runtime|::span_list_get(@with_prefix.entries, last_index);
+                        mutable working_list: |dependencies|::ViolationList = move with_prefix;
+                        |runtime|::record_list_pop(@mutable working_list.entries);
+                        let |dependencies|::ViolationList { arena, entries } = move working_list;
+                        match |runtime|::arena_push_bytes(move arena, part_four) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                                |dependencies|::ViolationListOutcome::Failed {
+                                    list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                                },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span as tail_span } ->
+                                match |runtime|::span_list_push(
+                                        move entries,
+                                        |runtime|::TextSpan {
+                                            offset: prefix_span.offset,
+                                            length: prefix_span.length +| tail_span.length
+                                        }
+                                    ) {
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                        |dependencies|::ViolationListOutcome::Failed {
+                                            list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
+                                        },
+                                    |runtime|::RecordListPushOutcome::Ok { list as updated_entries, index as _ } ->
+                                        |dependencies|::ViolationListOutcome::Ok {
+                                            list: |dependencies|::ViolationList { arena: move next_arena, entries: move updated_entries }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine push_arity_mismatch(
+        violations_list: |dependencies|::ViolationList,
+        file: @[u8],
+        name: @[u8],
+        actual_count: u64,
+        allowed: u64
+    ) -> |dependencies|::ViolationListOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        mutable actual_digits: [u8; 24];
+        let actual_length: u64 = |byte_buffers|::format_u64(actual_count, @mutable actual_digits[..]);
+        mutable allowed_digits: [u8; 24];
+        let allowed_length: u64 = |byte_buffers|::format_u64(allowed, @mutable allowed_digits[..]);
+        let needed: u64 = file.length +| name.length +| actual_length +| allowed_length +| 64u64;
+        let |dependencies|::ViolationList { arena, entries } = move violations_list;
+        transition |runtime|::arena_reserve_contiguous(move arena, needed) {
+            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                |dependencies|::ViolationListOutcome::Failed {
+                    list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                },
+            |runtime|::TextArenaPushOutcome::Ok { arena as reserved_arena, span as head_mark } ->
+                match |runtime|::arena_push_joined3(move reserved_arena, file, ": `", name) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                        |dependencies|::ViolationListOutcome::Failed {
+                            list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                        },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_one, span as _ } ->
+                        match |runtime|::arena_push_joined3(move arena_one, "` takes ", @actual_digits[0..actual_length], " parameters, not ") {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                                |dependencies|::ViolationListOutcome::Failed {
+                                    list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                                },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as arena_two, span as _ } ->
+                                match |runtime|::arena_push_joined2(
+                                        move arena_two,
+                                        @allowed_digits[0..allowed_length],
+                                        "; carry what it needs in its input form"
+                                    ) {
+                                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                                        |dependencies|::ViolationListOutcome::Failed {
+                                            list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                                        },
+                                    |runtime|::TextArenaPushOutcome::Ok { arena as final_arena, span as _ } -> {
+                                        let total_length: u64 = final_arena.storage.length -| head_mark.offset;
+                                        match |runtime|::span_list_push(move entries, |runtime|::TextSpan { offset: head_mark.offset, length: total_length }) {
+                                            |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                                |dependencies|::ViolationListOutcome::Failed {
+                                                    list: |dependencies|::ViolationList { arena: move final_arena, entries: move failed_entries }
+                                                },
+                                            |runtime|::RecordListPushOutcome::Ok { list as updated_entries, index as _ } ->
+                                                |dependencies|::ViolationListOutcome::Ok {
+                                                    list: |dependencies|::ViolationList { arena: move final_arena, entries: move updated_entries }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine single_form_entry_violations(
+    repository_root: @[u8],
+    violations_list: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
+    transition |byte_buffers|::buffer_allocate(4096u64) {
+        |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
+        |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_buffer } ->
+            match |byte_buffers|::buffer_allocate(8192u64) {
+                |byte_buffers|::BufferCreateOutcome::Failed -> {
+                    |byte_buffers|::buffer_release(move path_buffer);
+                    |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                },
+                |byte_buffers|::BufferCreateOutcome::Ok { buffer as text_buffer } ->
+                    blocks? step_entry(repository_root, is_windows, 0u64, move path_buffer, move text_buffer, move violations_list)
+            }
+    }
+
+    machine step_entry(
+        repository_root: @[u8],
+        is_windows: bool8,
+        index: u64,
+        path_buffer: |byte_buffers|::DynamicBytes,
+        text_buffer: |byte_buffers|::DynamicBytes,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition index < SINGLE_FORM_COUNT {
+            false -> {
+                |byte_buffers|::buffer_release(move path_buffer);
+                |byte_buffers|::buffer_release(move text_buffer);
+                |dependencies|::ViolationListOutcome::Ok { list: move violations_list }
+            },
+            true -> {
+                let file: @[u8] = single_form_file_at(index);
+                let name: @[u8] = single_form_name_at(index);
+                let allowed: u64 = single_form_arity_at(index);
+                match |byte_buffers|::path_join_to_buffer(move path_buffer, repository_root, file, is_windows) {
+                    |byte_buffers|::BufferReuseOutcome::Failed { buffer as failed } -> {
+                        |byte_buffers|::buffer_release(move failed);
+                        |byte_buffers|::buffer_release(move text_buffer);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                    },
+                    |byte_buffers|::BufferReuseOutcome::Ok { buffer as resolved_path } -> {
+                        let path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@resolved_path.run);
+                        let file_read_outcome: |runtime|::FileReadOutcome = blocks? |runtime|::read_file_exact(
+                            @path_slice[0..|byte_buffers|::min_u64(resolved_path.length, path_slice.length)],
+                            move text_buffer
+                        );
+                        match file_read_outcome {
+                            |runtime|::FileReadOutcome::Failed { contents as next_text } ->
+                                match |dependencies|::violations_push_joined3(move violations_list, file, ": missing; it should define `", name) {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed } -> {
+                                        |byte_buffers|::buffer_release(move resolved_path);
+                                        |byte_buffers|::buffer_release(move next_text);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move failed }
+                                    },
+                                    |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
+                                        match with_prefix.entries.count >= 1u64 {
+                                            false -> {
+                                                |byte_buffers|::buffer_release(move resolved_path);
+                                                |byte_buffers|::buffer_release(move next_text);
+                                                |dependencies|::ViolationListOutcome::Failed { list: move with_prefix }
+                                            },
+                                            true -> {
+                                                let last_index: u64 = with_prefix.entries.count - 1u64;
+                                                let prefix_span: |runtime|::TextSpan = |runtime|::span_list_get(@with_prefix.entries, last_index);
+                                                mutable working_list: |dependencies|::ViolationList = move with_prefix;
+                                                |runtime|::record_list_pop(@mutable working_list.entries);
+                                                let |dependencies|::ViolationList { arena, entries } = move working_list;
+                                                match |runtime|::arena_push_bytes(move arena, "`") {
+                                                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } -> {
+                                                        |byte_buffers|::buffer_release(move resolved_path);
+                                                        |byte_buffers|::buffer_release(move next_text);
+                                                        |dependencies|::ViolationListOutcome::Failed {
+                                                            list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                                                        }
+                                                    },
+                                                    |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span as quote_span } ->
+                                                        match |runtime|::span_list_push(
+                                                                move entries,
+                                                                |runtime|::TextSpan {
+                                                                    offset: prefix_span.offset,
+                                                                    length: prefix_span.length +| quote_span.length
+                                                                }
+                                                            ) {
+                                                            |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } -> {
+                                                                |byte_buffers|::buffer_release(move resolved_path);
+                                                                |byte_buffers|::buffer_release(move next_text);
+                                                                |dependencies|::ViolationListOutcome::Failed {
+                                                                    list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
+                                                                }
+                                                            },
+                                                            |runtime|::RecordListPushOutcome::Ok { list as updated_entries, index as _ } ->
+                                                                blocks? step_entry(
+                                                                    repository_root,
+                                                                    is_windows,
+                                                                    index + 1u64,
+                                                                    move resolved_path,
+                                                                    move next_text,
+                                                                    |dependencies|::ViolationList { arena: move next_arena, entries: move updated_entries }
+                                                                )
+                                                        }
+                                                }
+                                            }
+                                        }
+                                },
+                            |runtime|::FileReadOutcome::Ok { contents as next_text } -> {
+                                let text_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_text.run);
+                                let checked: |dependencies|::ViolationListOutcome = check_single_form_text(
+                                    file,
+                                    name,
+                                    allowed,
+                                    @text_slice[0..|byte_buffers|::min_u64(next_text.length, text_slice.length)],
+                                    move violations_list
+                                );
+                                match checked {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed } -> {
+                                        |byte_buffers|::buffer_release(move resolved_path);
+                                        |byte_buffers|::buffer_release(move next_text);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move failed }
+                                    },
+                                    |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                        blocks? step_entry(repository_root, is_windows, index + 1u64, move resolved_path, move next_text, move updated)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Static 13-rule `SOURCE_RUST_CALL_RULES` catalog + one-pass auditor ---
+
+public const CALL_RULES_COUNT: u64 = 13u64;
+
+public machine call_rule_scope_matches(
+    rule_index: u64,
+    relative: @[u8]
+) -> bool8
+    reaches none {
+    transition rule_index {
+        0u64 -> true,
+        1u64 -> true,
+        2u64 -> true,
+        3u64 -> true,
+        4u64 -> true,
+        5u64 -> true,
+        6u64 -> true,
+        7u64 -> true,
+        8u64 -> true,
+        9u64 -> true,
+        10u64 -> true,
+        11u64 -> |runtime|::under(relative, "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image"),
+        12u64 -> true,
+        _ -> false
+    }
+}
+
+public machine call_rule_reason(
+    rule_index: u64
+) -> @[u8]
+    reaches none {
+    transition rule_index {
+        0u64 -> "stage 01 issues reachability before a native body can be lowered",
+        1u64 -> "stage 02's plan validator is called outside the explicit validator request and tests",
+        2u64 -> "the target-operation working program is read outside stage 04, its validators and tests; read the prepared execution plan",
+        3u64 -> "package numeric review demand can only be issued when publishing the accepted provider request",
+        4u64 -> "only the accepted source judgment can issue target provider demand for its published artifact",
+        5u64 -> "only instruction selection may issue the joined body facts",
+        6u64 -> "only frame publication may open the carried body facts",
+        7u64 -> "only native program planning can issue the archived target with its emitted facts",
+        8u64 -> "only the target replay issuer can mint a target audit token",
+        9u64 -> "only explicit object correspondence audits may inspect the original target forms",
+        10u64 -> "image production names a retained-program replay gateway; read the prepared execution plan",
+        11u64 -> "backend production reads an earlier execution plan; read current execution contracts",
+        12u64 -> "installation records mutate a prepared stage output; bind one checked receipt in the driver and pass it beside the plan",
+        _ -> ""
+    }
+}
+
+public machine call_rule_allows_file(
+    rule_index: u64,
+    relative: @[u8]
+) -> bool8
+    reaches none {
+    let target_replay: @[u8] = "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_replay.rs";
+    let verify_object: @[u8] = "source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs";
+    transition rule_index {
+        0u64 ->
+            |byte_buffers|::slice_equal(
+                relative,
+                "source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/execution_scope.rs"
+            ),
+        1u64 ->
+            |byte_buffers|::starts_with(
+                relative,
+                "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/preparation/"
+            ) || |byte_buffers|::slice_equal(relative, verify_object),
+        2u64 ->
+            |byte_buffers|::starts_with(
+                relative,
+                "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/"
+            ) || |byte_buffers|::slice_equal(relative, verify_object),
+        3u64 ->
+            |byte_buffers|::slice_equal(
+                relative,
+                "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/package_review.rs"
+            ),
+        4u64 ->
+            |byte_buffers|::slice_equal(relative, "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers/publication.rs")
+                || |byte_buffers|::slice_equal(
+                relative,
+                "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/demand.rs"
+            ),
+        5u64 ->
+            |byte_buffers|::slice_equal(
+                relative,
+                "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs"
+            ),
+        6u64 ->
+            |byte_buffers|::slice_equal(
+                relative,
+                "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/src/imports.rs"
+            ),
+        7u64 ->
+            |byte_buffers|::slice_equal(
+                relative,
+                "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/target_lowering.rs"
+            ),
+        8u64 -> |byte_buffers|::slice_equal(relative, target_replay),
+        9u64 ->
+            |byte_buffers|::slice_equal(relative, "source-rust/subsystems/compiler/psi-to-code/tests/physical_publication/mod.rs") || |byte_buffers|::slice_equal(
+                relative,
+                verify_object
+            ),
+        10u64 ->
+            |byte_buffers|::slice_equal(
+                relative,
+                "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/validation/validation.rs"
+            ),
+        11u64 -> |byte_buffers|::slice_equal(relative, verify_object),
+        _ -> false
+    }
+}
+
+public machine call_rule_matches_declaration(
+    rule_index: u64,
+    relative: @[u8],
+    trimmed_line: @[u8]
+) -> bool8
+    reaches none {
+    let target_replay: @[u8] = "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_replay.rs";
+    let body_facts: @[u8] = "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts/src/lib.rs";
+    transition rule_index {
+        0u64 ->
+            |byte_buffers|::slice_equal(relative, "source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/native_execution_scope.rs")
+                && |byte_buffers|::slice_equal(trimmed_line, "pub fn bind_target_reach("),
+        2u64 ->
+            |byte_buffers|::slice_equal(relative, target_replay) && |byte_buffers|::slice_equal(
+                trimmed_line,
+                "pub fn working_program_for_validation(&self) -> &TargetOperationPlan {"
+            ),
+        3u64 ->
+            |byte_buffers|::slice_equal(
+                relative,
+                "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/package_review.rs"
+            ) && |byte_buffers|::slice_equal(trimmed_line, "pub(crate) fn publish_package_review_numeric_requirements("),
+        5u64 -> |byte_buffers|::slice_equal(relative, body_facts) && |byte_buffers|::slice_equal(trimmed_line, "pub fn retain_selected_body_facts("),
+        6u64 -> |byte_buffers|::slice_equal(relative, body_facts) && |byte_buffers|::slice_equal(trimmed_line, "pub fn into_framed_body_facts("),
+        7u64 -> |byte_buffers|::slice_equal(relative, target_replay) && |byte_buffers|::slice_equal(trimmed_line, "pub(crate) fn retain_target_operations("),
+        8u64 ->
+            |byte_buffers|::slice_equal(
+                relative,
+                "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/admission.rs"
+            ) && |byte_buffers|::slice_equal(trimmed_line, "pub fn issue_target_audit(&mut self) -> Result<(), &'static str> {"),
+        9u64 ->
+            |byte_buffers|::slice_equal(relative, target_replay) && |byte_buffers|::slice_equal(
+                trimmed_line,
+                "pub fn target_for_correspondence(&self) -> &TargetOperationsForReplay {"
+            ),
+        _ -> false
+    }
+}
+
+public machine call_rule_line_hits(
+    rule_index: u64,
+    trimmed_line: @[u8]
+) -> bool8
+    reaches none {
+    transition |byte_buffers|::starts_with(trimmed_line, "//") {
+        true -> false,
+        false ->
+            match rule_index {
+                0u64 -> contains_bytes(trimmed_line, "bind_target_reach"),
+                1u64 ->
+                    contains_bytes(trimmed_line, "verify_execution_plan(") || contains_bytes(trimmed_line, "verify_target_operation_plan_with_closed_module("),
+                2u64 -> contains_bytes(trimmed_line, "working_program_for_validation"),
+                3u64 -> contains_bytes(trimmed_line, "publish_package_review_numeric_requirements"),
+                4u64 -> contains_bytes(trimmed_line, "issue_target_provider_demand"),
+                5u64 -> contains_bytes(trimmed_line, "retain_selected_body_facts"),
+                6u64 -> contains_bytes(trimmed_line, "into_framed_body_facts"),
+                7u64 -> contains_bytes(trimmed_line, "retain_target_operations"),
+                8u64 -> contains_bytes(trimmed_line, "issue_target_audit"),
+                9u64 ->
+                    contains_bytes(trimmed_line, "target_for_correspondence") || contains_bytes(trimmed_line, ".retained_target_operations") || contains_bytes(
+                        trimmed_line,
+                        "::retained_target_operations"
+                    ),
+                10u64 -> contains_bytes(trimmed_line, "retained_working_program") || contains_bytes(trimmed_line, "retained_source_validation"),
+                11u64 -> contains_bytes(trimmed_line, "execution_plan"),
+                12u64 -> contains_bytes(trimmed_line, "with_installed_entry_execution") || contains_bytes(trimmed_line, "with_installed_stack_requirements"),
+                _ -> false
+            }
+    }
+}
+
+public machine audit_rust_file_text(
+    relative: @[u8],
+    text: @[u8],
+    violations_list: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let check_spelling: bool8 = |runtime|::under(relative, "source-rust/subsystems/compiler") || |runtime|::under(
+        relative,
+        "source-rust/subsystems/interpreter"
+    );
+    let non_test: bool8 = !is_test_source(relative);
+    scan_lines(relative, text, check_spelling, non_test, 0u64, 1u64, move violations_list)
+
+    machine scan_lines(
+        relative: @[u8],
+        text: @[u8],
+        check_spelling: bool8,
+        non_test: bool8,
+        position: u64,
+        line_number: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires position <= text.length
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition position < text.length {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
+            true -> {
+                let computed_line_end: u64 = find_line_end(text, position);
+                let line_end: u64 = |byte_buffers|::clamp_u64(computed_line_end, position, text.length);
+                let content_end: u64 = match line_end > position && text[line_end - 1u64] == 13u8 {
+                    true -> line_end - 1u64,
+                    false -> line_end
+                };
+                let line: @[u8] = @text[position..content_end];
+                let next_offset: u64 = match line_end < text.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                match check_spelling && line_has_retired_string_representation_spelling(line) {
+                    false -> step_after_spell(relative, text, check_spelling, non_test, line, line_number, next_offset, move violations_list),
+                    true ->
+                        match push_line_violation(move violations_list, relative, line_number, "runtime representation depends on retired text spelling") {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                            |dependencies|::ViolationListOutcome::Ok { list as after_first } ->
+                                step_after_spell(relative, text, check_spelling, non_test, line, line_number, next_offset, move after_first)
+                        }
+                }
+            }
+        }
+
+        machine step_after_spell(
+            relative: @[u8],
+            text: @[u8],
+            check_spelling: bool8,
+            non_test: bool8,
+            line: @[u8],
+            line_number: u64,
+            next_offset: u64,
+            violations_list: |dependencies|::ViolationList
+        ) -> |dependencies|::ViolationListOutcome
+            requires next_offset <= text.length
+            terminates?
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition non_test {
+                false -> scan_lines(relative, text, check_spelling, non_test, next_offset, line_number +| 1u64, move violations_list),
+                true -> {
+                    let lead_span: |runtime|::TextSpan = trim_leading_whitespace_span(line);
+                    let both_span: |runtime|::TextSpan = trim_ascii_whitespace_span(line);
+                    let trimmed_start: @[u8] = @line[lead_span.offset..(lead_span.offset + lead_span.length)];
+                    let trimmed_both: @[u8] = @line[both_span.offset..(both_span.offset + both_span.length)];
+                    match apply_call_rules(relative, trimmed_start, trimmed_both, line_number, 0u64, move violations_list) {
+                        |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                        |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                            scan_lines(relative, text, check_spelling, non_test, next_offset, line_number +| 1u64, move updated)
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_line_end(
+        text: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= text.length
+        reaches none
+        terminates by text.length - position
+        ensures result <= text.length {
+        transition position < text.length {
+            false -> position,
+            true ->
+                match text[position] == 10u8 {
+                    true -> position,
+                    false -> find_line_end(text, position + 1u64)
+                }
+        }
+    }
+
+    machine apply_call_rules(
+        relative: @[u8],
+        trimmed_start: @[u8],
+        trimmed_both: @[u8],
+        line_number: u64,
+        rule_index: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires rule_index <= CALL_RULES_COUNT
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates by CALL_RULES_COUNT - rule_index {
+        transition rule_index < CALL_RULES_COUNT {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
+            true -> {
+                let fires: bool8 = call_rule_scope_matches(rule_index, relative) && !call_rule_allows_file(rule_index, relative) && call_rule_line_hits(
+                    rule_index,
+                    trimmed_start
+                ) && !call_rule_matches_declaration(rule_index, relative, trimmed_both);
+                match fires {
+                    false -> apply_call_rules(relative, trimmed_start, trimmed_both, line_number, rule_index + 1u64, move violations_list),
+                    true ->
+                        match push_line_violation(move violations_list, relative, line_number, call_rule_reason(rule_index)) {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                apply_call_rules(relative, trimmed_start, trimmed_both, line_number, rule_index + 1u64, move updated)
+                        }
+                }
+            }
+        }
+    }
+
+    machine push_line_violation(
+        violations_list: |dependencies|::ViolationList,
+        relative: @[u8],
+        line_number: u64,
+        reason: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        mutable line_digits: [u8; 24];
+        let line_digits_length: u64 = |byte_buffers|::format_u64(line_number, @mutable line_digits[..]);
+        let needed: u64 = relative.length +| line_digits_length +| reason.length +| 8u64;
+        let |dependencies|::ViolationList { arena, entries } = move violations_list;
+        transition |runtime|::arena_reserve_contiguous(move arena, needed) {
+            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                |dependencies|::ViolationListOutcome::Failed {
+                    list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                },
+            |runtime|::TextArenaPushOutcome::Ok { arena as reserved_arena, span as head_mark } ->
+                match |runtime|::arena_push_joined3(move reserved_arena, relative, ":", @line_digits[0..line_digits_length]) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                        |dependencies|::ViolationListOutcome::Failed {
+                            list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                        },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_one, span as _ } ->
+                        match |runtime|::arena_push_joined2(move arena_one, ": ", reason) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                                |dependencies|::ViolationListOutcome::Failed {
+                                    list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                                },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as final_arena, span as _ } -> {
+                                let total_length: u64 = final_arena.storage.length -| head_mark.offset;
+                                match |runtime|::span_list_push(move entries, |runtime|::TextSpan { offset: head_mark.offset, length: total_length }) {
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                        |dependencies|::ViolationListOutcome::Failed {
+                                            list: |dependencies|::ViolationList { arena: move final_arena, entries: move failed_entries }
+                                        },
+                                    |runtime|::RecordListPushOutcome::Ok { list as updated_entries, index as _ } ->
+                                        |dependencies|::ViolationListOutcome::Ok {
+                                            list: |dependencies|::ViolationList { arena: move final_arena, entries: move updated_entries }
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+public machine source_rust_audit_violations(
+    repository_root: @[u8],
+    violations_list: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
+    transition |runtime|::arena_create(1024u64) {
+        |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
+        |runtime|::TextArenaCreateOutcome::Ok { arena as scope_arena } ->
+            match |runtime|::arena_push_os_joined(move scope_arena, repository_root, "source-rust") {
+                |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } -> {
+                    |runtime|::arena_release(move failed_arena);
+                    |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                },
+                |runtime|::TextArenaPushOutcome::Ok { arena as arena_with_root, span as root_span } -> {
+                    let has_rust_root: bool8 = blocks? |runtime|::path_is_directory_arena_span(@arena_with_root, root_span);
+                    |runtime|::arena_release(move arena_with_root);
+                    match has_rust_root {
+                        false -> |dependencies|::violations_push(move violations_list, "source-rust: implementation directory is missing"),
+                        true -> blocks? check_required_scopes(repository_root, is_windows, 0u64, move violations_list)
+                    }
+                }
+            }
+    }
+
+    machine required_scope_at(
+        index: u64
+    ) -> @[u8]
+        reaches none {
+        transition index {
+            0u64 -> "source-rust/subsystems/compiler",
+            1u64 -> "source-rust/subsystems/interpreter",
+            2u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image",
+            _ -> ""
+        }
+    }
+
+    machine check_required_scopes(
+        repository_root: @[u8],
+        is_windows: bool8,
+        index: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition index < 3u64 {
+            false -> blocks? start_rust_file_collection(repository_root, is_windows, move violations_list),
+            true -> {
+                let scope: @[u8] = required_scope_at(index);
+                match |runtime|::arena_create(512u64) {
+                    |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
+                    |runtime|::TextArenaCreateOutcome::Ok { arena as scope_arena } ->
+                        match |runtime|::arena_push_os_joined(move scope_arena, repository_root, scope) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } -> {
+                                |runtime|::arena_release(move failed_arena);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                            },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as populated_arena, span as scope_span } -> {
+                                let exists_directory: bool8 = blocks? |runtime|::path_is_directory_arena_span(@populated_arena, scope_span);
+                                |runtime|::arena_release(move populated_arena);
+                                match exists_directory {
+                                    true -> blocks? check_required_scopes(repository_root, is_windows, index + 1u64, move violations_list),
+                                    false ->
+                                        match |dependencies|::violations_push_joined2(move violations_list, scope, ": implementation directory is missing") {
+                                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                blocks? check_required_scopes(repository_root, is_windows, index + 1u64, move updated)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine start_rust_file_collection(
+        repository_root: @[u8],
+        is_windows: bool8,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_create(8192u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
+            |runtime|::TextArenaCreateOutcome::Ok { arena as files_arena } ->
+                match |runtime|::record_list_create(16u64, 256u64) {
+                    |runtime|::RecordListCreateOutcome::Failed -> {
+                        |runtime|::arena_release(move files_arena);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                    },
+                    |runtime|::RecordListCreateOutcome::Ok { list as files_list } ->
+                        match |runtime|::record_list_create(16u64, 16u64) {
+                            |runtime|::RecordListCreateOutcome::Failed -> {
+                                |runtime|::arena_release(move files_arena);
+                                |runtime|::record_list_release(move files_list);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                            },
+                            |runtime|::RecordListCreateOutcome::Ok { list as error_list } ->
+                                match |byte_buffers|::buffer_allocate(4096u64) {
+                                    |byte_buffers|::BufferCreateOutcome::Failed -> {
+                                        |runtime|::arena_release(move files_arena);
+                                        |runtime|::record_list_release(move files_list);
+                                        |runtime|::record_list_release(move error_list);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                                    },
+                                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_buffer } ->
+                                        match |byte_buffers|::path_join_to_buffer(move path_buffer, repository_root, "source-rust", is_windows) {
+                                            |byte_buffers|::BufferReuseOutcome::Failed { buffer as failed } -> {
+                                                |byte_buffers|::buffer_release(move failed);
+                                                |runtime|::arena_release(move files_arena);
+                                                |runtime|::record_list_release(move files_list);
+                                                |runtime|::record_list_release(move error_list);
+                                                |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                                            },
+                                            |byte_buffers|::BufferReuseOutcome::Ok { buffer as source_directory } ->
+                                                blocks? collect_directory_entries(
+                                                    repository_root,
+                                                    move source_directory,
+                                                    move files_arena,
+                                                    move files_list,
+                                                    move error_list,
+                                                    move violations_list
+                                                )
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine collect_directory_entries(
+        repository_root: @[u8],
+        source_directory: |byte_buffers|::DynamicBytes,
+        files_arena: |runtime|::TextArena,
+        files_list: |runtime|::RecordList,
+        error_list: |runtime|::RecordList,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        let source_directory_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@source_directory.run);
+        let collected: |runtime|::CollectFilesOutcome = blocks? |runtime|::collect_files_with_ext(
+            @source_directory_slice[0..|byte_buffers|::min_u64(source_directory.length, source_directory_slice.length)],
+            "rs",
+            move files_arena,
+            move files_list,
+            move error_list
+        );
+        |byte_buffers|::buffer_release(move source_directory);
+        transition collected {
+            |runtime|::CollectFilesOutcome::Failed { arena as failed_arena, files as failed_files, violations as failed_error } -> {
+                |runtime|::arena_release(move failed_arena);
+                |runtime|::record_list_release(move failed_files);
+                |runtime|::record_list_release(move failed_error);
+                |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+            },
+            |runtime|::CollectFilesOutcome::Ok { arena as collected_arena, files as collected_files, violations as collection_errors } ->
+                match copy_collect_errors(@collected_arena, @collection_errors, 0u64, move violations_list) {
+                    |dependencies|::ViolationListOutcome::Failed { list as failed } -> {
+                        |runtime|::arena_release(move collected_arena);
+                        |runtime|::record_list_release(move collected_files);
+                        |runtime|::record_list_release(move collection_errors);
+                        |dependencies|::ViolationListOutcome::Failed { list: move failed }
+                    },
+                    |dependencies|::ViolationListOutcome::Ok { list as after_errors } -> {
+                        |runtime|::record_list_release(move collection_errors);
+                        match |byte_buffers|::buffer_allocate(16384u64) {
+                            |byte_buffers|::BufferCreateOutcome::Failed -> {
+                                |runtime|::arena_release(move collected_arena);
+                                |runtime|::record_list_release(move collected_files);
+                                |dependencies|::ViolationListOutcome::Failed { list: move after_errors }
+                            },
+                            |byte_buffers|::BufferCreateOutcome::Ok { buffer as file_text } -> {
+                                let audited_all: |dependencies|::ViolationListOutcome = blocks? audit_file_index(
+                                    repository_root,
+                                    @collected_arena,
+                                    @collected_files,
+                                    0u64,
+                                    move file_text,
+                                    move after_errors
+                                );
+                                |runtime|::arena_release(move collected_arena);
+                                |runtime|::record_list_release(move collected_files);
+                                audited_all
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine copy_collect_errors(
+        source_arena: @|runtime|::TextArena,
+        error_list: @|runtime|::RecordList,
+        index: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires index <= error_list.count
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates by error_list.count - index {
+        transition index < error_list.count {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
+            true -> {
+                let error_span: |runtime|::TextSpan = |runtime|::span_list_get(error_list, index);
+                match |runtime|::arena_copy_to_new_buffer(source_arena, error_span) {
+                    |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
+                        let error_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@error_buffer.run);
+                        let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
+                            move violations_list,
+                            @error_slice[0..|byte_buffers|::min_u64(error_buffer.length, error_slice.length)]
+                        );
+                        |byte_buffers|::buffer_release(move error_buffer);
+                        match pushed {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                copy_collect_errors(source_arena, error_list, index + 1u64, move updated)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine audit_file_index(
+        repository_root: @[u8],
+        files_arena: @|runtime|::TextArena,
+        files_list: @|runtime|::RecordList,
+        index: u64,
+        file_text: |byte_buffers|::DynamicBytes,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires index <= files_list.count
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition index < files_list.count {
+            false -> {
+                |byte_buffers|::buffer_release(move file_text);
+                |dependencies|::ViolationListOutcome::Ok { list: move violations_list }
+            },
+            true -> {
+                let file_span: |runtime|::TextSpan = |runtime|::span_list_get(files_list, index);
+                match |runtime|::arena_copy_to_new_buffer(files_arena, file_span) {
+                    |byte_buffers|::BufferCreateOutcome::Failed -> {
+                        |byte_buffers|::buffer_release(move file_text);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                    },
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_bytes } -> {
+                        let path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_bytes.run);
+                        let full_path: @[u8] = @path_slice[0..|byte_buffers|::min_u64(path_bytes.length, path_slice.length)];
+                        let step_outcome: RustFileStepOutcome = blocks? audit_with_relative_path(
+                            repository_root,
+                            full_path,
+                            move file_text,
+                            move violations_list
+                        );
+                        |byte_buffers|::buffer_release(move path_bytes);
+                        let RustFileStepOutcome {
+                            succeeded as step_succeeded,
+                            file_text as next_text,
+                            violations as next_violations
+                        } = move step_outcome;
+                        match step_succeeded {
+                            false -> {
+                                |byte_buffers|::buffer_release(move next_text);
+                                |dependencies|::ViolationListOutcome::Failed { list: move next_violations }
+                            },
+                            true -> blocks? audit_file_index(repository_root, files_arena, files_list, index + 1u64, move next_text, move next_violations)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine audit_with_relative_path(
+        repository_root: @[u8],
+        full_path: @[u8],
+        file_text: |byte_buffers|::DynamicBytes,
+        violations_list: |dependencies|::ViolationList
+    ) -> RustFileStepOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_create(1024u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> RustFileStepOutcome {
+                    succeeded: false,
+                    file_text: move file_text,
+                    violations: move violations_list
+                },
+            |runtime|::TextArenaCreateOutcome::Ok { arena as relative_arena } -> {
+                let relative_start: u64 = match |runtime|::strip_relative_prefix(repository_root, full_path) {
+                    |byte_buffers|::FindOutcome::Found { index as prefix_end } -> |byte_buffers|::min_u64(prefix_end, full_path.length),
+                    |byte_buffers|::FindOutcome::NotFound -> 0u64
+                };
+                match |runtime|::push_posix_slashes(move relative_arena, @full_path[relative_start..full_path.length]) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_relative } -> {
+                        |runtime|::arena_release(move failed_relative);
+                        RustFileStepOutcome {
+                            succeeded: false,
+                            file_text: move file_text,
+                            violations: move violations_list
+                        }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as populated_relative_arena, span as relative_span } ->
+                        match |runtime|::arena_freeze(move populated_relative_arena) {
+                            |byte_buffers|::BufferCreateOutcome::Failed ->
+                                RustFileStepOutcome {
+                                    succeeded: false,
+                                    file_text: move file_text,
+                                    violations: move violations_list
+                                },
+                            |byte_buffers|::BufferCreateOutcome::Ok { buffer as relative_bytes } -> {
+                                let relative_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@relative_bytes.run);
+                                let relative_end: u64 = |byte_buffers|::min_u64(relative_span.offset +| relative_span.length, relative_slice.length);
+                                let relative_start_offset: u64 = |byte_buffers|::min_u64(relative_span.offset, relative_end);
+                                let relative_path: @[u8] = @relative_slice[relative_start_offset..relative_end];
+                                let file_read_outcome: |runtime|::FileReadOutcome = blocks? |runtime|::read_file_exact(full_path, move file_text);
+                                match file_read_outcome {
+                                    |runtime|::FileReadOutcome::Failed { contents as next_text } -> {
+                                        let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
+                                            move violations_list,
+                                            relative_path,
+                                            ": failed to read Rust source"
+                                        );
+                                        |byte_buffers|::buffer_release(move relative_bytes);
+                                        match pushed {
+                                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                RustFileStepOutcome {
+                                                    succeeded: false,
+                                                    file_text: move next_text,
+                                                    violations: move failed
+                                                },
+                                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                RustFileStepOutcome {
+                                                    succeeded: true,
+                                                    file_text: move next_text,
+                                                    violations: move updated
+                                                }
+                                        }
+                                    },
+                                    |runtime|::FileReadOutcome::Ok { contents as next_text } -> {
+                                        let text_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_text.run);
+                                        let source_bytes: @[u8] = @text_slice[0..|byte_buffers|::min_u64(next_text.length, text_slice.length)];
+                                        match |byte_buffers|::is_valid_utf8(source_bytes) {
+                                            false -> {
+                                                let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
+                                                    move violations_list,
+                                                    relative_path,
+                                                    ": invalid UTF-8 in Rust source"
+                                                );
+                                                |byte_buffers|::buffer_release(move relative_bytes);
+                                                match pushed {
+                                                    |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                        RustFileStepOutcome {
+                                                            succeeded: false,
+                                                            file_text: move next_text,
+                                                            violations: move failed
+                                                        },
+                                                    |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                        RustFileStepOutcome {
+                                                            succeeded: true,
+                                                            file_text: move next_text,
+                                                            violations: move updated
+                                                        }
+                                                }
+                                            },
+                                            true -> {
+                                                let audited: |dependencies|::ViolationListOutcome = audit_rust_file_text(
+                                                    relative_path,
+                                                    source_bytes,
+                                                    move violations_list
+                                                );
+                                                |byte_buffers|::buffer_release(move relative_bytes);
+                                                match audited {
+                                                    |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                        RustFileStepOutcome {
+                                                            succeeded: false,
+                                                            file_text: move next_text,
+                                                            violations: move failed
+                                                        },
+                                                    |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                        RustFileStepOutcome {
+                                                            succeeded: true,
+                                                            file_text: move next_text,
+                                                            violations: move updated
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine representation_spelling_violations(
+    repository_root: @[u8],
+    violations_list: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
+    blocks? step_owner(repository_root, is_windows, 0u64, move violations_list)
+
+    machine owner_at(
+        index: u64
+    ) -> @[u8]
+        reaches none {
+        transition index {
+            0u64 -> "source-rust/subsystems/compiler",
+            1u64 -> "source-rust/subsystems/interpreter",
+            _ -> ""
+        }
+    }
+
+    machine step_owner(
+        repository_root: @[u8],
+        is_windows: bool8,
+        owner_index: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition owner_index < 2u64 {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
+            true -> {
+                let owner: @[u8] = owner_at(owner_index);
+                match |byte_buffers|::buffer_allocate(4096u64) {
+                    |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_init } ->
+                        match |byte_buffers|::path_join_to_buffer(move path_init, repository_root, owner, is_windows) {
+                            |byte_buffers|::BufferReuseOutcome::Failed { buffer as failed } -> {
+                                |byte_buffers|::buffer_release(move failed);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                            },
+                            |byte_buffers|::BufferReuseOutcome::Ok { buffer as owner_directory_buffer } -> {
+                                let owner_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@owner_directory_buffer.run);
+                                let owner_directory: @[u8] = @owner_slice_full[0..|byte_buffers|::min_u64(owner_directory_buffer.length, owner_slice_full.length)];
+                                let directory_present: bool8 = blocks? |runtime|::path_is_directory(owner_directory);
+                                match directory_present {
+                                    false -> {
+                                        |byte_buffers|::buffer_release(move owner_directory_buffer);
+                                        match |dependencies|::violations_push_joined2(move violations_list, owner, ": implementation directory is missing") {
+                                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                blocks? step_owner(repository_root, is_windows, owner_index + 1u64, move updated)
+                                        }
+                                    },
+                                    true ->
+                                        blocks? collect_and_check_owner(
+                                            repository_root,
+                                            is_windows,
+                                            move owner_directory_buffer,
+                                            owner_index,
+                                            move violations_list
+                                        )
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine collect_and_check_owner(
+        repository_root: @[u8],
+        is_windows: bool8,
+        owner_directory_buffer: |byte_buffers|::DynamicBytes,
+        owner_index: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires owner_index < 2u64
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_create(4096u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> {
+                |byte_buffers|::buffer_release(move owner_directory_buffer);
+                |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+            },
+            |runtime|::TextArenaCreateOutcome::Ok { arena as files_arena } ->
+                match |runtime|::record_list_create(16u64, 64u64) {
+                    |runtime|::RecordListCreateOutcome::Failed -> {
+                        |byte_buffers|::buffer_release(move owner_directory_buffer);
+                        |runtime|::arena_release(move files_arena);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                    },
+                    |runtime|::RecordListCreateOutcome::Ok { list as files_list } ->
+                        match |runtime|::record_list_create(16u64, 16u64) {
+                            |runtime|::RecordListCreateOutcome::Failed -> {
+                                |byte_buffers|::buffer_release(move owner_directory_buffer);
+                                |runtime|::arena_release(move files_arena);
+                                |runtime|::record_list_release(move files_list);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                            },
+                            |runtime|::RecordListCreateOutcome::Ok { list as error_list } -> {
+                                let owner_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@owner_directory_buffer.run);
+                                let owner_directory: @[u8] = @owner_slice_full[0..|byte_buffers|::min_u64(owner_directory_buffer.length, owner_slice_full.length)];
+                                let collected: |runtime|::CollectFilesOutcome = blocks? |runtime|::collect_files_with_ext(
+                                    owner_directory,
+                                    "rs",
+                                    move files_arena,
+                                    move files_list,
+                                    move error_list
+                                );
+                                |byte_buffers|::buffer_release(move owner_directory_buffer);
+                                match collected {
+                                    |runtime|::CollectFilesOutcome::Failed { arena as failed_arena, files as failed_files, violations as failed_error } -> {
+                                        |runtime|::arena_release(move failed_arena);
+                                        |runtime|::record_list_release(move failed_files);
+                                        |runtime|::record_list_release(move failed_error);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                                    },
+                                    |runtime|::CollectFilesOutcome::Ok { arena as collected_arena, files as collected_files, violations as collection_errors } -> {
+                                        let copied: |dependencies|::ViolationListOutcome = copy_collect_errors_local(
+                                            @collected_arena,
+                                            @collection_errors,
+                                            0u64,
+                                            move violations_list
+                                        );
+                                        |runtime|::record_list_release(move collection_errors);
+                                        match copied {
+                                            |dependencies|::ViolationListOutcome::Failed { list as failed } -> {
+                                                |runtime|::arena_release(move collected_arena);
+                                                |runtime|::record_list_release(move collected_files);
+                                                |dependencies|::ViolationListOutcome::Failed { list: move failed }
+                                            },
+                                            |dependencies|::ViolationListOutcome::Ok { list as after_errors } ->
+                                                match |byte_buffers|::buffer_allocate(8192u64) {
+                                                    |byte_buffers|::BufferCreateOutcome::Failed -> {
+                                                        |runtime|::arena_release(move collected_arena);
+                                                        |runtime|::record_list_release(move collected_files);
+                                                        |dependencies|::ViolationListOutcome::Failed { list: move after_errors }
+                                                    },
+                                                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as file_text } -> {
+                                                        let checked: |dependencies|::ViolationListOutcome = blocks? check_owner_files(
+                                                            repository_root,
+                                                            @collected_arena,
+                                                            @collected_files,
+                                                            0u64,
+                                                            move file_text,
+                                                            move after_errors
+                                                        );
+                                                        |runtime|::arena_release(move collected_arena);
+                                                        |runtime|::record_list_release(move collected_files);
+                                                        match checked {
+                                                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                                |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                                                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                                blocks? step_owner(repository_root, is_windows, owner_index +| 1u64, move updated)
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine copy_collect_errors_local(
+        source_arena: @|runtime|::TextArena,
+        error_list: @|runtime|::RecordList,
+        index: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires index <= error_list.count
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates by error_list.count - index {
+        transition index < error_list.count {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
+            true -> {
+                let error_span: |runtime|::TextSpan = |runtime|::span_list_get(error_list, index);
+                match |runtime|::arena_copy_to_new_buffer(source_arena, error_span) {
+                    |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
+                        let error_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@error_buffer.run);
+                        let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
+                            move violations_list,
+                            @error_slice[0..|byte_buffers|::min_u64(error_buffer.length, error_slice.length)]
+                        );
+                        |byte_buffers|::buffer_release(move error_buffer);
+                        match pushed {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                copy_collect_errors_local(source_arena, error_list, index + 1u64, move updated)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_owner_files(
+        repository_root: @[u8],
+        files_arena: @|runtime|::TextArena,
+        files_list: @|runtime|::RecordList,
+        index: u64,
+        file_text: |byte_buffers|::DynamicBytes,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires index <= files_list.count
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition index < files_list.count {
+            false -> {
+                |byte_buffers|::buffer_release(move file_text);
+                |dependencies|::ViolationListOutcome::Ok { list: move violations_list }
+            },
+            true -> {
+                let file_span: |runtime|::TextSpan = |runtime|::span_list_get(files_list, index);
+                match |runtime|::arena_copy_to_new_buffer(files_arena, file_span) {
+                    |byte_buffers|::BufferCreateOutcome::Failed -> {
+                        |byte_buffers|::buffer_release(move file_text);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                    },
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_bytes } -> {
+                        let path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_bytes.run);
+                        let full_path: @[u8] = @path_slice[0..|byte_buffers|::min_u64(path_bytes.length, path_slice.length)];
+                        let step_outcome: RustFileStepOutcome = blocks? check_single_owner_file(
+                            repository_root,
+                            full_path,
+                            move file_text,
+                            move violations_list
+                        );
+                        |byte_buffers|::buffer_release(move path_bytes);
+                        let RustFileStepOutcome {
+                            succeeded as step_succeeded,
+                            file_text as next_text,
+                            violations as next_violations
+                        } = move step_outcome;
+                        match step_succeeded {
+                            false -> {
+                                |byte_buffers|::buffer_release(move next_text);
+                                |dependencies|::ViolationListOutcome::Failed { list: move next_violations }
+                            },
+                            true -> blocks? check_owner_files(repository_root, files_arena, files_list, index + 1u64, move next_text, move next_violations)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_single_owner_file(
+        repository_root: @[u8],
+        full_path: @[u8],
+        file_text: |byte_buffers|::DynamicBytes,
+        violations_list: |dependencies|::ViolationList
+    ) -> RustFileStepOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_create(1024u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> RustFileStepOutcome {
+                    succeeded: false,
+                    file_text: move file_text,
+                    violations: move violations_list
+                },
+            |runtime|::TextArenaCreateOutcome::Ok { arena as relative_arena } -> {
+                let relative_start: u64 = match |runtime|::strip_relative_prefix(repository_root, full_path) {
+                    |byte_buffers|::FindOutcome::Found { index as prefix_end } -> |byte_buffers|::min_u64(prefix_end, full_path.length),
+                    |byte_buffers|::FindOutcome::NotFound -> 0u64
+                };
+                match |runtime|::push_posix_slashes(move relative_arena, @full_path[relative_start..full_path.length]) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_relative } -> {
+                        |runtime|::arena_release(move failed_relative);
+                        RustFileStepOutcome {
+                            succeeded: false,
+                            file_text: move file_text,
+                            violations: move violations_list
+                        }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as populated_relative_arena, span as relative_span } ->
+                        match |runtime|::arena_freeze(move populated_relative_arena) {
+                            |byte_buffers|::BufferCreateOutcome::Failed ->
+                                RustFileStepOutcome {
+                                    succeeded: false,
+                                    file_text: move file_text,
+                                    violations: move violations_list
+                                },
+                            |byte_buffers|::BufferCreateOutcome::Ok { buffer as relative_bytes } -> {
+                                let relative_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@relative_bytes.run);
+                                let relative_end: u64 = |byte_buffers|::min_u64(relative_span.offset +| relative_span.length, relative_slice.length);
+                                let relative_start_offset: u64 = |byte_buffers|::min_u64(relative_span.offset, relative_end);
+                                let relative_path: @[u8] = @relative_slice[relative_start_offset..relative_end];
+                                let file_read_outcome: |runtime|::FileReadOutcome = blocks? |runtime|::read_file_exact(full_path, move file_text);
+                                match file_read_outcome {
+                                    |runtime|::FileReadOutcome::Failed { contents as next_text } -> {
+                                        let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
+                                            move violations_list,
+                                            relative_path,
+                                            ": failed to read Rust source"
+                                        );
+                                        |byte_buffers|::buffer_release(move relative_bytes);
+                                        match pushed {
+                                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                RustFileStepOutcome {
+                                                    succeeded: false,
+                                                    file_text: move next_text,
+                                                    violations: move failed
+                                                },
+                                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                RustFileStepOutcome {
+                                                    succeeded: true,
+                                                    file_text: move next_text,
+                                                    violations: move updated
+                                                }
+                                        }
+                                    },
+                                    |runtime|::FileReadOutcome::Ok { contents as next_text } -> {
+                                        let text_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_text.run);
+                                        let source_bytes: @[u8] = @text_slice[0..|byte_buffers|::min_u64(next_text.length, text_slice.length)];
+                                        match |byte_buffers|::is_valid_utf8(source_bytes) {
+                                            false -> {
+                                                let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
+                                                    move violations_list,
+                                                    relative_path,
+                                                    ": invalid UTF-8 in Rust source"
+                                                );
+                                                |byte_buffers|::buffer_release(move relative_bytes);
+                                                match pushed {
+                                                    |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                        RustFileStepOutcome {
+                                                            succeeded: false,
+                                                            file_text: move next_text,
+                                                            violations: move failed
+                                                        },
+                                                    |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                        RustFileStepOutcome {
+                                                            succeeded: true,
+                                                            file_text: move next_text,
+                                                            violations: move updated
+                                                        }
+                                                }
+                                            },
+                                            true -> {
+                                                let audited: |dependencies|::ViolationListOutcome = check_spelling_lines(
+                                                    relative_path,
+                                                    source_bytes,
+                                                    0u64,
+                                                    1u64,
+                                                    move violations_list
+                                                );
+                                                |byte_buffers|::buffer_release(move relative_bytes);
+                                                match audited {
+                                                    |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                        RustFileStepOutcome {
+                                                            succeeded: false,
+                                                            file_text: move next_text,
+                                                            violations: move failed
+                                                        },
+                                                    |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                        RustFileStepOutcome {
+                                                            succeeded: true,
+                                                            file_text: move next_text,
+                                                            violations: move updated
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_spelling_lines(
+        relative: @[u8],
+        text: @[u8],
+        position: u64,
+        line_number: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires position <= text.length
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition position < text.length {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
+            true -> {
+                let computed_end: u64 = find_line_end_local(text, position);
+                let line_end: u64 = |byte_buffers|::clamp_u64(computed_end, position, text.length);
+                let content_end: u64 = match line_end > position && text[line_end - 1u64] == 13u8 {
+                    true -> line_end - 1u64,
+                    false -> line_end
+                };
+                let line: @[u8] = @text[position..content_end];
+                let next_offset: u64 = match line_end < text.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                match line_has_retired_string_representation_spelling(line) {
+                    false -> check_spelling_lines(relative, text, next_offset, line_number +| 1u64, move violations_list),
+                    true ->
+                        match push_line_violation_local(move violations_list, relative, line_number, "runtime representation depends on retired text spelling") {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                check_spelling_lines(relative, text, next_offset, line_number +| 1u64, move updated)
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_line_end_local(
+        text: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= text.length
+        reaches none
+        terminates by text.length - position
+        ensures result <= text.length {
+        transition position < text.length {
+            false -> position,
+            true ->
+                match text[position] == 10u8 {
+                    true -> position,
+                    false -> find_line_end_local(text, position + 1u64)
+                }
+        }
+    }
+
+    machine push_line_violation_local(
+        violations_list: |dependencies|::ViolationList,
+        relative: @[u8],
+        line_number: u64,
+        reason: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        mutable line_digits: [u8; 24];
+        let line_digits_length: u64 = |byte_buffers|::format_u64(line_number, @mutable line_digits[..]);
+        let needed: u64 = relative.length +| line_digits_length +| reason.length +| 8u64;
+        let |dependencies|::ViolationList { arena, entries } = move violations_list;
+        transition |runtime|::arena_reserve_contiguous(move arena, needed) {
+            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                |dependencies|::ViolationListOutcome::Failed {
+                    list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                },
+            |runtime|::TextArenaPushOutcome::Ok { arena as reserved_arena, span as head_mark } ->
+                match |runtime|::arena_push_joined3(move reserved_arena, relative, ":", @line_digits[0..line_digits_length]) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                        |dependencies|::ViolationListOutcome::Failed {
+                            list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                        },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_one, span as _ } ->
+                        match |runtime|::arena_push_joined2(move arena_one, ": ", reason) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
+                                |dependencies|::ViolationListOutcome::Failed {
+                                    list: |dependencies|::ViolationList { arena: move failed_arena, entries: move entries }
+                                },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as final_arena, span as _ } -> {
+                                let total_length: u64 = final_arena.storage.length -| head_mark.offset;
+                                match |runtime|::span_list_push(move entries, |runtime|::TextSpan { offset: head_mark.offset, length: total_length }) {
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                        |dependencies|::ViolationListOutcome::Failed {
+                                            list: |dependencies|::ViolationList { arena: move final_arena, entries: move failed_entries }
+                                        },
+                                    |runtime|::RecordListPushOutcome::Ok { list as updated_entries, index as _ } ->
+                                        |dependencies|::ViolationListOutcome::Ok {
+                                            list: |dependencies|::ViolationList { arena: move final_arena, entries: move updated_entries }
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}

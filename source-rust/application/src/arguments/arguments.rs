@@ -91,6 +91,7 @@ pub(crate) enum Invocation {
     },
     AuditSource(SourceArguments),
     AuditPackages(PackageInspectionOptions),
+    PackageGraph(packages::GraphArguments),
     Help(&'static str),
     RewriteHelp,
     Version,
@@ -327,6 +328,11 @@ fn parse_packages_subsystem(arguments: &mut Arguments) -> Result<Invocation, Str
                 },
             )
         }
+        Some("graph") => finish_subcommand(
+            packages::parse_graph_arguments(arguments),
+            packages::GRAPH_USAGE,
+            Invocation::PackageGraph,
+        ),
         Some("--help") => Ok(Invocation::Help(packages::USAGE)),
         _ => {
             let name = action.to_string_lossy();
@@ -635,6 +641,7 @@ mod tests {
             &["packages", "install", "--help"],
             &["packages", "update", "--help"],
             &["packages", "audit", "--help"],
+            &["packages", "graph", "--help"],
             &["source", "--help"],
             &["source", "parse", "--help"],
             &["source", "format", "--help"],

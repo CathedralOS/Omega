@@ -1,0 +1,1049 @@
+// Non-test Rust source scanner for driver-entry and retired-derivation ownership.
+// Mirrors `tools/xtask/src/boundary/driver_calls.rs`.
+
+use byte_buffers.omg;
+use dependencies.omg;
+use host_platform.omg;
+use paths.omg;
+use runtime.omg;
+use rust_audit.omg;
+use rust_lexer.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+data FileStepOutcome {
+    succeeded: bool8;
+    file_text: |byte_buffers|::DynamicBytes;
+    violations: |dependencies|::ViolationList;
+}
+
+// Sorted lexicographically (`BTreeSet` order in `driver_calls.rs`):
+//   0: NativeCompileRequest
+//   1: ResolveAndTypeRequest
+//   2: SourcePreparationRequest
+//   3: TerminalSourceCompilation
+//   4: judge_source_roster
+//   5: judge_terminal_source
+//   6: prepare_lower_and_check
+//   7: recover_native_derivation_inputs
+//   8: retain_native_derivation_inputs
+
+public const WATCHED_COUNT: u64 = 9u64;
+
+public machine watched_symbol_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "NativeCompileRequest",
+        1u64 -> "ResolveAndTypeRequest",
+        2u64 -> "SourcePreparationRequest",
+        3u64 -> "TerminalSourceCompilation",
+        4u64 -> "judge_source_roster",
+        5u64 -> "judge_terminal_source",
+        6u64 -> "prepare_lower_and_check",
+        7u64 -> "recover_native_derivation_inputs",
+        8u64 -> "retain_native_derivation_inputs",
+        _ -> ""
+    }
+}
+
+public machine watched_symbol_index(
+    ident: @[u8]
+) -> |byte_buffers|::FindOutcome
+    reaches none {
+    scan(ident, 0u64)
+
+    machine scan(
+        ident: @[u8],
+        index: u64
+    ) -> |byte_buffers|::FindOutcome
+        requires index <= WATCHED_COUNT
+        reaches none
+        terminates by WATCHED_COUNT - index {
+        transition index < WATCHED_COUNT {
+            false -> |byte_buffers|::FindOutcome::NotFound,
+            true ->
+                match |byte_buffers|::slice_equal(ident, watched_symbol_at(index)) {
+                    true -> |byte_buffers|::FindOutcome::Found { index: index },
+                    false -> scan(ident, index + 1u64)
+                }
+        }
+    }
+}
+
+public data OwnerDecision [copy] {
+    case Permitted;
+    case Refused(reason: @[u8]);
+}
+
+public machine operation_owner(
+    relative: @[u8],
+    name: @[u8]
+) -> OwnerDecision
+    reaches none {
+    transition |byte_buffers|::slice_equal(name, "ResolveAndTypeRequest") || |byte_buffers|::slice_equal(name, "SourcePreparationRequest") || |byte_buffers|::slice_equal(
+            name,
+            "TerminalSourceCompilation"
+        ) || |byte_buffers|::slice_equal(name, "judge_terminal_source") || |byte_buffers|::slice_equal(name, "judge_source_roster") || |byte_buffers|::slice_equal(
+            name,
+            "prepare_lower_and_check"
+        ) {
+        true -> {
+            let source_root: @[u8] = |paths|::source_driver();
+            let has_prefix: bool8 = |byte_buffers|::starts_with(relative, source_root) && relative.length > source_root.length && relative[source_root.length] == 47u8;
+            let module: @[u8] = match has_prefix {
+                true -> @relative[(source_root.length + 1u64)..relative.length],
+                false -> ""
+            };
+            let allowed: bool8 = match |byte_buffers|::slice_equal(name, "judge_source_roster") {
+                true -> false,
+                false ->
+                    match |byte_buffers|::slice_equal(name, "judge_terminal_source") {
+                        true ->
+                            has_prefix && (|byte_buffers|::slice_equal(module, "driver/judge_lowered_source.rs") || |byte_buffers|::slice_equal(
+                                module,
+                                "test_support.rs"
+                            )),
+                        false ->
+                            match |byte_buffers|::slice_equal(name, "prepare_lower_and_check") {
+                                true ->
+                                    has_prefix && (|byte_buffers|::slice_equal(module, "driver/driver.rs") || |byte_buffers|::slice_equal(
+                                        module,
+                                        "driver/compile_product/compile_product.rs"
+                                    )),
+                                false ->
+                                    |runtime|::under(relative, source_root) && !|runtime|::under(
+                                        relative,
+                                        "source-rust/subsystems/compiler/source-to-psi/representations"
+                                    )
+                            }
+                    }
+            };
+            match allowed {
+                true -> OwnerDecision::Permitted,
+                false -> OwnerDecision::Refused { reason: "request source compilation through its driver" }
+            }
+        },
+        false ->
+            match |byte_buffers|::slice_equal(name, "NativeCompileRequest") {
+                true -> {
+                    let native_prefix: @[u8] = "source-rust/subsystems/compiler/psi-to-code/";
+                    let under_native: bool8 = |byte_buffers|::starts_with(relative, native_prefix) && relative.length >= native_prefix.length;
+                    let owner: @[u8] = match under_native {
+                        true -> @relative[native_prefix.length..relative.length],
+                        false -> ""
+                    };
+                    let allowed: bool8 = under_native && (|byte_buffers|::slice_equal(owner, "psi_to_code.rs") || |byte_buffers|::slice_equal(
+                        owner,
+                        "driver/driver.rs"
+                    ) || |byte_buffers|::slice_equal(owner, "driver/request.rs") || |byte_buffers|::slice_equal(owner, "driver/inputs/inputs.rs"));
+                    match allowed {
+                        true -> OwnerDecision::Permitted,
+                        false -> OwnerDecision::Refused {
+                                reason: "submit the published Psi program to the native driver"
+                            }
+                    }
+                },
+                false -> OwnerDecision::Refused {
+                        reason: "the retired derivation codec cannot be used by the native driver"
+                    }
+            }
+    }
+}
+
+public machine contains_any_watched_symbol(
+    source: @[u8]
+) -> bool8
+    reaches none {
+    check_index(source, 0u64)
+
+    machine check_index(
+        source: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= WATCHED_COUNT
+        reaches none
+        terminates by WATCHED_COUNT - index {
+        transition index < WATCHED_COUNT {
+            false -> false,
+            true ->
+                match contains_slice(source, watched_symbol_at(index)) {
+                    true -> true,
+                    false -> check_index(source, index + 1u64)
+                }
+        }
+    }
+
+    machine contains_slice(
+        haystack: @[u8],
+        needle: @[u8]
+    ) -> bool8
+        reaches none {
+        transition needle.length == 0u64 {
+            true -> true,
+            false ->
+                match haystack.length >= needle.length {
+                    false -> false,
+                    true -> scan(haystack, needle, 0u64, haystack.length - needle.length)
+                }
+        }
+
+        machine scan(
+            haystack: @[u8],
+            needle: @[u8],
+            position: u64,
+            limit: u64
+        ) -> bool8
+            requires limit <= haystack.length && haystack.length >= needle.length && limit == haystack.length - needle.length && position <= limit
+            reaches none
+            terminates by limit - position {
+            transition |byte_buffers|::slice_equal(@haystack[position..(position + needle.length)], needle) {
+                true -> true,
+                false ->
+                    match position < limit {
+                        true -> scan(haystack, needle, position + 1u64, limit),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+// Collects bitmask (bits 0..8) of non-test watched operations in `source`.
+public machine collect_operations_mask(
+    source: @[u8]
+) -> u64
+    reaches none
+    terminates? {
+    transition contains_any_watched_symbol(source) {
+        false -> 0u64,
+        true -> scan(source, 0u64, false, 0u64)
+    }
+
+    machine scan(
+        source: @[u8],
+        position: u64,
+        pending_test_cfg: bool8,
+        mask: u64
+    ) -> u64
+        requires position <= source.length
+        reaches none
+        terminates? {
+        let skipped: u64 = |rust_lexer|::skip_ws_and_comments(source, position);
+        transition skipped < source.length {
+            false -> mask,
+            true ->
+                match |rust_lexer|::try_raw_string_end(source, skipped) {
+                    |byte_buffers|::FindOutcome::Found { index as scanned_end } ->
+                        scan(source, |byte_buffers|::min_u64(scanned_end, source.length), false, mask),
+                    |byte_buffers|::FindOutcome::NotFound -> scan_token(source, skipped, pending_test_cfg, mask)
+                }
+        }
+    }
+
+    machine scan_token(
+        source: @[u8],
+        position: u64,
+        pending_test_cfg: bool8,
+        mask: u64
+    ) -> u64
+        requires position < source.length
+        reaches none
+        terminates? {
+        let byte: u8 = source[position];
+        // Normal or byte/c-string literal
+        let is_string_lit: bool8 = byte == 34u8 || ((byte == 98u8 || byte == 99u8) && position + 1u64 < source.length && source[position + 1u64] == 34u8);
+        transition is_string_lit {
+            true -> {
+                let quote_start: u64 = match byte == 34u8 {
+                    true -> position + 1u64,
+                    false -> position +| 2u64
+                };
+                let str_end: u64 = match quote_start <= source.length {
+                    true -> |rust_lexer|::skip_quoted_string(source, quote_start),
+                    false -> source.length
+                };
+                scan(source, str_end, false, mask)
+            },
+            false ->
+                match |rust_lexer|::try_char_literal_end(source, position) {
+                    |byte_buffers|::FindOutcome::Found { index as char_end } -> scan(source, |byte_buffers|::min_u64(char_end, source.length), false, mask),
+                    |byte_buffers|::FindOutcome::NotFound ->
+                        // Outer attribute `#[...]` vs inner `#![...]`
+                        match byte == 35u8 && position + 1u64 < source.length {
+                            true ->
+                                match source[position + 1u64] == 91u8 {
+                                    true -> {
+                                        let close_attr: u64 = |rust_lexer|::skip_balanced_parens(source, position + 1u64, 91u8, 93u8);
+                                        let is_test_attr: bool8 = match close_attr > position + 2u64 && close_attr <= source.length {
+                                            true -> |rust_lexer|::attribute_is_test_only_cfg(source, position + 1u64, close_attr),
+                                            false -> false
+                                        };
+                                        scan(source, close_attr, pending_test_cfg || is_test_attr, mask)
+                                    },
+                                    false ->
+                                        match source[position + 1u64] == 33u8 && position + 2u64 < source.length && source[position + 2u64] == 91u8 {
+                                            true -> {
+                                                let close_attr: u64 = |rust_lexer|::skip_balanced_parens(source, position + 2u64, 91u8, 93u8);
+                                                scan(source, close_attr, pending_test_cfg, mask)
+                                            },
+                                            false -> scan(source, position + 1u64, pending_test_cfg, mask)
+                                        }
+                                },
+                            false ->
+                                match |rust_lexer|::is_ident_start(byte) {
+                                    true -> handle_ident(source, position, pending_test_cfg, mask),
+                                    false ->
+                                        match byte == 59u8 || byte == 123u8 || byte == 125u8 {
+                                            true -> scan(source, position + 1u64, false, mask),
+                                            false -> scan(source, position + 1u64, pending_test_cfg, mask)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine handle_ident(
+        source: @[u8],
+        position: u64,
+        pending_test_cfg: bool8,
+        mask: u64
+    ) -> u64
+        requires position < source.length
+        reaches none
+        terminates? {
+        let ident_end: u64 = |rust_lexer|::read_ident_end(source, position);
+        let ident: @[u8] = @source[position..ident_end];
+        let next_mask: u64 = match watched_symbol_index(ident) {
+            |byte_buffers|::FindOutcome::Found { index } ->
+                match index < 64u64 {
+                    true -> mask | (1u64 << (index as u8)),
+                    false -> mask
+                },
+            |byte_buffers|::FindOutcome::NotFound -> mask
+        };
+        let after_ws: u64 = |rust_lexer|::skip_ws_and_comments(source, ident_end);
+        // Handle `pub` / `pub(...)` qualifiers preserving `pending_test_cfg` for `#[cfg(test)] pub mod ...` / `pub fn ...`
+        transition |byte_buffers|::slice_equal(ident, "pub") {
+            true ->
+                match after_ws < source.length && source[after_ws] == 40u8 {
+                    true -> scan(source, |rust_lexer|::skip_balanced_parens(source, after_ws, 40u8, 41u8), pending_test_cfg, next_mask),
+                    false -> scan(source, ident_end, pending_test_cfg, next_mask)
+                },
+            false ->
+                match pending_test_cfg {
+                    true -> {
+                        let item_end: u64 = skip_rust_item(source, ident_end, 0u64, 0u64);
+                        scan(source, item_end, false, mask)
+                    },
+                    false ->
+                        // Skip macro argument token streams (`macro_name!(...)` / `{...}` / `[...]`) matching `syn::visit`.
+                        match after_ws < source.length && source[after_ws] == 33u8 {
+                            false -> scan(source, ident_end, false, next_mask),
+                            true -> {
+                                let delimiter_offset: u64 = |rust_lexer|::skip_ws_and_comments(source, after_ws + 1u64);
+                                match delimiter_offset < source.length {
+                                    false -> scan(source, ident_end, false, next_mask),
+                                    true -> {
+                                        let delim: u8 = source[delimiter_offset];
+                                        match delim == 40u8 {
+                                            true -> scan(source, |rust_lexer|::skip_balanced_parens(source, delimiter_offset, 40u8, 41u8), false, next_mask),
+                                            false ->
+                                                match delim == 91u8 {
+                                                    true ->
+                                                        scan(source, |rust_lexer|::skip_balanced_parens(source, delimiter_offset, 91u8, 93u8), false, next_mask),
+                                                    false ->
+                                                        match delim == 123u8 {
+                                                            true ->
+                                                                scan(
+                                                                    source,
+                                                                    |rust_lexer|::skip_balanced_parens(source, delimiter_offset, 123u8, 125u8),
+                                                                    false,
+                                                                    next_mask
+                                                                ),
+                                                            false -> scan(source, ident_end, false, next_mask)
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine skip_rust_item(
+        source: @[u8],
+        position: u64,
+        paren_depth: u64,
+        bracket_depth: u64
+    ) -> u64
+        requires position <= source.length
+        reaches none
+        terminates?
+        ensures result <= source.length {
+        let skipped: u64 = |rust_lexer|::skip_ws_and_comments(source, position);
+        transition skipped < source.length {
+            false -> source.length,
+            true ->
+                match |rust_lexer|::try_raw_string_end(source, skipped) {
+                    |byte_buffers|::FindOutcome::Found { index as scanned_end } ->
+                        skip_rust_item(source, |byte_buffers|::min_u64(scanned_end, source.length), paren_depth, bracket_depth),
+                    |byte_buffers|::FindOutcome::NotFound -> step_item_token(source, skipped, paren_depth, bracket_depth)
+                }
+        }
+    }
+
+    machine step_item_token(
+        source: @[u8],
+        position: u64,
+        paren_depth: u64,
+        bracket_depth: u64
+    ) -> u64
+        requires position < source.length
+        reaches none
+        terminates?
+        ensures result <= source.length {
+        let byte: u8 = source[position];
+        let is_string_lit: bool8 = byte == 34u8 || ((byte == 98u8 || byte == 99u8) && position + 1u64 < source.length && source[position + 1u64] == 34u8);
+        transition is_string_lit {
+            true -> {
+                let quote_start: u64 = match byte == 34u8 {
+                    true -> position + 1u64,
+                    false -> position +| 2u64
+                };
+                let str_end: u64 = match quote_start <= source.length {
+                    true -> |rust_lexer|::skip_quoted_string(source, quote_start),
+                    false -> source.length
+                };
+                skip_rust_item(source, str_end, paren_depth, bracket_depth)
+            },
+            false ->
+                match |rust_lexer|::try_char_literal_end(source, position) {
+                    |byte_buffers|::FindOutcome::Found { index as char_end } ->
+                        skip_rust_item(source, |byte_buffers|::min_u64(char_end, source.length), paren_depth, bracket_depth),
+                    |byte_buffers|::FindOutcome::NotFound ->
+                        match byte == 40u8 {
+                            true -> skip_rust_item(source, position + 1u64, paren_depth +| 1u64, bracket_depth),
+                            false ->
+                                match byte == 41u8 {
+                                    true -> {
+                                        let next_paren: u64 = match paren_depth > 0u64 {
+                                            true -> paren_depth - 1u64,
+                                            false -> 0u64
+                                        };
+                                        skip_rust_item(source, position + 1u64, next_paren, bracket_depth)
+                                    },
+                                    false ->
+                                        match byte == 91u8 {
+                                            true -> skip_rust_item(source, position + 1u64, paren_depth, bracket_depth +| 1u64),
+                                            false ->
+                                                match byte == 93u8 {
+                                                    true -> {
+                                                        let next_bracket: u64 = match bracket_depth > 0u64 {
+                                                            true -> bracket_depth - 1u64,
+                                                            false -> 0u64
+                                                        };
+                                                        skip_rust_item(source, position + 1u64, paren_depth, next_bracket)
+                                                    },
+                                                    false ->
+                                                        match paren_depth == 0u64 && bracket_depth == 0u64 && byte == 59u8 {
+                                                            true -> position + 1u64,
+                                                            false ->
+                                                                match paren_depth == 0u64 && bracket_depth == 0u64 && byte == 123u8 {
+                                                                    true -> {
+                                                                        let after_brace: u64 = |rust_lexer|::skip_balanced_parens(
+                                                                            source,
+                                                                            position,
+                                                                            123u8,
+                                                                            125u8
+                                                                        );
+                                                                        let after_ws: u64 = |rust_lexer|::skip_ws_and_comments(source, after_brace);
+                                                                        match after_ws < source.length && source[after_ws] == 59u8 {
+                                                                            true -> after_ws + 1u64,
+                                                                            false -> after_brace
+                                                                        }
+                                                                    },
+                                                                    false -> skip_rust_item(source, position + 1u64, paren_depth, bracket_depth)
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine audit_source_text(
+    relative: @[u8],
+    source: @[u8],
+    violations_list: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let mask: u64 = collect_operations_mask(source);
+    emit_mask_violations(relative, mask, 0u64, move violations_list)
+
+    machine emit_mask_violations(
+        relative: @[u8],
+        mask: u64,
+        index: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires index <= WATCHED_COUNT
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates by WATCHED_COUNT - index {
+        transition index < WATCHED_COUNT {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
+            true -> {
+                let bit_set: bool8 = (mask & (1u64 << (index as u8))) != 0u64;
+                match bit_set {
+                    false -> emit_mask_violations(relative, mask, index + 1u64, move violations_list),
+                    true -> {
+                        let name: @[u8] = watched_symbol_at(index);
+                        match operation_owner(relative, name) {
+                            OwnerDecision::Permitted -> emit_mask_violations(relative, mask, index + 1u64, move violations_list),
+                            OwnerDecision::Refused { reason } ->
+                                match push_driver_violation(move violations_list, relative, name, reason) {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                        |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                                    |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                        emit_mask_violations(relative, mask, index + 1u64, move updated)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_driver_violation(
+        violations_list: |dependencies|::ViolationList,
+        relative: @[u8],
+        name: @[u8],
+        reason: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_push_joined3(move violations_list, relative, ": ", name) {
+            |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
+            |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
+                match with_prefix.entries.count >= 1u64 {
+                    false -> |dependencies|::ViolationListOutcome::Failed { list: move with_prefix },
+                    true -> {
+                        let last_index: u64 = with_prefix.entries.count - 1u64;
+                        let prefix_span: |runtime|::TextSpan = |runtime|::span_list_get(@with_prefix.entries, last_index);
+                        mutable working_list: |dependencies|::ViolationList = move with_prefix;
+                        |runtime|::record_list_pop(@mutable working_list.entries);
+                        let |dependencies|::ViolationList { arena, entries } = move working_list;
+                        match |runtime|::arena_push_joined2(move arena, ": ", reason) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
+                                |dependencies|::ViolationListOutcome::Failed {
+                                    list: |dependencies|::ViolationList { arena: move arena_on_error, entries: move entries }
+                                },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span as suffix_span } ->
+                                match |runtime|::span_list_push(
+                                        move entries,
+                                        |runtime|::TextSpan {
+                                            offset: prefix_span.offset,
+                                            length: prefix_span.length +| suffix_span.length
+                                        }
+                                    ) {
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                        |dependencies|::ViolationListOutcome::Failed {
+                                            list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
+                                        },
+                                    |runtime|::RecordListPushOutcome::Ok { list as updated_entries, index as _ } ->
+                                        |dependencies|::ViolationListOutcome::Ok {
+                                            list: |dependencies|::ViolationList { arena: move next_arena, entries: move updated_entries }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine violations(
+    repository_root: @[u8],
+    violations_list: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+    transition blocks? check_driver_manifests(repository_root, is_win, 0u64, move violations_list) {
+        |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
+        |dependencies|::ViolationListOutcome::Ok { list as after_manifests } -> blocks? scan_all_rust_files(repository_root, is_win, move after_manifests)
+    }
+
+    machine scope_at(
+        index: u64
+    ) -> @[u8]
+        reaches none {
+        transition index {
+            0u64 -> "source-rust/subsystems/compiler/build",
+            1u64 -> "source-rust/subsystems/package-manager",
+            2u64 -> |paths|::source_driver(),
+            3u64 -> |paths|::driver(),
+            _ -> ""
+        }
+    }
+
+    machine check_driver_manifests(
+        repository_root: @[u8],
+        is_win: bool8,
+        index: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition index < 4u64 {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
+            true -> {
+                let scope: @[u8] = scope_at(index);
+                let manifest_present: bool8 = blocks? check_cargo_toml_exists(repository_root, scope, is_win);
+                match manifest_present {
+                    true -> blocks? check_driver_manifests(repository_root, is_win, index + 1u64, move violations_list),
+                    false -> {
+                        let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
+                            move violations_list,
+                            scope,
+                            ": driver ownership audit is missing its Cargo manifest"
+                        );
+                        match pushed {
+                            |dependencies|::ViolationListOutcome::Ok { list } -> |dependencies|::ViolationListOutcome::Failed { list: move list },
+                            |dependencies|::ViolationListOutcome::Failed { list } -> |dependencies|::ViolationListOutcome::Failed { list: move list }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_cargo_toml_exists(
+        repository_root: @[u8],
+        scope: @[u8],
+        is_win: bool8
+    ) -> bool8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_create(1024u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> false,
+            |runtime|::TextArenaCreateOutcome::Ok { arena as arena_init } ->
+                match |runtime|::arena_push_os_joined(move arena_init, repository_root, scope) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                        |runtime|::arena_release(move arena_on_error);
+                        false
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as with_base, span as base_span } ->
+                        match |runtime|::arena_push_os_span_joined(move with_base, base_span, "Cargo.toml") {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                                |runtime|::arena_release(move arena_on_error);
+                                false
+                            },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as collected_arena, span as full_span } ->
+                                match |runtime|::arena_freeze(move collected_arena) {
+                                    |byte_buffers|::BufferCreateOutcome::Failed -> false,
+                                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as active_path_buffer } -> {
+                                        let active_path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@active_path_buffer.run);
+                                        let safe_end: u64 = |byte_buffers|::min_u64(full_span.offset +| full_span.length, active_path_slice.length);
+                                        let safe_start: u64 = |byte_buffers|::min_u64(full_span.offset, safe_end);
+                                        let exists: bool8 = blocks? query_is_file(@active_path_slice[safe_start..safe_end]);
+                                        |byte_buffers|::buffer_release(move active_path_buffer);
+                                        exists
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine query_is_file(
+        path: @[u8]
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery {
+        transition |byte_observation|::no_nul(path) {
+            false -> false,
+            true ->
+                match blocks? |filesystem|::Filesystem::metadata_path(path as + |filesystem_host|::Path) {
+                    |filesystem|::MetadataResult::Ok { meta } ->
+                        match |filesystem|::metadata_is_file(@meta) {
+                            true -> true,
+                            false -> false
+                        },
+                    |filesystem|::MetadataResult::Error { kind as _ } -> false
+                }
+        }
+    }
+
+    machine scan_all_rust_files(
+        repository_root: @[u8],
+        is_win: bool8,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_create(8192u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
+            |runtime|::TextArenaCreateOutcome::Ok { arena as files_arena } ->
+                match |runtime|::record_list_create(16u64, 256u64) {
+                    |runtime|::RecordListCreateOutcome::Failed -> {
+                        |runtime|::arena_release(move files_arena);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                    },
+                    |runtime|::RecordListCreateOutcome::Ok { list as files_list } ->
+                        match |runtime|::record_list_create(16u64, 16u64) {
+                            |runtime|::RecordListCreateOutcome::Failed -> {
+                                |runtime|::arena_release(move files_arena);
+                                |runtime|::record_list_release(move files_list);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                            },
+                            |runtime|::RecordListCreateOutcome::Ok { list as err_list } ->
+                                match |byte_buffers|::buffer_allocate(4096u64) {
+                                    |byte_buffers|::BufferCreateOutcome::Failed -> {
+                                        |runtime|::arena_release(move files_arena);
+                                        |runtime|::record_list_release(move files_list);
+                                        |runtime|::record_list_release(move err_list);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                                    },
+                                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as start_buffer } ->
+                                        match |byte_buffers|::path_join_to_buffer(move start_buffer, repository_root, "source-rust", is_win) {
+                                            |byte_buffers|::BufferReuseOutcome::Failed { buffer as failed } -> {
+                                                |byte_buffers|::buffer_release(move failed);
+                                                |runtime|::arena_release(move files_arena);
+                                                |runtime|::record_list_release(move files_list);
+                                                |runtime|::record_list_release(move err_list);
+                                                |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                                            },
+                                            |byte_buffers|::BufferReuseOutcome::Ok { buffer as source_dir_buffer } ->
+                                                blocks? collect_and_audit_files(
+                                                    repository_root,
+                                                    move source_dir_buffer,
+                                                    move files_arena,
+                                                    move files_list,
+                                                    move err_list,
+                                                    move violations_list
+                                                )
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine collect_and_audit_files(
+        repository_root: @[u8],
+        source_dir_buffer: |byte_buffers|::DynamicBytes,
+        files_arena: |runtime|::TextArena,
+        files_list: |runtime|::RecordList,
+        err_list: |runtime|::RecordList,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        let source_directory_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@source_dir_buffer.run);
+        let collected: |runtime|::CollectFilesOutcome = blocks? |runtime|::collect_files_with_ext(
+            @source_directory_slice[0..|byte_buffers|::min_u64(source_dir_buffer.length, source_directory_slice.length)],
+            "rs",
+            move files_arena,
+            move files_list,
+            move err_list
+        );
+        |byte_buffers|::buffer_release(move source_dir_buffer);
+        transition collected {
+            |runtime|::CollectFilesOutcome::Failed { arena as failed_arena, files as failed_files, violations as failed_err } -> {
+                |runtime|::arena_release(move failed_arena);
+                |runtime|::record_list_release(move failed_files);
+                |runtime|::record_list_release(move failed_err);
+                |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+            },
+            |runtime|::CollectFilesOutcome::Ok { arena as collected_arena, files as collected_files, violations as collection_errors } ->
+                match copy_collect_errors(@collected_arena, @collection_errors, 0u64, move violations_list) {
+                    |dependencies|::ViolationListOutcome::Failed { list as failed } -> {
+                        |runtime|::arena_release(move collected_arena);
+                        |runtime|::record_list_release(move collected_files);
+                        |runtime|::record_list_release(move collection_errors);
+                        |dependencies|::ViolationListOutcome::Failed { list: move failed }
+                    },
+                    |dependencies|::ViolationListOutcome::Ok { list as after_errs } -> {
+                        |runtime|::record_list_release(move collection_errors);
+                        match |byte_buffers|::buffer_allocate(16384u64) {
+                            |byte_buffers|::BufferCreateOutcome::Failed -> {
+                                |runtime|::arena_release(move collected_arena);
+                                |runtime|::record_list_release(move collected_files);
+                                |dependencies|::ViolationListOutcome::Failed { list: move after_errs }
+                            },
+                            |byte_buffers|::BufferCreateOutcome::Ok { buffer as file_text } -> {
+                                let audited_all: |dependencies|::ViolationListOutcome = blocks? audit_collected_file_loop(
+                                    repository_root,
+                                    @collected_arena,
+                                    @collected_files,
+                                    0u64,
+                                    move file_text,
+                                    move after_errs
+                                );
+                                |runtime|::arena_release(move collected_arena);
+                                |runtime|::record_list_release(move collected_files);
+                                audited_all
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine copy_collect_errors(
+        source_arena: @|runtime|::TextArena,
+        err_list: @|runtime|::RecordList,
+        index: u64,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires index <= err_list.count
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates by err_list.count - index {
+        transition index < err_list.count {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
+            true -> {
+                let err_span: |runtime|::TextSpan = |runtime|::span_list_get(err_list, index);
+                match |runtime|::arena_copy_to_new_buffer(source_arena, err_span) {
+                    |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
+                        let error_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@error_buffer.run);
+                        let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
+                            move violations_list,
+                            @error_slice[0..|byte_buffers|::min_u64(error_buffer.length, error_slice.length)]
+                        );
+                        |byte_buffers|::buffer_release(move error_buffer);
+                        match pushed {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                |dependencies|::ViolationListOutcome::Failed { list: move failed },
+                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                copy_collect_errors(source_arena, err_list, index + 1u64, move updated)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine audit_collected_file_loop(
+        repository_root: @[u8],
+        files_arena: @|runtime|::TextArena,
+        files_list: @|runtime|::RecordList,
+        index: u64,
+        file_text: |byte_buffers|::DynamicBytes,
+        violations_list: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        requires index <= files_list.count
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition index < files_list.count {
+            false -> {
+                |byte_buffers|::buffer_release(move file_text);
+                |dependencies|::ViolationListOutcome::Ok { list: move violations_list }
+            },
+            true -> {
+                let file_span: |runtime|::TextSpan = |runtime|::span_list_get(files_list, index);
+                match |runtime|::arena_copy_to_new_buffer(files_arena, file_span) {
+                    |byte_buffers|::BufferCreateOutcome::Failed -> {
+                        |byte_buffers|::buffer_release(move file_text);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
+                    },
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_bytes } -> {
+                        let path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_bytes.run);
+                        let full_path: @[u8] = @path_slice[0..|byte_buffers|::min_u64(path_bytes.length, path_slice.length)];
+                        let step_outcome: FileStepOutcome = blocks? audit_single_file(repository_root, full_path, move file_text, move violations_list);
+                        |byte_buffers|::buffer_release(move path_bytes);
+                        let FileStepOutcome {
+                            succeeded as step_succeeded,
+                            file_text as next_text,
+                            violations as next_violations
+                        } = move step_outcome;
+                        match step_succeeded {
+                            false -> {
+                                |byte_buffers|::buffer_release(move next_text);
+                                |dependencies|::ViolationListOutcome::Failed { list: move next_violations }
+                            },
+                            true ->
+                                blocks? audit_collected_file_loop(repository_root, files_arena, files_list, index + 1u64, move next_text, move next_violations)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine audit_single_file(
+        repository_root: @[u8],
+        full_path: @[u8],
+        file_text: |byte_buffers|::DynamicBytes,
+        violations_list: |dependencies|::ViolationList
+    ) -> FileStepOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_create(1024u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> FileStepOutcome {
+                    succeeded: false,
+                    file_text: move file_text,
+                    violations: move violations_list
+                },
+            |runtime|::TextArenaCreateOutcome::Ok { arena as relative_arena } -> {
+                let relative_start: u64 = match |runtime|::strip_relative_prefix(repository_root, full_path) {
+                    |byte_buffers|::FindOutcome::Found { index as prefix_end } -> |byte_buffers|::min_u64(prefix_end, full_path.length),
+                    |byte_buffers|::FindOutcome::NotFound -> 0u64
+                };
+                match |runtime|::push_posix_slashes(move relative_arena, @full_path[relative_start..full_path.length]) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_relative } -> {
+                        |runtime|::arena_release(move failed_relative);
+                        FileStepOutcome {
+                            succeeded: false,
+                            file_text: move file_text,
+                            violations: move violations_list
+                        }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as populated_relative_arena, span as relative_span } ->
+                        match |runtime|::arena_freeze(move populated_relative_arena) {
+                            |byte_buffers|::BufferCreateOutcome::Failed ->
+                                FileStepOutcome {
+                                    succeeded: false,
+                                    file_text: move file_text,
+                                    violations: move violations_list
+                                },
+                            |byte_buffers|::BufferCreateOutcome::Ok { buffer as relative_bytes } -> {
+                                let relative_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@relative_bytes.run);
+                                let relative_end: u64 = |byte_buffers|::min_u64(relative_span.offset +| relative_span.length, relative_slice.length);
+                                let relative_start_offset: u64 = |byte_buffers|::min_u64(relative_span.offset, relative_end);
+                                let relative: @[u8] = @relative_slice[relative_start_offset..relative_end];
+                                match |rust_audit|::is_test_source(relative) {
+                                    true -> {
+                                        |byte_buffers|::buffer_release(move relative_bytes);
+                                        FileStepOutcome {
+                                            succeeded: true,
+                                            file_text: move file_text,
+                                            violations: move violations_list
+                                        }
+                                    },
+                                    false -> {
+                                        let file_read_outcome: |runtime|::FileReadOutcome = blocks? |runtime|::read_file_exact(full_path, move file_text);
+                                        match file_read_outcome {
+                                            |runtime|::FileReadOutcome::Failed { contents as next_text } -> {
+                                                let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
+                                                    move violations_list,
+                                                    relative,
+                                                    ": cannot read file"
+                                                );
+                                                |byte_buffers|::buffer_release(move relative_bytes);
+                                                match pushed {
+                                                    |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                        FileStepOutcome {
+                                                            succeeded: false,
+                                                            file_text: move next_text,
+                                                            violations: move failed
+                                                        },
+                                                    |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                        FileStepOutcome {
+                                                            succeeded: true,
+                                                            file_text: move next_text,
+                                                            violations: move updated
+                                                        }
+                                                }
+                                            },
+                                            |runtime|::FileReadOutcome::Ok { contents as next_text } -> {
+                                                let text_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_text.run);
+                                                let source_bytes: @[u8] = @text_slice[0..|byte_buffers|::min_u64(next_text.length, text_slice.length)];
+                                                match |byte_buffers|::is_valid_utf8(source_bytes) {
+                                                    false -> {
+                                                        let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
+                                                            move violations_list,
+                                                            relative,
+                                                            ": invalid UTF-8 in Rust source"
+                                                        );
+                                                        |byte_buffers|::buffer_release(move relative_bytes);
+                                                        match pushed {
+                                                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                                FileStepOutcome {
+                                                                    succeeded: false,
+                                                                    file_text: move next_text,
+                                                                    violations: move failed
+                                                                },
+                                                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                                FileStepOutcome {
+                                                                    succeeded: true,
+                                                                    file_text: move next_text,
+                                                                    violations: move updated
+                                                                }
+                                                        }
+                                                    },
+                                                    true -> {
+                                                        let audited: |dependencies|::ViolationListOutcome = audit_source_text(
+                                                            relative,
+                                                            source_bytes,
+                                                            move violations_list
+                                                        );
+                                                        |byte_buffers|::buffer_release(move relative_bytes);
+                                                        match audited {
+                                                            |dependencies|::ViolationListOutcome::Failed { list as failed } ->
+                                                                FileStepOutcome {
+                                                                    succeeded: false,
+                                                                    file_text: move next_text,
+                                                                    violations: move failed
+                                                                },
+                                                            |dependencies|::ViolationListOutcome::Ok { list as updated } ->
+                                                                FileStepOutcome {
+                                                                    succeeded: true,
+                                                                    file_text: move next_text,
+                                                                    violations: move updated
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

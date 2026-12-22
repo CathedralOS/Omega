@@ -1,0 +1,151 @@
+// Composition grants belong to the exact assembling package. A registered
+// child never inherits the grant of a parent directory.
+
+use byte_buffers.omg;
+use runtime.omg;
+
+public const GRANT_UNLISTED: u64 = 0u64;
+public const GRANT_PERMITTED: u64 = 1u64;
+public const GRANT_DENIED: u64 = 2u64;
+
+machine psi_root(
+) -> @[u8]
+    reaches none {
+    "source/subsystems/compiler/psi"
+}
+
+machine semantics_root(
+) -> @[u8]
+    reaches none {
+    "source/subsystems/compiler/psi/semantics"
+}
+
+machine wire_root(
+) -> @[u8]
+    reaches none {
+    "source/subsystems/compiler/psi/artifact/wire"
+}
+
+machine codec_root(
+) -> @[u8]
+    reaches none {
+    "source/subsystems/compiler/psi/artifact/codec"
+}
+
+machine interpreter_root(
+) -> @[u8]
+    reaches none {
+    "source/subsystems/interpreter"
+}
+
+machine bool_to_grant(
+    permitted: bool8
+) -> u64
+    reaches none {
+    transition permitted {
+        true -> GRANT_PERMITTED,
+        false -> GRANT_DENIED
+    }
+}
+
+machine check_children(
+    root: @[u8],
+    dependency: @[u8]
+) -> u64
+    reaches none {
+    bool_to_grant(!|byte_buffers|::slice_equal(dependency, root) && |runtime|::under(dependency, root))
+}
+
+machine is_interpreter_extra_package(
+    dependency: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffers|::slice_equal(dependency, codec_root()) || |byte_buffers|::slice_equal(dependency, wire_root()) || |byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/psi/artifact/declaration-encoding"
+    ) || |byte_buffers|::slice_equal(dependency, "source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire") || |byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire"
+    )
+}
+
+machine is_own_tree_listed(
+    owner: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffers|::slice_equal(owner, psi_root()) || |byte_buffers|::slice_equal(owner, semantics_root()) || |byte_buffers|::slice_equal(
+        owner,
+        "source/subsystems/compiler/psi/semantics/proofs"
+    ) || |byte_buffers|::slice_equal(owner, "source/subsystems/package-manager") || |byte_buffers|::slice_equal(owner, "source/subsystems/source")
+}
+
+machine is_verifier_owner(
+    owner: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier") || |byte_buffers|::slice_equal(
+        owner,
+        "source/subsystems/compiler/psi/semantics/verifiers/dataflow_and_cells_verifier"
+    ) || |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi/semantics/verifiers/ownership_and_sync_verifier")
+}
+
+machine is_native_codec_owner(
+    owner: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi-to-code") || |byte_buffers|::slice_equal(
+        owner,
+        "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline"
+    ) || |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline") || |byte_buffers|::slice_equal(
+        owner,
+        "source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input"
+    ) || |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native")
+}
+
+// Only unlisted owners may fall back to direct Build registrations.
+public machine permits(
+    owner: @[u8],
+    dependency: @[u8]
+) -> u64
+    reaches none {
+    transition is_own_tree_listed(owner) {
+        true -> bool_to_grant(|runtime|::under(dependency, owner)),
+        false ->
+            match |byte_buffers|::slice_equal(owner, wire_root()) || |byte_buffers|::slice_equal(owner, codec_root()) {
+                true -> check_children(wire_root(), dependency),
+                false ->
+                    match |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi/verify") {
+                        true -> check_children(psi_root(), dependency),
+                        false ->
+                            match is_verifier_owner(owner) {
+                                true -> check_children(semantics_root(), dependency),
+                                false ->
+                                    match |byte_buffers|::slice_equal(owner, interpreter_root()) {
+                                        true -> bool_to_grant(|runtime|::under(dependency, interpreter_root()) || is_interpreter_extra_package(dependency)),
+                                        false ->
+                                            match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/facade") {
+                                                true -> check_children(interpreter_root(), dependency),
+                                                false ->
+                                                    match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-providers") {
+                                                        true ->
+                                                            bool_to_grant(|byte_buffers|::slice_equal(
+                                                                dependency,
+                                                                "source/subsystems/interpreter/memory/memory-materialization"
+                                                            )),
+                                                        false ->
+                                                            match is_native_codec_owner(owner) {
+                                                                true ->
+                                                                    bool_to_grant(|byte_buffers|::slice_equal(dependency, codec_root()) || |byte_buffers|::slice_equal(
+                                                                        dependency,
+                                                                        wire_root()
+                                                                    )),
+                                                                false -> GRANT_UNLISTED
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

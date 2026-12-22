@@ -1,0 +1,52 @@
+// Self-contained BuildProduct::Package manifest for `tools/xtask_omg/boundary/`
+// (`check-boundary` and `optimization_inventory`).
+
+use host_platform.omg;
+use x4_tests.omg;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/process_list/process_list.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "xtask_omg_boundary" };
+    let allowed: [BoundaryServiceReference; 14] = [
+        Build::service::<|process_authority|::ProcessArguments>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_authority|::StandardError>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|program_launch|::ProgramLaunch>(builder),
+        Build::service::<|process_list|::ProcessListHost>(builder),
+        Build::service::<|time_host|::TimeHost>(builder),
+        Build::service::<|virtual_memory|::OsPageMemory>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentRead>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentWrite>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataQuery>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataMutation>(builder),
+        Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|filesystem_authority|::DirectoryEnumeration>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsX86_64Platform>(builder, windows_x86_64);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsArm64Platform>(builder, windows_arm64);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxX86_64Platform>(builder, linux_x86_64);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxArm64Platform>(builder, linux_arm64);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosArm64Platform>(builder, macos_arm64);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosX86_64Platform>(builder, macos_x86_64);
+
+    let suite_group: TestGroup = builder.tests.group::<|x4_tests|::Suite::run>();
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsX86_64Platform>(builder, windows_x86_64, suite_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsArm64Platform>(builder, windows_arm64, suite_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxX86_64Platform>(builder, linux_x86_64, suite_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxArm64Platform>(builder, linux_arm64, suite_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosArm64Platform>(builder, macos_arm64, suite_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosX86_64Platform>(builder, macos_x86_64, suite_group);
+}

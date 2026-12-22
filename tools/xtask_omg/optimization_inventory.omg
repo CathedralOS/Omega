@@ -1,0 +1,33 @@
+// Package-level wrapper forwarding `{xtask_omg_boundary}/optimization_inventory.omg`
+// for top-level `tools/xtask_omg/` integration while `boundary/` remains
+// self-contained.
+
+use {xtask_omg_boundary}/dependencies.omg;
+use {xtask_omg_boundary}/optimization_inventory.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine check(
+    root: @[u8],
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    blocks? |optimization_inventory|::check(root, move violations)
+}
+
+public machine check_contents(
+    catalog_bytes: @[u8],
+    rules_bytes: @[u8],
+    rust_bytes: @[u8],
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    |optimization_inventory|::check_contents(catalog_bytes, rules_bytes, rust_bytes, move violations)
+}

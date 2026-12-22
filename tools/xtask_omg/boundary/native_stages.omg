@@ -1,0 +1,235 @@
+// Native (`psi-to-code`) stage anchors, scoped reader allowances, and direct Cargo rules.
+// Mirrors `tools/xtask/src/boundary/native_stages.rs`.
+
+use byte_buffers.omg;
+use paths.omg;
+use runtime.omg;
+
+public machine driver(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code"
+}
+
+public machine target_lowering(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering"
+}
+
+public machine instruction_selection(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection"
+}
+
+public machine encoding_and_layout(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout"
+}
+
+public machine analyses(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses"
+}
+
+public machine image(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image"
+}
+
+public machine image_elf(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf"
+}
+
+public machine image_macho(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho"
+}
+
+public machine image_pe(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe"
+}
+
+public machine image_emission(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission"
+}
+
+public machine native_artifact(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact"
+}
+
+public machine object_replay(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/verification/published-objects"
+}
+
+public machine product_publication(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/build/publication"
+}
+
+public machine target_bound_program(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program"
+}
+
+public machine body_plan(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/body-plan"
+}
+
+public machine selection_body(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/selection"
+}
+
+public machine selected_body(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published"
+}
+
+public machine selected_facts(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published/facts"
+}
+
+public machine encoded_body(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoded"
+}
+
+public machine published_object(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/object-file/published"
+}
+
+public machine runtime_root(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/interpreter/host"
+}
+
+public const EARLIER_FORMS_COUNT: u64 = 5u64;
+
+public machine earlier_form_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations",
+        1u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics",
+        2u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations",
+        3u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations",
+        4u64 -> body_plan(),
+        _ -> ""
+    }
+}
+
+public const STAGE_04_FORMS_COUNT: u64 = 3u64;
+
+public machine stage_04_form_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations",
+        1u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations",
+        2u64 -> body_plan(),
+        _ -> ""
+    }
+}
+
+public const SCOPED_READERS_COUNT: u64 = 7u64;
+
+public machine scoped_reader_owner_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "source-rust/subsystems/interpreter/host/native-sponsor",
+        1u64 -> product_publication(),
+        2u64 -> runtime_root(),
+        3u64 -> object_replay(),
+        4u64 -> object_replay(),
+        5u64 -> object_replay(),
+        6u64 -> object_replay(),
+        _ -> ""
+    }
+}
+
+public machine scoped_reader_dependency_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> image_emission(),
+        1u64 -> native_artifact(),
+        2u64 -> native_artifact(),
+        3u64 -> target_lowering(),
+        4u64 -> |paths|::native_stage_at(3u64),
+        5u64 -> encoding_and_layout(),
+        6u64 -> image_emission(),
+        _ -> ""
+    }
+}
+
+public machine is_scoped_reader(
+    owner: @[u8],
+    dependency: @[u8]
+) -> bool8
+    reaches none {
+    scan(owner, dependency, 0u64, SCOPED_READERS_COUNT)
+
+    machine scan(
+        owner: @[u8],
+        dependency: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= SCOPED_READERS_COUNT && index == SCOPED_READERS_COUNT - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> false,
+            true ->
+                match |byte_buffers|::slice_equal(scoped_reader_owner_at(index), owner) && |byte_buffers|::slice_equal(
+                        scoped_reader_dependency_at(index),
+                        dependency
+                    ) {
+                    true -> true,
+                    false -> scan(owner, dependency, index + 1u64, remaining - 1u64)
+                }
+        }
+    }
+}
+
+public machine is_scoped_reader_for_stage(
+    owner: @[u8],
+    dependency: @[u8],
+    stage: @[u8]
+) -> bool8
+    reaches none {
+    |runtime|::under(dependency, stage) && is_scoped_reader(owner, dependency)
+}

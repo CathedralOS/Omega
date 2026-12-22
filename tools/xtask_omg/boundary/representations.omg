@@ -1,0 +1,418 @@
+// Native representation-isolation boundary checks.
+// Mirrors `tools/xtask/src/boundary/representations.rs`.
+
+use dependencies.omg;
+use dependency_rules.omg;
+use native_stages.omg;
+use paths.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine earlier_program_forms(
+) -> @[u8]
+    reaches none {
+    |paths|::earlier_program_forms()
+}
+
+public machine stage_02_working_form(
+) -> @[u8]
+    reaches none {
+    |paths|::stage_02_working_form()
+}
+
+public machine sealed_terminal_module(
+) -> @[u8]
+    reaches none {
+    |paths|::sealed_terminal_module()
+}
+
+public machine prepared_execution_plan(
+) -> @[u8]
+    reaches none {
+    |paths|::prepared_execution_plan()
+}
+
+public const AFTER_PREPARATION_COUNT: u64 = 20u64;
+
+public machine after_preparation_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> |paths|::provider_cohorts(),
+        1u64 -> "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission",
+        2u64 -> "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/bound-installations",
+        3u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary",
+        4u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations",
+        5u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/body-plan",
+        6u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions",
+        7u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses",
+        8u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/selection",
+        9u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published",
+        10u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/register-homes",
+        11u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine",
+        12u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts",
+        13u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/machine-code",
+        14u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/object-file/published",
+        15u64 -> "source-rust/subsystems/compiler/psi-to-code/targets/register-environment",
+        16u64 -> |native_stages|::instruction_selection(),
+        17u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+        18u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+        19u64 -> |native_stages|::encoding_and_layout(),
+        _ -> ""
+    }
+}
+
+public const SELECTION_REPRESENTATIONS_COUNT: u64 = 25u64;
+
+public machine selection_representation_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> |paths|::provider_cohorts(),
+        1u64 -> "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission",
+        2u64 -> "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/bound-installations",
+        3u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/operation-operands",
+        4u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence",
+        5u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/structural-storage",
+        6u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/structural-storage/queries",
+        7u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations",
+        8u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary",
+        9u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations",
+        10u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/body-plan",
+        11u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions",
+        12u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses",
+        13u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/selection",
+        14u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published",
+        15u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/register-homes",
+        16u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine",
+        17u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts",
+        18u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/machine-code",
+        19u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/object-file/published",
+        20u64 -> "source-rust/subsystems/compiler/psi-to-code/targets/register-environment",
+        21u64 -> |native_stages|::instruction_selection(),
+        22u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+        23u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+        24u64 -> |native_stages|::encoding_and_layout(),
+        _ -> ""
+    }
+}
+
+public const AFTER_SELECTION_COUNT: u64 = 18u64;
+
+public machine after_selection_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> |paths|::provider_cohorts(),
+        1u64 -> "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission",
+        2u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary",
+        3u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions",
+        4u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses",
+        5u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/selection",
+        6u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published",
+        7u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/register-homes",
+        8u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine",
+        9u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts",
+        10u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/machine-code",
+        11u64 -> "source-rust/subsystems/compiler/psi-to-code/representations/object-file/published",
+        12u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+        13u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+        14u64 -> |paths|::installation_binding(),
+        15u64 -> |paths|::program_entry_contracts(),
+        16u64 -> |native_stages|::encoding_and_layout(),
+        17u64 -> |native_stages|::image_emission(),
+        _ -> ""
+    }
+}
+
+public machine violations(
+    metadata: @|dependencies|::CargoMetadata,
+    violations_out: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let declaration_encoding: @[u8] = "source-rust/subsystems/compiler/psi/artifact/declaration-encoding";
+    let execution_scope: [@[u8]; 1] = ["source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope"];
+    let target_bound_roots: [@[u8]; 5] = [
+        |paths|::target_bound_program(),
+        "source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/proposal",
+        |paths|::published_runtime_input(),
+        |native_stages|::native_artifact(),
+        |native_stages|::product_publication()
+    ];
+    let entry_consumers: [@[u8]; 3] = [
+        |paths|::program_entry_contracts(),
+        |paths|::installation_binding(),
+        |native_stages|::image_emission()
+    ];
+    let storage_readers: [@[u8]; 3] = [
+        "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations",
+        "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit",
+        "source-rust/subsystems/compiler/psi-to-code/representations/structural-storage"
+    ];
+    let declaration_roots: [@[u8]; 1] = [declaration_encoding];
+    let wire_readers: [@[u8]; 3] = [
+        declaration_encoding,
+        "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit",
+        "source-rust/subsystems/compiler/psi-to-code/representations/structural-storage"
+    ];
+    let selection_roots: [@[u8]; 25] = [
+        selection_representation_at(0u64),
+        selection_representation_at(1u64),
+        selection_representation_at(2u64),
+        selection_representation_at(3u64),
+        selection_representation_at(4u64),
+        selection_representation_at(5u64),
+        selection_representation_at(6u64),
+        selection_representation_at(7u64),
+        selection_representation_at(8u64),
+        selection_representation_at(9u64),
+        selection_representation_at(10u64),
+        selection_representation_at(11u64),
+        selection_representation_at(12u64),
+        selection_representation_at(13u64),
+        selection_representation_at(14u64),
+        selection_representation_at(15u64),
+        selection_representation_at(16u64),
+        selection_representation_at(17u64),
+        selection_representation_at(18u64),
+        selection_representation_at(19u64),
+        selection_representation_at(20u64),
+        selection_representation_at(21u64),
+        selection_representation_at(22u64),
+        selection_representation_at(23u64),
+        selection_representation_at(24u64)
+    ];
+    let after_preparation_roots: [@[u8]; 20] = [
+        after_preparation_at(0u64),
+        after_preparation_at(1u64),
+        after_preparation_at(2u64),
+        after_preparation_at(3u64),
+        after_preparation_at(4u64),
+        after_preparation_at(5u64),
+        after_preparation_at(6u64),
+        after_preparation_at(7u64),
+        after_preparation_at(8u64),
+        after_preparation_at(9u64),
+        after_preparation_at(10u64),
+        after_preparation_at(11u64),
+        after_preparation_at(12u64),
+        after_preparation_at(13u64),
+        after_preparation_at(14u64),
+        after_preparation_at(15u64),
+        after_preparation_at(16u64),
+        after_preparation_at(17u64),
+        after_preparation_at(18u64),
+        after_preparation_at(19u64)
+    ];
+    let after_selection_roots: [@[u8]; 18] = [
+        after_selection_at(0u64),
+        after_selection_at(1u64),
+        after_selection_at(2u64),
+        after_selection_at(3u64),
+        after_selection_at(4u64),
+        after_selection_at(5u64),
+        after_selection_at(6u64),
+        after_selection_at(7u64),
+        after_selection_at(8u64),
+        after_selection_at(9u64),
+        after_selection_at(10u64),
+        after_selection_at(11u64),
+        after_selection_at(12u64),
+        after_selection_at(13u64),
+        after_selection_at(14u64),
+        after_selection_at(15u64),
+        after_selection_at(16u64),
+        after_selection_at(17u64)
+    ];
+    let forms_roots: [@[u8]; 25] = [
+        selection_representation_at(0u64),
+        selection_representation_at(1u64),
+        selection_representation_at(2u64),
+        selection_representation_at(3u64),
+        selection_representation_at(4u64),
+        selection_representation_at(5u64),
+        selection_representation_at(6u64),
+        selection_representation_at(7u64),
+        selection_representation_at(8u64),
+        selection_representation_at(9u64),
+        selection_representation_at(10u64),
+        selection_representation_at(11u64),
+        selection_representation_at(12u64),
+        selection_representation_at(13u64),
+        selection_representation_at(14u64),
+        selection_representation_at(15u64),
+        selection_representation_at(16u64),
+        selection_representation_at(17u64),
+        selection_representation_at(18u64),
+        selection_representation_at(19u64),
+        selection_representation_at(20u64),
+        selection_representation_at(21u64),
+        selection_representation_at(22u64),
+        selection_representation_at(23u64),
+        selection_representation_at(24u64)
+    ];
+    let entry_reason: @[u8] = "entry reachability uses the checked program entry and selected providers";
+    transition |dependency_rules|::transitive_exact_violations(
+            metadata,
+            @execution_scope[..],
+            |paths|::verified_optimization_input(),
+            entry_reason,
+            move violations_out
+        ) {
+        |dependencies|::ViolationListOutcome::Failed { list as failed_entry_input } ->
+            |dependencies|::ViolationListOutcome::Failed { list: move failed_entry_input },
+        |dependencies|::ViolationListOutcome::Ok { list as after_entry_input } ->
+            match |dependency_rules|::transitive_exact_violations(
+                    metadata,
+                    @execution_scope[..],
+                    |paths|::provider_admission(),
+                    entry_reason,
+                    move after_entry_input
+                ) {
+                |dependencies|::ViolationListOutcome::Failed { list as failed_entry_provider } ->
+                    |dependencies|::ViolationListOutcome::Failed { list: move failed_entry_provider },
+                |dependencies|::ViolationListOutcome::Ok { list as after_entry_provider } ->
+                    match |dependency_rules|::transitive_exact_violations(
+                            metadata,
+                            @target_bound_roots[..],
+                            |paths|::verified_optimization_input(),
+                            "target-bound representations, runtime publication, and image/product publication must not reach verified-optimization-input",
+                            move after_entry_provider
+                        ) {
+                        |dependencies|::ViolationListOutcome::Failed { list as failed_target_bound } ->
+                            |dependencies|::ViolationListOutcome::Failed { list: move failed_target_bound },
+                        |dependencies|::ViolationListOutcome::Ok { list as after_target_bound } ->
+                            match |dependency_rules|::transitive_forbidden_violations(
+                                    metadata,
+                                    @selection_roots[..],
+                                    earlier_program_forms(),
+                                    "a representation instruction selection reads or writes reaches an earlier program form; name the operand, operation evidence or storage contract from its owning representation",
+                                    move after_target_bound
+                                ) {
+                                |dependencies|::ViolationListOutcome::Failed { list as failed_selection_earlier } ->
+                                    |dependencies|::ViolationListOutcome::Failed { list: move failed_selection_earlier },
+                                |dependencies|::ViolationListOutcome::Ok { list as after_selection_earlier } ->
+                                    match |dependency_rules|::transitive_forbidden_violations(
+                                            metadata,
+                                            @entry_consumers[..],
+                                            earlier_program_forms(),
+                                            "entry contracts, entry planning, and image emission reach an earlier program form; name shared records from target-vocabulary or program-entry-contracts",
+                                            move after_selection_earlier
+                                        ) {
+                                        |dependencies|::ViolationListOutcome::Failed { list as failed_entry_earlier } ->
+                                            |dependencies|::ViolationListOutcome::Failed { list: move failed_entry_earlier },
+                                        |dependencies|::ViolationListOutcome::Ok { list as after_entry_earlier } ->
+                                            match |dependency_rules|::transitive_exact_violations(
+                                                    metadata,
+                                                    @after_preparation_roots[..],
+                                                    stage_02_working_form(),
+                                                    "a stage or form after the prepared plan reaches stage 02's working program; name the record from target-vocabulary",
+                                                    move after_entry_earlier
+                                                ) {
+                                                |dependencies|::ViolationListOutcome::Failed { list as failed_prep_working } ->
+                                                    |dependencies|::ViolationListOutcome::Failed { list: move failed_prep_working },
+                                                |dependencies|::ViolationListOutcome::Ok { list as after_prep_working } ->
+                                                    match |dependency_rules|::transitive_exact_violations(
+                                                            metadata,
+                                                            @entry_consumers[..],
+                                                            stage_02_working_form(),
+                                                            "entry contracts, entry planning, and image emission reach stage 02's working program; name the record from target-vocabulary",
+                                                            move after_prep_working
+                                                        ) {
+                                                        |dependencies|::ViolationListOutcome::Failed { list as failed_entry_working } ->
+                                                            |dependencies|::ViolationListOutcome::Failed { list: move failed_entry_working },
+                                                        |dependencies|::ViolationListOutcome::Ok { list as after_entry_working } ->
+                                                            match |dependency_rules|::transitive_exact_violations(
+                                                                    metadata,
+                                                                    @after_preparation_roots[..],
+                                                                    |paths|::provider_admission(),
+                                                                    "a stage or form after the prepared plan reaches provider admission; read sealed cohorts from provider-cohorts",
+                                                                    move after_entry_working
+                                                                ) {
+                                                                |dependencies|::ViolationListOutcome::Failed { list as failed_prep_provider } ->
+                                                                    |dependencies|::ViolationListOutcome::Failed { list: move failed_prep_provider },
+                                                                |dependencies|::ViolationListOutcome::Ok { list as after_prep_provider } ->
+                                                                    match |dependency_rules|::transitive_exact_violations(
+                                                                            metadata,
+                                                                            @entry_consumers[..],
+                                                                            |paths|::provider_admission(),
+                                                                            "entry contracts, entry planning, and image emission reach provider admission; read sealed cohorts from provider-cohorts",
+                                                                            move after_prep_provider
+                                                                        ) {
+                                                                        |dependencies|::ViolationListOutcome::Failed { list as failed_entry_admission } ->
+                                                                            |dependencies|::ViolationListOutcome::Failed { list: move failed_entry_admission },
+                                                                        |dependencies|::ViolationListOutcome::Ok { list as after_entry_admission } ->
+                                                                            match |dependency_rules|::transitive_exact_violations(
+                                                                                    metadata,
+                                                                                    @after_selection_roots[..],
+                                                                                    prepared_execution_plan(),
+                                                                                    "a selected or later form reaches the prepared instruction graph; name shared records from target-vocabulary",
+                                                                                    move after_entry_admission
+                                                                                ) {
+                                                                                |dependencies|::ViolationListOutcome::Failed { list as failed_sel_prepared } ->
+                                                                                    |dependencies|::ViolationListOutcome::Failed {
+                                                                                        list: move failed_sel_prepared
+                                                                                    },
+                                                                                |dependencies|::ViolationListOutcome::Ok { list as after_sel_prepared } ->
+                                                                                    match |dependency_rules|::transitive_exact_violations(
+                                                                                            metadata,
+                                                                                            @forms_roots[..],
+                                                                                            sealed_terminal_module(),
+                                                                                            "a native form reaches the sealed Terminal Psi module; use the Psi encoder for the record it carries",
+                                                                                            move after_sel_prepared
+                                                                                        ) {
+                                                                                        |dependencies|::ViolationListOutcome::Failed { list as failed_sealed_terminal } ->
+                                                                                            |dependencies|::ViolationListOutcome::Failed {
+                                                                                                list: move failed_sealed_terminal
+                                                                                            },
+                                                                                        |dependencies|::ViolationListOutcome::Ok { list as after_sealed_terminal } ->
+                                                                                            match |dependency_rules|::transitive_exact_violations(
+                                                                                                    metadata,
+                                                                                                    @storage_readers[..],
+                                                                                                    "source-rust/subsystems/compiler/psi-to-code/representations/structural-storage/queries",
+                                                                                                    "a native record depends on storage queries that belong to the stages that call them",
+                                                                                                    move after_sealed_terminal
+                                                                                                ) {
+                                                                                                |dependencies|::ViolationListOutcome::Failed { list as failed_storage_queries } ->
+                                                                                                    |dependencies|::ViolationListOutcome::Failed {
+                                                                                                        list: move failed_storage_queries
+                                                                                                    },
+                                                                                                |dependencies|::ViolationListOutcome::Ok { list as after_storage_queries } ->
+                                                                                                    match |dependency_rules|::transitive_exact_violations(
+                                                                                                            metadata,
+                                                                                                            @declaration_roots[..],
+                                                                                                            |paths|::psi_semantics(),
+                                                                                                            "writing Psi declaration records must not compile the storage checker",
+                                                                                                            move after_storage_queries
+                                                                                                        ) {
+                                                                                                        |dependencies|::ViolationListOutcome::Failed { list as failed_declaration_semantics } ->
+                                                                                                            |dependencies|::ViolationListOutcome::Failed {
+                                                                                                                list: move failed_declaration_semantics
+                                                                                                            },
+                                                                                                        |dependencies|::ViolationListOutcome::Ok { list as after_declaration_semantics } ->
+                                                                                                            |dependency_rules|::transitive_exact_violations(
+                                                                                                                metadata,
+                                                                                                                @wire_readers[..],
+                                                                                                                "source-rust/subsystems/compiler/psi/artifact/wire",
+                                                                                                                "native declaration identities must use psi-declaration-encoding to keep the full artifact reader out of these crates",
+                                                                                                                move after_declaration_semantics
+                                                                                                            )
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
