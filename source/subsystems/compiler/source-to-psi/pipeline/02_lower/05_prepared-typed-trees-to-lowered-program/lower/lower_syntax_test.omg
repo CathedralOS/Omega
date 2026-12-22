@@ -6857,6 +6857,45 @@ public machine test_const_string_aggregate_lowers_and_refuses_bad_kind()
     |lowerer|::lower_machine(@decoded[..], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
+    // The declaring expression is absent from this page. Use only its prepared payload.
+    prepared.array_elements[0] = |pside|::const_uint(7);
+    prepared.array_elements[1] = |pside|::const_uint(42);
+    prepared.array_elements[2] = |pside|::const_uint(3);
+    prepared.array_element_count = 3;
+    let imported: |pside|::ConstValue = |pside|::const_array(99, 77, 0, 3);
+    |pside|::set_sym_const(@mutable prepared, const_sym, imported);
+    set_sym_type(@mutable typed, const_sym, byte_array_3);
+    |lpir|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "f");
+    |lowerer|::lower_machine(@decoded[..], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count == 4 && program.arg_count == 3);
+    require_ok(program.insts[0].type_id == |tside|::TYPE_U8 && program.insts[1].imm_u64 == 42 && program.insts[2].imm_u64 == 3);
+    require_ok(program.insts[3].op == |lpir|::OP_ARRAY_INIT && program.insts[3].arg_b == 3 && program.args[1] == 2);
+    prepared.array_elements[1] = |pside|::const_uint(256);
+    |lpir|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "f");
+    |lowerer|::lower_machine(@decoded[..], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+    prepared.array_elements[1] = |pside|::const_uint(42);
+    let nested: u32 = |tside|::intern_array(@mutable typed.pool, byte_array_3, |tside|::FixedArrayLength::Literal { value: 2 });
+    prepared.array_elements[3] = imported;
+    prepared.array_elements[4] = imported;
+    prepared.array_element_count = 5;
+    |pside|::set_sym_const(@mutable prepared, const_sym, |pside|::const_array(100, 77, 3, 2));
+    set_sym_type(@mutable typed, const_sym, nested);
+    typed.expr_types[1] = nested;
+    |lpir|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "f");
+    |lowerer|::lower_machine(@decoded[..], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count == 9 && program.arg_count == 8);
+    require_ok(program.args[0] == 4 && program.args[1] == 8 && program.insts[8].op == |lpir|::OP_ARRAY_INIT);
+    require_ok(program.insts[3].arg_a == 2 && program.insts[7].arg_a == 5);
+    prepared.array_element_count = 2;
+    |lpir|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "f");
+    |lowerer|::lower_machine(@decoded[..], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+
     // Negative twin 2: CONST_AGGREGATE pointing to Boolean refuses with LOWER_REFUSAL_INVALID_HANDLE.
     resolved.expr_syms[1] = bad_sym;
     typed.expr_types[1] = |tside|::TYPE_BOOL;

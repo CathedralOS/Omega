@@ -86,6 +86,7 @@ const SPAN_EXPRESSIONS: u8 = 27u8;
 const SPAN_FIELDS: u8 = 28u8;
 const SPAN_STATEMENTS: u8 = 29u8;
 const SPAN_BLOCK: u8 = 30u8;
+const WORK_PREPARED_ARRAY: u8 = 31u8;
 
 machine nested_suspend(
     kind: u8,
@@ -107,7 +108,19 @@ machine expression_work(
     }
 }
 
+// One active array per nesting level. A zero destination writes the
+// expression result. Other destinations name a one-based argument slot.
+data PreparedArrayCursor [copy] {
+    first: u64;
+    count: u64;
+    offset: u64;
+    args: u32;
+    ty: u32;
+    destination: u32;
+}
+
 data LowerWorkItem [copy] {
+    array: PreparedArrayCursor;
     remaining: u32;
     initializer: u32;
     kind: u8;
@@ -1581,6 +1594,8 @@ machine schedule_aggregate_constant(
     };
     transition {
         constant.kind != |pside|::CONST_AGGREGATE -> {},
+        imported_array(constant, resolved.active_module) ->
+            schedule_array(typed, prepared, program, stack, handle, get_expr_type(typed, handle), constant, 0, symbol),
         constant.source_module != resolved.active_module || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || get_expr_type(typed, literal) != get_expr_type(typed, handle) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::StructLiteral) && !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::ArrayLiteral) && !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::String) ->
@@ -1890,6 +1905,25 @@ machine can_zero_declaration(
     }
 }
 
+machine outside_destination(
+    typed: @|tside|::TypedSyntaxSideTable,
+    destination: u32,
+    value: |pside|::ConstValue
+) -> bool8 {
+    let width: u64 = |tside|::type_data_b(@typed.pool, destination) as u64;
+    let sign: u8 = match |tside|::type_data_a(@typed.pool, destination) == 1 {
+        true -> |carrier|::SIGN_SIGNED,
+        false -> |carrier|::SIGN_UNSIGNED
+    };
+    let integer: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: sign, width: width };
+    match {
+        width == 0 -> false,
+        value.kind == |pside|::CONST_UINT -> !|carrier|::fixed_int_admits_u64(integer, value.u64_val),
+        value.kind == |pside|::CONST_INT -> !|carrier|::fixed_int_admits_i64(integer, value.i64_val),
+        _ -> false
+    }
+}
+
 // Anonymous arithmetic lands at its destination. Checking its intermediate
 // operands against the same width would reject 256 - 1 at a u8 destination.
 machine check_integer_destination(
@@ -1906,19 +1940,7 @@ machine check_integer_destination(
         false -> {},
         true -> {
             let value: |pside|::ConstValue = prepared.expr_const[index - 1];
-            let width: u64 = |tside|::type_data_b(@typed.pool, destination) as u64;
-            let sign: u8 = match |tside|::type_data_a(@typed.pool, destination) == 1 {
-                true -> |carrier|::SIGN_SIGNED,
-                false -> |carrier|::SIGN_UNSIGNED
-            };
-            let integer: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: sign, width: width };
-            let outside: bool8 = match {
-                width == 0 -> false,
-                value.kind == |pside|::CONST_UINT -> !|carrier|::fixed_int_admits_u64(integer, value.u64_val),
-                value.kind == |pside|::CONST_INT -> !|carrier|::fixed_int_admits_i64(integer, value.i64_val),
-                _ -> false
-            };
-            match outside {
+            match outside_destination(typed, destination, value) {
                 true -> {
                     let span: |rel|::SyntaxSpan = tables.expressions.spans[index - 1].span;
                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INTEGER_LANDING, span.start, span.end, 0);
@@ -1957,6 +1979,117 @@ machine land_integer_destination(
                 }
             }
         }
+    }
+}
+
+// A foreign page's expression handles have no meaning in this page's value map.
+machine imported_array(
+    value: |pside|::ConstValue,
+    module_id: u32
+) -> bool8 {
+    value.kind == |pside|::CONST_AGGREGATE && value.source_module != module_id && value.u64_val != 0
+}
+
+// Reserve the entire row before scheduling children, so nested arrays
+// cannot interleave their own arguments with the parent's.
+machine schedule_array(
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram,
+    stack: @mutable LowerWorkStack,
+    handle: |rel|::PageHandle,
+    ty: u32,
+    value: |pside|::ConstValue,
+    destination: u32,
+    symbol: u32
+) {
+    let count: u64 = match |tside|::array_length(@typed.pool, ty) {
+        |tside|::FixedArrayLength::Literal { value as size } -> size,
+        _ -> |lpir|::MAX_LOWERED_ARGS + 1
+    };
+    let first: u64 = value.u64_val -| 1;
+    let args: u32 = program.arg_count;
+    let end: u64 = (args as u64) +| count;
+    transition {
+        value.u64_val == 0 || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_ARRAY || value.i64_val < 0 || count != value.i64_val as u64 || first +| count > prepared.array_element_count || first +| count > prepared.array_elements.length ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        end > program.args.length -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol),
+        _ -> {
+            program.arg_count = end as u32;
+            push_item(
+                stack,
+                LowerWorkItem {
+                    kind: WORK_PREPARED_ARRAY,
+                    handle: handle,
+                    initializer: stack.initializer,
+                    aux_u32: symbol,
+                    array: PreparedArrayCursor {
+                        first: first,
+                        count: count,
+                        args: args,
+                        ty: ty,
+                        destination: destination,
+                        ..
+                    },
+                    ..
+                },
+                program
+            );
+        }
+    }
+}
+
+machine lower_array(
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram,
+    stack: @mutable LowerWorkStack,
+    values: @mutable ExprValueMap,
+    block: u32,
+    work: LowerWorkItem
+) {
+    let row: PreparedArrayCursor = work.array;
+    let source: u64 = row.first +| row.offset;
+    let slot: u64 = (row.args as u64) +| row.offset;
+    let dest: u64 = row.destination as u64;
+    let root: u64 = work.handle.arena_index as u64;
+    transition {
+        row.offset == row.count && row.count <= program.args.length -> {
+            let result: u32 = |lpir|::append_inst(program, block, |lpir|::OP_ARRAY_INIT, row.ty, row.args, row.count as u32, row.count);
+            transition {
+                dest == 0 && root > 0 && root <= values.values.length -> {
+                    values.values[root - 1] = result;
+                },
+                dest > 0 && dest <= program.args.length -> {
+                    program.args[dest - 1] = result;
+                },
+                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, work.aux_u32)
+            }
+        },
+        row.offset < row.count && source < prepared.array_elements.length && slot < program.args.length -> {
+            let element: u32 = |tside|::type_data_a(@typed.pool, row.ty);
+            let item: |pside|::ConstValue = prepared.array_elements[source];
+            mutable next: LowerWorkItem = work;
+            next.array.offset = row.offset +| 1;
+            push_item(stack, next, program);
+            // Children must precede their parent in the prepared element pool.
+            transition {
+                |tside|::is_int_type(@typed.pool, element) && outside_destination(typed, element, item) ->
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, work.aux_u32),
+                item.kind == |pside|::CONST_AGGREGATE && item.u64_val <= row.first ->
+                    schedule_array(typed, prepared, program, stack, work.handle, element, item, (slot + 1) as u32, work.aux_u32),
+                _ -> {
+                    let id: u32 = emit_const_value(program, block, element, item);
+                    transition id != |lpir|::VALUE_NONE {
+                        true -> {
+                            program.args[slot] = id;
+                        },
+                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, work.aux_u32)
+                    }
+                }
+            }
+        },
+        _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, work.aux_u32)
     }
 }
 
@@ -2511,6 +2644,7 @@ machine finish_lower_expr(
                                         bound != |lpir|::VALUE_NONE -> bound,
                                         |tside|::is_variant(typed, constructor) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, constructor as u64),
+                                        imported_array(sym_const, resolved.active_module) -> get_expr_val(val_map, handle),
                                         sym_const.kind == |pside|::CONST_AGGREGATE -> {
                                             let literal: |rel|::PageHandle = |rel|::PageHandle {
                                                 arena_index: sym_const.source_expression,
@@ -4233,6 +4367,10 @@ machine drain_lower_worklist(
                             };
                             block_id
                         },
+                        work.kind == WORK_PREPARED_ARRAY -> {
+                            lower_array(typed, prepared, program, stack, val_map, block_id, work);
+                            block_id
+                        },
                         work.kind == WORK_EXPR_FINISH || work.kind == WORK_SUSPENSION_FINISH -> {
                             finish_lower_expr(
                                 work.initializer,
@@ -5092,10 +5230,21 @@ public machine closed_instance(
                 let id: u64 = symbol as u64;
                 let structure: u32 = prepared.specs.structured_types[start];
                 let is_const: bool8 = prepared.specs.has_const_value[start];
+                let extent: |tside|::FixedArrayLength = |tside|::argument_extent(@typed.pool, structure);
                 let valid: bool8 = match {
                     is_const -> !plain_types && symbol == |rside|::SYMBOL_NONE && structure == |tside|::TYPE_NONE,
-                    structure != |tside|::TYPE_NONE && (|tside|::argument_extent(@typed.pool, structure) in |tside|::FixedArrayLength::Literal) ->
-                        !plain_types && symbol == |rside|::SYMBOL_NONE && |tside|::is_int_type(@typed.pool, parameter_type(resolved, typed, owner, count)),
+                    extent in |tside|::FixedArrayLength::Literal -> {
+                        let carrier: u32 = parameter_type(resolved, typed, owner, count);
+                        match extent {
+                            |tside|::FixedArrayLength::Literal { value } ->
+                                !plain_types && symbol == |rside|::SYMBOL_NONE && |tside|::is_int_type(@typed.pool, carrier) && !outside_destination(
+                                    typed,
+                                    carrier,
+                                    |pside|::const_uint(value)
+                                ),
+                            _ -> false
+                        }
+                    },
                     structure != |tside|::TYPE_NONE ->
                         symbol == |rside|::SYMBOL_NONE && |tside|::structured_argument(resolved, @typed.pool, structure) == structure,
                     id > |pside|::MAX_PREPARED_SYMS -> !plain_types && closed_callback(resolved, typed, prepared, symbol, start),
