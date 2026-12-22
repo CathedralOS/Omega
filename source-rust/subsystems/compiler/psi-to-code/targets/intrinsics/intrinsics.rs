@@ -35,13 +35,7 @@ pub enum CompilerIntrinsicExecutionIdentity {
     WasmAtomicNotify,
     AlphaConsoleReadByte,
     AlphaConsoleWriteByte,
-    ProgramStorageEntry,
     AccessLifecycle(terminal_psi::TerminalAccessLifecycleOperation),
-    EmptyRunRelease,
-    RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
-    RunSlice(language_core::sealed_intrinsics::RunSliceOperation),
-    ByteRun(language_core::sealed_intrinsics::ByteRunOperation),
-    ZeroedRun,
     CoreResident(language_core::sealed_intrinsics::CoreResidentOperation),
     CoreResidentPinnedFieldMut,
     CoreEach(language_core::sealed_intrinsics::CoreEachOperation),
@@ -232,7 +226,7 @@ pub fn compiler_accessor_scalar_contract_identity(
 
 // @Volatile: byte 0 identifies the operation family in both native receipts
 // and boundary coverage identities. Never reuse or renumber published
-// discriminants; retired tags (6 and 16) must stay unassigned.
+// discriminants; retired tags (6, 10, 16, 18, 20..=23) must stay unassigned.
 #[repr(u8)]
 enum IntrinsicTag {
     HostedExitProcessI32 = 0,
@@ -245,7 +239,7 @@ enum IntrinsicTag {
     PrimitiveIntegerComparison = 7,
     AccessorScalarAccess = 8,
     ProgramImageRetainedSuffixStart = 9,
-    ProgramStorageEntry = 10,
+    // Tag 10 is retired (former ProgramStorageEntry intrinsic).
     AccessLifecycle = 11,
     TaskRegisterActivate = 12,
     TaskRegisterRead = 13,
@@ -253,12 +247,9 @@ enum IntrinsicTag {
     SegmentRead = 15,
     // Tag 16 formerly meant either interrupt installation or empty-run release.
     StaticInterrupt = 17,
-    EmptyRunRelease = 18,
+    // Tag 18 is retired (former EmptyRunRelease intrinsic).
     FixedActivation = 19,
-    RunPartition = 20,
-    RunSlice = 21,
-    ByteRun = 22,
-    ZeroedRun = 23,
+    // Tags 20..=23 are retired (former RunPartition, RunSlice, ByteRun, ZeroedRun intrinsics).
     WasmMemoryGrow = 24,
     WasmAtomicWait32 = 25,
     WasmAtomicWait64 = 26,
@@ -294,13 +285,7 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         | Execution::WasmAtomicNotify
         | Execution::AlphaConsoleReadByte
         | Execution::AlphaConsoleWriteByte
-        | Execution::ProgramStorageEntry
         | Execution::AccessLifecycle(_)
-        | Execution::EmptyRunRelease
-        | Execution::RunPartition(_)
-        | Execution::RunSlice(_)
-        | Execution::ByteRun(_)
-        | Execution::ZeroedRun
         | Execution::CoreResident(_)
         | Execution::CoreResidentPinnedFieldMut
         | Execution::CoreEach(_)
@@ -334,34 +319,6 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         Execution::WasmAtomicNotify => IntrinsicTag::WasmAtomicNotify,
         Execution::AlphaConsoleReadByte => IntrinsicTag::AlphaConsoleReadByte,
         Execution::AlphaConsoleWriteByte => IntrinsicTag::AlphaConsoleWriteByte,
-        Execution::ProgramStorageEntry => IntrinsicTag::ProgramStorageEntry,
-        Execution::EmptyRunRelease => IntrinsicTag::EmptyRunRelease,
-        Execution::RunPartition(operation) => {
-            use language_core::sealed_intrinsics::RunPartitionOperation as Op;
-            bytes[1] = match operation {
-                Op::Split => 0,
-                Op::Merge => 1,
-            };
-            IntrinsicTag::RunPartition
-        }
-        Execution::RunSlice(operation) => {
-            use language_core::sealed_intrinsics::RunSliceOperation as Op;
-            bytes[1] = match operation {
-                Op::Shared => 0,
-                Op::Mutable => 1,
-            };
-            IntrinsicTag::RunSlice
-        }
-        Execution::ByteRun(operation) => {
-            use language_core::sealed_intrinsics::ByteRunOperation as Op;
-            bytes[1] = match operation {
-                Op::InitializeZeroedBytes => 0,
-                Op::RetireByteRun => 1,
-                Op::RetirePlainRun => 2,
-            };
-            IntrinsicTag::ByteRun
-        }
-        Execution::ZeroedRun => IntrinsicTag::ZeroedRun,
         Execution::FixedActivation(operation) => {
             use language_core::sealed_intrinsics::ActivationOperation as Op;
             bytes[1] = match operation {
@@ -383,10 +340,7 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         }
         Execution::AccessLifecycle(operation) => {
             bytes[1] = match operation {
-                terminal_psi::TerminalAccessLifecycleOperation::Initialize => 0,
-                terminal_psi::TerminalAccessLifecycleOperation::MoveOut => 1,
                 terminal_psi::TerminalAccessLifecycleOperation::View => 2,
-                terminal_psi::TerminalAccessLifecycleOperation::Relocate => 3,
             };
             IntrinsicTag::AccessLifecycle
         }
@@ -483,12 +437,11 @@ mod tests {
     use language_core::static_interrupts::StaticInterruptOperation;
 
     #[test]
-    fn interrupt_and_release_identities_retire_the_ambiguous_encoding() {
+    fn interrupt_identities_retire_the_ambiguous_encoding() {
         let retired = [16, 0, 0, 0, 0, 0, 0, 0];
         let operations = StaticInterruptOperation::ALL
             .into_iter()
-            .map(Intrinsic::StaticInterrupt)
-            .chain([Intrinsic::EmptyRunRelease]);
+            .map(Intrinsic::StaticInterrupt);
         let mut seen = Vec::new();
         for operation in operations {
             let encoded = compiler_intrinsic_execution_identity_bytes(operation);

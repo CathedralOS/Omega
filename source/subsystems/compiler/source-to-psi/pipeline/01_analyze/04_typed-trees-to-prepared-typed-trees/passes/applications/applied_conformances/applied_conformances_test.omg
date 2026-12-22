@@ -477,8 +477,8 @@ public machine test_nested_conformance_trait_args_and_inherited_member_types()
     assert_true(!|ac|::use_concrete_inherited_member_types(true, 2u64, 2u64, @renamed_params[..]));
 }
 
-// #24416 & #24427: fail-closed untagged TypeId rejection and typed Run access lifecycles.
-public machine test_untagged_type_id_refusal_and_typed_run_lifecycles()
+// #24416: fail-closed untagged TypeId rejection.
+public machine test_untagged_type_id_refusal()
     satisfies Stage04AppliedConformancesTests::run
     crashes? Trap {
     // #24416: tagged const/symbol/ConstInteger accepted; raw untagged TypeId refused.
@@ -486,12 +486,4 @@ public machine test_untagged_type_id_refusal_and_typed_run_lifecycles()
     assert_true(|ac|::resolve_tagged_spec_const_arg_status(false, true, false) == |ac|::SPEC_CONST_OK);
     assert_true(|ac|::resolve_tagged_spec_const_arg_status(false, false, true) == |ac|::SPEC_CONST_OK);
     assert_true(|ac|::resolve_tagged_spec_const_arg_status(false, false, false) == |ac|::SPEC_CONST_UNRESOLVED);
-
-    // #24427: Run::{initialize,extract,relocate} exclude trailing @ResourceProfile inputs.
-    assert_true(|ac|::classify_typed_run_access_lifecycle(|ac|::RUN_LIFECYCLE_INITIALIZE, true));
-    assert_true(|ac|::classify_typed_run_access_lifecycle(|ac|::RUN_LIFECYCLE_EXTRACT, true));
-    assert_true(|ac|::classify_typed_run_access_lifecycle(|ac|::RUN_LIFECYCLE_RELOCATE, true));
-    assert_true(!|ac|::classify_typed_run_access_lifecycle(|ac|::RUN_LIFECYCLE_INITIALIZE, false));
-    assert_true(!|ac|::classify_typed_run_access_lifecycle(|ac|::RUN_LIFECYCLE_NONE, true));
-    assert_true(!|ac|::classify_typed_run_access_lifecycle(99u8, true));
 }

@@ -334,15 +334,7 @@ pub fn compiler_primitive_schemas(module: &TerminalModule) -> Result<Vec<Service
             CheckedBoundaryExecution::Provider
             | CheckedBoundaryExecution::LayoutTargetFacts
             | CheckedBoundaryExecution::OwnedActivation(_)
-            | CheckedBoundaryExecution::AccessInitialize
-            | CheckedBoundaryExecution::AccessMoveOut
-            | CheckedBoundaryExecution::AccessRelocate
             | CheckedBoundaryExecution::AccessView
-            | CheckedBoundaryExecution::EmptyRunRelease
-            | CheckedBoundaryExecution::RunPartition(_)
-            | CheckedBoundaryExecution::RunSlice(_)
-            | CheckedBoundaryExecution::ByteRun(_)
-            | CheckedBoundaryExecution::ZeroedRun { .. }
             | CheckedBoundaryExecution::CoreResident(_)
             | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
             | CheckedBoundaryExecution::CoreEach(_)

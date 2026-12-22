@@ -549,21 +549,21 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
         .into_iter()
         .map(|function| reconstruct_psi_optimization_function_seed(function).unwrap())
         .collect();
-    let run_slice_boundary = make_boundary(CheckedBoundaryExecution::RunSlice(
-        language_core::sealed_intrinsics::RunSliceOperation::Shared,
+    let resident_slice_boundary = make_boundary(CheckedBoundaryExecution::CoreResident(
+        language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice,
     ));
     let graphs = optimized_catalog_graph(
         opt_functions.iter(),
-        std::iter::once(&run_slice_boundary),
+        std::iter::once(&resident_slice_boundary),
         &catalog,
         &Default::default(),
         |_, node| Some(Cow::Borrowed(&node.operation)),
     )
-    .expect("run-slice catalog graph");
+    .expect("resident-slice catalog graph");
     let mut analysis = DescriptorAnalysis::for_native_returned_views(&catalog, &graphs);
-    let origins = analysis
-        .try_call_origins(machine(1), place(2))
-        .expect("Run::as_slice returned view should resolve to caller argument origin");
+    let origins = analysis.try_call_origins(machine(1), place(2)).expect(
+        "CoreResident::borrow_slice returned view should resolve to caller argument origin",
+    );
     assert_eq!(origins.len(), 1);
     let DescriptorCallOrigin::Argument { source, projection } = &origins[0] else {
         panic!("expected caller argument origin, got {:?}", origins[0]);

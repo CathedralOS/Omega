@@ -35,7 +35,7 @@ macro_rules! intrinsic_tags {
 }
 
 // @Volatile: numeric codes are wire-committed across `encode/values/providers.rs` and `recovery/policy/calling/intrinsic.rs`.
-// Both matches stay exhaustive when a variant is added, and retired tag 6 must never be reused.
+// Both matches stay exhaustive when a variant is added, and retired tags 6, 10, and 16 must never be reused.
 intrinsic_tags! {
     BuiltinFunction(Execution::BuiltinFunction(_)) = 0 => "builtin_function",
     NamedFloatNegation(Execution::NamedFloatNegation(_)) = 1 => "named_float_negation",
@@ -47,12 +47,12 @@ intrinsic_tags! {
     PrimitiveIntegerComparison(Execution::PrimitiveIntegerComparison { .. }) = 7 => "primitive_integer_comparison",
     AccessorScalarAccess(Execution::AccessorScalarAccess { .. }) = 8 => "accessor_scalar_access",
     ProgramImageRetainedSuffixStart(Execution::ProgramImageRetainedSuffixStart) = 9 => "program_image_retained_suffix_start",
-    ProgramStorageEntry(Execution::ProgramStorageEntry) = 10 => "program_storage_entry",
+    // Tag 10 (`program_storage_entry`) is retired and remains unassigned/rejected.
     AccessLifecycle(Execution::AccessLifecycle(_)) = 11 => "access_lifecycle",
     TaskRegisterActivate(Execution::TaskRegisterActivate) = 12 => "task_register_activate",
     TaskRegisterRead(Execution::TaskRegisterRead) = 13 => "task_register_read",
     SegmentReload(Execution::SegmentReload(_)) = 14 => "segment_reload",
     SegmentRead(Execution::SegmentRead(_)) = 15 => "segment_read",
-    EmptyRunRelease(Execution::EmptyRunRelease) = 16 => "empty_run_release",
+    // Tag 16 (`empty_run_release`) is retired and remains unassigned/rejected.
     StaticInterrupt(Execution::StaticInterrupt(_)) = 17 => "static_interrupt",
 }

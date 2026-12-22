@@ -96,11 +96,11 @@ fn lifecycle_result_lookup_retains_custody_and_does_not_become_a_scalar() {
         .push(semantic_vocabulary::StructuralDomainId::new(9).expect("domain"));
     let instruction = LegalizedScalarInstructionKind::AccessLifecycle {
         boundary: semantic_vocabulary::BoundaryMachineId::new(1).expect("boundary"),
-        operands: operation_operands::access_lifecycles::AccessLifecycleOperands::MoveOut {
+        operands: operation_operands::access_lifecycles::AccessLifecycleOperands::View {
             storage: StructuralArgument {
                 place: PlaceId::new(8).expect("original owner"),
                 path: vec![],
-                access: StructuralAccess::Owned,
+                access: StructuralAccess::SharedBorrow,
             },
             profile: StructuralArgument {
                 place: PlaceId::new(9).expect("original profile"),

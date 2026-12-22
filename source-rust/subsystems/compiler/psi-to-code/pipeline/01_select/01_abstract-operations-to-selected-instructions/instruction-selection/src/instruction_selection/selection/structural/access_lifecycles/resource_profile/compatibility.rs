@@ -13,8 +13,6 @@ macro_rules! bin {
     };
 }
 
-pub(in super::super) mod run;
-
 // Scratch slots `48..COMPATIBILITY_SCRATCH_BYTES` (each 8 bytes), stacked
 // directly above `VALIDATION_SCRATCH_BYTES` (0..48) in the same scratch buffer.
 pub(in super::super) const COMPATIBILITY_SCRATCH_BYTES: u32 = 200;
@@ -638,28 +636,9 @@ fn assess_cell(
         let contained = emission.at_most(builder, end, available)?;
         let contained = bin!(emission => builder => BitwiseAndI64 => contained => nonwrapping)?;
         emission.write_scratch(builder, COMPATIBLE, contained)?;
+        let terminal_psi::TerminalAccessLifecycleOperation::View = operation;
         let alignment = emission.constant(builder, placement.layout().align)?;
         combine_alignment(emission, builder, alignment, origin)?;
-        if operation != terminal_psi::TerminalAccessLifecycleOperation::View {
-            emission.write_scratch(builder, COVERED, origin)?;
-            extend_coverage(
-                emission,
-                builder,
-                layout,
-                pointer,
-                count,
-                end,
-                CoverageDemand::Stable {
-                    read: operation == terminal_psi::TerminalAccessLifecycleOperation::MoveOut,
-                    write: operation == terminal_psi::TerminalAccessLifecycleOperation::Initialize,
-                },
-                placement.reach(),
-                [WALK, CANDIDATE],
-            )?;
-            let covered = emission.read_scratch(builder, COVERED)?;
-            let complete = emission.at_most(builder, end, covered)?;
-            intersect(emission, builder, COMPATIBLE, complete)?;
-        }
         for descriptor in placement.access().field_descriptors() {
             let access = placement
                 .access()

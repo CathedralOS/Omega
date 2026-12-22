@@ -39,7 +39,6 @@ public const PROD_KIND_ESTABLISH_ELEM_VIEW: u8 = 4u8;
 public const PROD_KIND_UPGRADE_MUTABILITY: u8 = 5u8;
 public const PROD_KIND_STRUCTURAL_LEAF_COPY: u8 = 6u8;
 public const PROD_KIND_ESTABLISH_STRUCTURAL_LOCAL: u8 = 7u8;
-public const PROD_KIND_ESTABLISH_RUN_SLICE: u8 = 8u8;
 public const PROD_KIND_BORROW_AT: u8 = 9u8;
 public const PROD_KIND_CALL: u8 = 10u8;
 
@@ -559,8 +558,7 @@ public machine find_descriptor_home(
                 },
             false -> {
                 let r: ViewProducerRow = ps[idx];
-                let kind_ok: bool8 = r.prod_kind == PROD_KIND_ESTABLISH_STRUCTURAL_LOCAL || r.prod_kind == PROD_KIND_ESTABLISH_RUN_SLICE || (r.prod_kind == PROD_KIND_BORROW_AT
-                    && r.has_element_count);
+                let kind_ok: bool8 = r.prod_kind == PROD_KIND_ESTABLISH_STRUCTURAL_LOCAL || (r.prod_kind == PROD_KIND_BORROW_AT && r.has_element_count);
                 match r.result_place == target && kind_ok {
                     true -> check_completed_descriptor(ts, r),
                     false -> scan(ts, ps, target, idx + 1u64)

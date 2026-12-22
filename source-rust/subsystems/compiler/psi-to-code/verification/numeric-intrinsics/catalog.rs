@@ -432,13 +432,7 @@ pub const fn catalog_realization(
         | CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
         | CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte
         | CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte
-        | CompilerIntrinsicExecutionIdentity::ProgramStorageEntry
         | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_)
-        | CompilerIntrinsicExecutionIdentity::EmptyRunRelease
-        | CompilerIntrinsicExecutionIdentity::RunPartition(_)
-        | CompilerIntrinsicExecutionIdentity::RunSlice(_)
-        | CompilerIntrinsicExecutionIdentity::ByteRun(_)
-        | CompilerIntrinsicExecutionIdentity::ZeroedRun
         | CompilerIntrinsicExecutionIdentity::CoreResident(_)
         | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut
         | CompilerIntrinsicExecutionIdentity::CoreEach(_)

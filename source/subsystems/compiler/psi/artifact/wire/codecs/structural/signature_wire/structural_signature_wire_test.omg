@@ -22,16 +22,16 @@ public machine test_execution_tags_and_sub_ops_round_trip()
     crashes? Trap {
     mutable buf: [u8; 64];
 
-    // Unit tags (release, relocation, interrupt arrival frame) do not alias.
-    let e_rel: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
-        tag: |ssig|::TAG_EXEC_EMPTY_RUN_RELEASE,
+    // Unit tags (access view, interrupt arrival frame) do not alias.
+    let e_view: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
+        tag: |ssig|::TAG_EXEC_ACCESS_VIEW,
         sub_op: 0u8,
         id_payload: 0u64
     };
-    let w0: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 0u64, e_rel);
-    assert_true(w0.code == |ssig|::OK && w0.offset == 1u64 && buf[0u64] == 4u8);
+    let w0: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 0u64, e_view);
+    assert_true(w0.code == |ssig|::OK && w0.offset == 1u64 && buf[0u64] == 3u8);
     let d0: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 0u64);
-    assert_true(d0.code == |ssig|::OK && d0.offset == 1u64 && d0.value.tag == |ssig|::TAG_EXEC_EMPTY_RUN_RELEASE);
+    assert_true(d0.code == |ssig|::OK && d0.offset == 1u64 && d0.value.tag == |ssig|::TAG_EXEC_ACCESS_VIEW);
 
     let e_arr: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
         tag: |ssig|::TAG_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME,
@@ -43,16 +43,22 @@ public machine test_execution_tags_and_sub_ops_round_trip()
     let d1: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 1u64);
     assert_true(d1.code == |ssig|::OK && d1.value.tag == 17u8);
 
-    // 2-byte sub-op executions: RunPartition::Merge (14, 1), ByteRun::RetirePlainRun (16, 2), OwnedActivation::StepSplitProgress (13, 13).
-    let e_part: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
-        tag: |ssig|::TAG_EXEC_RUN_PARTITION,
-        sub_op: |ssig|::TAG_RUN_PARTITION_MERGE,
+    // 2-byte sub-op execution: CoreResident::AdoptZeroed (21, 12).
+    let e_res: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
+        tag: |ssig|::TAG_EXEC_CORE_RESIDENT,
+        sub_op: |ssig|::TAG_CORE_RESIDENT_ADOPT_ZEROED,
         id_payload: 0u64
     };
-    let w2: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 2u64, e_part);
-    assert_true(w2.code == |ssig|::OK && w2.offset == 4u64 && buf[2u64] == 14u8 && buf[3u64] == 1u8);
+    let w2: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 2u64, e_res);
+    assert_true(w2.code == |ssig|::OK && w2.offset == 4u64 && buf[2u64] == 21u8 && buf[3u64] == 12u8);
     let d2: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 2u64);
-    assert_true(d2.code == |ssig|::OK && d2.value.tag == 14u8 && d2.value.sub_op == 1u8);
+    assert_true(d2.code == |ssig|::OK && d2.value.tag == 21u8 && d2.value.sub_op == 12u8);
+
+    // Retired tags fail closed on encode and decode.
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 1u8, sub_op: 0u8, id_payload: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 4u8, sub_op: 0u8, id_payload: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 14u8, sub_op: 0u8, id_payload: 0u64 }).code == |ssig|::ERR_INVALID_TAG);
+    assert_true(|ssig|::encode_execution(@mutable buf[..], 4u64, |ssig|::ExecutionRecord { tag: 18u8, sub_op: 0u8, id_payload: 1u64 }).code == |ssig|::ERR_INVALID_TAG);
 
     // ActivationOp tag 1 is unassigned and refused both on encode and decode.
     let e_bad_act: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {

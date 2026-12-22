@@ -824,7 +824,6 @@ fn collect_calls(
                 // Both views borrow their backing from the selected source.
                 // Follow the complete argument, including any inline fields.
                 I::EstablishElementView { source: parent, .. }
-                | I::EstablishRunSlice { source: parent, .. }
                 | I::CoreResidentProject {
                     address_source:
                         target_vocabulary::CoreResidentAddressSource::PinnedField {

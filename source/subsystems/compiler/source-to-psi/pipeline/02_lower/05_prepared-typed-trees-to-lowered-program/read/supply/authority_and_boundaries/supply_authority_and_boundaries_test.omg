@@ -288,38 +288,6 @@ public machine test_boundary_applications_slots_and_dispatch()
     assert_true(|bnd|::read_boundary_dispatch(@disp_place) == |bnd|::disp_compiler_op());
 }
 
-public machine test_run_custody_placement_validation()
-    satisfies Stage05SupplyAuthorityAndBoundariesTests::run
-    crashes? Trap {
-    let base: |bnd|::RunCustodyInput = |bnd|::RunCustodyInput {
-        primitive_kind: |bnd|::prim_zeroed_run(),
-        has_instantiation: true,
-        has_expected_binders: true,
-        p_is_rigid: false,
-        p_has_domains: true,
-        t_is_rigid: false,
-        p_erased_matches_t: true,
-        t_domains_subset_of_p: true,
-        t_is_record: true,
-        t_has_domains: false,
-        t_is_linear_or_disposed: false
-    };
-    assert_true(|bnd|::validate_run_custody_placement(@base) == |bnd|::bnd_ok());
-
-    mutable no_dom: |bnd|::RunCustodyInput = base;
-    no_dom.p_has_domains = false;
-    assert_true(|bnd|::validate_run_custody_placement(@no_dom) == |bnd|::err_run_p_no_domains());
-
-    mutable linear_t: |bnd|::RunCustodyInput = base;
-    linear_t.t_is_linear_or_disposed = true;
-    assert_true(|bnd|::validate_run_custody_placement(@linear_t) == |bnd|::err_zeroed_run_linear_or_disposed());
-
-    mutable byte_run: |bnd|::RunCustodyInput = base;
-    byte_run.primitive_kind = |bnd|::prim_byte_run_no_t();
-    byte_run.t_is_record = false;
-    assert_true(|bnd|::validate_run_custody_placement(@byte_run) == |bnd|::bnd_ok());
-}
-
 public machine test_wired_all_authority_and_boundaries_entrypoints()
     satisfies Stage05SupplyAuthorityAndBoundariesTests::run
     crashes? Trap {
@@ -363,113 +331,30 @@ public machine test_wired_all_authority_and_boundaries_entrypoints()
     assert_true(res.status == |bnd|::bnd_ok() && res.is_empty);
 }
 
-public machine test_generic_run_boundary_primitives_and_disposal_twins()
+public machine test_sealed_boundary_primitives_and_disposal_twins()
     satisfies Stage05SupplyAuthorityAndBoundariesTests::run
     crashes? Trap {
-    // Positive: sealed Run intrinsics map to exact CheckedBoundaryExecution variants
-    // and suppress synthetic reference_outputs.
-    let zeroed: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(|bnd|::SEALED_INTRINSIC_ZEROED_RUN, true, 12u64);
-    assert_true(zeroed.present && zeroed.execution_kind == |bnd|::BOUNDARY_EXEC_ZEROED_RUN && zeroed.zeroed_element_id == 12u64);
-    assert_true(|ep|::boundary_execution_suppresses_reference_outputs(zeroed.execution_kind));
+    // Positive: CoreResident and AccessView sealed intrinsics map to exact
+    // CheckedBoundaryExecution variants and suppress synthetic reference_outputs.
+    let borrow_slice: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(|bnd|::SEALED_INTRINSIC_CORE_RESIDENT_BORROW_SLICE);
+    assert_true(borrow_slice.present && borrow_slice.execution_kind == |bnd|::BOUNDARY_EXEC_CORE_RESIDENT_BORROW_SLICE);
+    assert_true(|ep|::boundary_execution_suppresses_reference_outputs(borrow_slice.execution_kind));
 
-    let byte_init: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(|bnd|::SEALED_INTRINSIC_BYTE_RUN_INIT_ZEROED_BYTES, false, 0u64);
-    assert_true(byte_init.present && byte_init.execution_kind == |bnd|::BOUNDARY_EXEC_BYTE_RUN_INIT_ZEROED_BYTES);
-    assert_true(|ep|::boundary_execution_suppresses_reference_outputs(byte_init.execution_kind));
+    let adopt_zeroed: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(|bnd|::SEALED_INTRINSIC_CORE_RESIDENT_ADOPT_ZEROED);
+    assert_true(adopt_zeroed.present && adopt_zeroed.execution_kind == |bnd|::BOUNDARY_EXEC_CORE_RESIDENT_ADOPT_ZEROED);
+    assert_true(|ep|::boundary_execution_suppresses_reference_outputs(adopt_zeroed.execution_kind));
 
-    let run_slice_mut: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(|bnd|::SEALED_INTRINSIC_RUN_SLICE_MUTABLE, false, 0u64);
-    assert_true(run_slice_mut.present && run_slice_mut.execution_kind == |bnd|::BOUNDARY_EXEC_RUN_SLICE_MUTABLE);
-    assert_true(|ep|::boundary_execution_suppresses_reference_outputs(run_slice_mut.execution_kind));
+    let access_view: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(|bnd|::SEALED_INTRINSIC_ACCESS_VIEW);
+    assert_true(access_view.present && access_view.execution_kind == |bnd|::BOUNDARY_EXEC_ACCESS_VIEW);
+    assert_true(|ep|::boundary_execution_suppresses_reference_outputs(access_view.execution_kind));
 
-    let run_split: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(|bnd|::SEALED_INTRINSIC_RUN_PARTITION_SPLIT, false, 0u64);
-    assert_true(run_split.present && run_split.execution_kind == |bnd|::BOUNDARY_EXEC_RUN_PARTITION_SPLIT);
-    assert_true(|ep|::boundary_execution_suppresses_reference_outputs(run_split.execution_kind));
-
-    // Negative twin: ZeroedRun without closed element id and NumericPrimitive fail closed;
+    // Negative twin: retired legacy run/lifecycle tags and NumericPrimitive fail closed;
     // ordinary Provider execution retains reference_outputs.
-    let zeroed_missing: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(|bnd|::SEALED_INTRINSIC_ZEROED_RUN, false, 0u64);
-    assert_true(!zeroed_missing.present);
-    let numeric_exec: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(|bnd|::SEALED_INTRINSIC_NUMERIC_PRIMITIVE, false, 0u64);
+    let retired_exec: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(1u64);
+    assert_true(!retired_exec.present);
+    let numeric_exec: |bnd|::BoundaryExecutionResult = |ep|::classify_sealed_boundary_execution(|bnd|::SEALED_INTRINSIC_NUMERIC_PRIMITIVE);
     assert_true(!numeric_exec.present);
     assert_true(!|ep|::boundary_execution_suppresses_reference_outputs(|bnd|::BOUNDARY_EXEC_PROVIDER));
-
-    // Positive & negative twins for specialized Run::* soundness checks.
-    let zeroed_ok: |bnd|::SpecializedRunBoundaryInput = |bnd|::SpecializedRunBoundaryInput {
-        intrinsic_kind: |bnd|::SEALED_INTRINSIC_ZEROED_RUN,
-        all_generic_params_resolved: true,
-        has_element_type: true,
-        element_is_structural: true,
-        element_domain_count: 0u64,
-        element_requires_explicit_disposal: false,
-        element_has_erased_lifetimes: false,
-        element_requires_count: 0u64,
-        placement_is_u8: false
-    };
-    assert_true(|ep|::validate_specialized_run_boundary(@zeroed_ok) == |bnd|::bnd_ok());
-
-    let zeroed_linear_bad: |bnd|::SpecializedRunBoundaryInput = |bnd|::SpecializedRunBoundaryInput {
-        intrinsic_kind: |bnd|::SEALED_INTRINSIC_ZEROED_RUN,
-        all_generic_params_resolved: true,
-        has_element_type: true,
-        element_is_structural: true,
-        element_domain_count: 0u64,
-        element_requires_explicit_disposal: true,
-        element_has_erased_lifetimes: false,
-        element_requires_count: 0u64,
-        placement_is_u8: false
-    };
-    assert_true(|ep|::validate_specialized_run_boundary(@zeroed_linear_bad) == |bnd|::ERR_RUN_ELEMENT_NEEDS_DISPOSAL);
-
-    let zeroed_domain_bad: |bnd|::SpecializedRunBoundaryInput = |bnd|::SpecializedRunBoundaryInput {
-        intrinsic_kind: |bnd|::SEALED_INTRINSIC_ZEROED_RUN,
-        all_generic_params_resolved: true,
-        has_element_type: true,
-        element_is_structural: true,
-        element_domain_count: 1u64,
-        element_requires_explicit_disposal: false,
-        element_has_erased_lifetimes: false,
-        element_requires_count: 0u64,
-        placement_is_u8: false
-    };
-    assert_true(|ep|::validate_specialized_run_boundary(@zeroed_domain_bad) == |bnd|::ERR_RUN_ELEMENT_HAS_DOMAINS);
-
-    let retire_plain_bad: |bnd|::SpecializedRunBoundaryInput = |bnd|::SpecializedRunBoundaryInput {
-        intrinsic_kind: |bnd|::SEALED_INTRINSIC_BYTE_RUN_RETIRE_PLAIN_RUN,
-        all_generic_params_resolved: true,
-        has_element_type: true,
-        element_is_structural: true,
-        element_domain_count: 0u64,
-        element_requires_explicit_disposal: true,
-        element_has_erased_lifetimes: false,
-        element_requires_count: 0u64,
-        placement_is_u8: false
-    };
-    assert_true(|ep|::validate_specialized_run_boundary(@retire_plain_bad) == |bnd|::ERR_RUN_ELEMENT_NEEDS_DISPOSAL);
-
-    let byte_run_u8_ok: |bnd|::SpecializedRunBoundaryInput = |bnd|::SpecializedRunBoundaryInput {
-        intrinsic_kind: |bnd|::SEALED_INTRINSIC_BYTE_RUN_INIT_ZEROED_BYTES,
-        all_generic_params_resolved: true,
-        has_element_type: false,
-        element_is_structural: false,
-        element_domain_count: 0u64,
-        element_requires_explicit_disposal: false,
-        element_has_erased_lifetimes: false,
-        element_requires_count: 0u64,
-        placement_is_u8: true
-    };
-    assert_true(|ep|::validate_specialized_run_boundary(@byte_run_u8_ok) == |bnd|::bnd_ok());
-
-    let byte_run_non_u8_bad: |bnd|::SpecializedRunBoundaryInput = |bnd|::SpecializedRunBoundaryInput {
-        intrinsic_kind: |bnd|::SEALED_INTRINSIC_BYTE_RUN_RETIRE_BYTE_RUN,
-        all_generic_params_resolved: true,
-        has_element_type: false,
-        element_is_structural: false,
-        element_domain_count: 0u64,
-        element_requires_explicit_disposal: false,
-        element_has_erased_lifetimes: false,
-        element_requires_count: 0u64,
-        placement_is_u8: false
-    };
-    assert_true(|ep|::validate_specialized_run_boundary(@byte_run_non_u8_bad) == |bnd|::ERR_RUN_BYTE_PLACEMENT_NOT_U8);
 
     // Transitive record disposal check (positive: nested cleanup child; negative: plain cycle).
     let records: [|bnd|::RecordDisposalNode; 4] = [

@@ -354,15 +354,7 @@ fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId, interrupts:
         | NumericPrimitive
         | LayoutTargetFacts
         | HostedPrimitive { .. }
-        | AccessInitialize
-        | AccessMoveOut
-        | AccessRelocate
         | AccessView
-        | EmptyRunRelease
-        | RunPartition(_)
-        | RunSlice(_)
-        | ByteRun(_)
-        | ZeroedRun { .. }
         | CoreResident(_)
         | CoreResidentPinnedFieldMut { .. }
         | CoreEach(_)

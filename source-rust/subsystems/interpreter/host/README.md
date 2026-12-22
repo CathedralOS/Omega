@@ -33,9 +33,9 @@ captured writes complete locally. The MSVCRT `_setmode` adapter also
 completes locally because it changes only its own descriptor mode table.
 Fact `11` covers captured output, invocation-owned allocation and virtual
 memory, local WASI operations and `WasmMemory::grow_pages`. Fact `12`
-covers a checked generated field accessor, placement with a matching
-lifecycle plan, or sealed run storage. Run initialization, borrowed views
-and retirement require the interpreter's byte or plain element contracts
+covers a checked generated field accessor or placement view with a matching
+lifecycle plan. Borrowed views
+and core resident operations require the interpreter's byte or plain element contracts
 and the same invocation's installed storage resolver. A provider, host
 binding or competing supply prevents local admission. Other unbound slots retain
 fact `253` and cannot occur in a live body. A timer poll

@@ -31,7 +31,6 @@ public const SEALED_NONE: u32 = 0u32;
 public const SEALED_HOSTED_PROCESS_EXIT: u32 = 1u32;
 public const SEALED_HOSTED_CONSOLE_READ_BYTE: u32 = 2u32;
 public const SEALED_HOSTED_CONSOLE_WRITE_BYTE: u32 = 3u32;
-public const SEALED_FIXED_PROGRAM_STORAGE_ENTRY: u32 = 4u32;
 public const SEALED_FIXED_RETAINED_SUFFIX_START: u32 = 5u32;
 public const SEALED_WASM_MEMORY_GROW: u32 = 6u32;
 public const SEALED_WASM_ATOMIC_WAIT32: u32 = 7u32;
@@ -44,7 +43,6 @@ public const SEALED_WASM_ATOMIC_CELL_NOTIFY: u32 = 11u32;
 public const EXEC_NONE: u32 = 0u32;
 public const EXEC_HOSTED_EXIT_PROCESS_I32: u32 = 1u32;
 public const EXEC_HOSTED_WRITE_BYTE_I32: u32 = 2u32;
-public const EXEC_PROGRAM_STORAGE_ENTRY: u32 = 3u32;
 public const EXEC_PROGRAM_RETAINED_SUFFIX_START: u32 = 4u32;
 public const EXEC_WASM_MEMORY_GROW: u32 = 5u32;
 public const EXEC_WASM_ATOMIC_WAIT32: u32 = 6u32;
@@ -375,7 +373,7 @@ public machine sealed_native_execution(
             }
         },
         false -> {
-            transition (meaning == SEALED_FIXED_PROGRAM_STORAGE_ENTRY || meaning == SEALED_FIXED_RETAINED_SUFFIX_START) {
+            transition (meaning == SEALED_FIXED_RETAINED_SUFFIX_START) {
                 true -> {
                     transition (target_kind != TARGET_KIND_UEFI_X86_64) {
                         true -> ExecutionOutcome {
@@ -383,20 +381,11 @@ public machine sealed_native_execution(
                                 has_execution: false,
                                 execution_id: EXEC_NONE
                             },
-                        false -> {
-                            transition (meaning == SEALED_FIXED_PROGRAM_STORAGE_ENTRY) {
-                                true -> ExecutionOutcome {
-                                        status: EXT_OK,
-                                        has_execution: true,
-                                        execution_id: EXEC_PROGRAM_STORAGE_ENTRY
-                                    },
-                                false -> ExecutionOutcome {
-                                        status: EXT_OK,
-                                        has_execution: true,
-                                        execution_id: EXEC_PROGRAM_RETAINED_SUFFIX_START
-                                    }
+                        false -> ExecutionOutcome {
+                                status: EXT_OK,
+                                has_execution: true,
+                                execution_id: EXEC_PROGRAM_RETAINED_SUFFIX_START
                             }
-                        }
                     }
                 },
                 false -> {

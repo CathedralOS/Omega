@@ -13,10 +13,10 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 
 use super::UnclassifiedTerminalMechanism;
 
-// 115 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
+// 102 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
 // (excluding source special forms); asserted against `closed_policy_mechanisms().len()`.
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 115;
+    let mut count = 102;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -48,27 +48,6 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
     mechanisms.push(CompilerIntrinsicExecutionIdentity::WasmAtomicNotify);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte);
-    mechanisms.push(CompilerIntrinsicExecutionIdentity::ProgramStorageEntry);
-    mechanisms.push(CompilerIntrinsicExecutionIdentity::EmptyRunRelease);
-    use language_core::sealed_intrinsics::RunPartitionOperation as PartitionOp;
-    mechanisms.extend(
-        [PartitionOp::Split, PartitionOp::Merge]
-            .map(CompilerIntrinsicExecutionIdentity::RunPartition),
-    );
-    use language_core::sealed_intrinsics::RunSliceOperation as SliceOp;
-    mechanisms.extend(
-        [SliceOp::Shared, SliceOp::Mutable].map(CompilerIntrinsicExecutionIdentity::RunSlice),
-    );
-    use language_core::sealed_intrinsics::ByteRunOperation as ByteRunOp;
-    mechanisms.extend(
-        [
-            ByteRunOp::InitializeZeroedBytes,
-            ByteRunOp::RetireByteRun,
-            ByteRunOp::RetirePlainRun,
-        ]
-        .map(CompilerIntrinsicExecutionIdentity::ByteRun),
-    );
-    mechanisms.push(CompilerIntrinsicExecutionIdentity::ZeroedRun);
     use language_core::sealed_intrinsics::CoreResidentOperation as CoreResOp;
     mechanisms.extend(
         [
@@ -136,13 +115,8 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
         .map(CompilerIntrinsicExecutionIdentity::SegmentRead),
     );
     mechanisms.extend(
-        [
-            terminal_psi::TerminalAccessLifecycleOperation::Initialize,
-            terminal_psi::TerminalAccessLifecycleOperation::MoveOut,
-            terminal_psi::TerminalAccessLifecycleOperation::View,
-            terminal_psi::TerminalAccessLifecycleOperation::Relocate,
-        ]
-        .map(CompilerIntrinsicExecutionIdentity::AccessLifecycle),
+        [terminal_psi::TerminalAccessLifecycleOperation::View]
+            .map(CompilerIntrinsicExecutionIdentity::AccessLifecycle),
     );
     mechanisms.extend(
         BuiltinFunction::ALL
@@ -180,13 +154,7 @@ pub(super) fn classify_compiler_intrinsic(
                 empty_disposition()
             }
         }
-        CompilerIntrinsicExecutionIdentity::ProgramStorageEntry
-        | CompilerIntrinsicExecutionIdentity::FixedActivation(_)
-        | CompilerIntrinsicExecutionIdentity::EmptyRunRelease
-        | CompilerIntrinsicExecutionIdentity::RunPartition(_)
-        | CompilerIntrinsicExecutionIdentity::RunSlice(_)
-        | CompilerIntrinsicExecutionIdentity::ByteRun(_)
-        | CompilerIntrinsicExecutionIdentity::ZeroedRun
+        CompilerIntrinsicExecutionIdentity::FixedActivation(_)
         | CompilerIntrinsicExecutionIdentity::CoreResident(_)
         | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut
         | CompilerIntrinsicExecutionIdentity::CoreEach(_)
@@ -239,12 +207,6 @@ pub(super) fn is_committed_policy_mechanism(mechanism: CompilerIntrinsicExecutio
         | CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
         | CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte
         | CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte
-        | CompilerIntrinsicExecutionIdentity::ProgramStorageEntry
-        | CompilerIntrinsicExecutionIdentity::EmptyRunRelease
-        | CompilerIntrinsicExecutionIdentity::RunPartition(_)
-        | CompilerIntrinsicExecutionIdentity::RunSlice(_)
-        | CompilerIntrinsicExecutionIdentity::ByteRun(_)
-        | CompilerIntrinsicExecutionIdentity::ZeroedRun
         | CompilerIntrinsicExecutionIdentity::CoreResident(_)
         | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut
         | CompilerIntrinsicExecutionIdentity::CoreEach(_)

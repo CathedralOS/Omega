@@ -152,7 +152,7 @@ public data Fixture [copy] {
     // 9. boundary-invocations inputs.
     invocation_ref_outputs_empty: bool8;
     invocation_arity_matches: bool8;
-    invocation_is_pure_run_custody: bool8;
+    invocation_is_pure_core_custody: bool8;
     invocation_service_ceiling_empty: bool8;
     invocation_all_owned: bool8;
     invocation_is_planned_access_lifecycle: bool8;
@@ -480,7 +480,7 @@ public machine sample(
     // 9. boundary-invocations: pure read-only boundary write effect, preserves storage, unique provider.
     bundle.invocation_ref_outputs_empty = true;
     bundle.invocation_arity_matches = true;
-    bundle.invocation_is_pure_run_custody = true;
+    bundle.invocation_is_pure_core_custody = true;
     bundle.invocation_service_ceiling_empty = true;
     bundle.invocation_all_owned = true;
     bundle.invocation_is_planned_access_lifecycle = false;
@@ -767,7 +767,7 @@ public machine check_boundary_gates(
                 boundary_witness_other_terminator_uses_root: bundle.boundary_witness_other_terminator_uses_root,
                 invocation_ref_outputs_empty: bundle.invocation_ref_outputs_empty,
                 invocation_arity_matches: bundle.invocation_arity_matches,
-                invocation_is_pure_run_custody: bundle.invocation_is_pure_run_custody,
+                invocation_is_pure_core_custody: bundle.invocation_is_pure_core_custody,
                 invocation_service_ceiling_empty: bundle.invocation_service_ceiling_empty,
                 invocation_all_owned: bundle.invocation_all_owned,
                 invocation_is_planned_access_lifecycle: bundle.invocation_is_planned_access_lifecycle,

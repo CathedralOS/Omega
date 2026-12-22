@@ -940,13 +940,6 @@ macro_rules! boundary_realization_conversion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryRealization {
-    EmptyRunRelease,
-    RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
-    RunSlice(language_core::sealed_intrinsics::RunSliceOperation),
-    ByteRun(language_core::sealed_intrinsics::ByteRunOperation),
-    ZeroedRun {
-        element: semantic_vocabulary::StructuralTypeId,
-    },
     CoreResident(language_core::sealed_intrinsics::CoreResidentOperation),
     CoreResidentPinnedFieldMut {
         owner: semantic_vocabulary::StructuralTypeId,

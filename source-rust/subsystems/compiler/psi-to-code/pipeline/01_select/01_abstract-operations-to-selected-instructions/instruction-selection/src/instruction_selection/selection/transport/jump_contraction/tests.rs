@@ -4343,7 +4343,7 @@ fn jump_contraction_preserves_edge_settlements_and_blocks_parallel_copy_hazards(
         settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
             edge: EdgeId::new(100 + u64::from(block) * 10 + u64::from(instruction_index)).unwrap(),
             execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
-                target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
             ),
             boundary: BoundaryMachineId::new(1).unwrap(),
             source: ValueId::new(1).unwrap(),

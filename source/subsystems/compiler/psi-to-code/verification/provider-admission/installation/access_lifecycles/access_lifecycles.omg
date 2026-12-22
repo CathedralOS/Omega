@@ -17,8 +17,7 @@ Covers:
   EstablishStructuralLocal + vacant whole-value StoreStructuralField trace-back,
   and unchanged extent provenance verification)
 - `settle_empty_releases` (sorted unique reached BoundaryCall dispatch across
-  EmptyRunRelease, RunPartition Split/Merge, RunSlice, ByteRun Init/Retire,
-  and ZeroedRun custody builtins)
+  CoreResident custody builtins)
 - `is_generated_accessor_boundary` and `settle_native_accessors` (pre-filtered
   unsettled generated accessor boundary lookup, Take/Swap stable-observation
   requirement, container completeness, backing origins, policy, and catalog)
@@ -68,14 +67,6 @@ public const INVOCATION_SITE_EXTERNAL_COMPLETION: u64 = 2;
 
 // Checked boundary execution kinds for `settle_empty_releases`.
 public const CHECKED_EXECUTION_OTHER: u64 = 0;
-public const CHECKED_EXECUTION_EMPTY_RUN_RELEASE: u64 = 1;
-public const CHECKED_EXECUTION_RUN_PARTITION_SPLIT: u64 = 2;
-public const CHECKED_EXECUTION_RUN_PARTITION_MERGE: u64 = 3;
-public const CHECKED_EXECUTION_RUN_SLICE: u64 = 4;
-public const CHECKED_EXECUTION_BYTE_RUN_INIT: u64 = 5;
-public const CHECKED_EXECUTION_BYTE_RUN_RETIRE_BYTE: u64 = 6;
-public const CHECKED_EXECUTION_BYTE_RUN_RETIRE_PLAIN: u64 = 7;
-public const CHECKED_EXECUTION_ZEROED_RUN: u64 = 8;
 public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE: u64 = 9;
 public const CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE_MUT: u64 = 10;
 public const CHECKED_EXECUTION_CORE_RESIDENT_ADOPT_ZEROED: u64 = 11;
@@ -2099,10 +2090,10 @@ machine find_empty_release_boundary_loop(
     }
 }
 
-machine is_run_custody_execution(
+machine is_core_resident_custody_execution(
     execution_kind: u64
 ) -> bool8 {
-    execution_kind >= CHECKED_EXECUTION_EMPTY_RUN_RELEASE && execution_kind <= CHECKED_EXECUTION_CORE_RESIDENT_RETIRE_PLAIN
+    execution_kind >= CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE && execution_kind <= CHECKED_EXECUTION_CORE_RESIDENT_RETIRE_PLAIN
 }
 
 machine settle_empty_releases_loop(
@@ -2131,7 +2122,7 @@ machine settle_empty_releases_loop(
                     match row.execution_kind == CHECKED_EXECUTION_OTHER {
                         true -> settle_empty_releases_loop(unique_reached, unique_count, boundaries, boundary_count, reached_index + 1, result),
                         _ ->
-                            match !is_run_custody_execution(row.execution_kind) || !row.contract_ok {
+                            match !is_core_resident_custody_execution(row.execution_kind) || !row.contract_ok {
                                 true -> {
                                     result.status = STATUS_ERR_CONTRACT_REFUSED;
                                     result.error_boundary_id = boundary_id;
@@ -3984,7 +3975,7 @@ machine al_settle_empty_releases_loop(
                 },
                 _ -> {
                     let row: EmptyReleaseBoundaryRow = boundaries[b_row];
-                    match !is_run_custody_execution(row.execution_kind) {
+                    match !is_core_resident_custody_execution(row.execution_kind) {
                         true -> al_settle_empty_releases_loop(unique_reached, i + 1, unique_n, boundaries, b_direct, b_idx, b_idx_n, out_settlements, summary),
                         _ ->
                             match !row.contract_ok {

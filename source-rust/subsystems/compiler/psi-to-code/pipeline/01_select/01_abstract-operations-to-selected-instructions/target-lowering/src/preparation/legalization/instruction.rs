@@ -486,112 +486,6 @@ pub(crate) fn project(
             rejected_case: *rejected_case,
             layout: sum(result_home)?,
         },
-        Operation::SplitRun {
-            result_home,
-            source,
-            cut,
-            source_base_offset,
-            source_length_offset,
-            source_count_offset,
-            left_base_offset,
-            left_length_offset,
-            left_count_offset,
-            right_base_offset,
-            right_length_offset,
-            right_count_offset,
-            result_byte_size,
-            result_alignment,
-            ..
-        } => Kind::SplitRun {
-            result: result(result_home)?,
-            source: source.clone(),
-            cut: cut.source_value(),
-            source_base_offset: *source_base_offset,
-            source_length_offset: *source_length_offset,
-            source_count_offset: *source_count_offset,
-            left_base_offset: *left_base_offset,
-            left_length_offset: *left_length_offset,
-            left_count_offset: *left_count_offset,
-            right_base_offset: *right_base_offset,
-            right_length_offset: *right_length_offset,
-            right_count_offset: *right_count_offset,
-            result_byte_size: *result_byte_size,
-            result_alignment: *result_alignment,
-        },
-        Operation::MergeRun {
-            result_home,
-            left,
-            right,
-            left_base_offset,
-            left_length_offset,
-            left_count_offset,
-            right_base_offset,
-            right_length_offset,
-            right_count_offset,
-            result_base_offset,
-            result_length_offset,
-            result_count_offset,
-            result_byte_size,
-            result_alignment,
-            ..
-        } => Kind::MergeRun {
-            result: result(result_home)?,
-            left: left.clone(),
-            right: right.clone(),
-            left_base_offset: *left_base_offset,
-            left_length_offset: *left_length_offset,
-            left_count_offset: *left_count_offset,
-            right_base_offset: *right_base_offset,
-            right_length_offset: *right_length_offset,
-            right_count_offset: *right_count_offset,
-            result_base_offset: *result_base_offset,
-            result_length_offset: *result_length_offset,
-            result_count_offset: *result_count_offset,
-            result_byte_size: *result_byte_size,
-            result_alignment: *result_alignment,
-        },
-        Operation::InitializeByteRun {
-            result_home,
-            source,
-            source_base_offset,
-            source_length_offset,
-            result_base_offset,
-            result_length_offset,
-            result_count_offset,
-            result_byte_size,
-            result_alignment,
-            element_layout,
-            ..
-        } => Kind::InitializeByteRun {
-            result: result(result_home)?,
-            source: source.clone(),
-            source_base_offset: *source_base_offset,
-            source_length_offset: *source_length_offset,
-            result_base_offset: *result_base_offset,
-            result_length_offset: *result_length_offset,
-            result_count_offset: *result_count_offset,
-            result_byte_size: *result_byte_size,
-            result_alignment: *result_alignment,
-            element_layout: *element_layout,
-        },
-        Operation::EstablishRunSlice {
-            result_home,
-            source,
-            source_pointer_offsets,
-            source_base_offset,
-            source_count_offset,
-            result_byte_size,
-            result_alignment,
-            ..
-        } => Kind::EstablishRunSlice {
-            result: result(result_home)?,
-            source: source.clone(),
-            source_pointer_offsets: source_pointer_offsets.clone(),
-            source_base_offset: *source_base_offset,
-            source_count_offset: *source_count_offset,
-            result_byte_size: *result_byte_size,
-            result_alignment: *result_alignment,
-        },
         Operation::CoreResidentStore {
             result_home,
             address,
@@ -853,12 +747,7 @@ pub(crate) fn project(
                     source: argument.source.source_value(),
                 }
             }
-            target_operations::BoundaryRealization::EmptyRunRelease
-            | target_operations::BoundaryRealization::RunPartition(_)
-            | target_operations::BoundaryRealization::RunSlice(_)
-            | target_operations::BoundaryRealization::ByteRun(_)
-            | target_operations::BoundaryRealization::ZeroedRun { .. }
-            | target_operations::BoundaryRealization::CoreResident(_)
+            target_operations::BoundaryRealization::CoreResident(_)
             | target_operations::BoundaryRealization::CoreResidentPinnedFieldMut { .. }
             | target_operations::BoundaryRealization::CoreEach(_)
             | target_operations::BoundaryRealization::StaticInterrupt { .. }

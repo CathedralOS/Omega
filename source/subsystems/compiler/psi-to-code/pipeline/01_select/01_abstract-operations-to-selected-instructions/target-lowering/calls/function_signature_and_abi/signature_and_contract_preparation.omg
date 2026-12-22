@@ -48,12 +48,7 @@ public const INVOCATION_SITE_EXTERNAL_COMPLETION: u8 = 1u8;
 public const REALIZATION_FAMILY_BUILTIN: u8 = 0u8;
 public const REALIZATION_FAMILY_NORMALIZED_FOREIGN_CALL: u8 = 1u8;
 
-// BoundaryRealization builtin variants (exact 18 variants).
-public const BUILTIN_EMPTY_RUN_RELEASE: u8 = 0u8;
-public const BUILTIN_RUN_PARTITION: u8 = 1u8;
-public const BUILTIN_RUN_SLICE: u8 = 2u8;
-public const BUILTIN_BYTE_RUN: u8 = 3u8;
-public const BUILTIN_ZEROED_RUN: u8 = 4u8;
+// BoundaryRealization builtin variants.
 public const BUILTIN_STATIC_INTERRUPT: u8 = 5u8;
 public const BUILTIN_ACCESS_LIFECYCLE: u8 = 6u8;
 public const BUILTIN_PROGRAM_IMAGE_RETAINED_SUFFIX_START: u8 = 7u8;
@@ -1261,8 +1256,7 @@ public machine realization_allows_scalar_boundary_arguments(
         realization_family == REALIZATION_FAMILY_NORMALIZED_FOREIGN_CALL -> true,
         realization_family == REALIZATION_FAMILY_BUILTIN ->
             builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32 || builtin_kind == BUILTIN_HOSTED_WRITE_BYTE_I32 || builtin_kind == BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC
-                || builtin_kind == BUILTIN_ACCESSOR_SCALAR_ACCESS || builtin_kind == BUILTIN_RUN_PARTITION || builtin_kind == BUILTIN_RUN_SLICE
-                || builtin_kind == BUILTIN_BYTE_RUN || builtin_kind == BUILTIN_ZEROED_RUN || builtin_kind == BUILTIN_CORE_RESIDENT,
+                || builtin_kind == BUILTIN_ACCESSOR_SCALAR_ACCESS || builtin_kind == BUILTIN_CORE_RESIDENT,
         _ -> false
     }
 }

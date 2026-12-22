@@ -482,7 +482,7 @@ pub(super) fn filter_private_grants(
         // of a private descriptor. Only a wholly owned, unexposed image
         // has no such dependencies. A write through a checked external
         // provider access view (`CoreResident::Borrow*`, `CoreEach::Borrow*`,
-        // `RunSlice`, `AccessView`, `LeaseGetMutable`) writes resident or
+        // `AccessView`, `LeaseGetMutable`) writes resident or
         // paused storage rather than any local's inline fields, so wholly
         // owned local values in typed memory without native write reach also
         // keep their inline and erased-field memberships.

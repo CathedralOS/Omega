@@ -100,10 +100,8 @@ pub(crate) fn encode_compiler_intrinsic_execution(
     let tag = IntrinsicTag::of(execution);
     encoder.tag(tag.label(), tag as u8);
     match execution {
-        PackageReviewCompilerIntrinsicExecution::EmptyRunRelease
-        | PackageReviewCompilerIntrinsicExecution::TaskRegisterActivate
+        PackageReviewCompilerIntrinsicExecution::TaskRegisterActivate
         | PackageReviewCompilerIntrinsicExecution::TaskRegisterRead
-        | PackageReviewCompilerIntrinsicExecution::ProgramStorageEntry
         | PackageReviewCompilerIntrinsicExecution::ProgramImageRetainedSuffixStart
         | PackageReviewCompilerIntrinsicExecution::HostedExitProcessI32
         | PackageReviewCompilerIntrinsicExecution::HostedWriteByteI32 => {}
@@ -154,10 +152,7 @@ pub(crate) fn encode_compiler_intrinsic_execution(
         PackageReviewCompilerIntrinsicExecution::AccessLifecycle(operation) => {
             encoder.field("operation", |encoder| {
                 match operation {
-                    TerminalAccessLifecycleOperation::Initialize => encoder.tag("initialize", 0),
-                    TerminalAccessLifecycleOperation::MoveOut => encoder.tag("move_out", 1),
                     TerminalAccessLifecycleOperation::View => encoder.tag("view", 2),
-                    TerminalAccessLifecycleOperation::Relocate => encoder.tag("relocate", 3),
                 }
                 Ok(())
             })?;

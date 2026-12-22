@@ -204,12 +204,7 @@ pub(crate) fn lower_boundary_call(
                             IntegerType::new(IntegerSign::Signed, 32).expect("i32 is a valid type"),
                             ValueShape::integer(4, 4),
                         ),
-                        BoundaryRealization::EmptyRunRelease
-                        | BoundaryRealization::RunPartition(_)
-                        | BoundaryRealization::RunSlice(_)
-                        | BoundaryRealization::ByteRun(_)
-                        | BoundaryRealization::ZeroedRun { .. }
-                        | BoundaryRealization::CoreResident(_)
+                        BoundaryRealization::CoreResident(_)
                         | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
                         | BoundaryRealization::CoreEach(_)
                         | BoundaryRealization::StaticInterrupt { .. }
@@ -483,11 +478,6 @@ pub(crate) fn lower_boundary_call(
                 | BoundaryRealization::WasmIntrinsic
                 | BoundaryRealization::NearestIeeeFloatArithmetic(_)
                 | BoundaryRealization::AccessorScalarAccess(_)
-                | BoundaryRealization::EmptyRunRelease
-                | BoundaryRealization::RunPartition(_)
-                | BoundaryRealization::RunSlice(_)
-                | BoundaryRealization::ByteRun(_)
-                | BoundaryRealization::ZeroedRun { .. }
                 | BoundaryRealization::CoreResident(_)
                 | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
                 | BoundaryRealization::CoreEach(_)

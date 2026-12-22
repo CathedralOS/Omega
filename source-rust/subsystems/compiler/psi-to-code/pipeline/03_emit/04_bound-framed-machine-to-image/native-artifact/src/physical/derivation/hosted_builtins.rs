@@ -82,11 +82,6 @@ pub(crate) fn hosted_builtin_settlement(
         CompilerBuiltinExecution::HostedExitProcessI32 => &HOSTED_BUILTIN_SETTLEMENTS[0],
         CompilerBuiltinExecution::HostedWriteByteI32 => &HOSTED_BUILTIN_SETTLEMENTS[1],
         CompilerBuiltinExecution::FixedActivation(_)
-        | CompilerBuiltinExecution::EmptyRunRelease
-        | CompilerBuiltinExecution::RunPartition(_)
-        | CompilerBuiltinExecution::RunSlice(_)
-        | CompilerBuiltinExecution::ByteRun(_)
-        | CompilerBuiltinExecution::ZeroedRun
         | CompilerBuiltinExecution::CoreResident(_)
         | CompilerBuiltinExecution::CoreResidentPinnedFieldMut
         | CompilerBuiltinExecution::CoreEach(_)
@@ -94,7 +89,6 @@ pub(crate) fn hosted_builtin_settlement(
         | CompilerBuiltinExecution::AccessLifecycle { .. }
         | CompilerBuiltinExecution::AccessorScalarAccess { .. }
         | CompilerBuiltinExecution::ProgramImageRetainedSuffixStart
-        | CompilerBuiltinExecution::ProgramStorageEntry
         | CompilerBuiltinExecution::WasmMemoryGrow
         | CompilerBuiltinExecution::WasmAtomicWait32
         | CompilerBuiltinExecution::WasmAtomicWait64

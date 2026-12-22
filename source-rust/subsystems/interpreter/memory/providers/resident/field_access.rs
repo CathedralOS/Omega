@@ -1,9 +1,9 @@
-// Scalar field read/write/take/swap execution against live resident and borrowed provider backing.
+// Scalar field read/write execution against borrowed external provider views.
 
 use super::{ProviderStorageBinding, ProviderStorageSlot};
 use crate::boundary::effects::results::TerminalEffectResult;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
-use crate::boundary::values::{StructuralRuntimePlace, TerminalScalarValue};
+use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::storage::ByteSequenceStorage;
 use crate::storage_access::AccessAuthorization;
@@ -20,16 +20,11 @@ use terminal_psi::{
 };
 use terminal_semantics::reference_storage_byte_width;
 
-pub(crate) enum ProviderFieldContent<'view> {
-    Resident, // Backed by a live initialized resident cell with vacancy and custody tracking.
-    Borrowed(&'view access_admission::AccessResourceCompatibility), // Borrowed placement view; ownership-transferring take/swap is refused.
-}
-
 impl TerminalExecution<'_> {
     pub(crate) fn execute_provider_field(
         &mut self,
         binding: ProviderStorageBinding,
-        content: ProviderFieldContent<'_>,
+        compatibility: &access_admission::AccessResourceCompatibility,
         plan: &TerminalAccessViewPlan,
         field: &TerminalAccessFieldPlan,
         projection: &[StructuralPathSegment],
@@ -96,19 +91,16 @@ impl TerminalExecution<'_> {
         }
         .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))?;
         let descriptor = authorized.descriptor();
-        if (matches!(content, ProviderFieldContent::Resident)
-            || matches!(
-                kind,
-                TerminalAccessorKind::Swap | TerminalAccessorKind::Take
-            ))
-            && descriptor.observation() != ObservationModel::Stable
+        if matches!(
+            kind,
+            TerminalAccessorKind::Swap | TerminalAccessorKind::Take
+        ) && descriptor.observation() != ObservationModel::Stable
         {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "resident and ownership-transferring scalar events require Stable observation",
             ));
         }
-        if matches!(content, ProviderFieldContent::Borrowed(_))
-            && descriptor.observation() == ObservationModel::Stable
+        if descriptor.observation() == ObservationModel::Stable
             && matches!(
                 kind,
                 TerminalAccessorKind::Take | TerminalAccessorKind::Swap
@@ -118,30 +110,7 @@ impl TerminalExecution<'_> {
                 "provider ownership transfer requires a live resident",
             ));
         }
-        let (compatibility, initialized, custody, content_bytes) = match content {
-            ProviderFieldContent::Borrowed(compatibility) => {
-                (compatibility, None, None, binding.length)
-            }
-            ProviderFieldContent::Resident => {
-                let (initialized, custody, compatibility) =
-                    self.live_resident_custody(binding.resident)?;
-                if !terminal_semantics::access_view_matches_lifecycle(plan, initialized)
-                    || custody.value.structural_type != plan.schema
-                {
-                    return Err(TerminalInterpretError::ContentTransformationMismatch(
-                        "resident event changed its initialization contract",
-                    ));
-                }
-                (
-                    compatibility.placement(),
-                    Some(initialized),
-                    Some(custody),
-                    compatibility.byte_length(),
-                )
-            }
-        };
-        let byte_order =
-            super::value_image::byte_order(self, initialized.and_then(|plan| plan.target.as_ref()));
+        let byte_order = super::value_image::byte_order(self, None);
         let supply = compatibility
             .fields()
             .iter()
@@ -164,7 +133,7 @@ impl TerminalExecution<'_> {
                         .is_some_and(|region_end| footprint.end() <= region_end)
             })
         };
-        if !supplied || footprint.end() > content_bytes || footprint.end() > binding.length {
+        if !supplied || footprint.end() > binding.length {
             return Err(malformed());
         }
         let StructuralTypeShape::Record { fields, .. } =
@@ -176,22 +145,6 @@ impl TerminalExecution<'_> {
             .iter()
             .find(|row| row.identity == field.schema_field)
             .ok_or(malformed())?;
-        if initialized.is_some_and(|initialized| {
-            initialized.image_fields.get(field.access_slot as usize) != Some(&source_field.id)
-        }) {
-            return Err(malformed());
-        }
-        let mut field_path = vec![StructuralPathSegment::Field(source_field.identity)];
-        field_path.extend_from_slice(projection);
-        let change = custody
-            .map(|cell| {
-                super::resident_fields::OccupancyChange::prepare(
-                    &cell.vacant_fields,
-                    &field_path,
-                    kind,
-                )
-            })
-            .transpose()?;
         let value_type = projected.map_or_else(
             || source_field.field_type.clone(),
             |projection| terminal_psi::StructuralFieldType::Scalar(projection.logical_scalar),
@@ -212,21 +165,6 @@ impl TerminalExecution<'_> {
             }
             _ => return Err(malformed()),
         };
-        if kind != TerminalAccessorKind::Read
-            && let Some(custody) = custody
-            && (!custody.value.qualifications.is_empty()
-                || custody.value.projected_qualifications.iter().any(|row| {
-                    terminal_semantics::structural_paths_may_overlap(&row.path, &field_path)
-                })
-                || custody.storage.resident_field_has_bindings(
-                    &StructuralRuntimePlace::from(&custody.value),
-                    &field_path,
-                ))
-        {
-            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                "resident scalar mutation overlaps a retained qualification or binding",
-            ));
-        }
         let represented_bits = descriptor
             .logical_extent()
             .fragments()
@@ -359,9 +297,6 @@ impl TerminalExecution<'_> {
             bytes.copy_from_slice(transfer.bytes());
         }
         drop(backing);
-        if let Some(change) = change {
-            change.commit(&mut self.provider_storage, binding, field_path)?;
-        }
         Ok(result)
     }
 }

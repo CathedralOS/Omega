@@ -896,11 +896,6 @@ pub(crate) fn assess_target_supply_with_analyses(
         if matches!(
             declaration.execution,
             terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
-                | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
-                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
-                | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
-                | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
                 | terminal_psi::CheckedBoundaryExecution::CoreResident(_)
                 | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                 | terminal_psi::CheckedBoundaryExecution::CoreEach(_)
@@ -909,10 +904,7 @@ pub(crate) fn assess_target_supply_with_analyses(
         ) || declaration.execution.static_interrupt_operation().is_some()
             || (matches!(
                 declaration.execution,
-                terminal_psi::CheckedBoundaryExecution::AccessInitialize
-                    | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
-                    | terminal_psi::CheckedBoundaryExecution::AccessRelocate
-                    | terminal_psi::CheckedBoundaryExecution::AccessView
+                terminal_psi::CheckedBoundaryExecution::AccessView
             ) && module
                 .access
                 .access_lifecycle_plans
@@ -1133,7 +1125,7 @@ mod tests {
         let fixed_image_row = row(
             None,
             Some(terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(
-                language_core::sealed_intrinsics::FixedImageOperation::ProgramStorageEntry,
+                language_core::sealed_intrinsics::FixedImageOperation::ProgramImageRetainedSuffixStart,
             )),
         );
         assert!(external_provider_applies_to_target(

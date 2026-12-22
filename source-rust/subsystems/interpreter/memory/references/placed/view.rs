@@ -43,10 +43,7 @@ impl TerminalExecution<'_> {
             carrier,
             access,
         } = terminal_semantics::access_result_contract(&program.catalogs, plan)
-            .map_err(TerminalInterpretError::ContentTransformationMismatch)?
-        else {
-            return Err(malformed());
-        };
+            .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
         if source.access != access {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
                 "borrowed placement changed its declared result contract",

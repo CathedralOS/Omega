@@ -353,18 +353,6 @@ impl<'instance, 'artifact> TerminalStorageCursor<'instance, 'artifact> {
                             crate::storage::element_views::ElementView::immutable_elements,
                         )
                     }))
-                    .chain(self.execution.provider_storage.residents.iter().flat_map(
-                        |(_, slot)| match slot {
-                            crate::storage_providers::ResidentStorageSlot::PlainElements {
-                                elements,
-                                ..
-                            } => elements.iter(),
-                            crate::storage_providers::ResidentStorageSlot::Empty
-                            | crate::storage_providers::ResidentStorageSlot::Live { .. } => {
-                                crate::storage_providers::windowed_sequence::PlainElementIter::empty()
-                            }
-                        },
-                    ))
             {
                 if owner.opaque_identity != value.opaque_identity {
                     continue;

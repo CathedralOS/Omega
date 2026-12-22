@@ -1,7 +1,6 @@
 // Public policy demand API. See README.md for the scan order and helper files.
 use boundary_bindings.omg;
 use declaration_lookup.omg;
-use declarations.omg;
 use demand_storage.omg;
 use domain_classification.omg;
 use live_candidates.omg;
@@ -37,7 +36,6 @@ public const SYMBOL_KIND_TRAIT_SIGNATURE: u8 = 9u8;
 public const SEALED_INTRINSIC_NONE: u8 = 0u8;
 public const SEALED_INTRINSIC_LAYOUT_STORAGE_DATA: u8 = 1u8;
 public const SEALED_INTRINSIC_OWNED_ACTIVATION: u8 = 2u8;
-public const SEALED_INTRINSIC_EMPTY_RUN_RELEASE: u8 = 3u8;
 public const SEALED_INTRINSIC_COMPILER_PRIMITIVE: u8 = 4u8;
 
 public const TYPE_KIND_OTHER: u8 = 0u8;
@@ -578,8 +576,7 @@ public machine is_access_vocabulary_call(
                     let meta: SymbolMeta = symbol_metas[meta_index];
                     let vocab_match: bool8 = meta.core_vocabulary == |reflection|::CORE_VOCAB_ACCESS_CUSTODY || meta.core_vocabulary == |reflection|::CORE_VOCAB_EXTENT
                         || meta.core_vocabulary == |reflection|::CORE_VOCAB_EXTENT_DOMAIN || meta.core_vocabulary == |reflection|::CORE_VOCAB_RUN;
-                    let intrinsic_match: bool8 = meta.sealed_intrinsic == SEALED_INTRINSIC_OWNED_ACTIVATION || meta.sealed_intrinsic == SEALED_INTRINSIC_EMPTY_RUN_RELEASE
-                        || meta.sealed_intrinsic == SEALED_INTRINSIC_COMPILER_PRIMITIVE;
+                    let intrinsic_match: bool8 = meta.sealed_intrinsic == SEALED_INTRINSIC_OWNED_ACTIVATION || meta.sealed_intrinsic == SEALED_INTRINSIC_COMPILER_PRIMITIVE;
                     vocab_match || intrinsic_match
                 }
             }

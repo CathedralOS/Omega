@@ -1005,60 +1005,6 @@ pub(crate) fn select_with_descriptors(
                     }
                 }
             }
-            Operation::InitializeByteRun {
-                result,
-                result_byte_size,
-                ..
-            }
-            | Operation::SplitRun {
-                result,
-                result_byte_size,
-                ..
-            }
-            | Operation::MergeRun {
-                result,
-                result_byte_size,
-                ..
-            } => {
-                let byte_size = usize::try_from(*result_byte_size)
-                    .map_err(|_| "Alpha byte run result exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
-                register_local_structural_metadata(
-                    result.place,
-                    result.structural_type,
-                    None,
-                    structural_geometry.as_ref(),
-                    &mut array_locals,
-                    &mut structural_arrays,
-                    &mut element_views,
-                    &mut record_fields,
-                    &mut sum_cases,
-                    &mut byte_locals,
-                )?;
-            }
-            Operation::EstablishRunSlice {
-                result,
-                result_byte_size,
-                ..
-            } => {
-                let byte_size = usize::try_from(*result_byte_size)
-                    .map_err(|_| "Alpha run slice exceeds frame geometry")?;
-                reserve_words(result.place, byte_size.max(16))?;
-                place_types.push((result.place, result.structural_type));
-                register_local_structural_metadata(
-                    result.place,
-                    result.structural_type,
-                    None,
-                    structural_geometry.as_ref(),
-                    &mut array_locals,
-                    &mut structural_arrays,
-                    &mut element_views,
-                    &mut record_fields,
-                    &mut sum_cases,
-                    &mut byte_locals,
-                )?;
-            }
             Operation::CoreResidentStore { .. }
             | Operation::CoreResidentLoad { .. }
             | Operation::CoreResidentProject { .. } => {

@@ -443,7 +443,7 @@ fn rejects_unsupported_or_dependent_reductions_without_changing_the_loop() {
                 settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
                     edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
                     execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
-                        target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                        target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
                     ),
                     boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
                     source: ValueId::new(1).unwrap(),

@@ -156,8 +156,7 @@ impl Field<language_core::sealed_intrinsics::HostedOperation> for HostedOperatio
 }
 
 use language_core::sealed_intrinsics::{
-    ActivationOperation, ByteRunOperation, CoreEachOperation, CoreResidentOperation,
-    RunPartitionOperation, RunSliceOperation,
+    ActivationOperation, CoreEachOperation, CoreResidentOperation,
 };
 wire_enum! {
     ActivationOp: ActivationOperation, "activation control operation" {
@@ -174,13 +173,6 @@ wire_enum! {
         11 => StepFixedProgress,
         12 => StepSplit,
         13 => StepSplitProgress,
-    }
-    RunPartitionOp: RunPartitionOperation, "run partition operation" { 0 => Split, 1 => Merge }
-    RunSliceOp: RunSliceOperation, "run slice operation" { 0 => Shared, 1 => Mutable }
-    ByteRunOp: ByteRunOperation, "byte run operation" {
-        0 => InitializeZeroedBytes,
-        1 => RetireByteRun,
-        2 => RetirePlainRun,
     }
     CoreResidentOp: CoreResidentOperation, "core resident operation" {
         0 => Initialize,
@@ -229,11 +221,7 @@ wire_enum! {
     }
     Execution: CheckedBoundaryExecution, "checked boundary execution" {
         0 => Provider,
-        1 => AccessInitialize,
-        2 => AccessMoveOut,
         3 => AccessView,
-        4 => EmptyRunRelease,
-        5 => AccessRelocate,
         6 => StaticInterruptInstall,
         7 => StaticInterruptContext,
         8 => StaticInterruptBeginCompletion,
@@ -242,11 +230,7 @@ wire_enum! {
         11 => NumericPrimitive,
         12 => LayoutTargetFacts,
         13 => OwnedActivation(operation: ActivationOp),
-        14 => RunPartition(operation: RunPartitionOp),
-        15 => RunSlice(operation: RunSliceOp),
-        16 => ByteRun(operation: ByteRunOp),
         17 => StaticInterruptArrivalFrame,
-        18 => ZeroedRun { element: Id },
         19 => AlphaConsoleReadByte,
         20 => AlphaConsoleWriteByte,
         21 => CoreResident(operation: CoreResidentOp),
@@ -355,8 +339,8 @@ mod execution_tag_tests {
     #[test]
     fn release_relocation_and_interrupt_terminal_tags_do_not_alias() {
         for (value, tag) in [
-            (CheckedBoundaryExecution::EmptyRunRelease, 4),
-            (CheckedBoundaryExecution::AccessRelocate, 5),
+            (CheckedBoundaryExecution::Provider, 0),
+            (CheckedBoundaryExecution::AccessView, 3),
             (CheckedBoundaryExecution::StaticInterruptInstall, 6),
             (CheckedBoundaryExecution::StaticInterruptContext, 7),
             (CheckedBoundaryExecution::StaticInterruptBeginCompletion, 8),
@@ -373,35 +357,13 @@ mod execution_tag_tests {
             assert_eq!(Execution::read(&mut reader).unwrap(), value);
             assert_eq!(reader.remaining(), 0);
         }
+        for retired_tag in [1_u8, 2, 4, 5, 14, 15, 16, 18] {
+            assert!(
+                Execution::read(&mut Reader::new(&[retired_tag])).is_err(),
+                "retired execution tag {retired_tag} must fail closed"
+            );
+        }
         for (value, expected) in [
-            (
-                CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Split),
-                [14_u8, 0],
-            ),
-            (
-                CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Merge),
-                [14_u8, 1],
-            ),
-            (
-                CheckedBoundaryExecution::RunSlice(RunSliceOperation::Shared),
-                [15_u8, 0],
-            ),
-            (
-                CheckedBoundaryExecution::RunSlice(RunSliceOperation::Mutable),
-                [15_u8, 1],
-            ),
-            (
-                CheckedBoundaryExecution::ByteRun(ByteRunOperation::InitializeZeroedBytes),
-                [16_u8, 0],
-            ),
-            (
-                CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetireByteRun),
-                [16_u8, 1],
-            ),
-            (
-                CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetirePlainRun),
-                [16_u8, 2],
-            ),
             (
                 CheckedBoundaryExecution::CoreResident(CoreResidentOperation::Initialize),
                 [21_u8, 0],
@@ -486,12 +448,6 @@ mod execution_tag_tests {
         assert_eq!(Execution::read(&mut reader).unwrap(), field_mut);
         assert_eq!(reader.remaining(), 0);
         assert!(Execution::read(&mut Reader::new(&[])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[14])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[14, 2])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[15])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[15, 2])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[16])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[16, 3])).is_err());
         assert!(Execution::read(&mut Reader::new(&[21])).is_err());
         assert!(Execution::read(&mut Reader::new(&[21, 16])).is_err());
         assert!(Execution::read(&mut Reader::new(&[22])).is_err());

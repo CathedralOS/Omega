@@ -376,7 +376,7 @@ public machine test_settle_empty_releases()
     mutable boundaries: [|al|::EmptyReleaseBoundaryRow; 16];
     boundaries[0].boundary_id = 10;
     boundaries[0].declared = true;
-    boundaries[0].execution_kind = |al|::CHECKED_EXECUTION_EMPTY_RUN_RELEASE;
+    boundaries[0].execution_kind = |al|::CHECKED_EXECUTION_CORE_RESIDENT_RETIRE_PLAIN;
     boundaries[0].contract_ok = true;
     boundaries[0].policy_allowed = true;
     boundaries[0].catalog_present = true;
@@ -387,15 +387,15 @@ public machine test_settle_empty_releases()
 
     boundaries[2].boundary_id = 30;
     boundaries[2].declared = true;
-    boundaries[2].execution_kind = |al|::CHECKED_EXECUTION_ZEROED_RUN;
+    boundaries[2].execution_kind = |al|::CHECKED_EXECUTION_CORE_RESIDENT_ADOPT_ZEROED;
     boundaries[2].contract_ok = true;
     boundaries[2].policy_allowed = true;
     boundaries[2].catalog_present = true;
 
     let settled: |al|::EmptyReleaseSettlementResult = |al|::settle_empty_releases(@reached[..], 4, @boundaries[..], 3);
     require_true(settled.status == |al|::STATUS_OK && settled.settlement_count == 2);
-    require_true(settled.settlements[0].boundary_id == 10 && settled.settlements[0].mechanism_kind == |al|::CHECKED_EXECUTION_EMPTY_RUN_RELEASE);
-    require_true(settled.settlements[1].boundary_id == 30 && settled.settlements[1].mechanism_kind == |al|::CHECKED_EXECUTION_ZEROED_RUN);
+    require_true(settled.settlements[0].boundary_id == 10 && settled.settlements[0].mechanism_kind == |al|::CHECKED_EXECUTION_CORE_RESIDENT_RETIRE_PLAIN);
+    require_true(settled.settlements[1].boundary_id == 30 && settled.settlements[1].mechanism_kind == |al|::CHECKED_EXECUTION_CORE_RESIDENT_ADOPT_ZEROED);
 
     // Missing Terminal declaration refuses and clears partial settlements.
     mutable missing_decl: [|al|::EmptyReleaseBoundaryRow; 16] = boundaries;
@@ -705,11 +705,11 @@ machine fill_er_boundaries_48(
                 true -> |al|::CHECKED_EXECUTION_OTHER,
                 _ ->
                     match phase == 0u64 {
-                        true -> |al|::CHECKED_EXECUTION_EMPTY_RUN_RELEASE,
+                        true -> |al|::CHECKED_EXECUTION_CORE_RESIDENT_RETIRE_PLAIN,
                         _ ->
                             match phase == 1u64 {
-                                true -> |al|::CHECKED_EXECUTION_RUN_SLICE,
-                                _ -> |al|::CHECKED_EXECUTION_ZEROED_RUN
+                                true -> |al|::CHECKED_EXECUTION_CORE_RESIDENT_BORROW_SLICE,
+                                _ -> |al|::CHECKED_EXECUTION_CORE_RESIDENT_ADOPT_ZEROED
                             }
                     }
             };

@@ -7,10 +7,11 @@
 // unique selected provider call and verifies that the profile call and
 // lifecycle observe the same unchanged storage extent.
 //
-// `settle_empty_releases` settles source-authenticated run-custody operations
-// (`EmptyRunRelease`, `RunPartition`, `RunSlice`, `ByteRun`, `ZeroedRun`), and
-// `settle_native_accessors` settles reached placed scalar accessors after
-// checking container completeness and backing-origin custody.
+// `settle_empty_releases` settles source-authenticated core memory and Alpha
+// console operations (`CoreResident`, `CoreEach`, `AlphaConsoleReadByte`,
+// `AlphaConsoleWriteByte`), and `settle_native_accessors` settles reached
+// placed scalar accessors after checking container completeness and
+// backing-origin custody.
 
 // Scope boundary: a profile's shape and bytes never establish its provenance on
 // their own. Every settled operation must trace back to an admitted checked
@@ -25,11 +26,11 @@ use crate::{
 use diagnostics::Diagnostic;
 use native_intrinsics::CompilerIntrinsicExecutionIdentity;
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
-use semantic_vocabulary::{InvocationSite, MachineId, OperationId, PlaceId, StructuralTypeId};
+use semantic_vocabulary::{InvocationSite, MachineId, OperationId, PlaceId};
 use terminal_psi::{
     CheckedBoundaryExecution, OperationKind, StructuralAccess, StructuralArgument,
-    StructuralFieldDeclaration, StructuralTypeShape, TerminalAccessLifecycleExecution,
-    TerminalAccessLifecycleOperation, TerminalAccessLifecyclePlan, TerminalModule,
+    TerminalAccessLifecycleExecution, TerminalAccessLifecycleOperation,
+    TerminalAccessLifecyclePlan, TerminalModule,
 };
 use terminal_semantics::descriptor_lifetimes::DescriptorPosition;
 use terminal_semantics::descriptor_results::{
@@ -90,8 +91,6 @@ pub(crate) fn settle_native_lifecycles<'execution>(
     let graph_cell = std::cell::OnceCell::new();
     let mut descriptor_analysis: Option<DescriptorAnalysis<'_>> = None;
     let mut plan_flags = vec![0u8; primitive_plans.len()];
-    let mut active_types: Vec<StructuralTypeId> = Vec::new();
-    let mut verified_types: arena::IdSet<StructuralTypeId> = arena::IdSet::new();
     let mut settlements = Vec::new();
     let mut mechanisms = Vec::new();
     for machine in &module.machines {
@@ -134,8 +133,7 @@ pub(crate) fn settle_native_lifecycles<'execution>(
                     ]
                 };
                 if plan_flags[plan_index] & PLAN_FLAG_IMAGE_VERIFIED == 0 {
-                    require_image_contract(module, plan, &mut active_types, &mut verified_types)
-                        .map_err(fail)?;
+                    require_image_contract(module, plan).map_err(fail)?;
                     plan_flags[plan_index] |= PLAN_FLAG_IMAGE_VERIFIED;
                 }
                 {
@@ -246,86 +244,6 @@ pub(crate) fn settle_empty_releases<'execution>(
         };
         let (mechanism, realization) = match boundary.declaration.as_ref().map(|row| row.execution)
         {
-            Some(CheckedBoundaryExecution::EmptyRunRelease) => {
-                let fail = |reason: &str| refusal("empty-run release", reason);
-                terminal_semantics::empty_run_release_contract(
-                    &module.types.structural_types,
-                    boundary,
-                )
-                .map_err(fail)?;
-                (
-                    CompilerIntrinsicExecutionIdentity::EmptyRunRelease,
-                    target_vocabulary::BoundaryRealization::EmptyRunRelease,
-                )
-            }
-            Some(CheckedBoundaryExecution::RunPartition(operation)) => {
-                let fail = |reason: &str| refusal("run partition", reason);
-                match operation {
-                    language_core::sealed_intrinsics::RunPartitionOperation::Split => {
-                        terminal_semantics::run_split_contract(
-                            &module.types.structural_types,
-                            boundary,
-                        )
-                        .map_err(fail)?;
-                    }
-                    language_core::sealed_intrinsics::RunPartitionOperation::Merge => {
-                        terminal_semantics::run_merge_contract(
-                            &module.types.structural_types,
-                            boundary,
-                        )
-                        .map_err(fail)?;
-                    }
-                }
-                (
-                    CompilerIntrinsicExecutionIdentity::RunPartition(operation),
-                    target_vocabulary::BoundaryRealization::RunPartition(operation),
-                )
-            }
-            Some(CheckedBoundaryExecution::RunSlice(operation)) => {
-                let fail = |reason: &str| refusal("run slice", reason);
-                terminal_semantics::run_slice_contract(&module.types.structural_types, boundary)
-                    .map_err(fail)?;
-                (
-                    CompilerIntrinsicExecutionIdentity::RunSlice(operation),
-                    target_vocabulary::BoundaryRealization::RunSlice(operation),
-                )
-            }
-            Some(CheckedBoundaryExecution::ByteRun(operation)) => {
-                let fail = |reason: &str| refusal("byte run", reason);
-                match operation {
-                    language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => {
-                        terminal_semantics::byte_run_initialize_contract(
-                            &module.types.structural_types,
-                            boundary,
-                        )
-                        .map_err(fail)?;
-                    }
-                    language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun
-                    | language_core::sealed_intrinsics::ByteRunOperation::RetirePlainRun => {
-                        terminal_semantics::byte_run_retire_contract(
-                            &module.types.structural_types,
-                            boundary,
-                        )
-                        .map_err(fail)?;
-                    }
-                }
-                (
-                    CompilerIntrinsicExecutionIdentity::ByteRun(operation),
-                    target_vocabulary::BoundaryRealization::ByteRun(operation),
-                )
-            }
-            Some(CheckedBoundaryExecution::ZeroedRun { element }) => {
-                let fail = |reason: &str| refusal("zeroed run", reason);
-                terminal_semantics::zeroed_run_initialize_contract(
-                    &module.types.structural_types,
-                    boundary,
-                )
-                .map_err(fail)?;
-                (
-                    CompilerIntrinsicExecutionIdentity::ZeroedRun,
-                    target_vocabulary::BoundaryRealization::ZeroedRun { element },
-                )
-            }
             Some(CheckedBoundaryExecution::CoreResident(operation)) => (
                 CompilerIntrinsicExecutionIdentity::CoreResident(operation),
                 target_vocabulary::BoundaryRealization::CoreResident(operation),
@@ -415,9 +333,6 @@ pub(crate) fn settle_empty_releases<'execution>(
                 | CheckedBoundaryExecution::LayoutTargetFacts
                 | CheckedBoundaryExecution::OwnedActivation(_)
                 | CheckedBoundaryExecution::HostedPrimitive { .. }
-                | CheckedBoundaryExecution::AccessInitialize
-                | CheckedBoundaryExecution::AccessMoveOut
-                | CheckedBoundaryExecution::AccessRelocate
                 | CheckedBoundaryExecution::AccessView
                 | CheckedBoundaryExecution::StaticInterruptInstall
                 | CheckedBoundaryExecution::StaticInterruptContext
@@ -716,107 +631,9 @@ pub(crate) fn settle_native_accessors<'execution>(
 fn require_image_contract(
     module: &TerminalModule,
     plan: &TerminalAccessLifecyclePlan,
-    active: &mut Vec<StructuralTypeId>,
-    verified_types: &mut arena::IdSet<StructuralTypeId>,
 ) -> Result<(), &'static str> {
-    if plan.operation == terminal_psi::TerminalAccessLifecycleOperation::View {
-        return terminal_semantics::validate_access_view_content(module, plan);
-    }
-    let declaration = module
-        .structural_type(plan.schema)
-        .ok_or("native lifecycle schema is absent")?;
-    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
-        return Err("native lifecycle has no complete record image");
-    };
-    if plan.operation == terminal_psi::TerminalAccessLifecycleOperation::Initialize
-        && plan
-            .image_fields
-            .iter()
-            .any(|id| !fields.iter().any(|field| field.id == *id))
-    {
-        return Err("native lifecycle image field is absent");
-    }
-    active.clear();
-    require_runtime_value(module, plan.schema, active, verified_types)
-}
-
-fn require_runtime_value(
-    module: &TerminalModule,
-    root: StructuralTypeId,
-    active: &mut Vec<StructuralTypeId>,
-    verified_types: &mut arena::IdSet<StructuralTypeId>,
-) -> Result<(), &'static str> {
-    if active.contains(&root) {
-        return Err("native lifecycle value has cyclic inline storage");
-    }
-    if verified_types.contains(root) {
-        return Ok(());
-    }
-    active.push(root);
-    let declaration = module
-        .structural_type(root)
-        .ok_or("native lifecycle value declaration is absent")?;
-    match &declaration.shape {
-        StructuralTypeShape::Record { fields, .. } => {
-            require_fields(module, fields, active, verified_types)?
-        }
-        StructuralTypeShape::Sum { cases } => {
-            for case in cases {
-                require_fields(module, &case.fields, active, verified_types)?;
-            }
-        }
-        StructuralTypeShape::Mixed { fields, cases }
-        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-            require_fields(module, fields, active, verified_types)?;
-            for case in cases {
-                require_fields(module, &case.fields, active, verified_types)?;
-            }
-        }
-        StructuralTypeShape::FixedArray { element, length } => {
-            if length.literal() != Some(0) {
-                require_runtime_value(module, *element, active, verified_types)?;
-            }
-        }
-        StructuralTypeShape::Opaque
-        | StructuralTypeShape::BorrowingOpaque { .. }
-        | StructuralTypeShape::Reference { .. }
-        | StructuralTypeShape::PrimitiveScalar(_)
-        | StructuralTypeShape::ByteSequence(_)
-        | StructuralTypeShape::ElementView { .. }
-        | StructuralTypeShape::AtomicCell(_)
-        | StructuralTypeShape::TypeParameter => {}
-    }
-    active.pop();
-    verified_types.insert(root);
-    Ok(())
-}
-
-fn require_fields(
-    module: &TerminalModule,
-    fields: &[StructuralFieldDeclaration],
-    active: &mut Vec<StructuralTypeId>,
-    verified_types: &mut arena::IdSet<StructuralTypeId>,
-) -> Result<(), &'static str> {
-    for field in fields {
-        if field.relevance.is_erased() {
-            return Err(
-                "native lifecycle non-runtime fields require an authored custody agreement",
-            );
-        }
-        if let Some(child) = field.field_type.as_structural() {
-            if terminal_semantics::reference_storage_size(
-                module.types.structural_types.iter(),
-                child,
-            ) == Some(0)
-            {
-                return Err(
-                    "native lifecycle non-runtime fields require an authored custody agreement",
-                );
-            }
-            require_runtime_value(module, child, active, verified_types)?;
-        }
-    }
-    Ok(())
+    let TerminalAccessLifecycleOperation::View = plan.operation;
+    terminal_semantics::validate_access_view_content(module, plan)
 }
 
 // Probes direct block-ID indexing first, then binary search, then linear scan
@@ -880,21 +697,18 @@ fn bind_profile(
     let caller = machine.id;
     let graph_machine =
         find_descriptor_machine(graph, caller).ok_or("produced payload machine is absent")?;
-    let storage_access = if plan.operation == TerminalAccessLifecycleOperation::View {
-        module
-            .boundary_machine(plan.boundary)
-            .and_then(|boundary| boundary.structural_parameters.first())
-            .filter(|parameter| {
-                matches!(
-                    parameter.access,
-                    terminal_psi::reading_borrow_pair_pattern!()
-                )
-            })
-            .ok_or("borrowed placement lost its declared storage loan")?
-            .access
-    } else {
-        StructuralAccess::Owned
-    };
+    let TerminalAccessLifecycleOperation::View = plan.operation;
+    let storage_access = module
+        .boundary_machine(plan.boundary)
+        .and_then(|boundary| boundary.structural_parameters.first())
+        .filter(|parameter| {
+            matches!(
+                parameter.access,
+                terminal_psi::reading_borrow_pair_pattern!()
+            )
+        })
+        .ok_or("borrowed placement lost its declared storage loan")?
+        .access;
     for (operand, requirement) in operands.iter().zip(profile_requirements) {
         let storage = arguments
             .get(operand.storage)

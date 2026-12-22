@@ -135,34 +135,12 @@ pub struct TerminalAccessStorage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalAccessOwner {
     Extent,
-    Run {
-        carrier: semantic_vocabulary::StructuralTypeId,
-        storage: semantic_vocabulary::StructuralFieldId,
-        count: semantic_vocabulary::StructuralFieldId,
-        singleton: Option<semantic_vocabulary::StructuralDomainId>,
-    },
 }
 
 impl TerminalAccessStorage {
-    // Ignores `Run::singleton` because storage custody is determined by the carrier, backing
-    // storage field, count field, and content domains rather than singleton qualification.
     pub fn same_custody(&self, other: &Self) -> bool {
-        let owner_roles = |owner| match owner {
-            TerminalAccessOwner::Run {
-                carrier,
-                storage,
-                count,
-                ..
-            } => TerminalAccessOwner::Run {
-                carrier,
-                storage,
-                count,
-                singleton: None,
-            },
-            TerminalAccessOwner::Extent => TerminalAccessOwner::Extent,
-        };
         self.carrier == other.carrier
-            && owner_roles(self.owner) == owner_roles(other.owner)
+            && self.owner == other.owner
             && self.base == other.base
             && self.length == other.length
             && self.granted == other.granted
@@ -172,39 +150,16 @@ impl TerminalAccessStorage {
 
     pub fn owner_storage_path(
         &self,
-        types: &[crate::StructuralTypeDeclaration],
+        _types: &[crate::StructuralTypeDeclaration],
     ) -> Option<Vec<crate::StructuralPathSegment>> {
         match self.owner {
             TerminalAccessOwner::Extent => Some(Vec::new()),
-            TerminalAccessOwner::Run {
-                carrier, storage, ..
-            } => {
-                let crate::StructuralTypeShape::Record { fields, .. } =
-                    &crate::find_structural_type(types, carrier)?.shape
-                else {
-                    return None;
-                };
-                // Fast path: when field IDs are dense and ascending from `fields[0].id`, index
-                // directly in O(1); fall back to identity search if the table is sparse or reordered.
-                let backing = fields
-                    .first()
-                    .and_then(|first| storage.get().checked_sub(first.id.get()))
-                    .and_then(|delta| usize::try_from(delta).ok())
-                    .filter(|&slot| {
-                        fields.get(slot).is_some_and(|field| field.id == storage)
-                            && (slot == 0 || fields[slot - 1].id < storage)
-                    })
-                    .map(|slot| &fields[slot])
-                    .or_else(|| crate::find_by_identity(fields, storage, |field| field.id))?;
-                Some(vec![crate::StructuralPathSegment::Field(backing.identity)])
-            }
         }
     }
 
     pub fn owner_carrier(&self) -> semantic_vocabulary::StructuralTypeId {
         match self.owner {
             TerminalAccessOwner::Extent => self.carrier,
-            TerminalAccessOwner::Run { carrier, .. } => carrier,
         }
     }
 
@@ -234,10 +189,7 @@ pub struct ResidentReferenceSource {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TerminalAccessLifecycleOperation {
-    Initialize,
-    MoveOut,
     View,
-    Relocate,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -249,36 +201,14 @@ pub struct TerminalAccessProfileOperand {
 
 impl TerminalAccessLifecycleOperation {
     // Maps each lifecycle operation to its fixed `(storage, profile)` argument positions and
-    // whether that storage slot must already be occupied (`Relocate` touches source then target).
+    // whether that storage slot must already be occupied.
     pub const fn profile_operands(self) -> &'static [TerminalAccessProfileOperand] {
         match self {
-            Self::Initialize => &[TerminalAccessProfileOperand {
-                storage: 0,
-                profile: 2,
-                occupied: false,
-            }],
-            Self::MoveOut => &[TerminalAccessProfileOperand {
-                storage: 0,
-                profile: 1,
-                occupied: true,
-            }],
             Self::View => &[TerminalAccessProfileOperand {
                 storage: 0,
                 profile: 1,
                 occupied: false,
             }],
-            Self::Relocate => &[
-                TerminalAccessProfileOperand {
-                    storage: 0,
-                    profile: 2,
-                    occupied: true,
-                },
-                TerminalAccessProfileOperand {
-                    storage: 1,
-                    profile: 3,
-                    occupied: false,
-                },
-            ],
         }
     }
 }

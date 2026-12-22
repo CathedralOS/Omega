@@ -25,16 +25,6 @@ impl FlatSegmentSpans {
         self.spans.len()
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.spans.is_empty()
-    }
-
-    pub(crate) fn get(&self, index: usize) -> Option<&[StructuralPathSegment]> {
-        let &(start, len) = self.spans.get(index)?;
-        let start = start as usize;
-        Some(&self.segments[start..start + len as usize])
-    }
-
     pub(crate) fn push(&mut self, path: &[StructuralPathSegment]) {
         let start = u32::try_from(self.segments.len())
             .expect("FlatSegmentSpans segment offset fits in u32");
@@ -65,29 +55,6 @@ impl FlatSegmentSpans {
         })
     }
 
-    pub(crate) fn swap_remove(&mut self, index: usize) {
-        let (start, len) = self.spans.swap_remove(index);
-        if self.spans.is_empty() {
-            self.segments.clear();
-        } else if start as usize + len as usize == self.segments.len() {
-            self.segments.truncate(start as usize);
-        } else if self.segments.len() > 256 {
-            let live_segments: usize = self.spans.iter().map(|&(_, l)| l as usize).sum();
-            if live_segments * 2 < self.segments.len() {
-                let mut compacted = Vec::with_capacity(live_segments);
-                for span in &mut self.spans {
-                    let old_start = span.0 as usize;
-                    let span_len = span.1 as usize;
-                    let new_start = u32::try_from(compacted.len())
-                        .expect("FlatSegmentSpans segment offset fits in u32");
-                    compacted.extend_from_slice(&self.segments[old_start..old_start + span_len]);
-                    span.0 = new_start;
-                }
-                self.segments = compacted;
-            }
-        }
-    }
-
     pub(crate) fn sort_spans(&mut self) {
         if self.spans.len() <= 1 {
             return;
@@ -110,14 +77,6 @@ impl FlatSegmentSpans {
 pub(crate) struct StagedOwnedValue {
     pub(crate) value: TerminalStructuralValue,
     pub(crate) storage: ConstructorStorage,
-    pub(crate) vacant_fields: FlatSegmentSpans, // Resident holes created by `Take` and cleared by exact-path `Write`.
-    pub(crate) claim_paths: FlatSegmentSpans, // Value-relative paths of linear claims carried inside this value.
-    pub(crate) affine_regions: Vec<OwnedAffineRegion>,
-}
-
-pub(crate) struct OwnedAffineRegion {
-    pub(crate) path: Vec<StructuralPathSegment>,
-    pub(crate) structural_type: StructuralTypeId,
 }
 
 impl TerminalExecution<'_> {
@@ -185,10 +144,6 @@ impl TerminalExecution<'_> {
             ));
         }
         let claims = crate::engine::custody::projected_ownership_claims(&self.live_claims, source)?;
-        let mut claim_paths = FlatSegmentSpans::default();
-        for (_, claim) in &claims {
-            claim_paths.push(&claim.path);
-        }
         let retained = TerminalStructuralValue {
             opaque_identity: self
                 .local_structural_identities
@@ -245,20 +200,10 @@ impl TerminalExecution<'_> {
         let mut frontier = SortedIdSet::new();
         self.stage_result_affine_frontier(&expected, &mut frontier, &membership)?;
         self.validate_transferred_affine_complement(source, &expected, &frontier, &membership)?;
-        let affine_regions = frontier
-            .into_iter()
-            .map(|region| OwnedAffineRegion {
-                path: region.path,
-                structural_type: region.structural_type,
-            })
-            .collect();
 
         Ok(StagedOwnedValue {
             value: retained,
             storage,
-            vacant_fields: FlatSegmentSpans::default(),
-            claim_paths,
-            affine_regions,
         })
     }
 }

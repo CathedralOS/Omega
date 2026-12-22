@@ -156,19 +156,13 @@ fn serial_builtin(execution: target_vocabulary::CompilerBuiltinExecution) -> boo
         | WasmAtomicWait32
         | WasmAtomicWait64
         | WasmAtomicNotify => false,
-        EmptyRunRelease
-        | RunPartition(_)
-        | RunSlice(_)
-        | ByteRun(_)
-        | ZeroedRun
-        | CoreResident(_)
+        CoreResident(_)
         | CoreResidentPinnedFieldMut
         | CoreEach(_)
         | AccessLifecycle { .. }
         | AccessorScalarAccess { .. }
         | HostedExitProcessI32
         | ProgramImageRetainedSuffixStart
-        | ProgramStorageEntry
         | HostedWriteByteI32
         | WasmMemoryGrow
         | AlphaConsoleReadByte
@@ -407,19 +401,13 @@ fn admit_native_providers_inner<'request>(
                     WasmAtomicNotify => true, // notify never waits for a participant
                     WasmAtomicWait32 => module.wait_is_immediate(root, settlement.boundary, 32),
                     WasmAtomicWait64 => module.wait_is_immediate(root, settlement.boundary, 64),
-                    EmptyRunRelease
-                    | RunPartition(_)
-                    | RunSlice(_)
-                    | ByteRun(_)
-                    | ZeroedRun
-                    | CoreResident(_)
+                    CoreResident(_)
                     | CoreResidentPinnedFieldMut
                     | CoreEach(_)
                     | AccessLifecycle { .. }
                     | AccessorScalarAccess { .. }
                     | HostedExitProcessI32
                     | ProgramImageRetainedSuffixStart
-                    | ProgramStorageEntry
                     | HostedWriteByteI32
                     | WasmMemoryGrow
                     | AlphaConsoleReadByte
@@ -617,12 +605,7 @@ fn require_reached_providers(
             if declaration.declaration.as_ref().is_some_and(|row| {
                 matches!(
                     row.execution,
-                    terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
-                        | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
-                        | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                        | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
-                        | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
-                        | terminal_psi::CheckedBoundaryExecution::CoreResident(_)
+                    terminal_psi::CheckedBoundaryExecution::CoreResident(_)
                         | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                         | terminal_psi::CheckedBoundaryExecution::CoreEach(_)
                         | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)

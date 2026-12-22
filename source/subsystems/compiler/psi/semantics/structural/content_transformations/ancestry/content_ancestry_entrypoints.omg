@@ -53,12 +53,6 @@ public machine content_ancestry_entered_frontier_record_slice(
     |arrivals|::entered_frontier_record_slice(header, entries, slots, block_id, frontier_fingerprint)
 }
 
-public machine content_ancestry_run_partition_expected_inputs(
-    is_merge: bool8
-) -> u64 {
-    |frontier|::run_partition_expected_inputs(is_merge)
-}
-
 public machine content_ancestry_canonicalize_two_claims(
     a: u64,
     b: u64

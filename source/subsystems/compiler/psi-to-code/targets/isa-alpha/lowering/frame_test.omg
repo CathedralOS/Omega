@@ -4074,12 +4074,10 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
     }
 }
 
-public machine test_byte_runs_and_raw_borrows_execute_on_alpha_vm()
+public machine test_raw_borrows_execute_on_alpha_vm()
     crashes? Trap {
     mutable code_buf: [u8; 4096];
     check_fail_closed(@mutable code_buf[..]);
-    check_raw_run_split_merge_slice(@mutable code_buf[..]);
-    check_typed_run_alignment_and_zeroing(@mutable code_buf[..]);
     check_raw_borrows_and_upgrades(@mutable code_buf[..]);
 
     machine check_fail_closed(
@@ -4088,172 +4086,12 @@ public machine test_byte_runs_and_raw_borrows_execute_on_alpha_vm()
         crashes? Trap {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
-        // Out-of-range registers and zero element alignment must fail closed.
-        require_true(!|operations|::emit_initialize_byte_run(@mutable tape_state, code_buf, 32u8, 16u8, 0u64, 8u64, 0u64, 8u64, 16u64, false, 0u64, 0u64));
-        require_true(!|operations|::emit_initialize_byte_run(@mutable tape_state, code_buf, 16u8, 17u8, 0u64, 8u64, 0u64, 8u64, 16u64, true, 8u64, 0u64));
-        require_true(!|operations|::emit_split_run(@mutable tape_state, code_buf, 16u8, 17u8, 32u8, 0u64, 8u64, 16u64, 0u64, 8u64, 16u64, 24u64, 32u64, 40u64));
-        require_true(!|operations|::emit_merge_run(@mutable tape_state, code_buf, 16u8, 17u8, 32u8, 0u64, 8u64, 16u64, 0u64, 8u64, 16u64, 0u64, 8u64, 16u64));
-        require_true(!|operations|::emit_establish_run_slice(@mutable tape_state, code_buf, 32u8, 16u8, 0u64, 16u64));
+        // Out-of-range registers and invalid borrow kinds must fail closed.
         require_true(!|operations|::emit_borrow_at(@mutable tape_state, code_buf, 16u8, 17u8, |operations|::ALPHA_BORROW_AT_SCALAR, 0u8, 3u8, false));
         require_true(!|operations|::emit_borrow_at(@mutable tape_state, code_buf, 16u8, 17u8, 9u8, 0u8, 4u8, false));
         require_true(!|operations|::emit_borrow_at(@mutable tape_state, code_buf, 16u8, 17u8, |operations|::ALPHA_BORROW_AT_SLICE, 32u8, 0u8, false));
         require_true(!|operations|::emit_upgrade_mutability(@mutable tape_state, code_buf, 16u8, 17u8, 9u8, false));
         require_true(!|operations|::emit_upgrade_mutability(@mutable tape_state, code_buf, 32u8, 17u8, |operations|::ALPHA_UPGRADE_STRUCTURAL_REF, true));
-    }
-
-    machine check_raw_run_split_merge_slice(
-        code_buf: @mutable [u8]
-    )
-        crashes? Trap {
-        mutable tape_state: |tape|::Tape;
-        tape_state.writing = true;
-        emit_raw_run_prog(@mutable tape_state, code_buf);
-        let code_len: u64 = tape_state.length;
-        transition code_len <= code_buf.length {
-            false -> require_true(false),
-            true -> {
-                // Split(16B @ 32, cut = 4): right.base == 36 (R24), right.len == 12 (R25), right.count == 12 (R26).
-                let right_base: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 24u8);
-                require_true(right_base.ok && right_base.value == 36u64);
-                let right_len: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 25u8);
-                require_true(right_len.ok && right_len.value == 12u64);
-                let right_count: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 26u8);
-                require_true(right_count.ok && right_count.value == 12u64);
-                // Merge(left, right): merged.len == 16 (R27); Merge(empty, right): merged.base == 36 (R28).
-                let merged_len: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 27u8);
-                require_true(merged_len.ok && merged_len.value == 16u64);
-                let empty_left_base: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 28u8);
-                require_true(empty_left_base.ok && empty_left_base.value == 36u64);
-                // EstablishRunSlice -> slice.len == 16 (R29), slice.base == 32 (R30).
-                let slice_len: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 29u8);
-                require_true(slice_len.ok && slice_len.value == 16u64);
-                let slice_base: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 30u8);
-                require_true(slice_base.ok && slice_base.value == 32u64);
-            }
-        }
-
-        machine emit_raw_run_prog(
-            tape_state: @mutable |tape|::Tape,
-            out: @mutable [u8]
-        )
-            crashes? Trap {
-            // Extent @ 64 = { base = 32, len = 16 }.
-            |tape|::immediate(tape_state, out, 16u8, 64u64);
-            |tape|::immediate(tape_state, out, 23u8, 32u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 0u64, 23u8, 8u8));
-            |tape|::immediate(tape_state, out, 23u8, 16u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 8u64, 23u8, 8u8));
-
-            // Run @ 80 (24B: base, len, count) via InitializeByteRun (raw bytes).
-            |tape|::immediate(tape_state, out, 17u8, 80u64);
-            require_true(|operations|::emit_initialize_byte_run(tape_state, out, 17u8, 16u8, 0u64, 8u64, 0u64, 8u64, 16u64, false, 0u64, 0u64));
-
-            // Split pair @ 112 (48B: left @ +0, right @ +24), cut = 4 (R19).
-            |tape|::immediate(tape_state, out, 18u8, 112u64);
-            |tape|::immediate(tape_state, out, 19u8, 4u64);
-            require_true(|operations|::emit_split_run(tape_state, out, 18u8, 17u8, 19u8, 0u64, 8u64, 16u64, 0u64, 8u64, 16u64, 24u64, 32u64, 40u64));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 18u8, 24u64, 8u8, false, 24u8));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 18u8, 32u64, 8u8, false, 25u8));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 18u8, 40u64, 8u8, false, 26u8));
-
-            // Merge(left, right) -> merged @ 160.
-            |tape|::immediate(tape_state, out, 20u8, 160u64);
-            require_true(|operations|::emit_merge_run(tape_state, out, 20u8, 18u8, 18u8, 0u64, 8u64, 16u64, 24u64, 32u64, 40u64, 0u64, 8u64, 16u64));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 20u8, 8u64, 8u8, false, 27u8));
-
-            // Empty left run @ 192 ({ base = 999, len = 0, count = 0 }) merged with right -> @ 224.
-            |tape|::immediate(tape_state, out, 21u8, 192u64);
-            |tape|::immediate(tape_state, out, 23u8, 999u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 21u8, 0u64, 23u8, 8u8));
-            |tape|::immediate(tape_state, out, 23u8, 0u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 21u8, 8u64, 23u8, 8u8));
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 21u8, 16u64, 23u8, 8u8));
-            |tape|::immediate(tape_state, out, 22u8, 224u64);
-            require_true(|operations|::emit_merge_run(tape_state, out, 22u8, 21u8, 18u8, 0u64, 8u64, 16u64, 24u64, 32u64, 40u64, 0u64, 8u64, 16u64));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 22u8, 0u64, 8u8, false, 28u8));
-
-            // EstablishRunSlice from Run @ 80 -> Slice @ 256.
-            |tape|::immediate(tape_state, out, 21u8, 256u64);
-            require_true(|operations|::emit_establish_run_slice(tape_state, out, 21u8, 17u8, 0u64, 16u64));
-            require_true(|operations|::emit_element_view_length(tape_state, out, 21u8, 29u8));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 21u8, 0u64, 8u8, false, 30u8));
-
-            |tape|::byte(tape_state, out, |tape|::HALT);
-            |tape|::byte(tape_state, out, 0u8);
-        }
-    }
-
-    machine check_typed_run_alignment_and_zeroing(
-        code_buf: @mutable [u8]
-    )
-        crashes? Trap {
-        mutable tape_state: |tape|::Tape;
-        tape_state.writing = true;
-        emit_typed_run_prog(@mutable tape_state, code_buf);
-        let code_len: u64 = tape_state.length;
-        transition code_len <= code_buf.length {
-            false -> require_true(false),
-            true -> {
-                // Aligned 16B extent -> count == 1 (R24), word0 zeroed == 0 (R25), word1 untouched == 77 (R26).
-                let ok_count: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 24u8);
-                require_true(ok_count.ok && ok_count.value == 1u64);
-                let word0: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 25u8);
-                require_true(word0.ok && word0.value == 0u64);
-                let word1: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 26u8);
-                require_true(word1.ok && word1.value == 77u64);
-                // Unaligned (+1) -> count == 0 (R27); Undersized (4B) -> count == 0 (R28).
-                let bad_align: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 27u8);
-                require_true(bad_align.ok && bad_align.value == 0u64);
-                let bad_size: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 28u8);
-                require_true(bad_size.ok && bad_size.value == 0u64);
-            }
-        }
-
-        machine emit_typed_run_prog(
-            tape_state: @mutable |tape|::Tape,
-            out: @mutable [u8]
-        )
-            crashes? Trap {
-            // Backing buffer @ 32: word0 = 0xDEADBEEF, word1 = 77.
-            |tape|::immediate(tape_state, out, 16u8, 32u64);
-            |tape|::immediate(tape_state, out, 23u8, 3735928559u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 0u64, 23u8, 8u8));
-            |tape|::immediate(tape_state, out, 23u8, 77u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 8u64, 23u8, 8u8));
-
-            // 1. Aligned extent @ 64 ({ base = 32, len = 16 }) -> Run @ 80 (elem_size = 8, elem_align = 8).
-            |tape|::immediate(tape_state, out, 17u8, 64u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 17u8, 0u64, 16u8, 8u8));
-            |tape|::immediate(tape_state, out, 23u8, 16u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 17u8, 8u64, 23u8, 8u8));
-            |tape|::immediate(tape_state, out, 18u8, 80u64);
-            require_true(|operations|::emit_initialize_byte_run(tape_state, out, 18u8, 17u8, 0u64, 8u64, 0u64, 8u64, 16u64, true, 8u64, 8u64));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 18u8, 16u64, 8u8, false, 24u8));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 0u64, 8u8, false, 25u8));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 8u64, 8u8, false, 26u8));
-
-            // 2. Unaligned extent @ 112 ({ base = 33, len = 16 }) -> Run @ 128.
-            |tape|::immediate(tape_state, out, 19u8, 112u64);
-            |tape|::immediate(tape_state, out, 23u8, 33u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 19u8, 0u64, 23u8, 8u8));
-            |tape|::immediate(tape_state, out, 23u8, 16u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 19u8, 8u64, 23u8, 8u8));
-            |tape|::immediate(tape_state, out, 20u8, 128u64);
-            require_true(|operations|::emit_initialize_byte_run(tape_state, out, 20u8, 19u8, 0u64, 8u64, 0u64, 8u64, 16u64, true, 8u64, 8u64));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 20u8, 16u64, 8u8, false, 27u8));
-
-            // 3. Undersized extent @ 160 ({ base = 32, len = 4 }) -> Run @ 176.
-            |tape|::immediate(tape_state, out, 21u8, 160u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 21u8, 0u64, 16u8, 8u8));
-            |tape|::immediate(tape_state, out, 23u8, 4u64);
-            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 21u8, 8u64, 23u8, 8u8));
-            |tape|::immediate(tape_state, out, 22u8, 176u64);
-            require_true(|operations|::emit_initialize_byte_run(tape_state, out, 22u8, 21u8, 0u64, 8u64, 0u64, 8u64, 16u64, true, 8u64, 8u64));
-            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 22u8, 16u64, 8u8, false, 28u8));
-
-            |tape|::byte(tape_state, out, |tape|::HALT);
-            |tape|::byte(tape_state, out, 0u8);
-        }
     }
 
     machine check_raw_borrows_and_upgrades(
@@ -9790,7 +9628,7 @@ public machine test_alpha_frame_cases()
     test_byte_literals_fields_and_sums_execute_on_alpha_vm();
     test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm();
     test_structural_bindings_swaps_and_call_return_staging_on_alpha_vm();
-    test_byte_runs_and_raw_borrows_execute_on_alpha_vm();
+    test_raw_borrows_execute_on_alpha_vm();
     test_activation_claims_execute_and_fail_closed();
     test_storage_and_access_references_execute_and_fail_closed();
     test_ieee_float_compare_classify_and_policy_on_alpha_vm();

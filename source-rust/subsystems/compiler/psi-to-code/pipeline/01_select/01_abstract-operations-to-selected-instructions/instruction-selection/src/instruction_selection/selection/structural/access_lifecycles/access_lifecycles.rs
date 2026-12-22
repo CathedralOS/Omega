@@ -1,43 +1,34 @@
-// We select and validate resource access-lifecycle operations (`AccessLifecycle`):
-// `Initialize`, `View`, `Relocate`, and `MoveOut`.
-//
-// `emit` looks up the retained `TerminalAccessLifecyclePlan`, dispatches
-// `Initialize`, `View`, and `Relocate` to their dedicated submodules, and
-// handles `MoveOut` directly here. All four operations share `ImageHome`,
-// `ScalarImageCodec`, `aggregate_chunks`, and `transfer_image` to move fields
-// (whole bytes, authored bit-fragments, and strided arrays) between owned
-// native values and backing storage, and call `resource_profile::compatibility`
-// plus `outcome::decide` to validate runtime supply profiles and base
-// alignment/range congruence before committing.
+// We select and validate resource access-lifecycle `View` operations
+// (`AccessLifecycle`): validating runtime supply profiles and base
+// alignment/range congruence before committing a borrowed reference.
 
 // Static placement admission and layout planning happen upstream in
 // `access_admission` and `layout_plans`. This module only emits the runtime
-// validation, compatibility assessment, and image-transfer instruction
-// sequences for already-admitted plans.
+// validation, compatibility assessment, and outcome instruction sequences for
+// already-admitted plans.
 
 // Unit tests in `tests.rs` and `resource_profile/tests.rs` execute the emitted
 // `SelectedInstruction` sequences directly on a lightweight interpreter across
-// all four native targets to verify byte-exact staging, rejection, and traps.
+// all four native targets to verify staging, rejection, and traps.
 
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId,
-    SelectedInstructionKind, VirtualRegisterId, fragmented_scalar, record,
+    SelectedInstructionKind, VirtualRegisterId, fragmented_scalar,
 };
 use crate::instruction_selection::structural_inputs::structural_reference_input;
+#[cfg(test)]
 use layout_plans::LayoutPlacementReport;
 use operation_operands::access_lifecycles::AccessLifecycleOperands;
-use semantic_vocabulary::{
-    AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage, StructuralTypeId,
-};
+#[cfg(test)]
+use semantic_vocabulary::AuthoredBitFragment;
+use semantic_vocabulary::{AuthoredBitFragments, AuthoredFieldStorage, StructuralTypeId};
 use terminal_psi::{
     StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeDeclaration,
     StructuralTypeShape, TerminalAccessLifecyclePlan,
 };
 
-pub(crate) mod initialization;
 pub(crate) mod outcome;
-pub(crate) mod relocation;
 #[path = "resource_profile/resource_profile.rs"]
 pub(crate) mod resource_profile;
 pub(crate) mod result_layout;
@@ -66,10 +57,7 @@ pub(crate) fn emit(
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::AccessLifecycle {
-        boundary,
-        operands,
-        indices,
-        result,
+        boundary, operands, ..
     } = &row.kind
     else {
         return Err(failure("resident emitter requires a lifecycle operation"));
@@ -78,196 +66,15 @@ pub(crate) fn emit(
         .structural
         .as_ref()
         .ok_or_else(|| failure("resident extraction lost its structural signature"))?;
-    let declarations = source.geometry();
     let plan = signature
         .structural_types
         .access_lifecycles()
         .iter()
         .find(|plan| plan.boundary == *boundary && plan.operation == operands.operation())
         .ok_or_else(|| failure("resident extraction lost its exact retained lifecycle"))?;
-    let (storage, profile) = match operands {
-        AccessLifecycleOperands::Initialize { .. } => {
-            return initialization::emit(source, row, builder, plan);
-        }
-        AccessLifecycleOperands::View { .. } => return view::emit(source, row, builder, plan),
-        AccessLifecycleOperands::Relocate { .. } => {
-            return relocation::emit(source, row, builder, plan);
-        }
-        AccessLifecycleOperands::MoveOut { storage, profile } => (storage, profile),
-    };
-    let terminal_psi::TerminalAccessLifecycleExecution::CompilerPrimitive {
-        profile_type: Some(profile_type),
-        ..
-    } = plan.execution
-    else {
-        return Err(failure("extraction lost its admitted profile type"));
-    };
-    let mut backing = storage.clone();
-    backing.path.extend(
-        plan.storage
-            .owner_storage_path(declarations)
-            .ok_or_else(|| failure("extraction lost its owner backing projection"))?,
-    );
-    let storage = &backing;
-    let mut remaining = indices.as_slice();
-    let storage_indices = operand_indices(storage, &mut remaining)?;
-    let profile_indices = operand_indices(profile, &mut remaining)?;
-    if !remaining.is_empty() {
-        return Err(failure(
-            "extraction retained selectors outside its operands",
-        ));
+    match operands {
+        AccessLifecycleOperands::View { .. } => view::emit(source, row, builder, plan),
     }
-    let result_layout =
-        structural_reference_input::case_layout(result.structural_type, declarations)
-            .ok_or_else(|| failure("resident extraction has no native result layout"))?;
-    let [moved] = result_layout.cases.as_slice() else {
-        return Err(failure("resident extraction must have one Moved case"));
-    };
-    let [owner_field, value_field] = moved.fields.as_slice() else {
-        return Err(failure(
-            "resident extraction must return its owner and complete value",
-        ));
-    };
-    let result_declaration = declarations
-        .declaration(result.structural_type)
-        .ok()
-        .ok_or_else(|| failure("resident extraction result declaration is missing"))?;
-    let StructuralTypeShape::Sum { cases } = &result_declaration.shape else {
-        return Err(failure(
-            "resident extraction result is not its authenticated sum",
-        ));
-    };
-    let [case] = cases.as_slice() else {
-        return Err(failure("resident extraction result changed cases"));
-    };
-    let [owner, value] = case.fields.as_slice() else {
-        return Err(failure("resident extraction result changed fields"));
-    };
-    if owner.field_type.as_structural() != Some(plan.storage.carrier)
-        || value.field_type.as_structural() != Some(plan.schema)
-    {
-        return Err(failure(
-            "resident extraction result changed its owner or schema",
-        ));
-    }
-    let result_pointer =
-        record::initialize_storage(row, builder, result.place, result_layout.shape)?;
-    crate::instruction_selection::selection::construction::scalar_graph::structural::leaf_copy::copy_operand(
-        source,
-        row,
-        builder,
-        storage,
-        storage_indices,
-        crate::instruction_selection::selection::construction::scalar_graph::structural::leaf_copy::CopyEnd {
-            place: result.place,
-            pointer: result_pointer,
-            byte_offset: owner_field.byte_offset,
-            elements: &[],
-        },
-        owner_field.shape,
-    )?;
-    let owner_home = ImageHome {
-        storage: fragmented_scalar::StorageAccess::Place {
-            indices: &[],
-            byte_offset: 0,
-        },
-        place: result.place,
-        pointer: result_pointer,
-        byte_offset: owner_field.byte_offset,
-    };
-    let backing = owner_word(
-        declarations,
-        row,
-        builder,
-        plan,
-        owner_home,
-        plan.storage.base,
-    )?;
-    let available = owner_word(
-        declarations,
-        row,
-        builder,
-        plan,
-        owner_home,
-        plan.storage.length,
-    )?;
-    let projected =
-        crate::instruction_selection::selection::construction::scalar_graph::structural::leaf_copy::project_operand(
-            source,
-            row,
-            builder,
-            profile,
-            profile_indices,
-        )?;
-    let profile_home = ImageHome {
-        storage: fragmented_scalar::StorageAccess::Place {
-            indices: projected.indices,
-            byte_offset: 0,
-        },
-        place: profile.place,
-        pointer: projected
-            .pointer
-            .ok_or_else(|| failure("extraction profile has no addressable home"))?,
-        byte_offset: projected.byte_offset,
-    };
-    let scratch = ImageHome::scratch(
-        builder,
-        row,
-        result.place,
-        resource_profile::compatibility::COMPATIBILITY_SCRATCH_BYTES,
-    )?;
-    let assessment = resource_profile::compatibility::assess(
-        declarations,
-        profile_type,
-        builder,
-        row,
-        profile_home,
-        scratch,
-        available,
-        &plan.placement,
-        plan.operation,
-    )?;
-    use crate::instruction_selection::selection::construction::scalar_graph::operation_control;
-    operation_control::require_nonzero(builder, row, assessment.well_formed)?;
-    let decision = outcome::decide(
-        builder,
-        row,
-        result.place,
-        backing,
-        available,
-        plan.placement.access().layout_size_bytes(),
-        assessment.modulus,
-        assessment.residue,
-        assessment.compatible,
-    )?;
-    operation_control::require_nonzero(builder, row, decision.ready)?;
-    transfer_image(
-        declarations,
-        row,
-        builder,
-        plan,
-        ImageHome {
-            storage: fragmented_scalar::StorageAccess::Backing,
-            place: storage.place,
-            pointer: backing,
-            byte_offset: 0,
-        },
-        ImageHome {
-            storage: fragmented_scalar::StorageAccess::Place {
-                indices: &[],
-                byte_offset: 0,
-            },
-            place: result.place,
-            pointer: result_pointer,
-            byte_offset: value_field.byte_offset,
-        },
-        ImageDirection::Decode,
-    )?;
-    builder
-        .transport
-        .pointers
-        .push((result.place, result_pointer));
-    Ok(())
 }
 
 fn operand_indices<'indices>(
@@ -345,111 +152,6 @@ impl ImageHome<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
-enum ImageDirection {
-    Encode,
-    Decode,
-}
-
-fn transfer_image(
-    declarations: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
-    row: &LegalizedScalarInstruction,
-    builder: &mut Builder<'_>,
-    plan: &TerminalAccessLifecyclePlan,
-    image: ImageHome,
-    value: ImageHome,
-    direction: ImageDirection,
-) -> Result<(), SelectedInstructionError> {
-    let declaration = declarations
-        .declaration(plan.schema)
-        .ok()
-        .ok_or_else(|| failure("resident image schema is missing"))?;
-    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
-        return Err(failure(
-            "resident image requires its retained record schema",
-        ));
-    };
-    let access = plan.placement.access().plan().entries();
-    if access.len() != plan.image_fields.len() {
-        return Err(failure("resident image lost its complete field-slot join"));
-    }
-    for (identity, slot) in plan.image_fields.iter().zip(access) {
-        let field = fields
-            .iter()
-            .find(|field| field.id == *identity)
-            .ok_or_else(|| failure("resident image field is absent from its schema"))?;
-        let placements = plan
-            .placement
-            .layout()
-            .entries
-            .iter()
-            .filter(|entry| entry.field == slot.field())
-            .map(|entry| entry.placement)
-            .collect::<Vec<_>>();
-        if let Some(scalar) = field.field_type.scalar_type() {
-            let width = runtime_abi::ScalarStorageCodec::from_scalar(scalar)
-                .ok_or_else(|| failure("resident scalar has no native storage codec"))?
-                .byte_size();
-            let access_codec = ScalarImageCodec::placement(u32::from(width), &placements)?;
-            let owned_codec = ScalarImageCodec::field(declarations, plan.schema, field)?;
-            let (source_home, source_codec, destination_home, destination_codec) = match direction {
-                ImageDirection::Encode => (value, &owned_codec, image, &access_codec),
-                ImageDirection::Decode => (image, &access_codec, value, &owned_codec),
-            };
-            let bits = source_codec.read(builder, row, source_home)?;
-            destination_codec.write(builder, row, destination_home, bits)?;
-        } else {
-            let region = field_region(declarations, plan.schema, field)?;
-            let chunks = aggregate_chunks(
-                declarations,
-                field,
-                u64::from(region.shape.byte_size),
-                &placements,
-            )?;
-            for chunk in chunks {
-                let image_offset = offset(image.byte_offset, u64::from(chunk.source_offset))?;
-                let value_offset = offset(
-                    offset(value.byte_offset, u64::from(region.byte_offset))?,
-                    u64::from(chunk.destination_offset),
-                )?;
-                let (source, source_offset, destination, destination_offset) = match direction {
-                    ImageDirection::Encode => (value, value_offset, image, image_offset),
-                    ImageDirection::Decode => (image, image_offset, value, value_offset),
-                };
-                let source_target = fragmented_scalar::StorageTarget {
-                    place: source.place,
-                    pointer: source.pointer,
-                    storage: source.storage,
-                };
-                let destination_target = fragmented_scalar::StorageTarget {
-                    place: destination.place,
-                    pointer: destination.pointer,
-                    storage: destination.storage,
-                };
-                for position in 0..chunk.byte_count {
-                    let bits = fragmented_scalar::load_container(
-                        builder,
-                        row,
-                        source_target,
-                        offset(source_offset, u64::from(position))?,
-                        1,
-                    )?;
-                    fragmented_scalar::store_container(
-                        builder,
-                        row,
-                        destination_target,
-                        offset(destination_offset, u64::from(position))?,
-                        1,
-                        bits,
-                        None,
-                    )?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 fn field_region(
     declarations: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
     schema: StructuralTypeId,
@@ -477,6 +179,7 @@ fn field_region(
     })
 }
 
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 struct ImageChunk {
     source_offset: u32,      // Offset within the resident image.
@@ -484,6 +187,7 @@ struct ImageChunk {
     byte_count: u32,         // Element payload bytes only; excludes stride padding.
 }
 
+#[cfg(test)]
 fn aggregate_chunks(
     declarations: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
     field: &StructuralFieldDeclaration,
@@ -629,6 +333,7 @@ impl ScalarImageCodec {
         })
     }
 
+    #[cfg(test)]
     fn placement(
         width: u32,
         placements: &[LayoutPlacementReport],

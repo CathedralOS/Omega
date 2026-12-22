@@ -8,14 +8,6 @@ public const EXECUTION_KIND_PROVIDER: u64 = 1u64;
 public const EXECUTION_KIND_COMPILER_CATALOG: u64 = 2u64;
 public const EXECUTION_KIND_EXTERNAL: u64 = 3u64;
 public const EXECUTION_KIND_OWNED_ACTIVATION: u64 = 4u64;
-public const EXECUTION_KIND_EMPTY_RUN_RELEASE: u64 = 5u64;
-public const EXECUTION_KIND_RUN_PARTITION: u64 = 6u64;
-public const EXECUTION_KIND_RUN_SLICE: u64 = 7u64;
-public const EXECUTION_KIND_BYTE_RUN: u64 = 8u64;
-public const EXECUTION_KIND_ZEROED_RUN: u64 = 9u64;
-public const EXECUTION_KIND_ACCESS_INITIALIZE: u64 = 10u64;
-public const EXECUTION_KIND_ACCESS_MOVE_OUT: u64 = 11u64;
-public const EXECUTION_KIND_ACCESS_RELOCATE: u64 = 12u64;
 public const EXECUTION_KIND_ACCESS_VIEW: u64 = 13u64;
 public const EXECUTION_KIND_CORE_RESIDENT: u64 = 14u64;
 
@@ -936,12 +928,9 @@ public machine is_runtime_handled_boundary_execution(
     has_access_lifecycle_plan: bool8,
     is_hosted_program_launcher: bool8
 ) -> bool8 {
-    let is_run_or_activation: bool8 = execution_kind == EXECUTION_KIND_OWNED_ACTIVATION || execution_kind == EXECUTION_KIND_EMPTY_RUN_RELEASE
-        || execution_kind == EXECUTION_KIND_RUN_PARTITION || execution_kind == EXECUTION_KIND_RUN_SLICE || execution_kind == EXECUTION_KIND_BYTE_RUN
-        || execution_kind == EXECUTION_KIND_ZEROED_RUN || execution_kind == EXECUTION_KIND_CORE_RESIDENT;
-    let is_access_lifecycle_kind: bool8 = execution_kind == EXECUTION_KIND_ACCESS_INITIALIZE || execution_kind == EXECUTION_KIND_ACCESS_MOVE_OUT
-        || execution_kind == EXECUTION_KIND_ACCESS_RELOCATE || execution_kind == EXECUTION_KIND_ACCESS_VIEW;
-    is_access_view_boundary || is_run_or_activation || is_static_interrupt || (is_access_lifecycle_kind && has_access_lifecycle_plan) || is_hosted_program_launcher
+    let is_core_or_activation: bool8 = execution_kind == EXECUTION_KIND_OWNED_ACTIVATION || execution_kind == EXECUTION_KIND_CORE_RESIDENT;
+    let is_access_lifecycle_kind: bool8 = execution_kind == EXECUTION_KIND_ACCESS_VIEW;
+    is_access_view_boundary || is_core_or_activation || is_static_interrupt || (is_access_lifecycle_kind && has_access_lifecycle_plan) || is_hosted_program_launcher
 }
 
 // Rejects two distinct selected providers that share an inherited receiver application

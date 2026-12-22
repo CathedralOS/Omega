@@ -3,8 +3,8 @@
 // structural staging and recycle scalar slabs; structural and indirect calls
 // (`execute_direct_structural_call`, `execute_call_machine`) prepare arguments
 // (rewriting opened-package contracts when needed) and push a suspended caller
-// frame. `execute_boundary_call` routes checked intrinsics (activations, runs,
-// placement lifecycle), component providers (`component_calls`), checked local
+// frame. `execute_boundary_call` routes checked intrinsics (activations, core
+// resident/each, placement views), component providers (`component_calls`), checked local
 // providers, layout-target snapshots, and host effect handlers. Host effects
 // run in two phases: `boundary_effect_wait` polls readiness/host computation
 // and parks `PendingBoundaryCall` in `self.awaiting_effect` on yield; once
@@ -315,26 +315,6 @@ impl<'artifact> TerminalExecution<'artifact> {
                 terminal_psi::CheckedBoundaryExecution::OwnedActivation(control) => {
                     return self.execute_activation_call(operation, control, boundary_declaration);
                 }
-                terminal_psi::CheckedBoundaryExecution::EmptyRunRelease => {
-                    self.release_empty_run(operation, boundary_declaration)?;
-                    return Ok(OperationFlow::Advance);
-                }
-                terminal_psi::CheckedBoundaryExecution::RunPartition(partition) => {
-                    self.partition_run(operation, partition, boundary_declaration)?;
-                    return Ok(OperationFlow::Advance);
-                }
-                terminal_psi::CheckedBoundaryExecution::RunSlice(slice_op) => {
-                    self.run_slice(operation, slice_op, boundary_declaration)?;
-                    return Ok(OperationFlow::Advance);
-                }
-                terminal_psi::CheckedBoundaryExecution::ByteRun(byte_op) => {
-                    self.byte_run(operation, byte_op, boundary_declaration, handler)?;
-                    return Ok(OperationFlow::Advance);
-                }
-                terminal_psi::CheckedBoundaryExecution::ZeroedRun { element } => {
-                    self.zeroed_run(operation, element, boundary_declaration, handler)?;
-                    return Ok(OperationFlow::Advance);
-                }
                 terminal_psi::CheckedBoundaryExecution::CoreResident(resident_op) => {
                     self.execute_core_resident(operation, resident_op, boundary_declaration)?;
                     let loan_completions = self.loan_completions_for_operation(operation.id)?;
@@ -363,9 +343,6 @@ impl<'artifact> TerminalExecution<'artifact> {
                 | terminal_psi::CheckedBoundaryExecution::NumericPrimitive
                 | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
                 | terminal_psi::CheckedBoundaryExecution::HostedPrimitive { .. }
-                | terminal_psi::CheckedBoundaryExecution::AccessInitialize
-                | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
-                | terminal_psi::CheckedBoundaryExecution::AccessRelocate
                 | terminal_psi::CheckedBoundaryExecution::AccessView
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
@@ -384,65 +361,6 @@ impl<'artifact> TerminalExecution<'artifact> {
                 match placement_operation {
                     terminal_psi::TerminalAccessLifecycleOperation::View => {
                         self.establish_access_view(operation, plan)?;
-                        return Ok(OperationFlow::Advance);
-                    }
-                    terminal_psi::TerminalAccessLifecycleOperation::Initialize => {
-                        let [storage_argument, value, profile_argument] =
-                            structural_arguments.as_slice()
-                        else {
-                            return Err(malformed());
-                        };
-                        let storage = self.resolve_live_projection(
-                            storage_argument.place,
-                            &storage_argument.path,
-                            storage_argument.access,
-                        )?;
-                        let profile = self.resolve_live_projection(
-                            profile_argument.place,
-                            &profile_argument.path,
-                            profile_argument.access,
-                        )?;
-                        let (binding, supplied) =
-                            self.lifecycle_profile(plan, 0, &storage, &profile)?;
-                        let image = crate::storage::provider_storage::value_image::prepare(
-                            self, plan, value,
-                        )?;
-                        let mut prepared = self.provider_storage.prepare_initial_image(
-                            binding,
-                            supplied,
-                            &plan.placement,
-                            image,
-                        )?;
-                        if matches!(
-                            plan.storage.owner,
-                            terminal_psi::TerminalAccessOwner::Run { .. }
-                        ) && plan.placement.layout().size != Some(binding.length)
-                            && prepared.is_ok()
-                        {
-                            prepared = Err(crate::storage::provider_storage::initialization::InitializationRejection::IncompatibleSupply);
-                        }
-                        match prepared {
-                            Err(rejection) => self.reject_access_transfer(
-                                operation,
-                                boundary_declaration,
-                                plan,
-                                rejection,
-                            )?,
-                            Ok(prepared) => self.complete_access_initialization(
-                                operation,
-                                boundary_declaration,
-                                plan,
-                                prepared,
-                            )?,
-                        }
-                        return Ok(OperationFlow::Advance);
-                    }
-                    terminal_psi::TerminalAccessLifecycleOperation::MoveOut => {
-                        self.extract_access_resident(operation, boundary_declaration, plan)?;
-                        return Ok(OperationFlow::Advance);
-                    }
-                    terminal_psi::TerminalAccessLifecycleOperation::Relocate => {
-                        self.relocate_access_run(operation, boundary_declaration, plan)?;
                         return Ok(OperationFlow::Advance);
                     }
                 }

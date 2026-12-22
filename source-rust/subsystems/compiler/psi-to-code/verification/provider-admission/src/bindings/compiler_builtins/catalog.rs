@@ -54,19 +54,6 @@ fn compiler_builtin_execution(
                 operation,
             }),
         ),
-        CompilerIntrinsicExecutionIdentity::EmptyRunRelease => {
-            Some(CompilerBuiltinExecution::EmptyRunRelease)
-        }
-        CompilerIntrinsicExecutionIdentity::RunPartition(operation) => {
-            Some(CompilerBuiltinExecution::RunPartition(operation))
-        }
-        CompilerIntrinsicExecutionIdentity::RunSlice(operation) => {
-            Some(CompilerBuiltinExecution::RunSlice(operation))
-        }
-        CompilerIntrinsicExecutionIdentity::ByteRun(operation) => {
-            Some(CompilerBuiltinExecution::ByteRun(operation))
-        }
-        CompilerIntrinsicExecutionIdentity::ZeroedRun => Some(CompilerBuiltinExecution::ZeroedRun),
         CompilerIntrinsicExecutionIdentity::CoreResident(operation) => {
             Some(CompilerBuiltinExecution::CoreResident(operation))
         }
@@ -96,9 +83,6 @@ fn compiler_builtin_execution(
         }
         CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte => {
             Some(CompilerBuiltinExecution::AlphaConsoleWriteByte)
-        }
-        CompilerIntrinsicExecutionIdentity::ProgramStorageEntry => {
-            Some(CompilerBuiltinExecution::ProgramStorageEntry)
         }
         CompilerIntrinsicExecutionIdentity::HostedExitProcessI32 => {
             Some(CompilerBuiltinExecution::HostedExitProcessI32)

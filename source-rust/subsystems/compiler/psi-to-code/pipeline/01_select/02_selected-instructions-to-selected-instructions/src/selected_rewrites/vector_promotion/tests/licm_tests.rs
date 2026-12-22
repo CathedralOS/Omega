@@ -5051,7 +5051,7 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
                     selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
                         edge: EdgeId::new(1).unwrap(),
                         execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
-                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                            target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
                         ),
                         boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
                         source: semantic_vocabulary::ValueId::new(1).unwrap(),

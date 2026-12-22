@@ -5772,7 +5772,7 @@ fn vec128_promotion_preserves_boundary_settlement_block_indices() {
                 settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
                     edge: EdgeId::new(2).unwrap(),
                     execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
-                        target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                        target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
                     ),
                     boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
                     source: ValueId::new(1).unwrap(),

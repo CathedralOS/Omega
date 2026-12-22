@@ -321,76 +321,16 @@ public machine validate_optimized_projection(
                     },
                 _ -> {
                     mutable d29_ops: [u64; 16] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                     ];
                     mutable surviving_d29: [bool8; 16] = [
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false
+                        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
                     ];
                     mutable seen_machines: [u64; 16] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                     ];
                     mutable seen_ops: [u64; 16] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                     ];
                     validate_optimized_projection_with_scratch(
                         authority_terminal,
@@ -503,22 +443,16 @@ public machine require_originals_roster(
 // CompilerBuiltinExecution tags
 public const BUILTIN_HOSTED_EXIT_I32: u8 = 1u8;
 public const BUILTIN_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
-public const BUILTIN_EMPTY_RUN_RELEASE: u8 = 249u8;
 public const BUILTIN_ACCESSOR_SCALAR_ACCESS: u8 = 250u8;
 public const BUILTIN_PROGRAM_IMAGE_SUFFIX: u8 = 251u8;
-public const BUILTIN_PROGRAM_STORAGE_ENTRY: u8 = 252u8;
 public const BUILTIN_ACCESS_LIFECYCLE: u8 = 253u8;
 public const BUILTIN_STATIC_INTERRUPT: u8 = 254u8;
 
-// BoundaryRealization tags (StaticInterrupt=13, EmptyRunRelease=12, AccessLifecycle=11)
+// BoundaryRealization tags (StaticInterrupt=13, AccessLifecycle=11)
 public const REALIZE_METADATA_PORT: u8 = 1u8;
 public const REALIZE_DIRECT_PORT_READ: u8 = 2u8;
 public const REALIZE_ACCESS_LIFECYCLE: u8 = 11u8;
-public const REALIZE_EMPTY_RUN_RELEASE: u8 = 12u8;
 public const REALIZE_STATIC_INTERRUPT: u8 = 13u8;
-public const REALIZE_RUN_PARTITION: u8 = 14u8;
-public const REALIZE_RUN_SLICE: u8 = 15u8;
-public const REALIZE_BYTE_RUN: u8 = 16u8;
 
 // InvocationSite tags (`hash_invocation_site`)
 public const SITE_OPERATION: u8 = 0u8;

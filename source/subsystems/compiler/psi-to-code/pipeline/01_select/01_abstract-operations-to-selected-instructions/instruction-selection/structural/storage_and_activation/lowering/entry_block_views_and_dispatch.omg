@@ -226,7 +226,6 @@ public data StructuralOpKind [copy] {
     case StructuralScalarFieldStore;
     case WriteOnlyPrimitiveStore;
     case ActivationClaimOp;
-    case RunPartitionOp;
     case EstablishNativeCodeLayout;
     case EstablishByteSequenceLiteral;
     case SubsliceOp;
@@ -269,7 +268,6 @@ public data StructuralDispatchTarget [copy] {
     case StructuralLocalEstablish;
     case ScalarStore;
     case ActivationStorage;
-    case RunPartition;
     case NativeCodeLayout;
     case ByteSequenceLiteral;
     case SubsliceCreate;
@@ -2304,11 +2302,6 @@ public machine dispatch_structural_operation(
                 status: |als|::ST_OK,
                 handled: true,
                 target: StructuralDispatchTarget::ActivationStorage
-            },
-        StructuralOpKind::RunPartitionOp -> StructuralDispatchResult {
-                status: |als|::ST_OK,
-                handled: true,
-                target: StructuralDispatchTarget::RunPartition
             },
         StructuralOpKind::EstablishNativeCodeLayout ->
             StructuralDispatchResult {

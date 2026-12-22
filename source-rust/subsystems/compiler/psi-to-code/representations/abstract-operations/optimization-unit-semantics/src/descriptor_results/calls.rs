@@ -224,23 +224,22 @@ where
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
         let declaration = find_boundary_machine_ref(self.boundaries, boundary);
-        let is_run_slice = declaration
+        let is_resident_slice = declaration
             .and_then(|row| row.declaration.as_ref())
             .is_some_and(|head| {
                 matches!(
                     head.execution,
-                    terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                        | terminal_psi::CheckedBoundaryExecution::CoreResident(
-                            language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice
-                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut
-                        )
+                    terminal_psi::CheckedBoundaryExecution::CoreResident(
+                        language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice
+                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut
+                    )
                 )
             });
-        // Sealed `Run::as_slice` / `Run::as_mut_slice` views borrow the backing
-        // allocation owned by their `Run` argument. Model them as address-erased
-        // derivations from the `Run` argument so returned views retain concrete
+        // Sealed `CoreResident::borrow_slice` / `borrow_slice_mut` views borrow
+        // the backing allocation owned by their argument. Model them as
+        // address-erased derivations so returned views retain concrete
         // caller-argument origins across machine boundaries.
-        if is_run_slice
+        if is_resident_slice
             && self.slot_kind != kernel::DescriptorSlotKind::AccessOrigins
             && let abstract_operations::AbstractBoundaryResult::Structural(result) = result
             && let [source] = structural_arguments
@@ -438,7 +437,6 @@ where
         let preserved = preserved
             || is_lease_get
             || is_core_resident_borrow
-            || is_run_slice
             || (self.slot_kind.tracks_references()
                 && (self.preserves_boundary)(self.function, node));
         if !preserved {
@@ -463,7 +461,7 @@ where
             } else if (!declaration.reference_outputs.is_empty()
                 || !declaration.result_reference_regions.is_empty())
                 && self.slot_kind != kernel::DescriptorSlotKind::AccessOrigins
-                && !is_run_slice
+                && !is_resident_slice
                 && !(self.slot_kind == kernel::DescriptorSlotKind::References
                     && declaration.declaration.as_ref().is_some_and(|head| {
                         head.execution.placement_operation()

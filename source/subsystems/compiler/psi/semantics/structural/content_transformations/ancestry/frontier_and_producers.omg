@@ -82,16 +82,6 @@ public machine producer_precedes_consumer(
     }
 }
 
-// Mirrors RunPartition Split(0) -> 1, Merge(1) -> 2, and direct 2-claim canonicalization.
-public machine run_partition_expected_inputs(
-    is_merge: bool8
-) -> u64 {
-    transition (is_merge) {
-        true -> 2u64,
-        false -> 1u64
-    }
-}
-
 public data TwoClaimPair [copy] {
     len: u64;
     c0: u64;

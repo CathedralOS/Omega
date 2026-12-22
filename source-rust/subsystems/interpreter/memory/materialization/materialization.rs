@@ -38,19 +38,20 @@ use fragment_writes::{
     apply_fragment, container_range, low_mask, read_container, scalar_fragment, validate_fragment,
 };
 #[cfg(test)]
-use layout_plans::field_identities::materialization_field_key;
-use layout_plans::field_identities::{
-    index_supplied_fields, planned_entries_by_key, validate_materialization_field_identities,
-    validate_supplied_field_coverage,
-};
+use layout_plans::LayoutPlacementReport;
 #[cfg(test)]
-use layout_plans::field_values::ScalarFieldSchema;
-use layout_plans::field_values::{
-    AggregateFieldSchema, AggregateFieldShape, AggregateFieldValue, ScalarFieldValue,
+use layout_plans::field_identities::{
+    index_supplied_fields, materialization_field_key, planned_entries_by_key,
+    validate_materialization_field_identities, validate_supplied_field_coverage,
 };
-use layout_plans::{ByteOrder, LayoutFieldEntryReport};
-use layout_plans::{LayoutPlacementReport, LayoutPlanReport};
+use layout_plans::field_values::ScalarFieldValue;
+#[cfg(test)]
+use layout_plans::field_values::{
+    AggregateFieldSchema, AggregateFieldShape, AggregateFieldValue, ScalarFieldSchema,
+};
+use layout_plans::{ByteOrder, LayoutFieldEntryReport, LayoutPlanReport};
 
+#[cfg(test)]
 fn checked_buffer_len(
     layout: &LayoutPlanReport,
     actual: usize,
@@ -66,6 +67,7 @@ fn checked_buffer_len(
     Ok(byte_len)
 }
 
+#[cfg(test)]
 fn checked_aggregate_bytes<'a, Bytes: AsRef<[u8]>>(
     field_name: &str,
     schema: &AggregateFieldSchema,
@@ -106,6 +108,7 @@ pub(crate) fn fixed_layout_byte_len(
         })
 }
 
+#[cfg(test)]
 pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
     layout: &LayoutPlanReport,
     fields: &[AggregateFieldSchema],

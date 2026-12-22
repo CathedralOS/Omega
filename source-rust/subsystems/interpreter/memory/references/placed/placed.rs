@@ -56,11 +56,6 @@ enum AccessStorage {
         home: AccessRamHome,
         byte_offset: u64, // Byte offset of `source` within the root allocation.
     },
-    Resident {
-        carrier: semantic_vocabulary::StructuralTypeId,
-        owner: StructuralRuntimePlace, // Provider descriptor home checked for liveness on every access.
-        binding: crate::storage::provider_storage::ProviderStorageBinding,
-    },
     External {
         carrier: semantic_vocabulary::StructuralTypeId,
         owner: StructuralRuntimePlace, // Provider descriptor home checked for liveness on every access.
@@ -129,9 +124,7 @@ impl AccessReference {
     pub(crate) fn carrier(&self) -> semantic_vocabulary::StructuralTypeId {
         match &self.storage {
             AccessStorage::Ram { correspondence, .. } => correspondence.carrier,
-            AccessStorage::Resident { carrier, .. } | AccessStorage::External { carrier, .. } => {
-                *carrier
-            }
+            AccessStorage::External { carrier, .. } => *carrier,
         }
     }
 }
@@ -190,8 +183,7 @@ impl TerminalExecution<'_> {
     ) -> Result<(), TerminalInterpretError> {
         let home = match &captured.storage {
             AccessStorage::Ram { home, .. } => home,
-            AccessStorage::Resident { owner, binding, .. }
-            | AccessStorage::External { owner, binding, .. } => {
+            AccessStorage::External { owner, binding, .. } => {
                 return if self.provider_storage.descriptors.get(owner) == Some(binding)
                     && self.is_live_provider_descriptor(owner, binding)
                 {
@@ -556,87 +548,6 @@ impl TerminalExecution<'_> {
         Ok(captured)
     }
 
-    fn capture_resident_reference(
-        &self,
-        source: &TerminalStructuralValue,
-        access: StructuralAccess,
-        result_type: semantic_vocabulary::StructuralTypeId,
-        roles: terminal_psi::ResidentReferenceSource,
-    ) -> Result<AccessReference, TerminalInterpretError> {
-        let plan = terminal_semantics::resident_reference_plan(
-            &self.program.catalogs,
-            source.structural_type,
-            result_type,
-            access,
-            roles,
-        )
-        .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
-        let owner = StructuralRuntimePlace::from(source);
-        let binding = self
-            .provider_storage
-            .descriptors
-            .get(&owner)
-            .copied()
-            .ok_or(TerminalInterpretError::ContentTransformationMismatch(
-                "resident reference has no actual provider backing",
-            ))?;
-        if binding.resident == arena::Handle::default()
-            || !self.is_live_provider_descriptor(&owner, &binding)
-        {
-            return Err(TerminalInterpretError::ContentTransformationMismatch(
-                "resident reference has no live original resident claim",
-            ));
-        }
-        let (initialized, custody, compatibility) = self.live_resident_custody(binding.resident)?;
-        if source.structural_type != initialized.storage.carrier
-            || !source.qualifications.contains(&roles.granted)
-            || !source.qualifications.contains(&roles.resident)
-            || initialized
-                .storage
-                .vacant
-                .is_some_and(|vacant| source.qualifications.contains(&vacant))
-            || initialized.storage.granted != roles.granted
-            || initialized.storage.resident != Some(roles.resident)
-            || initialized.storage.base != roles.base
-            || initialized.storage.length != roles.length
-            || !terminal_semantics::access_view_matches_lifecycle(plan, initialized)
-            || custody.value.structural_type != plan.schema
-            || plan.placement.layout().size != Some(compatibility.byte_length())
-        {
-            return Err(TerminalInterpretError::ContentTransformationMismatch(
-                "resident reference changed its original owner, policy or schema",
-            ));
-        }
-        let (_, _, base) = self.provider_storage.live_provider_allocation(&binding)?;
-        if !self.provider_storage_geometry_matches(
-            &owner,
-            &initialized.storage,
-            base,
-            binding.length,
-        )? {
-            return Err(TerminalInterpretError::ContentTransformationMismatch(
-                "resident reference changed its original allocation geometry",
-            ));
-        }
-        let mut presentation = source.clone();
-        presentation.structural_type = plan.carrier;
-        presentation.qualifications.clear();
-        presentation.projected_qualifications.clear();
-        let (_, result_access) = self.reference_contract(result_type)?;
-        Ok(AccessReference {
-            storage: AccessStorage::Resident {
-                carrier: plan.carrier,
-                owner,
-                binding,
-            },
-            presentation,
-            access: result_access,
-            selected_field: None,
-            projection: Vec::new(),
-            source: source.clone(),
-        })
-    }
-
     pub(crate) fn establish_access_reference(
         &mut self,
         operation: &Operation,
@@ -661,23 +572,19 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        let captured = if let Some(resident) = resident {
-            self.capture_resident_reference(
-                &backing,
-                source.access,
-                result.structural_type,
-                resident,
-            )?
-        } else {
-            let correspondence = terminal_semantics::access_reference_correspondence(
-                &self.program.catalogs,
-                backing.structural_type,
-                result.structural_type,
-                source.access,
-            )
-            .map_err(TerminalInterpretError::AccessReference)?;
-            self.capture_access_ram_home(backing.clone(), access, correspondence)?
-        };
+        if resident.is_some() {
+            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                "resident reference has no live original resident claim",
+            ));
+        }
+        let correspondence = terminal_semantics::access_reference_correspondence(
+            &self.program.catalogs,
+            backing.structural_type,
+            result.structural_type,
+            source.access,
+        )
+        .map_err(TerminalInterpretError::AccessReference)?;
+        let captured = self.capture_access_ram_home(backing.clone(), access, correspondence)?;
         let mut identity_cursor = self.local_structural_identities.cursor();
         let carrier = TerminalStructuralValue::minted(
             self.local_structural_identities
@@ -803,7 +710,7 @@ impl TerminalExecution<'_> {
         if structural_transfer
             && !matches!(
                 captured.as_ref().map(|view| &view.storage),
-                Some(AccessStorage::Ram { .. } | AccessStorage::Resident { .. })
+                Some(AccessStorage::Ram { .. })
             )
         {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
@@ -859,22 +766,9 @@ impl TerminalExecution<'_> {
                     terminal_psi::AccessRamFieldCodec::Structural(value) => Some((source, value)),
                     terminal_psi::AccessRamFieldCodec::Scalar { .. } => None,
                 }),
-            AccessStorage::Resident { .. } | AccessStorage::External { .. } => None,
+            AccessStorage::External { .. } => None,
         };
-        if structural_transfer && let AccessStorage::Resident { binding, .. } = &ram.storage {
-            if !arguments.is_empty() {
-                return Err(malformed());
-            }
-            self.execute_resident_structure(
-                operation,
-                *binding,
-                plan,
-                field,
-                &ram.projection,
-                kind,
-                ram.access,
-            )?;
-        } else if let Some((source, value)) = structural_ram {
+        if let Some((source, value)) = structural_ram {
             if !arguments.is_empty() {
                 return Err(malformed());
             }

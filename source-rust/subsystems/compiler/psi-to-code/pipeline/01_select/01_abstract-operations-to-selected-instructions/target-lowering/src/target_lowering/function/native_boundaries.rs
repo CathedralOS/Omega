@@ -37,10 +37,6 @@ pub(super) fn unsupported_scalar_call(
                         | BoundaryRealization::AlphaConsoleWriteByte
                         | BoundaryRealization::NearestIeeeFloatArithmetic(_)
                         | BoundaryRealization::AccessorScalarAccess(_)
-                        | BoundaryRealization::RunPartition(_)
-                        | BoundaryRealization::RunSlice(_)
-                        | BoundaryRealization::ByteRun(_)
-                        | BoundaryRealization::ZeroedRun { .. }
                         | BoundaryRealization::CoreResident(_)
                         | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
                         | BoundaryRealization::CoreEach(_)

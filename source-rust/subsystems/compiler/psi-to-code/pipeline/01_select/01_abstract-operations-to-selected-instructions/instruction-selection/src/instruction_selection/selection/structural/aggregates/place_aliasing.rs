@@ -424,21 +424,6 @@ impl PlaceAliasingFacts {
                         source: src,
                         ..
                     }
-                    | Kind::SplitRun {
-                        result,
-                        source: src,
-                        ..
-                    }
-                    | Kind::InitializeByteRun {
-                        result,
-                        source: src,
-                        ..
-                    }
-                    | Kind::EstablishRunSlice {
-                        result,
-                        source: src,
-                        ..
-                    }
                     | Kind::CoreResidentStore {
                         result,
                         value:
@@ -526,17 +511,6 @@ impl PlaceAliasingFacts {
                             other_mutated.push(place);
                         }
                     }
-                    Kind::MergeRun {
-                        result,
-                        left,
-                        right,
-                        ..
-                    } => {
-                        for place in [result.place, left.place, right.place] {
-                            mutated.push(place);
-                            other_mutated.push(place);
-                        }
-                    }
                     Kind::ReleaseActivationClaim { source: src, .. } => {
                         mutated.push(src.place);
                         other_mutated.push(src.place);
@@ -591,34 +565,7 @@ impl PlaceAliasingFacts {
                         other_mutated.push(result.place);
                         use operation_operands::access_lifecycles::AccessLifecycleOperands;
                         match operands {
-                            AccessLifecycleOperands::Relocate {
-                                source,
-                                destination,
-                                source_profile,
-                                destination_profile,
-                            } => {
-                                for place in [
-                                    source.place,
-                                    destination.place,
-                                    source_profile.place,
-                                    destination_profile.place,
-                                ] {
-                                    mutated.push(place);
-                                    other_mutated.push(place);
-                                }
-                            }
-                            AccessLifecycleOperands::Initialize {
-                                storage,
-                                value,
-                                profile,
-                            } => {
-                                for place in [storage.place, value.place, profile.place] {
-                                    mutated.push(place);
-                                    other_mutated.push(place);
-                                }
-                            }
-                            AccessLifecycleOperands::MoveOut { storage, profile }
-                            | AccessLifecycleOperands::View { storage, profile } => {
+                            AccessLifecycleOperands::View { storage, profile } => {
                                 for place in [storage.place, profile.place] {
                                     mutated.push(place);
                                     other_mutated.push(place);
@@ -2662,9 +2609,6 @@ fn instruction_may_mutate_existing_memory(row: &LegalizedScalarInstruction) -> b
         | Kind::ByteSequenceSubslice { .. }
         | Kind::ElementViewSubslice { .. }
         | Kind::SplitActivationClaim { .. }
-        | Kind::SplitRun { .. }
-        | Kind::InitializeByteRun { .. }
-        | Kind::EstablishRunSlice { .. }
         | Kind::CoreResidentStore { .. }
         | Kind::CoreResidentLoad { .. }
         | Kind::CoreResidentProject { .. }
@@ -2675,7 +2619,6 @@ fn instruction_may_mutate_existing_memory(row: &LegalizedScalarInstruction) -> b
         | Kind::AlphaConsoleReadByte { .. }
         | Kind::AlphaConsoleWriteByte { .. }
         | Kind::MergeActivationClaim { .. }
-        | Kind::MergeRun { .. }
         | Kind::ReleaseActivationClaim { .. }
         | Kind::ReleaseReference { .. }
         | Kind::ObserveStorageLocation { .. }

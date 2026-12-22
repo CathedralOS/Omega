@@ -1,7 +1,7 @@
 // Bounded recovery for the closed compiler-intrinsic execution vocabulary.
 //
 // We decode top-level intrinsic tags through the shared `IntrinsicTag` table (rejecting
-// retired tag 6 and any unknown code) and recover each variant's payload under the caller's
+// retired tags 6, 10, and 16 and any unknown code) and recover each variant's payload under the caller's
 // `Reader` budget. Numeric and arithmetic-domain helpers here are reused by other policy
 // decoders that carry compiler numeric metadata.
 
@@ -41,7 +41,6 @@ pub(in crate::encoding::recovery) fn execution(
         IntrinsicTag::HostedExitProcessI32 => Execution::HostedExitProcessI32,
         IntrinsicTag::HostedWriteByteI32 => Execution::HostedWriteByteI32,
         IntrinsicTag::ProgramImageRetainedSuffixStart => Execution::ProgramImageRetainedSuffixStart,
-        IntrinsicTag::ProgramStorageEntry => Execution::ProgramStorageEntry,
         IntrinsicTag::TaskRegisterActivate => Execution::TaskRegisterActivate,
         IntrinsicTag::TaskRegisterRead => Execution::TaskRegisterRead,
         IntrinsicTag::SegmentReload => Execution::SegmentReload(
@@ -50,7 +49,6 @@ pub(in crate::encoding::recovery) fn execution(
         IntrinsicTag::SegmentRead => Execution::SegmentRead(
             terminal_psi::SegmentRegister::from_code(reader.byte()?).ok_or(Error::InvalidTag)?,
         ),
-        IntrinsicTag::EmptyRunRelease => Execution::EmptyRunRelease,
         IntrinsicTag::StaticInterrupt => {
             use language_core::static_interrupts::StaticInterruptOperation;
             let operation_code = reader.byte()?;
@@ -64,10 +62,7 @@ pub(in crate::encoding::recovery) fn execution(
         IntrinsicTag::AccessLifecycle => {
             use terminal_psi::TerminalAccessLifecycleOperation as Operation;
             Execution::AccessLifecycle(super::tag!(reader => {
-                0 => Operation::Initialize,
-                1 => Operation::MoveOut,
                 2 => Operation::View,
-                3 => Operation::Relocate,
             }))
         }
         IntrinsicTag::AccessorScalarAccess => {

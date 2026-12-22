@@ -992,19 +992,7 @@ public machine test_unsupported_scalar_boundary_calls(
     ));
     require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
         |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
-        |signature_preparation|::BUILTIN_RUN_PARTITION
-    ));
-    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
-        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
-        |signature_preparation|::BUILTIN_RUN_SLICE
-    ));
-    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
-        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
-        |signature_preparation|::BUILTIN_BYTE_RUN
-    ));
-    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
-        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
-        |signature_preparation|::BUILTIN_ZEROED_RUN
+        |signature_preparation|::BUILTIN_CORE_RESIDENT
     ));
 
     // Negative twins: disallowed builtins and invalid tags fail closed.
