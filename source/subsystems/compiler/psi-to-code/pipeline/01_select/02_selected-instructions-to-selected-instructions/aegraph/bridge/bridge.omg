@@ -9,7 +9,6 @@
 use schedule/placement.omg as pl;
 use schedule/pressure_and_accept.omg as pa;
 use analysis/algebra_values.omg as av;
-use analysis/known_bits_and_entry_ranges.omg as kb;
 use analysis/region_partition.omg as rp;
 use analysis/shared_literal_group.omg as slg;
 use analysis/shift_catalog_and_call_literal.omg as sc;
@@ -82,52 +81,6 @@ public machine ab_leading_zeros_u64(
     value: u64
 ) -> u64 {
     |av|::leading_zeros_u64(value)
-}
-
-public machine ab_known_bits_unknown(
-) -> |kb|::KnownBits {
-    |kb|::known_bits_unknown()
-}
-
-public machine ab_known_bits_constant(
-    value: u64
-) -> |kb|::KnownBits {
-    |kb|::known_bits_constant(value)
-}
-
-public machine ab_known_bits_equal(
-    left: |kb|::KnownBits,
-    right: |kb|::KnownBits
-) -> bool8 {
-    |kb|::known_bits_equal(left, right)
-}
-
-public machine ab_collect_known_bits_slice(
-    classes: @[|kb|::KnownBitsClassInfo],
-    nodes: @[|kb|::KnownBitsNode],
-    canonical_class: @[u32],
-    facts: @mutable [|kb|::KnownBits],
-    topo_state: @mutable [u8],
-    topo_stack_class: @mutable [u32],
-    topo_stack_node_cursor: @mutable [u32],
-    topo_stack_child_slot: @mutable [u8],
-    topo_order: @mutable [u32],
-    equivs: @mutable [|kb|::KnownBitsEquiv],
-    unions: @mutable [|kb|::KnownBitsUnion]
-) -> |kb|::KnownBitsSliceResult {
-    |kb|::collect_known_bits_slice(
-        classes,
-        nodes,
-        canonical_class,
-        facts,
-        topo_state,
-        topo_stack_class,
-        topo_stack_node_cursor,
-        topo_stack_child_slot,
-        topo_order,
-        equivs,
-        unions
-    )
 }
 
 public machine ab_row_safe_for_live_units(
