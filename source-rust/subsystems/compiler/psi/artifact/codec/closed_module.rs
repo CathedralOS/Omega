@@ -59,7 +59,7 @@ pub fn pre_encode_module(module: &TerminalModule) -> Result<PreEncodedTerminalMo
 // freshly constructed or decoded module starts empty and computes its verdict
 // directly from `&self.module` on first query.
 #[derive(Debug, Default)]
-struct SynchronizationCache {
+struct SynchronizationVerdict {
     preparation: std::sync::OnceLock<Result<(), String>>,
     native_default_entry: std::sync::OnceLock<Option<(u64, u8)>>,
 }
@@ -71,7 +71,7 @@ pub struct ClosedTerminalModule {
     bytes: Arc<Vec<u8>>,           // Canonical semantic wire bytes for `module`.
     identity: TerminalPsiIdentity, // Vocabulary marker + fingerprint over `bytes`.
     synchronization: crate::SynchronizationReport, // Computed at close/decode; compatibility data only, never authority.
-    synchronization_cache: Arc<SynchronizationCache>, // In-memory-only memoization of synchronization admission over immutable `module`.
+    synchronization_verdict: Arc<SynchronizationVerdict>, // In-memory-only synchronization verdict evaluated once over immutable `module`.
     // A local package review can authorize only its closed, effect-free
     // policy entries. This evidence is never encoded or loaded from bytes.
     package_policies: Option<Arc<[semantic_vocabulary::MachineId]>>, // Sorted for binary search in `admits_package_policy`.
@@ -113,7 +113,7 @@ impl ClosedTerminalModule {
     pub fn from_pre_encoded(module: TerminalModule, pre_encoded: PreEncodedTerminalModule) -> Self {
         Self {
             synchronization: crate::SynchronizationReport::inspect(&module),
-            synchronization_cache: Arc::default(),
+            synchronization_verdict: Arc::default(),
             package_policies: None,
             build_waits: None,
             module: Arc::new(module),
@@ -168,7 +168,7 @@ impl ClosedTerminalModule {
         };
         Self {
             synchronization: crate::SynchronizationReport::inspect(&module),
-            synchronization_cache: Arc::default(),
+            synchronization_verdict: Arc::default(),
             package_policies: None,
             build_waits: None,
             module: Arc::new(module),
@@ -289,7 +289,7 @@ impl ClosedTerminalModule {
     /// memoizing the verdict in memory so repeated checks on the same closed
     /// module avoid re-scanning every machine and operation.
     pub fn admit_psi_preparation(&self) -> Result<(), String> {
-        self.synchronization_cache
+        self.synchronization_verdict
             .preparation
             .get_or_init(|| crate::synchronization::admit_psi_preparation(&self.module))
             .clone()
@@ -304,7 +304,7 @@ impl ClosedTerminalModule {
     ) -> Option<(u64, u8)> {
         if root == self.module.entry {
             *self
-                .synchronization_cache
+                .synchronization_verdict
                 .native_default_entry
                 .get_or_init(|| {
                     crate::synchronization::first_unreviewed_publication_row(&self.module, root)
@@ -526,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn cached_synchronization_admission_matches_direct_scan_on_valid_and_tampered_modules() {
+    fn synchronization_admission_matches_direct_scan_on_valid_and_tampered_modules() {
         let fixture_bytes = include_bytes!(
             "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
@@ -542,7 +542,7 @@ mod tests {
             crate::first_unreviewed_publication_row(decoded.semantic_module(), default_root)
         );
         assert_eq!(decoded.first_unreviewed_publication_row(default_root), None);
-        // A non-default root bypasses the default-entry cache and fails closed.
+        // A non-default root bypasses the default-entry verdict and fails closed.
         assert_eq!(
             decoded.first_unreviewed_publication_row(None),
             crate::first_unreviewed_publication_row(decoded.semantic_module(), None)
