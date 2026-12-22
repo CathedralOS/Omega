@@ -28,7 +28,12 @@ machine load(
     crashes? Trap
     crashes? Abort {
     match |process|::read_argument_dynamic(index, empty()) {
-        |process|::DynamicArgumentOutcome::End { buffer } -> |sources|::ReadFileOutcome::Failed { buffer: move buffer },
+        // Only an omitted third argument selects raw Gamma names. A file
+        // supplied in any position must have contents.
+        |process|::DynamicArgumentOutcome::End { buffer } -> match index == 3u64 {
+            true -> |sources|::ReadFileOutcome::Ok { buffer: move buffer },
+            false -> |sources|::ReadFileOutcome::Failed { buffer: move buffer }
+        },
         |process|::DynamicArgumentOutcome::Error { buffer } -> |sources|::ReadFileOutcome::Failed { buffer: move buffer },
         |process|::DynamicArgumentOutcome::Ok { buffer } -> {
             let path: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@buffer.run);
@@ -36,10 +41,38 @@ machine load(
                 true -> {
                     let result: |sources|::ReadFileOutcome = blocks? |sources|::read_host_file(@path[0..buffer.length], empty());
                     |buf|::buffer_close(move buffer);
-                    move result
+                    match result {
+                        |sources|::ReadFileOutcome::Failed { buffer as file } -> |sources|::ReadFileOutcome::Failed { buffer: move file },
+                        |sources|::ReadFileOutcome::Ok { buffer as file } -> match file.length > 0u64 {
+                            true -> |sources|::ReadFileOutcome::Ok { buffer: move file },
+                            false -> |sources|::ReadFileOutcome::Failed { buffer: move file }
+                        }
+                    }
                 },
                 false -> |sources|::ReadFileOutcome::Failed { buffer: move buffer }
             }
+        }
+    }
+}
+
+machine render(
+    gamma: @[u8], elf: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |proc|::ProcessArguments + |proc|::StandardOutput + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match blocks? load(3u64) {
+        |sources|::ReadFileOutcome::Failed { buffer } -> {
+            |buf|::buffer_close(move buffer);
+            false
+        },
+        |sources|::ReadFileOutcome::Ok { buffer } -> {
+            let bytes: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@buffer.run);
+            let ok: bool8 = buffer.length <= bytes.length && |symbols|::write_map(gamma, elf, @bytes[0..buffer.length]);
+            |buf|::buffer_close(move buffer);
+            ok
         }
     }
 }
@@ -65,7 +98,7 @@ public machine main()
                     let gamma: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@source.run);
                     let elf: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@image.run);
                     let result: bool8 = match source.length <= gamma.length && image.length <= elf.length {
-                        true -> |symbols|::write_map(@gamma[0..source.length], @elf[0..image.length]),
+                        true -> blocks? render(@gamma[0..source.length], @elf[0..image.length]),
                         false -> false
                     };
                     |buf|::buffer_close(move image);
@@ -78,7 +111,7 @@ public machine main()
     };
     transition !ok {
         true -> {
-            |stderr|::ErrorConsole::write_line("Expected matching deployment.gamma and Linux x86-64 subject.elf from one native route");
+            |stderr|::ErrorConsole::write_line("Expected matching deployment.gamma, Linux x86-64 subject.elf and optional subject.epsilon from one native route");
             |process_exit|::ProcessExit::exit_process(1i32);
         },
         false -> {}

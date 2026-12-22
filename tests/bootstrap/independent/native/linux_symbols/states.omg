@@ -1,0 +1,82 @@
+use {compiler_cases}/buffer.omg as buf;
+
+// Both Epsilon calling conventions lift nested machines to st_<base62>.
+// Delta prefixes those definitions with __d_. See emission/emission.delta.
+public data Label [copy] {
+    case Gamma;
+    case Invalid;
+    case State(offset: u64, first: u64, end: u64);
+}
+
+public machine lookup(
+    name: @[u8],
+    source: @[u8]
+) -> Label
+    terminates?
+    reaches none {
+    transition {
+        source.length == 0u64 || !|buf|::bytes_starts_with(name, "__d_st_") -> Label::Gamma,
+        name.length <= 7u64 || (name.length > 8u64 && name[7u64] == 48u8) -> Label::Invalid,
+        _ -> coordinate(name, source, 7u64, 0u64)
+    }
+
+    machine coordinate(
+        name: @[u8], source: @[u8], index: u64, offset: u64
+    ) -> Label
+        terminates?
+        reaches none {
+        transition {
+            offset >= source.length || offset > 2147483647u64 -> Label::Invalid,
+            index < name.length -> {
+                let digits: @[u8] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+                match |buf|::bytes_find_from(digits, @name[index..index + 1u64], 0u64) {
+                    |buf|::FindOutcome::Missing -> Label::Invalid,
+                    |buf|::FindOutcome::Found { offset as digit } ->
+                        coordinate(name, source, index + 1u64, offset * 62u64 +| digit)
+                }
+            },
+            !|buf|::bytes_starts_with(@source[offset..source.length], "machine") -> Label::Invalid,
+            _ -> trivia(source, offset, offset +| 7u64, false)
+        }
+    }
+
+    machine trivia(
+        source: @[u8], offset: u64, index: u64, comment: bool8
+    ) -> Label
+        terminates?
+        reaches none {
+        transition index < source.length {
+            false -> Label::Invalid,
+            true -> {
+                let byte: u8 = source[index];
+                transition {
+                    byte == 10u8 || byte == 13u8 -> trivia(source, offset, index + 1u64, false),
+                    comment || byte == 32u8 || byte == 9u8 -> trivia(source, offset, index + 1u64, comment),
+                    |buf|::bytes_starts_with(@source[index..source.length], "//") -> trivia(source, offset, index + 1u64, true),
+                    index == offset +| 7u64 -> Label::Invalid,
+                    _ -> identifier(source, offset, index, index)
+                }
+            }
+        }
+    }
+
+    machine identifier(
+        source: @[u8], offset: u64, first: u64, index: u64
+    ) -> Label
+        terminates?
+        reaches none {
+        transition index < source.length {
+            false -> Label::Invalid,
+            true -> {
+                let byte: u8 = source[index];
+                transition {
+                    byte == 95u8 || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8)
+                            || (index > first && byte >= 48u8 && byte <= 57u8) ->
+                        identifier(source, offset, first, index + 1u64),
+                    index > first -> Label::State { offset: offset, first: first, end: index },
+                    _ -> Label::Invalid
+                }
+            }
+        }
+    }
+}

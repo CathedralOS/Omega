@@ -1,3 +1,4 @@
+use states.omg;
 use symbols.omg;
 
 public trait LinuxSymbolTests {
@@ -31,6 +32,44 @@ public machine test_invalid_frame()
     let code: @[u8] = "0123456789abcdefgh\xe8\xf3\xff\xff\xff";
     transition |symbols|::next_entry(code, 10u64, 10u64) == 0u64
             && |symbols|::next_entry(@code[0..21], 10u64, 10u64) == 21u64 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+public machine test_lifted_state()
+    satisfies LinuxSymbolTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    // 10 in the compiler's alphabet is 62, measured in source bytes.
+    let text: @[u8] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzmachine // state\x0a  step_2(i: i32) {}";
+    match |states|::lookup("__d_st_10", text) {
+        |states|::Label::State { offset, first, end } -> {
+            transition offset == 62u64 && first == 81u64 && end == 87u64 {
+                true -> {},
+                false -> { crash Trap; }
+            }
+        },
+        _ -> { crash Trap; }
+    }
+}
+
+public machine test_missing_or_invalid_source()
+    satisfies LinuxSymbolTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    let text: @[u8] = "machine step() {}";
+    transition (|states|::lookup("__d_st_0", text) in |states|::Label::State)
+            && (|states|::lookup("__d_st_0", "") in |states|::Label::Gamma)
+            && (|states|::lookup("__d_other", text) in |states|::Label::Gamma)
+            && (|states|::lookup("__d_st_1", text) in |states|::Label::Invalid)
+            && (|states|::lookup("__d_st_", text) in |states|::Label::Invalid)
+            && (|states|::lookup("__d_st_00", text) in |states|::Label::Invalid)
+            && (|states|::lookup("__d_st_0_", text) in |states|::Label::Invalid)
+            && (|states|::lookup("__d_st_zzzzzzzz", text) in |states|::Label::Invalid)
+            && (|states|::lookup("__d_st_0", "machine 1bad(") in |states|::Label::Invalid) {
         true -> {},
         false -> { crash Trap; }
     }

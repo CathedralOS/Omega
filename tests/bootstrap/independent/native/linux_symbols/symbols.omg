@@ -1,3 +1,4 @@
+use states.omg;
 use {compiler_cases}/buffer.omg as buf;
 use {omega}/language/core/authority/process_authority.omg as proc;
 use {system}/console/console.omg;
@@ -109,21 +110,38 @@ machine valid_name(
 }
 
 machine publish(
-    emit: bool8,
-    address: u64,
-    size: u64,
-    name: @[u8]
-)
+    emit: bool8, address: u64, size: u64, name: @[u8], source: @[u8]
+) -> bool8
+    terminates?
     reaches |proc|::StandardOutput {
-    transition emit {
-        true -> {
+    let label: |states|::Label = |states|::lookup(name, source);
+    transition {
+        label in |states|::Label::Invalid -> false,
+        !emit -> true,
+        _ -> {
             hex_word(address);
             |console|::Console::write(" ");
             hex_word(size);
             |console|::Console::write(" ");
-            |console|::Console::write_line(name);
-        },
-        false -> {}
+            match label {
+                |states|::Label::State { offset, first, end } -> {
+                    transition first < end && end <= source.length {
+                        true -> {
+                            |console|::Console::write(@source[first..end]);
+                            |console|::Console::write("@0x");
+                            hex_word(offset);
+                            |console|::Console::write_line("");
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                _ -> {
+                    |console|::Console::write_line(name);
+                    true
+                }
+            }
+        }
     }
 }
 
@@ -132,16 +150,18 @@ machine publish(
 machine walk(
     gamma: @[u8],
     elf: @[u8],
+    source: @[u8],
     helper: u64,
     emit: bool8
 ) -> bool8
     terminates?
     reaches |proc|::StandardOutput {
-    row(gamma, elf, helper, emit, 5u64, next_entry(elf, helper, helper))
+    row(gamma, elf, source, helper, emit, 5u64, next_entry(elf, helper, helper))
 
     machine row(
         gamma: @[u8],
         elf: @[u8],
+        source: @[u8],
         helper: u64,
         emit: bool8,
         start: u64,
@@ -157,14 +177,14 @@ machine walk(
                     |buf|::FindOutcome::Found { offset as end } -> {
                         let next: u64 = next_entry(elf, helper, entry +| 15u64);
                         transition end > start && end <= gamma.length && next > entry && next <= elf.length && entry <= 4290772991u64
-                                && valid_name(@gamma[start..end]) {
+                                && valid_name(@gamma[start..end])
+                                && publish(emit, 4194304u64 + entry, next - entry, @gamma[start..end], source) {
                             false -> false,
                             true -> {
-                                publish(emit, 4194304u64 + entry, next - entry, @gamma[start..end]);
                                 match |buf|::bytes_find_from(gamma, "\x0a(def ", end) {
                                     |buf|::FindOutcome::Missing -> next == elf.length,
                                     |buf|::FindOutcome::Found { offset } ->
-                                        row(gamma, elf, helper, emit, offset +| 6u64, next)
+                                        row(gamma, elf, source, helper, emit, offset +| 6u64, next)
                                 }
                             }
                         }
@@ -177,7 +197,8 @@ machine walk(
 
 public machine write_map(
     gamma: @[u8],
-    elf: @[u8]
+    elf: @[u8],
+    source: @[u8]
 ) -> bool8
     terminates?
     reaches |proc|::StandardOutput {
@@ -191,7 +212,7 @@ public machine write_map(
             // inc r10 followed by the call depth check at the start of helper 62.
             match |buf|::bytes_find_from(elf, "\x49\xff\xc2\x49\x81\xfa\x00\x00\x02\x00\x0f\x8f", 128u64) {
                 |buf|::FindOutcome::Missing -> false,
-                |buf|::FindOutcome::Found { offset } -> walk(gamma, elf, offset, false) && walk(gamma, elf, offset, true)
+                |buf|::FindOutcome::Found { offset } -> walk(gamma, elf, source, offset, false) && walk(gamma, elf, source, offset, true)
             }
         }
     }
