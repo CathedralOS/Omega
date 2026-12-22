@@ -220,6 +220,7 @@ public machine test_marker_and_leaf_conclusions()
     require_true(|evidence|::proof_system_marker_valid(|evidence|::PROOF_SYSTEM_MARKER_CURRENT));
     require_true(|evidence|::PROOF_SYSTEM_MARKER_CURRENT == 12u16);
     require_true(!|evidence|::proof_system_marker_valid(11u16));
+    require_true(!|evidence|::proof_system_marker_valid(13u16));
     require_true(!|evidence|::proof_system_marker_valid(0u16));
 
     let nodes: [|evidence|::ProofNode; 2] = [

@@ -8,6 +8,7 @@
 //    and `UnsupportedShape` in `scalar_inspection::read`) plus fail-closed
 //    evidence, ambiguity, mismatch, and resource-limit refusals.
 
+use {psi_proof_evidence}/proof_evidence.omg;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/hashes/digest_encoder.omg as de;
 use {psi_declaration_encoding}/wire.omg;
@@ -593,7 +594,7 @@ machine write_sealed_entry(
     // The wire reader must reject the retired proof marker even with a fresh digest.
     let marker: u16 = match corrupt_proof_payload {
         true -> 11u16,
-        false -> |callable_contract|::PROOF_SYSTEM_MARKER_CURRENT
+        false -> |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT
     };
     require_ok(|bytes|::write_u16(@mutable bufs.evidence_buf[..], start + 37u64, marker).ok);
     require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], start + 39u64, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);

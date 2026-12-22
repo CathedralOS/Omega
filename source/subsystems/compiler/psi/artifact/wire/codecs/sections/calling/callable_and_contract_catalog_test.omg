@@ -3,6 +3,7 @@
 // - `decode_machine_contract` (35-field `MachineContract`) and
 //   `decode_declaration_contracts` (`module_wire.rs:233`).
 
+use {psi_proof_evidence}/proof_evidence.omg;
 use codecs/sections/calling/callable_and_contract_catalog.omg as catalog;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -863,7 +864,7 @@ public machine test_callable_catalog_contracts_and_descriptors()
     check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
     check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 950u64));
     let marker_offset: u64 = writer.offset;
-    check_write(|wire|::write_u16(@mutable writer, @mutable buffers.bytes[..], |catalog|::PROOF_SYSTEM_MARKER_CURRENT));
+    check_write(|wire|::write_u16(@mutable writer, @mutable buffers.bytes[..], |proof_evidence|::PROOF_SYSTEM_MARKER_CURRENT));
     check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 2u32)); // 2 proof rows
     // Row 0: rule 2 (Primitive), judgment 0 (Truth), conclusion Truth
     check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 2u8));
