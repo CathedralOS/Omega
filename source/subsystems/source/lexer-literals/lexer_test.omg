@@ -1,7 +1,7 @@
-// Source facade lexer tests. The ingest lexer's Rust and hosted suites
+// Bounded token-window lexer tests. The ingest lexer's Rust and hosted suites
 // check the same quoted bytes and refusal spans across chunk boundaries.
 
-use {source_lexer_literals}/lexer.omg as lex;
+use lexer.omg as lex;
 
 machine test_lex_empty(
     ts: @mutable |lex|::TokenStream

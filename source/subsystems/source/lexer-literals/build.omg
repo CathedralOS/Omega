@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use lexer_test.omg as lex_test;
 use literals_test.omg as ltest;
 
 machine build(
@@ -6,5 +7,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "source_lexer_literals" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
+    _ = builder.tests.group::<|lex_test|::LexerTests::run, |lex_test|::with_token_stream>();
     _ = builder.tests.group::<|ltest|::LiteralsTests::run, |ltest|::with_literals_bufs>();
 }

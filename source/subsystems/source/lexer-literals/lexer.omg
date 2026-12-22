@@ -4,7 +4,7 @@
 //
 // The compiler ingest cursor also imports the token kinds defined here.
 // Both paths use numbers.omg and quoted_bytes.omg for literal rules.
-// The public window tests live in ../lexer_test.omg.
+// The public window tests live in lexer_test.omg.
 
 use numbers.omg;
 use quoted_bytes.omg as quoted;
@@ -196,220 +196,40 @@ public machine reset_tokens(
 // --- Internal helpers ---
 
 const SPLAT_NL: [u8; 16] = [
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8,
-    10u8
+    10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8
 ];
 const SPLAT_SPACE: [u8; 16] = [
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8
+    32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8
 ];
 const SPLAT_TAB: [u8; 16] = [
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8
+    9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8
 ];
 const SPLAT_CR: [u8; 16] = [
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8,
-    13u8
+    13u8, 13u8, 13u8, 13u8, 13u8, 13u8, 13u8, 13u8, 13u8, 13u8, 13u8, 13u8, 13u8, 13u8, 13u8, 13u8
 ];
 const SPLAT_QUOTE: [u8; 16] = [
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8,
-    34u8
+    34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8
 ];
 const SPLAT_BSLASH: [u8; 16] = [
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8,
-    92u8
+    92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8
 ];
 const SPLAT_CASE_BIT: [u8; 16] = [
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8,
-    32u8
+    32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8
 ];
 const SPLAT_LOWER_A: [u8; 16] = [
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8,
-    97u8
+    97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8
 ];
 const SPLAT_ALPHA_SPAN: [u8; 16] = [
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8,
-    25u8
+    25u8, 25u8, 25u8, 25u8, 25u8, 25u8, 25u8, 25u8, 25u8, 25u8, 25u8, 25u8, 25u8, 25u8, 25u8, 25u8
 ];
 const SPLAT_DIGIT_0: [u8; 16] = [
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8,
-    48u8
+    48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8
 ];
 const SPLAT_DIGIT_SPAN: [u8; 16] = [
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8,
-    9u8
+    9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8
 ];
 const SPLAT_UNDER: [u8; 16] = [
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8,
-    95u8
+    95u8, 95u8, 95u8, 95u8, 95u8, 95u8, 95u8, 95u8, 95u8, 95u8, 95u8, 95u8, 95u8, 95u8, 95u8, 95u8
 ];
 
 // Each byte indexes its class directly. Bytes 128 through 255 have class 8.
