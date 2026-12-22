@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use psiart_to_admitted_input_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -27,4 +28,5 @@ machine build(
             location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/local_slot_forwarding"
         })
     );
+    _ = builder.tests.group::<|test|::PsiartToAdmittedInputTests::run, |test|::with_bridge_lookup_bufs>();
 }

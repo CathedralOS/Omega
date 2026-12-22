@@ -1,0 +1,196 @@
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/entry.omg as publication;
+use psiart_to_admitted_input.omg as bridge;
+
+public data BridgeLookupTestBufs {
+    program: |scalar_inspection|::ScalarProgram;
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    parameters: [|scalar_body|::ScalarValue; 16];
+    operations: [|scalar_body|::ScalarOperation; 16];
+    arguments: [u64; 16];
+}
+
+public data BridgeLookupTestFn = machine(bufs: @mutable BridgeLookupTestBufs) crashes? Trap;
+
+public machine with_bridge_lookup_bufs<const Test: BridgeLookupTestFn>()
+    crashes? Trap {
+    mutable bufs: BridgeLookupTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait PsiartToAdmittedInputTests {
+    machine run(
+        bufs: @mutable BridgeLookupTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool8
+)
+    crashes? Trap {
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    crashes? Trap {
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+
+    // Case 1: Contiguous 1-based machine IDs (1 = entry, 2 = helper) and
+    // contiguous 1-based block IDs (1, 2) with a scalar edge binding passing
+    // parameter 1 -> block parameter 2 at nonzero first_block = 1.
+    bufs.program.identity.vocabulary_marker = 143u16;
+    bufs.program.identity.program_fingerprint[0u64] = 1u8;
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.program.count = 2u64;
+
+    bufs.program.machines[0u64].id = 1u64;
+    bufs.program.machines[0u64].first_parameter = 0u64;
+    bufs.program.machines[0u64].first_operation = 0u64;
+    bufs.program.machines[0u64].body.ok = true;
+    bufs.program.machines[0u64].body.parameter_count = 0u64;
+    bufs.program.machines[0u64].body.operation_count = 0u64;
+    bufs.program.machines[0u64].body.argument_end = 0u64;
+    bufs.program.machines[0u64].body.entry_block = 1u64;
+    bufs.program.machines[0u64].body.first_block = 0u64;
+    bufs.program.machines[0u64].body.block_count = 1u64;
+    bufs.program.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty };
+
+    bufs.program.machines[1u64].id = 2u64;
+    bufs.program.machines[1u64].first_parameter = 0u64;
+    bufs.program.machines[1u64].first_operation = 0u64;
+    bufs.program.machines[1u64].body.ok = true;
+    bufs.program.machines[1u64].body.parameter_count = 1u64;
+    bufs.program.machines[1u64].body.operation_count = 0u64;
+    bufs.program.machines[1u64].body.argument_end = 1u64;
+    bufs.program.machines[1u64].body.entry_block = 1u64;
+    bufs.program.machines[1u64].body.first_block = 1u64;
+    bufs.program.machines[1u64].body.block_count = 2u64;
+    bufs.program.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty };
+
+    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty };
+    bufs.arguments[0u64] = 1u64;
+    bufs.program.blocks.params[0u64] = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty };
+    bufs.program.blocks.param_count = 1u64;
+    bufs.program.blocks.count = 3u64;
+    bufs.program.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    bufs.program.blocks.rows[1u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::Jump {
+            successor: |scalar_body|::ScalarSuccessor {
+                edge: 2u64,
+                target: 2u64,
+                argument_start: 0u64,
+                argument_count: 1u64
+            }
+        }
+    };
+    bufs.program.blocks.rows[2u64] = |scalar_body|::ScalarBlock {
+        id: 2u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 3u64, value: 2u64 }
+    };
+
+    let fast_status: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.input_program
+    );
+    require_ok(fast_status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 3u64);
+    require_ok(bufs.input_program.bindings.count == 1u64 && bufs.input_program.bindings.rows[0u64].parameter == 2u64);
+
+    // Case 2: Non-sequential machine IDs (20, 10) and sparse block IDs (50, 7)
+    // exercising both linear scan fallback paths.
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 10u64 };
+    bufs.program.machines[0u64].id = 10u64;
+    bufs.program.machines[1u64].id = 20u64;
+    bufs.program.machines[1u64].body.entry_block = 50u64;
+    bufs.program.blocks.rows[1u64].id = 50u64;
+    bufs.program.blocks.rows[1u64].exit = |scalar_body|::ScalarExit::Jump {
+        successor: |scalar_body|::ScalarSuccessor {
+            edge: 2u64,
+            target: 7u64,
+            argument_start: 0u64,
+            argument_count: 1u64
+        }
+    };
+    bufs.program.blocks.rows[2u64].id = 7u64;
+
+    let fallback_status: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.input_program
+    );
+    require_ok(fallback_status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 3u64);
+    require_ok(bufs.input_program.bindings.count == 1u64 && bufs.input_program.bindings.rows[0u64].parameter == 2u64);
+
+    // Negative twin 1: Missing entry machine ID fails closed with BRIDGE_ERR_MISSING_ENTRY.
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 999u64 };
+    let missing_entry: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.input_program
+    );
+    require_ok(!missing_entry.ok && missing_entry.error_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY);
+
+    // Negative twin 2: Missing successor target block ID fails closed.
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 10u64 };
+    bufs.program.blocks.rows[1u64].exit = |scalar_body|::ScalarExit::Jump {
+        successor: |scalar_body|::ScalarSuccessor {
+            edge: 2u64,
+            target: 888u64,
+            argument_start: 0u64,
+            argument_count: 1u64
+        }
+    };
+    let missing_target: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.input_program
+    );
+    require_ok(!missing_target.ok);
+}
