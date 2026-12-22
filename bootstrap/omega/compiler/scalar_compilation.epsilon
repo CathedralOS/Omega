@@ -386,6 +386,12 @@ data OmegaScalarCompiler {
     transition_targets: [i32; 16384];
     // One past the first statement offset of each active transition run.
     active_transition_starts: [i32; 16384];
+    active_tguard_state: [i32; 64];
+    active_tguard_cond: [i32; 64];
+    active_tguard_truth: [i32; 64];
+    active_tguard_first: [i32; 64];
+    active_tguard_end: [i32; 64];
+    active_tguard_count: i32;
     terminal_loans: OmegaTerminalLoanUses;
     transition_retains_caller: [i32; 16384];
     // Case lookup and duplicate checking share a declaration-scoped name census.
@@ -7127,6 +7133,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine with_match_edges(index: i32, state_index: i32) {
         self.index_statement_match_edges(self.parser.machine_states[self.local_state_row(state_index)]);
         self.match_effect_depth = 0;
+        self.active_tguard_count = 0;
         transition true { true -> check_statement(index, state_index, 0) }
     }
 

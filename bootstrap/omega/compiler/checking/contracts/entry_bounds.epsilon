@@ -3889,7 +3889,8 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
     root: i32, offset: i32, field: i32, slot: i32, strict: i32
 ) -> i32 {
     let first_stmt: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
-    transition (before > 0) && (root >= 0) && (offset >= 0) && (field >= 0) && (slot >= 0) {
+    transition (before > 0) && (root >= 0) && (offset >= 0) && (field >= -1) && (slot >= 0) &&
+        (self.derived_order_depth < 4) {
         true -> step(first_stmt, before - 1)
         _ -> 0
     }
@@ -3914,6 +3915,12 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
         }
     }
     machine check_local_idx(base: i32, cursor: i32, local_idx: i32) {
+        transition (local_idx >= 0) && (262144 + local_idx == root) {
+            true -> 0
+            _ -> check_local_other(base, cursor, local_idx)
+        }
+    }
+    machine check_local_other(base: i32, cursor: i32, local_idx: i32) {
         transition local_idx >= 0 {
             true -> check_local_call(base, cursor, self.parser.local_data_statements[local_idx])
             _ -> step(base, cursor - 1)
@@ -3980,7 +3987,7 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
     }
     machine call_post_item(base: i32, cursor: i32, callee: i32, first_arg: i32, arg_count: i32,
         idx: i32, b: OmegaResultFieldBound) {
-        transition (b.is_slice_len == 31) && (b.outer_field == offset) && (b.field == field) &&
+        transition (field >= 0) && (b.is_slice_len == 31) && (b.outer_field == offset) && (b.field == field) &&
             (b.strict >= strict) && (b.param_offset >= 0) && (b.param_offset < arg_count) &&
             (b.guard_value >= 0) && (b.guard_value < arg_count) {
             true -> call_post_rec(base, cursor, callee, first_arg, arg_count, idx,
@@ -4092,8 +4099,9 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
     machine check_assign(base: i32, cursor: i32, row: OmegaAssignmentStatementSyntax) {
         let target: i32 = row.target;
         transition (self.place_roots[target] != root) ||
-            (self.place_offsets[target] + self.place_extent[target] <= offset) ||
-            (offset + 8 <= self.place_offsets[target]) {
+            ((self.place_offsets[target] >= 0) && (self.place_extent[target] > 0) &&
+             ((self.place_offsets[target] + self.place_extent[target] <= offset) ||
+              (offset + 8 <= self.place_offsets[target]))) {
             true -> step(base, cursor - 1)
             _ -> exact_match(cursor, row, target)
         }
@@ -4102,7 +4110,12 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
         transition (self.place_roots[target] == root) && (self.place_offsets[target] == offset) &&
             (self.place_fields[target] == field) && (self.place_extent[target] == 8) &&
             (self.place_types[target] == 64) &&
-            (self.call_effects.preserves_range_since(state_index, cursor + 1, before, root, offset, 8) == 1) {
+            (self.call_effects.preserves_range_since(state_index, cursor + 1, before, root, offset, 8) == 1) &&
+            ((self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) ||
+             ((slot >= 262144) && (slot < 278528) &&
+              (self.parser.local_data_statements[slot - 262144].is_mutable == 0) &&
+              (omega_slice_element(self.view_cell_type(slot)) > 0)) ||
+             (self.place_unchanged_between(state_index, cursor, before, slot, 8, 8) == 1)) {
             true -> check_rhs(cursor, row.value)
             _ -> 0
         }
@@ -4112,7 +4125,9 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
         let first: i32 = self.first_operand_fact;
         let count: i32 = self.operand_fact_count;
         self.expire_volatile_facts(state_index);
+        self.derived_order_depth = self.derived_order_depth + 1;
         let ok: i32 = self.prove_index_at_length(source, state_index, cursor, value, slot, -1, 0, strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
         self.restore_branch_scope(outer, first, count);
         return ok;
     }

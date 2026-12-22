@@ -1813,8 +1813,34 @@ machine OmegaScalarCompiler::check_guarded_transition(
         transition true { true -> scoped_run(outer, first, count, prev_pos, condition, truth) }
     }
     machine scoped_run(outer: OmegaBranchFact, first: i32, count: i32, prev_pos: i32, condition: i32, truth: i32) {
+        let prev_tg: i32 = self.active_tguard_count;
         self.record_positive_imm_facts(state_index, condition, truth, 8);
+        transition self.parser.transition_statements[index].target_kind {
+            OmegaTransitionTargetKind::Block{bfirst, bend} -> scoped_run_block(
+                outer, first, count, prev_pos, prev_tg, condition, truth, bfirst, bend)
+            _ -> scoped_run_body(outer, first, count, prev_pos, prev_tg)
+        }
+    }
+    machine scoped_run_block(outer: OmegaBranchFact, first: i32, count: i32, prev_pos: i32, prev_tg: i32,
+        condition: i32, truth: i32, bfirst: i32, bend: i32) {
+        transition prev_tg < 64 {
+            true -> scoped_run_push(outer, first, count, prev_pos, prev_tg, condition, truth, bfirst, bend)
+            _ -> scoped_run_body(outer, first, count, prev_pos, prev_tg)
+        }
+    }
+    machine scoped_run_push(outer: OmegaBranchFact, first: i32, count: i32, prev_pos: i32, prev_tg: i32,
+        condition: i32, truth: i32, bfirst: i32, bend: i32) {
+        self.active_tguard_state[prev_tg] = state_index;
+        self.active_tguard_cond[prev_tg] = condition;
+        self.active_tguard_truth[prev_tg] = truth;
+        self.active_tguard_first[prev_tg] = bfirst;
+        self.active_tguard_end[prev_tg] = bend;
+        self.active_tguard_count = prev_tg + 1;
+        transition true { true -> scoped_run_body(outer, first, count, prev_pos, prev_tg) }
+    }
+    machine scoped_run_body(outer: OmegaBranchFact, first: i32, count: i32, prev_pos: i32, prev_tg: i32) {
         let checked: i32 = self.check_transition_target(source, owner, state_index, before, index);
+        self.active_tguard_count = prev_tg;
         self.positive_imm_count = prev_pos;
         self.restore_branch_scope(outer, first, count);
         return checked;
@@ -2311,7 +2337,26 @@ machine OmegaScalarCompiler::statement_arm_place_pair_goal(
     machine fallback(first_statement: i32, imm_a: i32, imm_b: i32, edge: i32, prev_state: i32, prev_before: i32) {
         transition edge < 0 {
             true -> inspect(first_statement, imm_a, imm_b, -1 - edge, 0, prev_state, prev_before)
+            _ -> tguard_walk(first_statement, imm_a, imm_b, self.active_tguard_count - 1, prev_state, prev_before)
+        }
+    }
+    machine tguard_walk(first_statement: i32, imm_a: i32, imm_b: i32, idx: i32, prev_state: i32, prev_before: i32) {
+        transition idx >= 0 {
+            true -> tguard_check(first_statement, imm_a, imm_b, idx, prev_state, prev_before,
+                self.active_tguard_cond[idx], self.active_tguard_first[idx], self.active_tguard_end[idx])
             _ -> outer_guard(imm_a, imm_b, prev_state, prev_before)
+        }
+    }
+    machine tguard_check(first_statement: i32, imm_a: i32, imm_b: i32, idx: i32, prev_state: i32, prev_before: i32,
+        tcond: i32, tfirst: i32, tend: i32) {
+        transition (self.active_tguard_state[idx] == state) &&
+            (tfirst >= first_statement) && (tfirst <= first_statement + before) && (first_statement + before < tend) &&
+            (tcond >= 0) && (self.pure_value(tcond) == 1) && (self.read_only_value(tcond, 16) == 1) &&
+            ((imm_a == 1) || (self.place_unchanged_between(state, tfirst - first_statement, before, root_a, offset_a, 8) == 1)) &&
+            ((imm_b == 1) || (self.place_unchanged_between(state, tfirst - first_statement, before, root_b, offset_b, 8) == 1)) &&
+            (self.impure_condition_implies(goal, tcond, self.active_tguard_truth[idx], 16) == 1) {
+            true -> finish(1, prev_state, prev_before)
+            _ -> tguard_walk(first_statement, imm_a, imm_b, idx - 1, prev_state, prev_before)
         }
     }
     machine outer_guard(imm_a: i32, imm_b: i32, prev_state: i32, prev_before: i32) {
