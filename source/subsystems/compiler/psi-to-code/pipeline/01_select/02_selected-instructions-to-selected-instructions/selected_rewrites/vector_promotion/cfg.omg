@@ -13,6 +13,7 @@ public data Block [copy] {
 public data Analysis [copy] {
     valid: bool8;
     reachable: u64;
+    has_backedge: bool8;
 }
 
 // One reusable row per block. The DFS parent and edge cursor replace a
@@ -42,9 +43,9 @@ public machine dominates(
         && blocks[block].tout <= blocks[dominator].tout
 }
 
-// Build one CFG. Tarjan visits the entry first and records its postorder
-// for dominance and live-in propagation. Other roots still participate in
-// call-cycle checks, even if unreachable from the entry.
+// Dominators use DFS finish ranks. Publish reachable blocks in reverse
+// postorder followed by unreachable blocks in source order. Other roots
+// participate in call-cycle checks but cannot disable the reachable DAG path.
 public machine analyze_cfg(
     entry: u64,
     offsets: @[u64],
@@ -52,13 +53,13 @@ public machine analyze_cfg(
     calls: @[bool8],
     blocks: @mutable [Block],
     incoming: @mutable [u64],
-    postorder: @mutable [u64],
+    order: @mutable [u64],
     work: @mutable [Work]
 ) -> Analysis {
     let n: u64 = calls.length;
-    let invalid: Analysis = Analysis { .. };
+    let invalid: Analysis = Analysis { has_backedge: true, .. };
     let result: Analysis = match {
-        n >= offsets.length || n != blocks.length || n != work.length || n > postorder.length -> invalid,
+        n >= offsets.length || n != blocks.length || n != work.length || n > order.length -> invalid,
         offsets[0u64] != 0u64 || offsets[n] != targets.length || targets.length > incoming.length -> invalid,
         n == 0u64 -> Analysis { valid: true, .. },
         entry >= n || n > NONE / 2u64 || n > NONE - targets.length -> invalid,
@@ -68,12 +69,12 @@ public machine analyze_cfg(
                 true -> invalid,
                 false -> {
                     let budget: u64 = n + targets.length;
-                    let reachable: u64 = visit(blocks, targets, calls, postorder, work, entry, 0u64, budget);
+                    let reachable: u64 = visit(blocks, targets, calls, order, work, entry, 0u64, budget);
                     match {
                         reachable == 0u64 || reachable > n -> invalid,
-                        !other_roots(blocks, targets, calls, postorder, work, 0u64, reachable, budget) -> invalid,
-                        !dominators(blocks, @incoming[..], @postorder[..], work, entry, reachable) -> invalid,
-                        _ -> Analysis { valid: true, reachable: reachable }
+                        !other_roots(blocks, targets, calls, order, work, 0u64, reachable, budget) -> invalid,
+                        !dominators(blocks, @incoming[..], @order[..], work, entry, reachable) -> invalid,
+                        _ -> promotion_order(@work[..], order, reachable, 0u64, reachable, false)
                     }
                 }
             }
@@ -85,6 +86,38 @@ public machine analyze_cfg(
             reject(blocks, 0u64);
             invalid
         }
+    }
+}
+
+// A reachable cycle is either a self-edge or a nontrivial component.
+// In the latter case at least one member has a lower lowlink than its
+// discovery number. Reuse those Tarjan facts instead of walking edges again.
+machine promotion_order(
+    work: @[Work],
+    order: @mutable [u64],
+    reachable: u64,
+    i: u64,
+    tail: u64,
+    has_backedge: bool8
+) -> Analysis
+    requires reachable <= order.length && i <= work.length
+    terminates by work.length - i {
+    transition {
+        i == work.length -> Analysis {
+                valid: tail == work.length,
+                reachable: reachable,
+                has_backedge: has_backedge
+            },
+        work[i].rank < reachable -> {
+            let row: Work = work[i];
+            order[reachable - 1u64 - row.rank] = i;
+            promotion_order(work, order, reachable, i + 1u64, tail, has_backedge || row.self_edge || row.low < row.discovery)
+        },
+        tail < order.length -> {
+            order[tail] = i;
+            promotion_order(work, order, reachable, i + 1u64, tail + 1u64, has_backedge)
+        },
+        _ -> Analysis { has_backedge: true, .. }
     }
 }
 
@@ -226,7 +259,8 @@ machine discover(
     blocks.length && node < work.length {
     work[node].parent = parent;
     work[node].previous = previous;
-    work[node].cursor = blocks[node].first;
+    // Rust pushes successors in source order onto a LIFO stack.
+    work[node].cursor = blocks[node].end;
     work[node].discovery = number;
     work[node].low = number;
     work[node].active = true;
@@ -304,7 +338,7 @@ machine dfs(
         _ -> {
             let row: Work = work[node];
             transition {
-                row.cursor >= blocks[node].end -> {
+                row.cursor <= blocks[node].first -> {
                     order[done] = node;
                     work[node].rank = done;
                     let next: u64 = match row.low == row.discovery {
@@ -319,10 +353,10 @@ machine dfs(
                     };
                     dfs(blocks, targets, calls, order, work, row.parent, next, discovered, done + 1u64, remaining - 1u64)
                 },
-                row.cursor >= targets.length -> NONE,
+                row.cursor > targets.length -> NONE,
                 _ -> {
-                    let t: u64 = targets[row.cursor];
-                    work[node].cursor = row.cursor + 1u64;
+                    let t: u64 = targets[row.cursor - 1u64];
+                    work[node].cursor = row.cursor - 1u64;
                     transition {
                         t >= work.length || discovered == NONE -> NONE,
                         work[t].discovery == 0u64 -> {

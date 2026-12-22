@@ -1250,7 +1250,7 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
         @mutable order[..],
         @mutable work[..]
     );
-    require_true(first.valid && first.reachable == 68u64);
+    require_true(first.valid && first.reachable == 68u64 && first.has_backedge);
     require_true(|cfg|::dominates(@blocks[..], 64u64, 67u64));
     require_true(!|cfg|::dominates(@blocks[..], 0u64, 68u64));
     require_true(!blocks[0u64].in_call_cycle && !blocks[64u64].in_call_cycle && !blocks[65u64].in_call_cycle);
@@ -1258,6 +1258,21 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
     require_true(blocks[68u64].in_call_cycle && blocks[69u64].in_call_cycle && blocks[70u64].in_call_cycle);
     require_true(blocks[71u64].in_call_cycle);
 
+    require_true(order[0u64] == 0u64 && order[67u64] == 67u64 && order[68u64] == 68u64 && order[71u64] == 71u64);
+    // Remove the only reachable backedge. Disconnected cycles still participate in call checks.
+    succ_offsets[68u64] = 67u64;
+    let dag: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @has_call[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
+    );
+    require_true(dag.valid && dag.reachable == 68u64 && !dag.has_backedge && blocks[71u64].in_call_cycle);
+    succ_offsets[68u64] = 68u64;
     has_call[71u64] = false;
     let again: |cfg|::Analysis = |cfg|::analyze_cfg(
         0u64,
@@ -1707,4 +1722,52 @@ public machine test_ymm_clean_bypass_and_loop_edges()
         @mutable routes[..]
     );
     require_true(!malformed.valid);
+}
+
+public machine test_promotion_order_and_reachable_backedges()
+    satisfies VectorPromotionTests::run
+    crashes? Trap {
+    // The three arms from entry 1 join at 5. Block 0 is a disconnected self-loop.
+    let offsets: [u64; 7] = [0u64, 1u64, 4u64, 5u64, 6u64, 7u64, 7u64];
+    let edges: [u64; 7] = [0u64, 2u64, 3u64, 4u64, 5u64, 5u64, 5u64];
+    let calls: [bool8; 6] = [true, false, false, false, false, false];
+    mutable blocks: [|cfg|::Block; 6];
+    mutable incoming: [u64; 7];
+    mutable order: [u64; 6];
+    mutable work: [|cfg|::Work; 6];
+    let graph: |cfg|::Analysis = |cfg|::analyze_cfg(
+        1u64,
+        @offsets[..],
+        @edges[..],
+        @calls[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
+    );
+    require_true(graph.valid && graph.reachable == 5u64 && !graph.has_backedge && blocks[0u64].in_call_cycle);
+    require_true(order[0u64] == 1u64 && order[1u64] == 2u64 && order[2u64] == 3u64);
+    require_true(order[3u64] == 4u64 && order[4u64] == 5u64 && order[5u64] == 0u64);
+    let cycle: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0u64,
+        @offsets[..],
+        @edges[..],
+        @calls[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
+    );
+    require_true(cycle.valid && cycle.has_backedge && cycle.reachable == 1u64 && order[0u64] == 0u64 && order[5u64] == 5u64);
+    let short: |cfg|::Analysis = |cfg|::analyze_cfg(
+        1u64,
+        @offsets[..],
+        @edges[..],
+        @calls[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..5u64],
+        @mutable work[..]
+    );
+    require_true(!short.valid && short.has_backedge && blocks[5u64].in_call_cycle);
 }
