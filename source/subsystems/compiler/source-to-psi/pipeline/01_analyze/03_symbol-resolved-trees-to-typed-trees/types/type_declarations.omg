@@ -202,7 +202,7 @@ public machine init_typed_side_table(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    |tside|::init_typed_side_table(typed);
+    |tside|::init_for_symbols(typed, resolved.symbol_count as u64);
     typed.sealed_run = |tside|::SealedRunBindings {
         resident_borrow_slice: resolved.primitives.run.resident_borrow_slice,
         resident_borrow_slice_in: resolved.primitives.run.resident_borrow_slice_in,
@@ -227,7 +227,16 @@ public machine extend_typed_side_table(
 ) {
     let limit: u64 = resolved.symbol_count as u64;
     transition first <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS {
-        true -> seed_symbols(resolved, typed, first, limit),
+        true -> {
+            // A later dependency can extend this module before the next reset.
+            match limit > typed.symbol_limit {
+                true -> {
+                    typed.symbol_limit = limit;
+                },
+                false -> {}
+            };
+            seed_symbols(resolved, typed, first, limit)
+        },
         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
     }
 
