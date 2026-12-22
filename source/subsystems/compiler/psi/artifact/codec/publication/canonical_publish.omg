@@ -63,7 +63,7 @@ public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
 // The system Build lowers over 9,000 instructions across 54+ machines with
 // 1,033+ Build selections passing two scalar arguments each (> 2,048).
 // Reserve headroom for the full multi-platform system Build module.
-public const CANONICAL_MAX_OPS: u64 = 49152u64;
+public const CANONICAL_MAX_OPS: u64 = |catalog|::MAX_OPERATIONS;
 // Build manifests carry far fewer host call sites than Product instruction streams.
 public const BUILD_MAX_CALL_SITES: u64 = 16384u64;
 public const CANONICAL_MAX_ARGS: u64 = 1048576u64;
@@ -73,12 +73,13 @@ public const CANONICAL_MAX_ARGS: u64 = 1048576u64;
 public const CANONICAL_MAX_NAMES: u64 = 786432u64;
 const CANONICAL_MAX_TYPE_NAME_BYTES: u64 = 16384u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = |prefix|::MAX_DECODE_IDENTITIES;
-// Each machine contributes several full source identities.
-public const CANONICAL_MAX_ID_TEXT: u64 = 2097152u64;
+// A machine contributes its qualified machine and state names, declaration
+// and full signature. Even short names cost over 512 bytes together.
+public const CANONICAL_MAX_ID_TEXT: u64 = CANONICAL_MAX_MACHINES * 1024u64;
 // The compiler artifact needs up to 128 MiB for semantic records alone.
 public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 134217728u64;
 // A full module records every machine's name and its first caller.
-public const CANONICAL_MAX_META_BYTES: u64 = 131072u64;
+public const CANONICAL_MAX_META_BYTES: u64 = CANONICAL_MAX_MACHINES * 128u64;
 public const CANONICAL_MAX_PUB_BYTES: u64 = CANONICAL_MAX_META_BYTES + CANONICAL_MAX_EVIDENCE_BYTES;
 // Publication includes metadata and evidence. Reserve a page for the
 // envelope and optimization record beyond both variable sections.
@@ -794,6 +795,7 @@ public machine operand_fact_unknown(
 }
 
 public data IdentityLink [copy] {
+    bucket: u32;
     previous: u32;
     declared_type: bool8;
 }

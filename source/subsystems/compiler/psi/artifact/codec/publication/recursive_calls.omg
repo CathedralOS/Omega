@@ -5,7 +5,7 @@ use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as modules;
 
 public const MACHINE_LIMIT: u64 = |modules|::MAX_MACHINES;
-public const CALL_LIMIT: u64 = 16384;
+public const CALL_LIMIT: u64 = |modules|::MAX_OPERATIONS;
 
 public data Component [copy] {
     members: u32;

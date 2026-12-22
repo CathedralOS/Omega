@@ -17,7 +17,6 @@ machine build_identities(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch
 ) -> bool8 {
-    scratch.identity_heads = zero_value::<[u32; |canon|::CANONICAL_MAX_IDENTITIES]>();
     scratch.identity_count = 0u64;
     scratch.checked_boundary_count = 0;
     scratch.identity_text_len = 0u64;

@@ -3,6 +3,7 @@
 // composed canonical `compiler/psi` invariant verifiers.
 
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -1274,15 +1275,9 @@ public machine test_machine_access_semantics_and_proof_twins(
         2u64,
         3u64,
         |access_lifecycles|::OP_VIEW,
-        false,
-        false,
-        0u32,
         1u32,
-        false,
-        0u32,
-        false,
-        0u32,
         10u32,
+        false,
         20u32,
         @lifecycle_domains[..],
         @referent_types[..],
@@ -1312,15 +1307,9 @@ public machine test_machine_access_semantics_and_proof_twins(
         2u64,
         3u64,
         |access_lifecycles|::OP_VIEW,
-        false,
-        false,
-        0u32,
         1u32,
-        false,
-        0u32,
-        false,
-        0u32,
         10u32,
+        false,
         20u32,
         @lifecycle_domains[..],
         @referent_types[..],
@@ -1350,15 +1339,9 @@ public machine test_machine_access_semantics_and_proof_twins(
         2u64,
         3u64,
         |access_lifecycles|::OP_VIEW,
-        false,
-        false,
-        0u32,
         1u32,
-        false,
-        0u32,
-        false,
-        0u32,
         10u32,
+        false,
         20u32,
         @lifecycle_domains[..],
         @referent_types[..],
@@ -1388,15 +1371,9 @@ public machine test_machine_access_semantics_and_proof_twins(
         2u64,
         3u64,
         |access_lifecycles|::OP_VIEW,
-        false,
-        false,
-        0u32,
         1u32,
-        false,
-        0u32,
-        false,
-        0u32,
         10u32,
+        false,
         20u32,
         @lifecycle_domains[..],
         @referent_types[..],
@@ -1426,15 +1403,9 @@ public machine test_machine_access_semantics_and_proof_twins(
         2u64,
         3u64,
         |access_lifecycles|::OP_VIEW,
-        false,
-        false,
-        0u32,
         1u32,
-        false,
-        0u32,
-        false,
-        0u32,
         10u32,
+        false,
         20u32,
         @lifecycle_domains[..],
         @referent_types[..],
@@ -1464,15 +1435,9 @@ public machine test_machine_access_semantics_and_proof_twins(
         2u64,
         3u64,
         |access_lifecycles|::OP_VIEW,
-        false,
-        false,
-        0u32,
         1u32,
-        false,
-        0u32,
-        false,
-        0u32,
         10u32,
+        false,
         20u32,
         @lifecycle_domains[..],
         @referent_types[..],
@@ -1483,7 +1448,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         @valid_quals[..]
     )) == |refusals|::REFUSAL_PLACEMENT);
 
-    // Negative twin 6: invalid storage lifecycle role (OP_VIEW cannot be run owner).
+    // Negative twin 6: the domain matches storage but not the region field.
     require_true(aspect_refusal_code(|aspects|::verify_machine_access_and_semantics(
         @rank_values[..],
         @block_ranks[..],
@@ -1502,15 +1467,9 @@ public machine test_machine_access_semantics_and_proof_twins(
         2u64,
         3u64,
         |access_lifecycles|::OP_VIEW,
-        true,
-        false,
-        0u32,
         1u32,
-        false,
-        0u32,
-        false,
-        0u32,
         10u32,
+        true,
         20u32,
         @lifecycle_domains[..],
         @referent_types[..],
@@ -1540,15 +1499,9 @@ public machine test_machine_access_semantics_and_proof_twins(
         2u64,
         3u64,
         |access_lifecycles|::OP_VIEW,
-        false,
-        false,
-        0u32,
         1u32,
-        false,
-        0u32,
-        false,
-        0u32,
         10u32,
+        false,
         20u32,
         @lifecycle_domains[..],
         @referent_types[..],
@@ -1708,7 +1661,8 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
         }
     );
 
-    mutable body: |scalar_body|::ScalarBodyResult = buffers.workspace.state.inspection.summary.machines[0].body;
+    let loaded: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(@buffers.workspace.state.inspection.summary, 0);
+    mutable body: |scalar_body|::ScalarBodyResult = loaded.body;
     body.entry_block = 66;
     require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_MISSING_ENTRY);
     body.entry_block = 1;

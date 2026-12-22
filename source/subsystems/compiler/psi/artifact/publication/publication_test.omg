@@ -23,8 +23,8 @@ public data PublicationTestBufs {
     pub_b: |pe|::PublishedEntryMetadata;
     writer: |rw|::RecordWriter;
     reader: |rr|::RecordReader;
-    wire_a: [u8; 65536];
-    wire_b: [u8; 65536];
+    wire_a: [u8; |mp|::PROV_MAX_MACHINES * 64u64];
+    wire_b: [u8; |mp|::PROV_MAX_MACHINES * 64u64];
 }
 
 public trait PublicationTests {
@@ -93,16 +93,32 @@ public machine test_provenance_replay(
 )
     satisfies PublicationTests::run
     crashes? Trap {
+    check_replay(bufs, 1025, |rlim|::REC_OK);
+}
+
+// The native program-size group exercises the complete overflow case.
+// The streaming replay must preserve rows that cannot fit in a directory.
+public machine check_provenance_overflow()
+    crashes? Trap {
+    mutable bufs: PublicationTestBufs;
+    check_replay(@mutable bufs, |mp|::PROV_MAX_MACHINES + 1, |rlim|::REC_ERR_BUFFER_CAP);
+}
+
+machine check_replay(
+    bufs: @mutable PublicationTestBufs,
+    count: u64,
+    expected_read: u8
+)
+    crashes? Trap {
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
-    let overflow: u64 = |mp|::PROV_MAX_MACHINES + 1;
     |rw|::rw_init(@mutable bufs.writer, limits);
-    require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], overflow).code == |rlim|::REC_OK);
-    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], overflow, false));
-    require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], overflow).code == |rlim|::REC_OK);
-    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], overflow, true));
+    require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], count).code == |rlim|::REC_OK);
+    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], count, 1, false));
+    require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], count).code == |rlim|::REC_OK);
+    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], count, 1, true));
     let length: u64 = bufs.writer.pos;
     require_true(|rr|::rr_init(@mutable bufs.reader, length, limits).code == |rlim|::REC_OK);
-    require_true(|mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[..], @mutable bufs.prov_a).code == |rlim|::REC_ERR_BUFFER_CAP);
+    require_true(|mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[..], @mutable bufs.prov_a).code == expected_read);
     require_true(|rr|::rr_init(@mutable bufs.reader, length, limits).code == |rlim|::REC_OK);
     |rw|::rw_init(@mutable bufs.writer, limits);
     require_true(|mp|::prov_replay(@mutable bufs.reader, @bufs.wire_a[..], @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
@@ -112,16 +128,17 @@ public machine test_provenance_replay(
         writer: @mutable |rw|::RecordWriter,
         bytes: @mutable [u8],
         remaining: u64,
+        id: u64,
         callers: bool8
     ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            |rw|::rw_write_nonzero_u64(writer, bytes, |mp|::PROV_MAX_MACHINES + 2 -% remaining).code != |rlim|::REC_OK -> false,
+            |rw|::rw_write_nonzero_u64(writer, bytes, id).code != |rlim|::REC_OK -> false,
             callers && |rw|::rw_write_nonzero_u64(writer, bytes, 1).code != |rlim|::REC_OK -> false,
             !callers && |rw|::rw_write_str(writer, bytes, "run").code != |rlim|::REC_OK -> false,
             !callers && |rw|::rw_write_u8(writer, bytes, 0).code != |rlim|::REC_OK -> false,
-            _ -> write_rows(writer, bytes, remaining - 1, callers)
+            _ -> write_rows(writer, bytes, remaining - 1, id +| 1, callers)
         }
     }
 
@@ -290,6 +307,33 @@ public machine test_machine_provenance_root_attribution_and_wire(
     require_true(bufs.prov_c.machine_count == bufs.prov_b.machine_count && bufs.prov_c.caller_count == bufs.prov_b.caller_count);
     let rt3: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_c, 3u64);
     require_true(rt3.found && rt3.machine == 1u64 && rt3.has_span && rt3.span.span.end == 42u64);
+}
+
+// Reuse both indexes with a different root and fewer edges. A sparse ID
+// takes the fallback path and a repeated edge must keep the first caller.
+public machine test_interleaved_edges_and_sparse_ids(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap {
+    let sparse: u64 = |mp|::PROV_MAX_MACHINES + 1;
+    let edges: [|mp|::BehaviorEdge; 5] = [
+        |mp|::BehaviorEdge { machine: 1, kind: |mp|::EDGE_DIRECT, target: sparse },
+        |mp|::BehaviorEdge { machine: sparse, kind: |mp|::EDGE_DIRECT, target: 3 },
+        |mp|::BehaviorEdge { machine: 1, kind: |mp|::EDGE_DIRECT, target: 2 },
+        |mp|::BehaviorEdge { machine: 2, kind: |mp|::EDGE_DIRECT, target: 3 },
+        |mp|::BehaviorEdge { machine: 3, kind: |mp|::EDGE_DIRECT, target: sparse }
+    ];
+    mutable none: [|mp|::ProviderCandidateEdge; 1];
+    mutable span: |st|::SourceSpan;
+    |mp|::prov_init(@mutable bufs.prov_a);
+    require_true(|mp|::prov_for_root(@bufs.prov_a, @edges[..], @none[..0], 1, false, "", false, span, @mutable bufs.bfs, @mutable bufs.prov_b));
+    require_true(bufs.prov_b.caller_count == 3);
+    require_true(bufs.prov_b.callers[0].machine == 2 && bufs.prov_b.callers[0].caller == 1);
+    require_true(bufs.prov_b.callers[1].machine == 3 && bufs.prov_b.callers[1].caller == sparse);
+    require_true(bufs.prov_b.callers[2].machine == sparse && bufs.prov_b.callers[2].caller == 1);
+    require_true(|mp|::prov_for_root(@bufs.prov_a, @edges[3..4], @none[..0], 2, false, "", false, span, @mutable bufs.bfs, @mutable bufs.prov_b));
+    require_true(bufs.prov_b.caller_count == 1 && bufs.prov_b.callers[0].machine == 3 && bufs.prov_b.callers[0].caller == 2);
 }
 
 public machine test_published_entry_wire_and_validation(

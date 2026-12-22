@@ -4,6 +4,9 @@
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
+use inspection/retained_layouts.omg as retained;
+use publication/identity_table.omg;
 use inspection/scalar_inspection.omg as inspection;
 use inspection/call_components.omg as components;
 use publication/canonical_publish.omg as canon;
@@ -12,7 +15,7 @@ use publication/closed_module.omg as closed;
 public data CallChainBufs {
     input: |canon|::CanonicalPublishInput;
     scratch: |canon|::CanonicalPublishScratch;
-    artifact: [u8; 2097152];
+    artifact: [u8; |canon|::CANONICAL_MAX_MACHINES * 2048u64];
     parameters: [|scalar|::ScalarValue; 16];
     operations: [|scalar|::ScalarOperation; |canon|::CANONICAL_MAX_MACHINES];
     arguments: [u64; 16];
@@ -53,7 +56,7 @@ machine call_chain(
     count: u64,
     back: u64
 )
-    requires count > 0 && count <= 9999
+    requires count > 0 && count <= 99999
     crashes? Trap {
     |canon|::reset_publish_input(input);
     check(count <= input.machines.length && count <= input.blocks.rows.length && count <= input.ops.length);
@@ -69,7 +72,7 @@ machine call_chain(
         back: u64,
         remaining: u64
     )
-        requires remaining <= 9999
+        requires remaining <= 99999
         terminates by remaining
         crashes? Trap {
         transition {
@@ -79,11 +82,12 @@ machine call_chain(
             },
             _ -> {
                 let index: u64 = remaining - 1;
-                mutable name: [u8; 11] = "root::f0000";
-                name[7] = (48 + index / 1000) as u8;
-                name[8] = (48 + index / 100 % 10) as u8;
-                name[9] = (48 + index / 10 % 10) as u8;
-                name[10] = (48 + index % 10) as u8;
+                mutable name: [u8; 12] = "root::f00000";
+                name[7] = (48 + index / 10000) as u8;
+                name[8] = (48 + index / 1000 % 10) as u8;
+                name[9] = (48 + index / 100 % 10) as u8;
+                name[10] = (48 + index / 10 % 10) as u8;
+                name[11] = (48 + index % 10) as u8;
                 let start: u64 = |canon|::push_name_bytes(input, @name[..]);
                 let value: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(64) };
                 let callee: u64 = match remaining == count {
@@ -97,7 +101,7 @@ machine call_chain(
                     promises: |canon|::ScalarPromises { termination: back == 0, .. },
                     id: remaining,
                     name_start: start,
-                    name_len: 11,
+                    name_len: name.length,
                     first_block: index,
                     block_count: 1,
                     entry_block: 1,
@@ -153,7 +157,7 @@ public machine check_groups(
     count: u64,
     back: u64
 )
-    requires count > 0 && count <= 9999
+    requires count > 0 && count <= 99999
     crashes? Trap {
     call_chain(@mutable bufs.input, count, back);
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
@@ -217,6 +221,76 @@ public machine test_call_cycles_keep_their_exact_members(
     check_groups(bufs, 3, 3);
     check_groups(bufs, 3, 2);
     check_groups(bufs, 3, 1);
+}
+
+// Reuse a slot in another bucket, then revisit the original bucket.
+// "bA" and "af" collide under the base-37 hash.
+public machine test_identity_heads_follow_the_current_publication(
+    bufs: @mutable CallChainBufs
+)
+    satisfies CallComponentTests::run
+    crashes? Trap {
+    bufs.scratch.identity_count = 0;
+    bufs.scratch.identity_text_len = 0;
+    check(|identity_table|::intern_identity(@mutable bufs.scratch, "bA") == 1);
+    bufs.scratch.identity_count = 0;
+    bufs.scratch.identity_text_len = 0;
+    check(|identity_table|::intern_identity(@mutable bufs.scratch, "cA") == 1);
+    check(|identity_table|::intern_identity(@mutable bufs.scratch, "bA") == 2);
+    check(bufs.scratch.identity_links[1].previous == 0);
+    check(|identity_table|::intern_identity(@mutable bufs.scratch, "af") == 3);
+    check(bufs.scratch.identity_links[2].previous == 2);
+    check(|identity_table|::intern_identity(@mutable bufs.scratch, "bA") == 2);
+}
+
+public machine test_retained_layouts_keep_machine_local_indices(
+    bufs: @mutable CallChainBufs
+)
+    satisfies CallComponentTests::run
+    crashes? Trap {
+    mutable tables: |retained|::Tables;
+    mutable first: |retained|::Span;
+    mutable second: |retained|::Span;
+    mutable clauses: |retained|::Clauses;
+    mutable layout: |scalar|::FieldLayout;
+    mutable predicates: |conditions|::Conditions;
+    |retained|::reset(@mutable tables);
+    layout.place_count = 2;
+    layout.first[1] = 1;
+    layout.frame_required[1] = true;
+    layout.byte_views.words[0] = 2;
+    layout.array_elements[1].width = 8;
+    layout.field_count = 1;
+    layout.field_keys[0].element = 3;
+    layout.fields[0].width = 16;
+    layout.element_sources[0] = 2;
+    layout.domains.count = 1;
+    layout.domains.rows[0].prefix = 7;
+    predicates.count = 1;
+    predicates.rows[0].relation = 2;
+    check(|retained|::retain(@mutable tables, @layout, @mutable first));
+    check(|retained|::retain_clauses(@mutable tables, @predicates, @mutable clauses));
+    layout.field_keys[0].element = 4;
+    layout.frame_required[1] = false;
+    layout.domains.count = 0;
+    check(|retained|::retain(@mutable tables, @layout, @mutable second));
+    check(second.first_place == 2 && second.first_field == 1 && second.first_domain == 1);
+    mutable restored: |scalar|::FieldLayout;
+    check(|retained|::restore(@tables, @first, @mutable restored));
+    check(restored.first[1] == 1 && restored.frame_required[1] && restored.byte_views.words[0] == 2);
+    check(restored.array_elements[1].width == 8 && restored.fields[0].width == 16);
+    check(restored.field_keys[0].element == 3 && restored.element_sources[0] == 2);
+    check(restored.domains.count == 1 && restored.domains.rows[0].prefix == 7);
+    check(|retained|::restore(@tables, @second, @mutable restored));
+    check(!restored.frame_required[1] && restored.field_keys[0].element == 4 && restored.domains.count == 0);
+    predicates.rows[0].relation = 0;
+    check(|retained|::restore_clauses(@tables, clauses, @mutable predicates));
+    check(predicates.count == 1 && predicates.rows[0].relation == 2);
+    tables.field_count = 1;
+    check(!|retained|::restore(@tables, @second, @mutable restored));
+    |retained|::reset(@mutable tables);
+    check(!|retained|::restore(@tables, @first, @mutable restored));
+    check(!|retained|::restore_clauses(@tables, clauses, @mutable predicates));
 }
 
 // A full table is a capacity refusal. A malformed row is not.

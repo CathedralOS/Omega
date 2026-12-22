@@ -1387,6 +1387,7 @@ public machine test_dense_and_sparse_wire_lookups()
 public machine test_scalar_entry_closure()
     satisfies PsiArtifactWireTests::run
     crashes? Trap {
+    let edges: [u64; 0] = [];
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable machines: [|catalog|::MachineEntryRow; 4];
     mutable descriptors: [|ccat|::MachineDescriptorRow; 1];
@@ -1422,22 +1423,22 @@ public machine test_scalar_entry_closure()
         |prefix|::IdentitySlot { start: 3, end: 1 },
         |prefix|::IdentitySlot { start: 4, end: 1 }
     ];
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 0, @evidence[..0], @checked[..0], @machines[..], @descriptors[..0]));
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 5, @evidence[..0], @checked[..0], @machines[..], @descriptors[..0]));
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @descriptors[..0]));
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..0], @machines[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 0, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 5, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
     checked[1].site.operation = 24;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..], @machines[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..], @machines[..], @edges[..], @descriptors[..0]));
     graph.sites[2].callee = 5;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..0], @checked[..0], @machines[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
     graph.sites[2].callee = 4;
     require_true(graph.count == 4 && graph.rows[1].decl.machine == 2 && graph.rows[3].decl.machine == 4);
     checked[1].psi_operation = 7;
     // Machine 2 needs an argument proof. It can be retained for the
     // body checker as a dependency, but cannot be selected as the root.
     graph.rows[1].entry_requires = true;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..], @machines[..], @descriptors[..0]));
-    require_true(|scalar_scope|::select_closure(@mutable graph, 4, @evidence[..], @checked[..], @machines[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(|scalar_scope|::select_closure(@mutable graph, 4, @evidence[..], @checked[..], @machines[..], @edges[..], @descriptors[..0]));
     require_true(graph.count == 2 && graph.obligation_owner_count == 0 && graph.has_entry_requirements);
     require_true(graph.rows[0].entry_requires && !graph.rows[1].entry_requires);
     require_true(|scalar_scope|::machine_index(@graph, 2) == 0);
@@ -1475,22 +1476,24 @@ public machine test_selection_keeps_only_live_descriptor_targets()
 
     // Entry 1 selects descriptor 65. Its target 4 calls 2, which
     // selects 4 again. Only the unreachable owner 3 selects 3.
-    machines[0].body.selected.limit = 65;
-    machines[0].body.selected.words[1] = 1;
-    machines[1].body.selected = machines[0].body.selected;
-    machines[2].body.selected.limit = 1;
-    machines[2].body.selected.words[0] = 1;
+    let edges: [u64; 4] = [65, 65, 65, 1];
+    machines[0].body.selected.end = 2;
+    machines[1].body.selected.start = 2;
+    machines[1].body.selected.end = 3;
+    machines[2].body.selected.start = 3;
+    machines[2].body.selected.end = 4;
     descriptors[0].descriptor_id = 1;
     descriptors[0].machine_id = 3;
     descriptors[64].descriptor_id = 65;
     descriptors[64].machine_id = 4;
     graph.rows[3].call_count = 1;
     graph.sites[0].callee = 2;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @descriptors[..64]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..64]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @edges[..2], @descriptors[..]));
     descriptors[64].machine_id = 5;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @descriptors[..]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..]));
     descriptors[64].machine_id = 4;
-    require_true(|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @descriptors[..]));
+    require_true(|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..]));
     require_true(graph.count == 3 && graph.call_count == 1);
     require_true(|scalar_scope|::machine_index(@graph, 2) == 1 && |scalar_scope|::machine_index(@graph, 4) == 2);
     require_true(|scalar_scope|::machine_index(@graph, 3) == graph.count);
@@ -1499,6 +1502,7 @@ public machine test_selection_keeps_only_live_descriptor_targets()
 public machine test_scalar_closure_preserves_high_catalog_ids()
     satisfies PsiArtifactWireTests::run
     crashes? Trap {
+    let edges: [u64; 0] = [];
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable machines: [|catalog|::MachineEntryRow; 512];
     mutable descriptors: [|ccat|::MachineDescriptorRow; 1];
@@ -1524,11 +1528,11 @@ public machine test_scalar_closure_preserves_high_catalog_ids()
         |prefix|::IdentitySlot { start: 511, end: 1 },
         |prefix|::IdentitySlot { start: 129, end: 1 }
     ];
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..], @checked[..0], @machines[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
     graph.sites[1].callee = 513;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..0], @checked[..0], @machines[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
     graph.sites[1].callee = 129;
-    require_true(|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..1], @checked[..0], @machines[..], @descriptors[..0]));
+    require_true(|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..1], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
     require_true(graph.count == 2 && graph.obligation_owner_count == 1);
     require_true(|scalar_scope|::machine_index(@graph, 129) == 0);
     require_true(|scalar_scope|::machine_index(@graph, 512) == 1);

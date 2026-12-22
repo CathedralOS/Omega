@@ -1,3 +1,4 @@
+use publication/canonical_publish.omg as canon;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
 use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
@@ -28,7 +29,18 @@ use inspection/module_inspection.omg as mod_insp;
 use inspection/module_psi_report.omg as report;
 use publication/closed_module.omg as closed;
 
+use inspection/retained_layouts.omg as retained;
+
 public data MachineSummary [copy] {
+    recursive_group: u64;
+    callable_parameter: u64;
+    id: u64;
+    body: |retained|::Body;
+    first_parameter: u64;
+    first_operation: u64;
+}
+
+public data LoadedMachine [copy] {
     recursive_group: u64;
     callable_parameter: u64;
     id: u64;
@@ -44,6 +56,33 @@ public data ScalarProgram {
     contract: |providers|::ProgramEntryContractRow;
     count: u64;
     machines: [MachineSummary; |catalog|::MAX_MACHINES];
+    layouts: |retained|::Tables;
+}
+
+public machine load_machine(
+    program: @ScalarProgram,
+    index: u64
+) -> LoadedMachine {
+    mutable layout: |scalar|::FieldLayout;
+    mutable requirements: |conditions|::Conditions;
+    mutable exits: |conditions|::Conditions;
+    transition {
+        index >= program.count || index >= program.machines.length -> LoadedMachine { .. },
+        !|retained|::restore_clauses(@program.layouts, program.machines[index].body.requirements, @mutable requirements) -> LoadedMachine { .. },
+        !|retained|::restore_clauses(@program.layouts, program.machines[index].body.result_bound.exit_conditions, @mutable exits) -> LoadedMachine { .. },
+        !|retained|::restore(@program.layouts, @program.machines[index].body.layout, @mutable layout) -> LoadedMachine { .. },
+        _ -> {
+            let row: MachineSummary = program.machines[index];
+            LoadedMachine {
+                recursive_group: row.recursive_group,
+                callable_parameter: row.callable_parameter,
+                id: row.id,
+                body: |retained|::expand_body(@row.body, layout, requirements, exits),
+                first_parameter: row.first_parameter,
+                first_operation: row.first_operation
+            }
+        }
+    }
 }
 
 public data Inspection {
@@ -121,7 +160,7 @@ public data InspectionStatus {
 // A hosted project lends this storage to one inspection at a time.
 // Each table is read only over the prefix produced by this decode.
 public data InspectionWorkspace {
-    declaration_scratch: [u8; 65536];
+    declaration_scratch: [u8; |canon|::CANONICAL_MAX_META_BYTES];
     metadata: |publication|::PublishedEntryMetadata;
     goals: [|evidence|::GoalLink; 8192];
     tables: |catalog|::ModuleCatalogTables;
@@ -287,6 +326,7 @@ machine close_scalar(
             scratch.summary.entry = module.entry;
             scratch.summary.contract = contract;
             scratch.summary.count = scratch.graph.count;
+            |retained|::reset(@mutable scratch.summary.layouts);
             mutable links: CallLinks = CallLinks { .. };
             transition {
                 // A missing root is itself a non-neutral row. Preserve the
@@ -351,6 +391,9 @@ machine bodies(
         machine_index == graph.count -> true,
         machine_index >= graph.rows.length || machine_index >= summary.machines.length || first_parameter > pc || first_operation > oc -> false,
         _ -> {
+            mutable span: |retained|::Span;
+            mutable requirements: |retained|::Clauses;
+            mutable exits: |retained|::Clauses;
             let machine_row: |scope|::GraphMachine = graph.rows[machine_index];
             let owner: u64 = (machine_row.decl.machine);
             let first: u64 = machine_row.first_call;
@@ -403,12 +446,15 @@ machine bodies(
                         arrival_only && !declared_invariant && !body.has_runtime_arrival -> false,
                         declared_invariant && !|scalar|::proves_dispatch_arrival(bytes, invariants, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
                             false,
+                        !|retained|::retain_clauses(@mutable summary.layouts, @body.requirements, @mutable requirements) -> false,
+                        !|retained|::retain_clauses(@mutable summary.layouts, @body.result_bound.exit_conditions, @mutable exits) -> false,
+                        !|retained|::retain(@mutable summary.layouts, @body.layout, @mutable span) -> false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
                                 recursive_group: 0,
                                 id: owner,
                                 callable_parameter: machine_row.decl.invoked_parameter,
-                                body: body,
+                                body: |retained|::compact_body(@body, span, requirements, exits),
                                 first_parameter: first_parameter,
                                 first_operation: first_operation
                             };
@@ -597,10 +643,10 @@ machine linked(
         machine_index == graph.count -> true,
         machine_index >= summary.machines.length -> false,
         _ -> {
-            let row: MachineSummary = summary.machines[machine_index];
-            transition (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= ops.length && row.body.operation_count <= ops.length - row.first_operation
-                    && row.first_parameter <= params.length && row.body.parameter_count <= params.length - row.first_parameter && (row.body.tail_count == 0
-                    || linked_heads(graph, links, summary, params, machine_index, row.body.block_count)) && check_calls(
+            let row: LoadedMachine = load_machine(summary, machine_index);
+            transition row.body.ok && (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= ops.length
+                    && row.body.operation_count <= ops.length - row.first_operation && row.first_parameter <= params.length && row.body.parameter_count <= params.length - row.first_parameter
+                    && (row.body.tail_count == 0 || linked_heads(graph, links, summary, params, machine_index, row.body.block_count)) && check_calls(
                     bytes,
                     graph,
                     links,
@@ -682,7 +728,7 @@ machine check_calls(
     caller_params: @[|scalar|::ScalarValue],
     caller_ops: @mutable [|scalar|::ScalarOperation],
     arguments: @[u64],
-    caller: MachineSummary,
+    caller: LoadedMachine,
     origins: |inputs|::Origins,
     operation_index: u64,
     ordinal: u64
@@ -758,12 +804,13 @@ machine check_calls(
                     transition {
                         target >= graph.count || target >= summary.machines.length -> false,
                         _ -> {
-                            let callee: MachineSummary = summary.machines[target];
+                            let callee: LoadedMachine = load_machine(summary, target);
                             let recursive: bool8 = |components|::calls_back(@links.components, source, target);
                             let row: |scope|::GraphMachine = graph.rows[source];
                             let site: u64 = row.first_call +| ordinal;
                             let covered: bool8 = !runtime && ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
-                            transition (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length && |scalar|::call_at(
+                            transition callee.body.ok && (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length
+                                    && |scalar|::call_at(
                                     bytes,
                                     caller.body,
                                     callee.body,
@@ -838,7 +885,7 @@ machine check_calls(
 machine link_result(
     op: |scalar|::ScalarOperation,
     recursive: bool8,
-    callee: @MachineSummary,
+    callee: @LoadedMachine,
     blocks: @|scalar|::ScalarBlocks,
     caller: @|scalar|::ScalarBodyResult,
     params: @[|scalar|::ScalarValue],
@@ -924,16 +971,16 @@ machine call_rows(
         index >= |catalog|::MAX_MACHINES || index >= summary.machines.length -> false,
         _ -> {
             let row: |scope|::GraphMachine = graph.rows[index];
-            let body: |scalar|::ScalarBodyResult = summary.machines[index].body;
+            let row_body: MachineSummary = summary.machines[index];
             let first: u64 = summary.machines[index].first_operation;
-            transition first <= ops.length && body.operation_count <= ops.length - first && (body.tail_count == 0 || folded(
+            transition first <= ops.length && row_body.body.operation_count <= ops.length - first && (row_body.body.tail_count == 0 || folded(
                     graph,
                     @links.heads[..],
                     @mutable links.folded_by[..],
                     index + 1,
-                    body.first_block,
-                    body.block_count
-                )) && calls(graph, links.formals[index], @row, @mutable ops[first..first + body.operation_count], descriptors, 0, 0) {
+                    row_body.body.first_block,
+                    row_body.body.block_count
+                )) && calls(graph, links.formals[index], @row, @mutable ops[first..first + row_body.body.operation_count], descriptors, 0, 0) {
                 true -> call_rows(graph, summary, links, ops, descriptors, index + 1),
                 _ -> false
             }
