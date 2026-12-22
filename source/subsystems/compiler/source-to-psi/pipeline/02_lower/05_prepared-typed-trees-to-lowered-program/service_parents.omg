@@ -109,7 +109,7 @@ machine add_calls(
         n > insts.length -> false,
         insts[n - 1].op != |ir|::OP_BOUNDARY_CALL -> add_calls(graph, typed, insts, n - 1),
         !add_requirement(graph, typed, insts[n - 1].selection as u64) -> false,
-        !add(graph, call_owner(typed, insts[n - 1].arg_a as u64)) -> false,
+        !add_call_owner(graph, typed, insts[n - 1].arg_a as u64) -> false,
         _ -> add_calls(graph, typed, insts, n - 1)
     }
 }
@@ -134,19 +134,21 @@ machine add_requirement(
     }
 }
 
-machine call_owner(
+machine add_call_owner(
+    graph: @mutable Graph,
     typed: @|types|::TypedSyntaxSideTable,
-    id: u64
-) -> u64 {
-    let index: u64 = id -| 1;
+    application_id: u64
+) -> bool8 {
+    let index: u64 = application_id -| 1;
     transition {
-        id == 0 || id > typed.boundary_count as u64 || index >= typed.boundary_applications.length -> 0,
+        application_id == 0 || application_id > typed.boundary_count as u64 || index >= typed.boundary_applications.length -> false,
         _ -> {
-            let member: u64 = typed.boundary_applications[index].symbol as u64;
-            let slot: u64 = member -| 1;
+            let member: u32 = typed.boundary_applications[index].symbol;
+            let slot: u64 = (member as u64) -| 1;
             transition {
-                member == 0 || slot >= typed.boundary_owner.length -> 0,
-                _ -> typed.boundary_owner[slot] as u64
+                member == 0u32 || slot >= typed.boundary_owner.length -> false,
+                typed.boundary_owner[slot] == 0u32 -> |types|::sealed_run_kind(typed, member) != |types|::SEALED_RUN_NONE,
+                _ -> add(graph, typed.boundary_owner[slot] as u64)
             }
         }
     }

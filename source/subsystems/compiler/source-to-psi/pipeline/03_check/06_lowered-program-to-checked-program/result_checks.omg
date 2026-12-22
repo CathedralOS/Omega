@@ -313,6 +313,196 @@ machine find_result_lower_bound(
     }
 }
 
+// Lift a strictly positive (`minimum >= 1`) immutable local using its unique
+// initializer `OP_CALL`'s `ResultLowerBound` (`result == 0 || result >= K` or
+// `result == 0 || result >= param`). Multiple stores fail closed.
+machine apply_nonzero_result_lower_bound(
+    program: @|lpir|::LoweredProgram,
+    machine_idx: u32,
+    local_id: u32,
+    fact: |cverdict|::Interval,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> |cverdict|::Interval {
+    let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+    let local_slot: u64 = (local_id as u64) -| 1u64;
+    transition program.result_lower_bound_count == 0u64 || !fact.known || fact.minimum < 1i128 || machine_idx == 0u32 || machine_slot >= program.machines.length
+            || local_id == 0u32 || local_slot >= program.locals.length || program.locals[local_slot].is_mutable {
+        true -> fact,
+        false -> {
+            let init_value: u32 = unique_local_store_value(program, program.machines[machine_slot], local_id);
+            lift_from_call_bound(program, init_value, fact, verdict)
+        }
+    }
+}
+
+data StoreSearch [copy] {
+    found_value: u32;
+    ambiguous: bool8;
+}
+
+machine unique_local_store_value(
+    program: @|lpir|::LoweredProgram,
+    machine_row: |lpir|::LoweredMachine,
+    local_id: u32
+) -> u32 {
+    let start_block: u64 = machine_row.block_start as u64;
+    let block_count: u64 = machine_row.block_count as u64;
+    transition start_block > program.blocks.length || block_count > program.blocks.length - start_block {
+        true -> 0u32,
+        false -> {
+            let search: StoreSearch = scan_blocks_for_store(program, local_id, start_block, start_block + block_count, StoreSearch { .. });
+            match search.ambiguous {
+                true -> 0u32,
+                false -> search.found_value
+            }
+        }
+    }
+}
+
+machine scan_blocks_for_store(
+    program: @|lpir|::LoweredProgram,
+    local_id: u32,
+    block_index: u64,
+    block_end: u64,
+    state: StoreSearch
+) -> StoreSearch
+    requires block_index <= block_end && block_end <= program.
+    blocks.length
+    terminates by block_end - block_index {
+    transition block_index == block_end || state.ambiguous {
+        true -> state,
+        false -> {
+            let block_row: |lpir|::LoweredBlock = program.blocks[block_index];
+            let inst_start: u64 = block_row.inst_start as u64;
+            let inst_count: u64 = block_row.inst_count as u64;
+            transition inst_start > program.insts.length || inst_count > program.insts.length - inst_start {
+                true -> StoreSearch { found_value: 0u32, ambiguous: true },
+                false -> {
+                    let next_state: StoreSearch = scan_insts_for_store(program, local_id, inst_start, inst_start + inst_count, state);
+                    scan_blocks_for_store(program, local_id, block_index + 1u64, block_end, next_state)
+                }
+            }
+        }
+    }
+}
+
+machine scan_insts_for_store(
+    program: @|lpir|::LoweredProgram,
+    local_id: u32,
+    inst_index: u64,
+    inst_end: u64,
+    state: StoreSearch
+) -> StoreSearch
+    requires inst_index <= inst_end && inst_end <= program.insts.length
+    terminates by inst_end - inst_index {
+    transition inst_index == inst_end || state.ambiguous {
+        true -> state,
+        false -> {
+            let row: |lpir|::LoweredInst = program.insts[inst_index];
+            let next_state: StoreSearch = match row.op == |lpir|::OP_STORE_LOCAL && row.arg_a == local_id {
+                false -> state,
+                true ->
+                    match state.found_value == 0u32 && row.arg_b != 0u32 {
+                        true -> StoreSearch { found_value: row.arg_b, ambiguous: false },
+                        false -> StoreSearch { found_value: 0u32, ambiguous: true }
+                    }
+            };
+            scan_insts_for_store(program, local_id, inst_index + 1u64, inst_end, next_state)
+        }
+    }
+}
+
+machine lift_from_call_bound(
+    program: @|lpir|::LoweredProgram,
+    call_value: u32,
+    fact: |cverdict|::Interval,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> |cverdict|::Interval {
+    let call_slot: u64 = (call_value as u64) -| 1u64;
+    transition call_value == 0u32 || call_slot >= program.insts.length || program.insts[call_slot].op != |lpir|::OP_CALL {
+        true -> fact,
+        false -> {
+            let call_inst: |lpir|::LoweredInst = program.insts[call_slot];
+            let callee_id: u32 = |lpir|::find_machine_by_spec(program, call_inst.arg_a);
+            let callee_slot: u64 = (callee_id as u64) -| 1u64;
+            transition callee_id == 0u32 || callee_slot >= program.machines.length || callee_slot >= program.residual_ensures.length || program.residual_ensures[callee_slot] {
+                true -> fact,
+                false -> apply_callee_lower_bound(program, callee_slot, call_inst, fact, verdict)
+            }
+        }
+    }
+}
+
+machine apply_callee_lower_bound(
+    program: @|lpir|::LoweredProgram,
+    callee_slot: u64,
+    call_inst: |lpir|::LoweredInst,
+    fact: |cverdict|::Interval,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> |cverdict|::Interval
+    requires callee_slot < program.machines.length {
+    let bound_limit: u64 = match program.result_lower_bound_count <= |lpir|::MAX_RESULT_LOWER_BOUNDS {
+        true -> program.result_lower_bound_count,
+        false -> |lpir|::MAX_RESULT_LOWER_BOUNDS
+    };
+    let bound_index: u64 = find_result_lower_bound(program, callee_slot, 0u64, bound_limit);
+    transition bound_index >= bound_limit || bound_index >= program.result_lower_bounds.length {
+        true -> fact,
+        false -> {
+            let bound: |lpir|::ResultLowerBound = program.result_lower_bounds[bound_index];
+            let const_min: i128 = match bound.has_zero_or_const && (bound.zero_or_const_min as i128) > fact.minimum {
+                true -> bound.zero_or_const_min as i128,
+                false -> fact.minimum
+            };
+            let param_min: i128 = match bound.param_local != 0u32 && bound.allow_zero_param {
+                true -> call_bound_param_min(program, program.machines[callee_slot], call_inst, bound.param_local, verdict),
+                false -> 0i128
+            };
+            let lifted_min: i128 = match param_min > const_min {
+                true -> param_min,
+                false -> const_min
+            };
+            match lifted_min <= fact.maximum {
+                true -> |cverdict|::Interval { known: true, minimum: lifted_min, maximum: fact.maximum },
+                false -> fact
+            }
+        }
+    }
+}
+
+machine call_bound_param_min(
+    program: @|lpir|::LoweredProgram,
+    callee: |lpir|::LoweredMachine,
+    call_inst: |lpir|::LoweredInst,
+    param_local: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> i128 {
+    let param_start: u32 = callee.param_start;
+    transition param_local <= param_start || (param_local - param_start - 1u32) >= callee.param_count {
+        true -> 0i128,
+        false -> {
+            let arg_position: u64 = (call_inst.arg_b as u64) + ((param_local - param_start - 1u32) as u64);
+            transition arg_position >= (program.arg_count as u64) || arg_position >= program.args.length {
+                true -> 0i128,
+                false -> {
+                    let arg_value: u64 = program.args[arg_position] as u64;
+                    let arg_slot: u64 = arg_value -| 1u64;
+                    transition arg_value == 0u64 || arg_slot >= verdict.ranges.length {
+                        true -> 0i128,
+                        false -> {
+                            let arg_range: |cverdict|::Interval = verdict.ranges[arg_slot];
+                            match arg_range.known && arg_range.minimum > 0i128 {
+                                true -> arg_range.minimum,
+                                false -> 0i128
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine call_result_lower_param_range(
     program: @|lpir|::LoweredProgram,
     callee: |lpir|::LoweredMachine,
