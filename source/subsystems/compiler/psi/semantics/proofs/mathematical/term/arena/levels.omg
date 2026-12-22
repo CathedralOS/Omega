@@ -913,3 +913,55 @@ public machine instantiate_arguments(
         }
     }
 }
+
+// The block binds u0 .. u(n-1). Compare normalized levels, since
+// max(u0, 0) and max(u0, u0) are also valid instances of u0.
+public machine identity_arguments(
+    nodes: @[LevelNode],
+    len: u32,
+    args: Arguments,
+    arity: u32,
+    visits: @mutable [LevelVisit],
+    params: @mutable [NormalParameter]
+) -> LevelCompareResult {
+    transition {
+        (len as u64) > nodes.length || !valid_arguments(args, len) -> LevelCompareResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
+        args.count != arity -> LevelCompareResult { status: LEVEL_OK, holds: false },
+        _ -> check(nodes, len, args.first, arity, 0, visits, params)
+    }
+
+    machine check(
+        nodes: @[LevelNode],
+        len: u32,
+        row: u32,
+        arity: u32,
+        i: u32,
+        visits: @mutable [LevelVisit],
+        params: @mutable [NormalParameter]
+    ) -> LevelCompareResult
+        requires i <= arity
+        terminates by arity - i {
+        transition {
+            i == arity -> LevelCompareResult { status: LEVEL_OK, holds: true },
+            row >= len || (row as u64) >= nodes.length -> LevelCompareResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
+            _ -> {
+                let n: LevelNode = nodes[row as u64];
+                let matches: LevelCompareResult = match n.tag == LEVEL_PARAMETER {
+                    true -> LevelCompareResult { status: LEVEL_OK, holds: n.payload == i },
+                    false -> {
+                        let form: NormalLevel = normalize_level(nodes, len, row, visits, params);
+                        LevelCompareResult {
+                            status: form.status,
+                            holds: form.status == LEVEL_OK && form.constant == 0 && form.count == 1 && params.length > 0 && params[0].param == i
+                                && params[0].offset == 0
+                        }
+                    }
+                };
+                transition matches.holds {
+                    true -> check(nodes, len, row + 1, arity, i + 1, visits, params),
+                    false -> matches
+                }
+            }
+        }
+    }
+}
