@@ -538,7 +538,7 @@ pub mod test_support {
     ) -> PlannedProduct {
         let (source, evaluated) = returned.complete_activation(Some(inputs)).unwrap();
         source
-            .open_unchecked(evaluated, Some(inputs), false)
+            .open_unchecked(evaluated, Some(inputs), false, true)
             .unwrap()
     }
 

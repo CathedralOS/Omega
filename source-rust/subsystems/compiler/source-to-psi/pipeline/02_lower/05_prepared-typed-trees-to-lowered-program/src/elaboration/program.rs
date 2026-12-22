@@ -1115,7 +1115,7 @@ pub(crate) fn finish_side_table_storage(
     diagnostic: MachineId,
     program: &mut Elaboration,
 ) -> Checked<()> {
-    let parallel = worker_budget::current_workers() > 1;
+    let parallel = worker_budget::current_workers() > 1 && program.module.machines.len() >= 32;
     let carried = references::results::publish(program, &[], parallel)?;
     finish_storage(diagnostic, program, &mut Vec::new(), carried, parallel)?;
     // Use the same local alternatives as the checker. Receivers recompute

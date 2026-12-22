@@ -181,7 +181,7 @@ impl SourceHost<'_, '_> {
         let stage = executed.stage;
         let declared = child.declare_build(stage.returned())?;
         declared.require_dependency()?;
-        let resolved = self.join(child.clone(), stage)?;
+        let resolved = self.join(child.clone(), stage, false)?;
         let settled = resolved.root.settle_dependency(resolved.inputs)?;
         self.settled[index].build = settled;
         self.settled[index].graph = Some(resolved.sources);
@@ -400,13 +400,14 @@ impl SourceHost<'_, '_> {
         self.active_bundled_children.push_frame();
         let live_result = (|| -> Result<_, PackageCommandError> {
             let executed = self.member_or_execute(child, purpose, backing, alias)?;
+            let allow_pre_execute = !executed.pre_executed;
             let child = executed.receiving;
             let stage = executed.stage;
             let required_programs = stage.used_programs();
             let source_requests: Vec<_> = stage.returned().source_requests().cloned().collect();
             let declared = child.declare_build(stage.returned())?;
             declared.require_dependency()?;
-            let resolved = self.join(child.clone(), stage)?;
+            let resolved = self.join(child.clone(), stage, allow_pre_execute)?;
             let settled = resolved.root.settle_dependency(resolved.inputs)?;
             Ok((
                 child,

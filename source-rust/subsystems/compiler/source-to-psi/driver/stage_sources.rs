@@ -231,7 +231,10 @@ impl SourcePreparation {
     }
 
     pub fn fork_catalogue(&self) -> Result<Self, Vec<diagnostics::Diagnostic>> {
-        let forked = self.catalogue()?.fork();
+        let mut guard = self.catalogue()?;
+        guard.admission.freeze_for_fork();
+        let forked = guard.fork();
+        drop(guard);
         Ok(Self {
             catalogue: std::sync::Arc::new(std::sync::Mutex::new(forked)),
             build_catalog: Arc::clone(&self.build_catalog),
