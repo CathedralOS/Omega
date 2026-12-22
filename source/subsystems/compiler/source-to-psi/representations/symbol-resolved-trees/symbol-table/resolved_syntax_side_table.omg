@@ -416,8 +416,8 @@ public data ResolvedSyntaxSideTable {
     symbol_epoch: u16;
     module_is_toolchain: [bool8; MAX_SYMBOLS];
     module_is_foundation: [bool8; MAX_SYMBOLS];
-    // Only the two authenticated ISA catalog tags are present. Zero denotes no ISA.
-    module_isa_file: [u8; MAX_SYMBOLS];
+    // Authenticated intrinsic catalog file of a module. Zero denotes no such file.
+    module_intrinsic_file: [u8; MAX_SYMBOLS];
     // NamePool index of the declaring file. Anonymous scopes stay unnamed
     // for lookup even when their publication has a logical filename.
     module_filename: [u32; MAX_SYMBOLS];
@@ -634,10 +634,47 @@ public machine retain_contract_module(
     let slot: u64 = (module_symbol as u64) -| 1;
     transition {
         slot >= MAX_SYMBOLS -> false,
-        !file_scope(resolved, module_symbol) || resolved.module_isa_file[slot] != 0 -> false,
+        !file_scope(resolved, module_symbol) || isa_module_prefix(resolved, module_symbol).length != 0 -> false,
         _ -> {
             resolved.module_contract[slot] = true;
             true
+        }
+    }
+}
+
+// The module's catalog identity survives page changes. Only bodyless
+// declarations from that module can name a sealed operation.
+public machine installed_intrinsic(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> |sealed|::SealedIntrinsicResult {
+    let missing: |sealed|::SealedIntrinsicResult = |sealed|::SealedIntrinsicResult { .. };
+    let index: u64 = (symbol as u64) -| 1;
+    transition {
+        symbol == 0 || symbol > resolved.symbol_count || index >= MAX_SYMBOLS -> missing,
+        !resolved.installed_machine_header[index] || resolved.symbol_kind[index] != KIND_MACHINE -> missing,
+        _ -> classify(resolved, resolved.symbol_parent[index], resolved.symbol_name[index], missing)
+    }
+
+    machine classify(
+        resolved: @ResolvedSyntaxSideTable,
+        owner: u32,
+        name: u32,
+        missing: |sealed|::SealedIntrinsicResult
+    ) -> |sealed|::SealedIntrinsicResult {
+        let module: u64 = (owner as u64) -| 1;
+        let slot: u64 = (name as u64) -| 1;
+        transition {
+            module >= MAX_SYMBOLS || !file_scope(resolved, owner) || resolved.module_intrinsic_file[module] == 0 -> missing,
+            name == 0 || name > resolved.names.count || slot >= MAX_NAMES -> missing,
+            _ -> {
+                let start: u64 = resolved.names.starts[slot] as u64;
+                let end: u64 = start + (resolved.names.lengths[slot] as u64);
+                transition end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
+                    true -> |sealed|::sealed_intrinsic_classify_bundled(resolved.module_intrinsic_file[module], @resolved.names.bytes[start..end]),
+                    false -> missing
+                }
+            }
         }
     }
 }
@@ -651,8 +688,8 @@ public machine isa_module_prefix(
     let slot: u64 = (module_symbol as u64) -| 1;
     transition {
         !file_scope(resolved, module_symbol) || slot >= MAX_SYMBOLS -> "",
-        resolved.module_isa_file[slot] == |core_files|::BF_CORE_X86_64 -> "x86_64::",
-        resolved.module_isa_file[slot] == |core_files|::BF_CORE_AARCH64 -> "aarch64::",
+        resolved.module_intrinsic_file[slot] == |core_files|::BF_CORE_X86_64 -> "x86_64::",
+        resolved.module_intrinsic_file[slot] == |core_files|::BF_CORE_AARCH64 -> "aarch64::",
         _ -> ""
     }
 }
@@ -2206,7 +2243,7 @@ public machine insert_symbol_raw(
             resolved.provider_aliases[slot] = ProviderAlias { .. };
             resolved.module_is_toolchain[slot] = false;
             resolved.module_is_foundation[slot] = false;
-            resolved.module_isa_file[slot] = 0;
+            resolved.module_intrinsic_file[slot] = 0;
             resolved.module_filename[slot] = 0;
             resolved.module_contract[slot] = false;
             resolved.build_prelude_data[slot] = false;

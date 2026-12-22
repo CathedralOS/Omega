@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolver;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -129,6 +130,9 @@ machine verify_architecture(
     let selected: u32 = bindings[0].type_syms[0];
     check(selected != 0 && selected == bindings[1].root_syms[0] && (selected as u64) <= symbols.symbol_parent.length);
     let slot: u64 = (selected - 1) as u64;
+    let feature: |sealed|::SealedIntrinsicResult = |side|::installed_intrinsic(@symbols, bindings[1].root_syms[1]);
+    check(feature.found && feature.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && feature.intrinsic.sub == |sealed|::CP_CPU_SUPPORTS);
+    check(!|side|::installed_intrinsic(@symbols, selected).found);
     let prefix: @[u8] = |side|::isa_module_prefix(@symbols, symbols.symbol_parent[slot]);
     check(|custody|::text_span_eq(
         |custody|::TextSpan { start: 0, len: prefix.length },
@@ -139,17 +143,17 @@ machine verify_architecture(
     check(!symbols.build_prelude_data[slot] && |side|::isa_module_prefix(@symbols, selected).length == 0);
     mutable other: |custody|::SourceFile = files[2];
     other.has_package_identity = true;
-    check(|foundation|::isa_file(@storage[..limit], other) == 0);
+    check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
     other = files[2];
     other.path.len = end - start - 1;
-    check(|foundation|::isa_file(@storage[..limit], other) == 0);
+    check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
     let initial: u8 = storage[body];
     storage[body] = initial ^ 1u8;
-    check(|foundation|::isa_file(@storage[..limit], files[2]) == 0);
+    check(|foundation|::intrinsic_file(@storage[..limit], files[2]) == 0);
     storage[body] = initial;
     other = files[2];
     other.origin = |custody|::SOURCE_ORIGIN_USER;
-    check(|foundation|::isa_file(@storage[..limit], other) == 0);
+    check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
     // Resolve again in the same tables with user-supplied lookalikes.
     pages[1].file.origin = |custody|::SOURCE_ORIGIN_USER;
     pages[2].file.has_package_identity = true;
@@ -165,6 +169,7 @@ machine verify_architecture(
         @mutable bindings[..],
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::Complete);
+    check(!|side|::installed_intrinsic(@symbols, bindings[1].root_syms[1]).found);
     check(!symbols.build_prelude_data[(config - 1) as u64] && |side|::isa_module_prefix(@symbols, bindings[1].module_scope).length == 0);
 }
 
