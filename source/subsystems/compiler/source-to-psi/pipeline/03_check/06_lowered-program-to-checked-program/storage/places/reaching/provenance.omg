@@ -440,3 +440,168 @@ public machine current_extent(
         true -> !crossed_entries[producer_owner_block]
     }
 }
+
+// ---------------------------------------------------------------------------
+// Provider `call_values` reaching-supply resolution (`walk.rs` lines 456-483,
+// 595-634, 1082-1111): supplies provider postcondition snapshots (such as
+// `[erased]` value-index fields on `Each::borrow_one*` referents) when
+// unmodified, and refuses whenever clobbered by an intervening mutable write.
+// ---------------------------------------------------------------------------
+
+public data CallValueEntry [copy] {
+    place_id: u64;
+    value_id: u64;
+}
+
+public data ProviderBoundaryCheckInput [copy] {
+    observations_mode: u8;
+    has_single_exact_access_formation: bool8;
+    formation_machine_id: u64;
+    current_machine_id: u64;
+    has_interned_place: bool8;
+    interned_place_id: u64;
+}
+
+public data ProviderCallSupplyInput [copy] {
+    observations_mode: u8;
+    asked_kind: u64;
+    has_single_exact_access_formation: bool8;
+    formation_machine_id: u64;
+    current_machine_id: u64;
+    producer_operation_id: u64;
+    producer_block_id: u64;
+    producer_position: u64;
+    query_block_id: u64;
+    query_up_to: u64;
+    has_last_write: bool8;
+    last_write_position: u64;
+    last_write_operation_id: u64;
+    has_interned_place: bool8;
+    interned_place_id: u64;
+    leaf_segment_depth: u64;
+}
+
+public data ProviderCallSupplyResult [copy] {
+    supplied: bool8;
+    supply: |lat|::Supply;
+}
+
+machine lower_bound_call_value(
+    call_values: @[CallValueEntry],
+    min_bound: u64,
+    low_index: u64,
+    high_index: u64,
+    max_bound: u64,
+    target_place: u64
+) -> u64
+    requires min_bound <= low_index
+    requires low_index <= high_index
+    requires high_index <= max_bound
+    requires max_bound <= call_values.length
+    ensures min_bound <= result
+    ensures result <= max_bound
+    terminates by high_index - low_index {
+    match low_index < high_index {
+        false -> low_index,
+        true -> {
+            let mid_index: u64 = low_index + ((high_index - low_index) / 2u64);
+            match call_values[mid_index].place_id < target_place {
+                true -> {
+                    let next_low: u64 = mid_index + 1u64;
+                    match high_index - next_low < high_index - low_index {
+                        true -> lower_bound_call_value(call_values, min_bound, next_low, high_index, max_bound, target_place),
+                        false -> low_index
+                    }
+                },
+                false ->
+                    match mid_index - low_index < high_index - low_index {
+                        true -> lower_bound_call_value(call_values, min_bound, low_index, mid_index, max_bound, target_place),
+                        false -> low_index
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_call_value_slot(
+    call_values: @[CallValueEntry],
+    target_place: u64
+) -> u64 {
+    let candidate_slot: u64 = lower_bound_call_value(call_values, 0u64, 0u64, call_values.length, call_values.length, target_place);
+    match candidate_slot < call_values.length {
+        false -> |lat|::NO_ID,
+        true ->
+            match call_values[candidate_slot].place_id == target_place {
+                true -> candidate_slot,
+                false -> |lat|::NO_ID
+            }
+    }
+}
+
+// 1:1 port of `walk.rs::Storage::has_provider_call_boundary`.
+public machine has_provider_call_boundary(
+    input: ProviderBoundaryCheckInput,
+    call_values: @[CallValueEntry]
+) -> bool8 {
+    let eligible: bool8 = input.observations_mode != |lat|::OBS_NONE && input.has_single_exact_access_formation && input.formation_machine_id == input.current_machine_id
+        && input.has_interned_place;
+    match eligible {
+        false -> false,
+        true -> lookup_call_value_slot(call_values, input.interned_place_id) < call_values.length
+    }
+}
+
+// Mirrors `walk.rs` lines 595-608: prevents short-circuiting provider
+// referent establishment to `Established` when `INIT_NOT_ASKED` and a provider
+// `call_values` boundary exists, so the ordinary walk resolves it (and checks
+// intervening mutable writes).
+public machine should_short_circuit_provider_establishment(
+    established: bool8,
+    initialization_mode: u64,
+    is_provider_referent: bool8,
+    has_provider_boundary: bool8
+) -> bool8 {
+    established && !(initialization_mode == |lat|::INIT_NOT_ASKED && is_provider_referent && has_provider_boundary)
+}
+
+// Mirrors `walk.rs` lines 616-634: prevents short-circuiting a provider
+// referent read to `Unknown` when a `call_values` boundary exists.
+public machine should_short_circuit_provider_unknown(
+    asked_kind: u64,
+    is_provider_referent: bool8,
+    has_provider_boundary: bool8
+) -> bool8 {
+    asked_kind == |lat|::ASKED_CONTENTS && is_provider_referent && !has_provider_boundary
+}
+
+// 1:1 port of `walk.rs` lines 1082-1111: supplies `Supply::Boundary` from the
+// provider's `call_values` only when no intervening mutable write clobbered
+// the location after `producer_position` (or at `producer_position` from a
+// different operation).
+public machine resolve_provider_call_value_supply(
+    input: ProviderCallSupplyInput,
+    call_values: @[CallValueEntry]
+) -> ProviderCallSupplyResult {
+    let no_supply: ProviderCallSupplyResult = ProviderCallSupplyResult {
+        supplied: false,
+        supply: |lat|::supply_direct(|lat|::reached_unknown())
+    };
+    let clobbered_by_write: bool8 = input.has_last_write && (input.last_write_position > input.producer_position || (input.last_write_position == input.producer_position
+        && input.last_write_operation_id != input.producer_operation_id));
+    let eligible: bool8 = input.observations_mode != |lat|::OBS_NONE && input.asked_kind == |lat|::ASKED_CONTENTS && input.has_single_exact_access_formation
+        && input.formation_machine_id == input.current_machine_id && input.producer_block_id == input.query_block_id && input.producer_position <= input.query_up_to
+        && !clobbered_by_write && input.has_interned_place;
+    match eligible {
+        false -> no_supply,
+        true -> {
+            let found_slot: u64 = lookup_call_value_slot(call_values, input.interned_place_id);
+            match found_slot < call_values.length {
+                false -> no_supply,
+                true -> ProviderCallSupplyResult {
+                        supplied: true,
+                        supply: |lat|::supply_boundary(call_values[found_slot].value_id, input.leaf_segment_depth)
+                    }
+            }
+        }
+    }
+}

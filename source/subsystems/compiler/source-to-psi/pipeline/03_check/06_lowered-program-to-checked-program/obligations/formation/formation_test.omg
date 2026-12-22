@@ -401,3 +401,180 @@ public machine test_clause_applications_slices_beyond_64_facts_and_dirty_scratch
     );
     expect_true(empty_out.ok && empty_out.premises_evaluated == 0u64 && empty_out.checkpoints_pushed == 0u64);
 }
+
+public machine test_application_literal_fact_formation_and_divisor_layout_bounds()
+    satisfies Stage06FormationTests::run
+    crashes? Trap {
+    let u64_carrier: |clauses|::ScalarCarrierKey = |clauses|::ScalarCarrierKey {
+        kind: |clauses|::SCALAR_CARRIER_INTEGER,
+        bits: 64u64,
+        is_signed: false,
+        is_address: false
+    };
+    let bool_carrier: |clauses|::ScalarCarrierKey = |clauses|::ScalarCarrierKey {
+        kind: |clauses|::SCALAR_CARRIER_BOOLEAN,
+        bits: 1u64,
+        is_signed: false,
+        is_address: false
+    };
+    let u32_carrier: |clauses|::ScalarCarrierKey = |clauses|::ScalarCarrierKey {
+        kind: |clauses|::SCALAR_CARRIER_INTEGER,
+        bits: 32u64,
+        is_signed: false,
+        is_address: false
+    };
+    mutable equations: [|clauses|::FormedEquationFact; 8];
+
+    // Positive: ScalarTerm::Application == integer literal appends once and deduplicates by (app, carrier).
+    let first_eq: |clauses|::FactFormationResult = |ep|::formation_form_application_literal_equation(
+        7u64,
+        u64_carrier,
+        |clauses|::SCALAR_RHS_INTEGER_LITERAL,
+        8u64,
+        @mutable equations[..],
+        0u64
+    );
+    expect_true(first_eq.succeeded && first_eq.appended && first_eq.equation_count == 1u64);
+    expect_true(equations[0u64].fact_kind == |clauses|::FORMED_FACT_APPLICATION_LITERAL && equations[0u64].rhs_bits == 8u64);
+
+    // Duplicate (app=7, u64) does not append a second row.
+    let dup_eq: |clauses|::FactFormationResult = |ep|::formation_form_application_literal_equation(
+        7u64,
+        u64_carrier,
+        |clauses|::SCALAR_RHS_INTEGER_LITERAL,
+        16u64,
+        @mutable equations[..],
+        first_eq.equation_count
+    );
+    expect_true(dup_eq.succeeded && !dup_eq.appended && dup_eq.equation_count == 1u64);
+
+    // Different carrier (app=7, bool) is distinct and appends cleanly.
+    let bool_eq: |clauses|::FactFormationResult = |ep|::formation_form_application_literal_equation(
+        7u64,
+        bool_carrier,
+        |clauses|::SCALAR_RHS_BOOLEAN_LITERAL,
+        1u64,
+        @mutable equations[..],
+        dup_eq.equation_count
+    );
+    expect_true(bool_eq.succeeded && bool_eq.appended && bool_eq.equation_count == 2u64);
+
+    // Negative twins: non-literal RHS, carrier/RHS mismatch, and zero application ID fail closed.
+    let bad_rhs: |clauses|::FactFormationResult = |ep|::formation_form_application_literal_equation(
+        9u64,
+        u64_carrier,
+        |clauses|::SCALAR_RHS_OTHER,
+        0u64,
+        @mutable equations[..],
+        bool_eq.equation_count
+    );
+    expect_true(!bad_rhs.succeeded && !bad_rhs.appended && bad_rhs.equation_count == 2u64);
+
+    let bad_carrier: |clauses|::FactFormationResult = |ep|::formation_form_application_literal_equation(
+        9u64,
+        bool_carrier,
+        |clauses|::SCALAR_RHS_INTEGER_LITERAL,
+        4u64,
+        @mutable equations[..],
+        bool_eq.equation_count
+    );
+    expect_true(!bad_carrier.succeeded && bad_carrier.equation_count == 2u64);
+
+    // Divisor layout-observation bound collection: align_of (app 11) emits >= 1,
+    // size_of (app 12) and mismatched carrier (app 11 with u32) emit nothing.
+    let catalog: [|clauses|::ScalarApplicationCatalogRow; 2] = [
+        |clauses|::ScalarApplicationCatalogRow {
+            application_id: 11u64,
+            is_layout_alignment: true,
+            carrier: u64_carrier
+        },
+        |clauses|::ScalarApplicationCatalogRow {
+            application_id: 12u64,
+            is_layout_alignment: false,
+            carrier: u64_carrier
+        }
+    ];
+    let scalar_nodes: [|clauses|::EmbeddedScalarNode; 4] = [
+        |clauses|::EmbeddedScalarNode {
+            kind: |clauses|::EMBED_SCALAR_APPLICATION,
+            application_id: 11u64,
+            carrier: u64_carrier,
+            left_child: |clauses|::NO_TERM_CHILD,
+            right_child: |clauses|::NO_TERM_CHILD
+        },
+        |clauses|::EmbeddedScalarNode {
+            kind: |clauses|::EMBED_SCALAR_APPLICATION,
+            application_id: 12u64,
+            carrier: u64_carrier,
+            left_child: |clauses|::NO_TERM_CHILD,
+            right_child: |clauses|::NO_TERM_CHILD
+        },
+        |clauses|::EmbeddedScalarNode {
+            kind: |clauses|::EMBED_SCALAR_APPLICATION,
+            application_id: 11u64,
+            carrier: u32_carrier,
+            left_child: |clauses|::NO_TERM_CHILD,
+            right_child: |clauses|::NO_TERM_CHILD
+        },
+        |clauses|::EmbeddedScalarNode {
+            kind: |clauses|::EMBED_SCALAR_BINARY,
+            application_id: 0u64,
+            carrier: u64_carrier,
+            left_child: 0u64,
+            right_child: 1u64
+        }
+    ];
+    let divisor_nodes: [|clauses|::DivisorMathNode; 3] = [
+        |clauses|::DivisorMathNode {
+            kind: |clauses|::DIVISOR_NODE_EMBED,
+            literal_value: 0i64,
+            embed_root: 3u64,
+            left_child: |clauses|::NO_TERM_CHILD,
+            right_child: |clauses|::NO_TERM_CHILD
+        },
+        |clauses|::DivisorMathNode {
+            kind: |clauses|::DIVISOR_NODE_EMBED,
+            literal_value: 0i64,
+            embed_root: 2u64,
+            left_child: |clauses|::NO_TERM_CHILD,
+            right_child: |clauses|::NO_TERM_CHILD
+        },
+        |clauses|::DivisorMathNode {
+            kind: |clauses|::DIVISOR_NODE_BINARY,
+            literal_value: 0i64,
+            embed_root: |clauses|::NO_TERM_CHILD,
+            left_child: 0u64,
+            right_child: 1u64
+        }
+    ];
+    mutable divisor_stack: [u64; 8];
+    mutable scalar_stack: [u64; 8];
+    let div_out: |clauses|::DivisorFormationResult = |ep|::formation_collect_divisor_layout_bounds(
+        @catalog[..],
+        @divisor_nodes[..],
+        @scalar_nodes[..],
+        2u64,
+        @mutable divisor_stack[..],
+        @mutable scalar_stack[..],
+        @mutable equations[..],
+        bool_eq.equation_count,
+        32u64
+    );
+    expect_true(div_out.succeeded && div_out.bounds_added == 1u64 && div_out.equation_count == 3u64);
+    expect_true(equations[2u64].fact_kind == |clauses|::FORMED_FACT_LAYOUT_ALIGNMENT_MIN_ONE);
+    expect_true(equations[2u64].application_id == 11u64 && equations[2u64].rhs_bits == 1u64);
+
+    // Repeating divisor collection deduplicates the already-present alignment bound.
+    let div_repeat: |clauses|::DivisorFormationResult = |ep|::formation_collect_divisor_layout_bounds(
+        @catalog[..],
+        @divisor_nodes[..],
+        @scalar_nodes[..],
+        2u64,
+        @mutable divisor_stack[..],
+        @mutable scalar_stack[..],
+        @mutable equations[..],
+        div_out.equation_count,
+        32u64
+    );
+    expect_true(div_repeat.succeeded && div_repeat.bounds_added == 0u64 && div_repeat.equation_count == 3u64);
+}

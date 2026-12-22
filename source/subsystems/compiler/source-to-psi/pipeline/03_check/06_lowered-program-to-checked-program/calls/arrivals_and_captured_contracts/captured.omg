@@ -249,3 +249,216 @@ public machine checking_header(
         }
     }
 }
+
+public const ROUTE_EXACT_MACHINE: u8 = 1u8;
+public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 2u8;
+public const ROUTE_CHECKED_REQUIREMENT: u8 = 3u8;
+
+public data EstablishmentRouteRow [copy] {
+    domain_id: u64;
+    route_kind: u8;
+    declaration_id: u64;
+    identity_id: u64;
+}
+
+public data TemplateSpecializationContext [copy] {
+    has_specialization: bool8;
+    template_callable: u64;
+}
+
+machine route_authorizes_template_boundary_loop(
+    domain_id: u64,
+    template_callable: u64,
+    routes: @[EstablishmentRouteRow],
+    route_count: u64,
+    route_index: u64
+) -> bool8
+    requires route_count <= routes.length
+    requires route_index <= route_count
+    terminates by route_count - route_index {
+    transition route_index < route_count {
+        false -> false,
+        true -> {
+            let route: EstablishmentRouteRow = routes[route_index];
+            let matched: bool8 = route.domain_id == domain_id && route.route_kind == ROUTE_BOUNDARY_REQUIREMENT && route.identity_id == template_callable;
+            transition matched {
+                true -> true,
+                false -> route_authorizes_template_boundary_loop(domain_id, template_callable, routes, route_count, route_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine domain_authorizes_via_template_routes(
+    domain_id: u64,
+    specialization: @TemplateSpecializationContext,
+    routes: @[EstablishmentRouteRow],
+    route_count: u64
+) -> bool8 {
+    transition {
+        !specialization.has_specialization -> false,
+        specialization.template_callable == 0u64 -> false,
+        route_count > routes.length -> false,
+        _ -> route_authorizes_template_boundary_loop(domain_id, specialization.template_callable, routes, route_count, 0u64)
+    }
+}
+
+machine is_boundary_established_with_routes(
+    row: MembershipRow,
+    result_place: u64,
+    specialization: @TemplateSpecializationContext,
+    routes: @[EstablishmentRouteRow],
+    route_count: u64
+) -> bool8 {
+    let basic_match: bool8 = row.is_current && (row.root_place == result_place);
+    transition {
+        !basic_match -> false,
+        row.authorizes_boundary -> true,
+        _ -> domain_authorizes_via_template_routes(row.domain_id, specialization, routes, route_count)
+    }
+}
+
+machine any_boundary_established_with_routes_loop(
+    spec: @CapturedHeaderSpec,
+    specialization: @TemplateSpecializationContext,
+    routes: @[EstablishmentRouteRow],
+    route_count: u64,
+    member_index: u64
+) -> bool8
+    requires member_index <= 4u64
+    terminates by 4u64 - member_index {
+    transition (member_index < spec.membership_count) && (member_index < 4u64) {
+        false -> false,
+        true -> {
+            let row: MembershipRow = spec.memberships[member_index];
+            let established: bool8 = is_boundary_established_with_routes(row, spec.result_place, specialization, routes, route_count);
+            transition {
+                established -> true,
+                member_index < 3u64 -> any_boundary_established_with_routes_loop(spec, specialization, routes, route_count, member_index + 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine count_kept_memberships_with_routes_loop(
+    spec: @CapturedHeaderSpec,
+    specialization: @TemplateSpecializationContext,
+    routes: @[EstablishmentRouteRow],
+    route_count: u64,
+    strip: bool8,
+    member_index: u64,
+    kept_count: u64
+) -> u64
+    requires member_index <= 4u64
+    terminates by 4u64 - member_index {
+    transition (member_index < spec.membership_count) && (member_index < 4u64) {
+        false -> kept_count,
+        true -> {
+            let row: MembershipRow = spec.memberships[member_index];
+            let drop_row: bool8 = strip && is_boundary_established_with_routes(row, spec.result_place, specialization, routes, route_count);
+            let next_kept: u64 = match !drop_row && (kept_count < 4u64) {
+                true -> kept_count + 1u64,
+                false -> kept_count
+            };
+            transition member_index < 3u64 {
+                true -> count_kept_memberships_with_routes_loop(spec, specialization, routes, route_count, strip, member_index + 1u64, next_kept),
+                false -> next_kept
+            }
+        }
+    }
+}
+
+machine checking_header_result_failure(
+    status: u64,
+    cloned_header: bool8
+) -> CheckingHeaderResult {
+    CheckingHeaderResult {
+        status: status,
+        cloned_header: cloned_header,
+        kept_memberships: 0u64,
+        final_scalar_count: 0u64,
+        appended_ids: [0u64, 0u64, 0u64, 0u64],
+        appended_count: 0u64
+    }
+}
+
+machine checking_header_with_routes_captured(
+    spec: @CapturedHeaderSpec,
+    specialization: @TemplateSpecializationContext,
+    routes: @[EstablishmentRouteRow],
+    route_count: u64,
+    has_established: bool8
+) -> CheckingHeaderResult
+    requires spec.required_scalar_count <= 4u64 && spec.captured_count <= 4u64 {
+    let ordinary_count: u64 = spec.required_scalar_count;
+    let expected_selected: u64 = ordinary_count + spec.captured_count;
+    let tail_ok: bool8 = spec.is_machine_impl && (spec.machine_value_param_count == spec.captured_count) && (spec.selected_scalar_count == expected_selected)
+        && verify_selected_tail_loop(spec, ordinary_count, 0u64);
+    transition {
+        !spec.is_machine_impl -> checking_header_result_failure(1u64, false),
+        !tail_ok -> checking_header_result_failure(2u64, false),
+        _ -> {
+            mutable minted_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+            let mint_status: u64 = mint_captured_ids_loop(spec.captured_count, spec.max_existing_id, 0u64, @mutable minted_ids[..]);
+            transition mint_status != 0u64 {
+                true -> checking_header_result_failure(mint_status, true),
+                false -> {
+                    let kept_count: u64 = count_kept_memberships_with_routes_loop(spec, specialization, routes, route_count, has_established, 0u64, 0u64);
+                    CheckingHeaderResult {
+                        status: 0u64,
+                        cloned_header: true,
+                        kept_memberships: kept_count,
+                        final_scalar_count: expected_selected,
+                        appended_ids: minted_ids,
+                        appended_count: spec.captured_count
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine checking_header_with_routes(
+    spec: @CapturedHeaderSpec,
+    specialization: @TemplateSpecializationContext,
+    routes: @[EstablishmentRouteRow],
+    route_count: u64
+) -> CheckingHeaderResult {
+    transition spec.membership_count <= 4u64 && spec.required_scalar_count <= 4u64 && spec.captured_count <= 4u64 && spec.selected_scalar_count <= 8u64
+            && route_count <= routes.length {
+        false -> checking_header_result_failure(2u64, false),
+        true -> {
+            let has_established: bool8 = spec.has_provider_boundary && (spec.result_place != 0u64) && any_boundary_established_with_routes_loop(
+                spec,
+                specialization,
+                routes,
+                route_count,
+                0u64
+            );
+            transition {
+                (spec.captured_count == 0u64) && !has_established ->
+                    CheckingHeaderResult {
+                        status: 0u64,
+                        cloned_header: false,
+                        kept_memberships: spec.membership_count,
+                        final_scalar_count: spec.required_scalar_count,
+                        appended_ids: [0u64, 0u64, 0u64, 0u64],
+                        appended_count: 0u64
+                    },
+                spec.captured_count == 0u64 -> {
+                    let kept_count: u64 = count_kept_memberships_with_routes_loop(spec, specialization, routes, route_count, true, 0u64, 0u64);
+                    CheckingHeaderResult {
+                        status: 0u64,
+                        cloned_header: true,
+                        kept_memberships: kept_count,
+                        final_scalar_count: spec.required_scalar_count,
+                        appended_ids: [0u64, 0u64, 0u64, 0u64],
+                        appended_count: 0u64
+                    }
+                },
+                _ -> checking_header_with_routes_captured(spec, specialization, routes, route_count, has_established)
+            }
+        }
+    }
+}

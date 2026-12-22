@@ -519,3 +519,34 @@ public machine test_provider_supply_entrypoints_wiring()
     };
     require_true(|entry|::is_direct_compiler_primitive(decl));
 }
+
+public machine test_wire_core_memory_direct_primitive_classification()
+    satisfies Stage07ProviderSupplyTests::run
+    crashes? Trap {
+    // Provider (tag 0).
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_PROVIDER, 0u8, 0u64, 0u64) == |val|::EXECUTION_PROVIDER);
+
+    // CoreResident (tag 21): ops 0..=15 classify as direct compiler primitive; 16 fails closed.
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_RESIDENT, 0u8, 0u64, 0u64) == |val|::EXECUTION_DIRECT_PRIMITIVE);
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_RESIDENT, 13u8, 0u64, 0u64) == |val|::EXECUTION_DIRECT_PRIMITIVE);
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_RESIDENT, 15u8, 0u64, 0u64) == |val|::EXECUTION_DIRECT_PRIMITIVE);
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_RESIDENT, 16u8, 0u64, 0u64) == |val|::EXECUTION_OTHER_COMPILER);
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_RESIDENT, 0u8, 1u64, 0u64) == |val|::EXECUTION_OTHER_COMPILER);
+
+    // CoreResidentPinnedFieldMut (tag 22): requires two non-zero u64 IDs (owner + field) and operation 0.
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, 10u64, 20u64) == |val|::EXECUTION_DIRECT_PRIMITIVE);
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, 0u64, 20u64) == |val|::EXECUTION_OTHER_COMPILER);
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, 10u64, 0u64) == |val|::EXECUTION_OTHER_COMPILER);
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 1u8, 10u64, 20u64) == |val|::EXECUTION_OTHER_COMPILER);
+
+    // CoreEach (tag 23): ops 0..=24 classify as direct compiler primitive; 25 fails closed.
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_EACH, 0u8, 0u64, 0u64) == |val|::EXECUTION_DIRECT_PRIMITIVE);
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_EACH, 24u8, 0u64, 0u64) == |val|::EXECUTION_DIRECT_PRIMITIVE);
+    require_true(|entry|::classify_wire_boundary_execution(|val|::WIRE_EXEC_CORE_EACH, 25u8, 0u64, 0u64) == |val|::EXECUTION_OTHER_COMPILER);
+
+    // Retired wire tags (1, 2, 4, 5, 14, 15, 16, 18) fail closed.
+    require_true(|entry|::classify_wire_boundary_execution(1u8, 0u8, 0u64, 0u64) == |val|::EXECUTION_OTHER_COMPILER);
+    require_true(|entry|::classify_wire_boundary_execution(4u8, 0u8, 0u64, 0u64) == |val|::EXECUTION_OTHER_COMPILER);
+    require_true(|entry|::classify_wire_boundary_execution(14u8, 0u8, 0u64, 0u64) == |val|::EXECUTION_OTHER_COMPILER);
+    require_true(|entry|::classify_wire_boundary_execution(18u8, 0u8, 0u64, 0u64) == |val|::EXECUTION_OTHER_COMPILER);
+}

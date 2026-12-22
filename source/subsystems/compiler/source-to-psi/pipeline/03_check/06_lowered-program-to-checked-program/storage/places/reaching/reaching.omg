@@ -37,3 +37,34 @@ public machine reaching_current_extent(
 ) -> bool8 {
     |prov|::current_extent(producer_owner_block, crossed_entries)
 }
+
+public machine reaching_has_provider_call_boundary(
+    input: |prov|::ProviderBoundaryCheckInput,
+    call_values: @[|prov|::CallValueEntry]
+) -> bool8 {
+    |prov|::has_provider_call_boundary(input, call_values)
+}
+
+public machine reaching_should_short_circuit_provider_establishment(
+    established: bool8,
+    initialization_mode: u64,
+    is_provider_referent: bool8,
+    has_provider_boundary: bool8
+) -> bool8 {
+    |prov|::should_short_circuit_provider_establishment(established, initialization_mode, is_provider_referent, has_provider_boundary)
+}
+
+public machine reaching_should_short_circuit_provider_unknown(
+    asked_kind: u64,
+    is_provider_referent: bool8,
+    has_provider_boundary: bool8
+) -> bool8 {
+    |prov|::should_short_circuit_provider_unknown(asked_kind, is_provider_referent, has_provider_boundary)
+}
+
+public machine reaching_resolve_provider_call_value_supply(
+    input: |prov|::ProviderCallSupplyInput,
+    call_values: @[|prov|::CallValueEntry]
+) -> |prov|::ProviderCallSupplyResult {
+    |prov|::resolve_provider_call_value_supply(input, call_values)
+}

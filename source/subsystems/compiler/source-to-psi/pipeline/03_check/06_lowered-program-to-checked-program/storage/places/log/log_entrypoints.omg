@@ -32,3 +32,42 @@ public machine log_call_identity_transfer_eligible(
         source_pure
     )
 }
+
+public machine log_is_borrowed_descriptor_root(
+    root_type: u64,
+    descriptor_nodes: @[|tp|::DescriptorRootNode]
+) -> bool8 {
+    |tp|::is_borrowed_descriptor_root(root_type, descriptor_nodes)
+}
+
+public machine log_operation_preserves_borrowed_extent_descriptor(
+    is_boundary_call: bool8,
+    execution_kind: u8,
+    sub_op: u8,
+    root_types: @[u64],
+    descriptor_nodes: @[|tp|::DescriptorRootNode]
+) -> bool8 {
+    |tp|::operation_preserves_borrowed_extent_descriptor(is_boundary_call, execution_kind, sub_op, root_types, descriptor_nodes)
+}
+
+public machine log_result_preserves_borrowed_extent_descriptor(
+    has_structural_result: bool8,
+    result_type: u64,
+    root_types: @[u64],
+    descriptor_nodes: @[|tp|::DescriptorRootNode],
+    shape_nodes: @[|tp|::TypeShapeNode],
+    field_edges: @[|tp|::CompositeFieldEdge],
+    visited: @mutable [bool8],
+    stack: @mutable [u64]
+) -> bool8 {
+    |tp|::result_preserves_borrowed_extent_descriptor(
+        has_structural_result,
+        result_type,
+        root_types,
+        descriptor_nodes,
+        shape_nodes,
+        field_edges,
+        visited,
+        stack
+    )
+}

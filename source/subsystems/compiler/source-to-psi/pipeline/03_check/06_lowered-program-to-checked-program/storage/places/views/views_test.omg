@@ -634,3 +634,139 @@ public machine test_wired_unbounded_byte_view_slice_entrypoints()
     let missing_place: |bvp|::LiteralBytesRangeResult = |entry|::views_resolve_literal_bytes_slice(99u64, |bvp|::ROOT_KIND_BYTE_LITERAL, @literal_defs[..]);
     assert_true(!missing_place.found);
 }
+
+public machine test_core_each_and_backed_range_backing_rules()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap {
+    // 1. Positive + negative twins for `single_exact_access_formation`.
+    let exact_region: |bw|::CapturedStorageRegion = |bw|::CapturedStorageRegion {
+        root_place: 14u64,
+        segment_offset: 2u64,
+        segment_count: 3u64,
+        place_is_exact: true,
+        native_storage: true,
+        origin_kind: |bw|::CALL_ORIGIN_ACCESS_FORMATION,
+        origin_source_place: 0u64,
+        origin_machine_id: 9u64,
+        origin_operation_id: 77u64,
+        origin_identity: 1u64,
+        origin_indirect: false,
+        origin_native_enclosing_storage: false,
+        origin_within_region_enclosing: false,
+        origin_resident_extent_view: false,
+        origin_address_segment_offset: 0u64,
+        origin_address_segment_count: 0u64,
+        has_origin_window: false,
+        origin_window_start_value: 0u64,
+        origin_window_end_value: 0u64,
+        origin_window_repeated: false,
+        has_origin_captured_position: false,
+        origin_captured_block_id: 0u64,
+        origin_captured_ordinal: 0u64,
+        window_projection: |bw|::empty_window_projection(),
+        index_can_change_on_reentry: false
+    };
+    mutable non_native_region: |bw|::CapturedStorageRegion = exact_region;
+    non_native_region.native_storage = false;
+    mutable inexact_region: |bw|::CapturedStorageRegion = exact_region;
+    inexact_region.place_is_exact = false;
+    let region_pool: [|bw|::CapturedStorageRegion; 3] = [exact_region, non_native_region, inexact_region];
+
+    let exact_backing: |bw|::StorageBacking = |bw|::StorageBacking {
+        logical_root_place: 14u64,
+        logical_segment_offset: 2u64,
+        logical_segment_count: 3u64,
+        region_offset: 0u64,
+        region_count: 1u64,
+        has_native_operand: false,
+        native_operand_value: 0u64,
+        has_subject: false,
+        subject_owner_block: 0u64,
+        subject_root_place: 0u64,
+        subject_segment_offset: 0u64,
+        subject_segment_count: 0u64
+    };
+    let hit: |bw|::ExactAccessFormationMatch = |entry|::views_single_exact_access_formation(@region_pool[..], exact_backing);
+    assert_true(hit.found && hit.machine_id == 9u64 && hit.operation_id == 77u64 && hit.root_place == 14u64);
+
+    // Negative twins: non-native, inexact, or multi-region backing all fail closed.
+    mutable non_native_backing: |bw|::StorageBacking = exact_backing;
+    non_native_backing.region_offset = 1u64;
+    assert_true(!|entry|::views_single_exact_access_formation(@region_pool[..], non_native_backing).found);
+
+    mutable inexact_backing: |bw|::StorageBacking = exact_backing;
+    inexact_backing.region_offset = 2u64;
+    assert_true(!|entry|::views_single_exact_access_formation(@region_pool[..], inexact_backing).found);
+
+    mutable multi_backing: |bw|::StorageBacking = exact_backing;
+    multi_backing.region_count = 2u64;
+    assert_true(!|entry|::views_single_exact_access_formation(@region_pool[..], multi_backing).found);
+
+    // 2. Positive + negative twins for `CoreEach` / `BackedRange` provider access-view origins.
+    assert_true(|entry|::views_native_referent_origin_supported(|bw|::PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION, false));
+    assert_true(|entry|::views_native_referent_origin_supported(|bw|::PAYLOAD_ORIGIN_BACKING_NATIVE_ADDRESS, false));
+    assert_true(|entry|::views_native_referent_origin_supported(|bw|::PAYLOAD_ORIGIN_PROVIDER, true));
+    assert_true(!|entry|::views_native_referent_origin_supported(|bw|::PAYLOAD_ORIGIN_PROVIDER, false));
+    assert_true(!|entry|::views_native_referent_origin_supported(|bw|::PAYLOAD_ORIGIN_INCOMING_SLOT, true));
+
+    let same_machine_provider: |bw|::NativeReferentOriginInput = |bw|::NativeReferentOriginInput {
+        origin_kind: |bw|::PAYLOAD_ORIGIN_PROVIDER,
+        provider_is_access_view: true,
+        provider_has_first_invocation: true,
+        first_invocation_owner_kind: |bw|::INVOCATION_OWNER_OPERATION,
+        formation_machine_id: 5u64,
+        formation_operation_id: 42u64,
+        current_machine_id: 5u64,
+        producer_has_structural_result: true,
+        producer_result_place_id: 88u64,
+        descriptor_root_place_id: 19u64,
+        referent_type_id: 300u64
+    };
+    let synth_local: |bw|::NativeReferentOriginResult = |entry|::views_resolve_native_referent_origin(same_machine_provider);
+    assert_true(synth_local.decision == |bw|::NATIVE_ORIGIN_SYNTHESIZE_ACCESS_FORMATION);
+    assert_true(synth_local.formation_place_id == 88u64 && synth_local.formation_operation_id == 42u64 && synth_local.carrier_type_id == 300u64);
+
+    // Cross-machine access-view provider falls back to descriptor_root_place_id.
+    mutable cross_machine_provider: |bw|::NativeReferentOriginInput = same_machine_provider;
+    cross_machine_provider.current_machine_id = 6u64;
+    let synth_cross: |bw|::NativeReferentOriginResult = |entry|::views_resolve_native_referent_origin(cross_machine_provider);
+    assert_true(synth_cross.decision == |bw|::NATIVE_ORIGIN_SYNTHESIZE_ACCESS_FORMATION && synth_cross.formation_place_id == 19u64);
+
+    // Negative twins: non-access-view provider or cleanup/invoke-no-normal owner refuse.
+    mutable non_view_provider: |bw|::NativeReferentOriginInput = same_machine_provider;
+    non_view_provider.provider_is_access_view = false;
+    assert_true(|entry|::views_resolve_native_referent_origin(non_view_provider).decision == |bw|::NATIVE_ORIGIN_REFUSE);
+
+    mutable cleanup_owner: |bw|::NativeReferentOriginInput = same_machine_provider;
+    cleanup_owner.first_invocation_owner_kind = |bw|::INVOCATION_OWNER_CLEANUP;
+    assert_true(|entry|::views_resolve_native_referent_origin(cleanup_owner).decision == |bw|::NATIVE_ORIGIN_REFUSE);
+
+    // 3. Positive + negative twins for `descriptor_prefix_len` stopping at `[erased]` fields, runtime index, and extent.
+    let erased_steps: [|bw|::SegmentDescriptorStep; 4] = [
+        |bw|::SegmentDescriptorStep { segment_kind: |bw|::SEGMENT_REFERENT, field_is_erased: false },
+        |bw|::SegmentDescriptorStep { segment_kind: |bw|::SEGMENT_FIELD, field_is_erased: false },
+        |bw|::SegmentDescriptorStep { segment_kind: |bw|::SEGMENT_FIELD, field_is_erased: true },
+        |bw|::SegmentDescriptorStep { segment_kind: |bw|::SEGMENT_FIELD, field_is_erased: false }
+    ];
+    assert_true(|entry|::views_descriptor_prefix_len(@erased_steps[..]) == 2u64);
+
+    let runtime_steps: [|bw|::SegmentDescriptorStep; 3] = [
+        |bw|::SegmentDescriptorStep { segment_kind: |bw|::SEGMENT_FIELD, field_is_erased: false },
+        |bw|::SegmentDescriptorStep {
+            segment_kind: |bw|::SEGMENT_RUNTIME_INDEX,
+            field_is_erased: false
+        },
+        |bw|::SegmentDescriptorStep { segment_kind: |bw|::SEGMENT_FIELD, field_is_erased: false }
+    ];
+    assert_true(|entry|::views_descriptor_prefix_len(@runtime_steps[..]) == 1u64);
+
+    let full_static_steps: [|bw|::SegmentDescriptorStep; 3] = [
+        |bw|::SegmentDescriptorStep { segment_kind: |bw|::SEGMENT_REFERENT, field_is_erased: false },
+        |bw|::SegmentDescriptorStep { segment_kind: |bw|::SEGMENT_FIELD, field_is_erased: false },
+        |bw|::SegmentDescriptorStep {
+            segment_kind: |bw|::SEGMENT_FIXED_INDEX,
+            field_is_erased: false
+        }
+    ];
+    assert_true(|entry|::views_descriptor_prefix_len(@full_static_steps[..]) == 3u64);
+}

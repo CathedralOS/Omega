@@ -836,3 +836,52 @@ public machine test_publication_provider_supply_entrypoints_wiring()
     require_true(!|entry|::binary_search_u32(@vals[..], 3u64, 25u32));
     require_true(|entry|::selection_applies_to_target(|validation|::ANY_TARGET, 5u32));
 }
+
+public machine test_publication_core_memory_direct_compiler_primitives()
+    satisfies Stage07PublicationProviderSupplyTests::run
+    crashes? Trap {
+    mutable row: |validation|::BoundaryDeclarationRow = |validation|::BoundaryDeclarationRow {
+        boundary_id: 10u32,
+        identity_id: 100u32,
+        has_numeric_intrinsic: false,
+        declaration_role: |validation|::BOUNDARY_ROLE_CALLABLE,
+        has_callable_declaration: true,
+        execution_mode: |validation|::EXECUTION_CORE_RESIDENT
+    };
+    // Positive twins: CoreResident (21), CoreResidentPinnedFieldMut (22), CoreEach (23), Alpha console (24/25) are direct compiler primitives.
+    require_true(|entry|::is_direct_compiler_primitive(row));
+    require_true(|validation|::check_unplanned_boundary(true, row) == |validation|::BOUNDARY_COMPILER_EXECUTED);
+    row.execution_mode = |validation|::EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT;
+    require_true(|entry|::is_direct_compiler_primitive(row));
+    row.execution_mode = |validation|::EXECUTION_CORE_EACH;
+    require_true(|entry|::is_direct_compiler_primitive(row));
+    row.execution_mode = |validation|::EXECUTION_ALPHA_CONSOLE_READ_BYTE;
+    require_true(|entry|::is_direct_compiler_primitive(row));
+    row.execution_mode = |validation|::EXECUTION_ALPHA_CONSOLE_WRITE_BYTE;
+    require_true(|entry|::is_direct_compiler_primitive(row));
+
+    // Negative twins: retired modes (4, 8, 12), Provider (0), OtherCompiler (19), and missing callable declaration fail closed.
+    row.execution_mode = 4u8;
+    require_true(!|entry|::is_direct_compiler_primitive(row));
+    row.execution_mode = 8u8;
+    require_true(!|entry|::is_direct_compiler_primitive(row));
+    row.execution_mode = 12u8;
+    require_true(!|entry|::is_direct_compiler_primitive(row));
+    row.execution_mode = |validation|::EXECUTION_OTHER_COMPILER;
+    require_true(!|entry|::is_direct_compiler_primitive(row));
+    row.execution_mode = |validation|::EXECUTION_CORE_RESIDENT;
+    row.has_callable_declaration = false;
+    require_true(!|entry|::is_direct_compiler_primitive(row));
+
+    // Payload validation: CoreResident (0..=15 vs 16), CoreResidentPinnedFieldMut (two non-zero IDs vs zero), CoreEach (0..=24 vs 25).
+    require_true(|entry|::is_valid_direct_primitive_payload(|validation|::EXECUTION_CORE_RESIDENT, 0u8, 0u64, 0u64));
+    require_true(|entry|::is_valid_direct_primitive_payload(|validation|::EXECUTION_CORE_RESIDENT, 15u8, 0u64, 0u64));
+    require_true(!|entry|::is_valid_direct_primitive_payload(|validation|::EXECUTION_CORE_RESIDENT, 16u8, 0u64, 0u64));
+    require_true(|entry|::is_valid_direct_primitive_payload(|validation|::EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, 11u64, 22u64));
+    require_true(!|entry|::is_valid_direct_primitive_payload(|validation|::EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, 0u64, 22u64));
+    require_true(!|entry|::is_valid_direct_primitive_payload(|validation|::EXECUTION_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, 11u64, 0u64));
+    require_true(|entry|::is_valid_direct_primitive_payload(|validation|::EXECUTION_CORE_EACH, 0u8, 0u64, 0u64));
+    require_true(|entry|::is_valid_direct_primitive_payload(|validation|::EXECUTION_CORE_EACH, 24u8, 0u64, 0u64));
+    require_true(!|entry|::is_valid_direct_primitive_payload(|validation|::EXECUTION_CORE_EACH, 25u8, 0u64, 0u64));
+    require_true(!|entry|::is_valid_direct_primitive_payload(4u8, 0u8, 0u64, 0u64));
+}

@@ -1,0 +1,621 @@
+// Positive + negative twin tests for Stage 06 `Each` / `EachAt` / `SparseEach` /
+// `SparseEachAt` / `EachQuantity` custody checking (`each_custody.omg` and `discharge.omg`).
+
+use each_custody.omg as ec;
+use discharge.omg as entry;
+
+public trait EachCustodyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool8
+)
+    crashes? Trap {
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine base_op_input(
+    operation_tag: u8,
+    operation_id: u64
+) -> |ec|::CoreEachOpInput {
+    |ec|::CoreEachOpInput {
+        operation_tag: operation_tag,
+        operation_id: operation_id,
+        has_left_operand: false,
+        left_key: |ec|::key_root(0u64),
+        has_right_operand: false,
+        right_key: |ec|::key_root(0u64),
+        has_dest: false,
+        dest_place_id: 0u64,
+        has_rest_field: false,
+        rest_field_identity: 0u64,
+        has_index_arg: false,
+        index_is_integer: false,
+        index_term: |ec|::term_literal(0u64),
+        has_start_arg: false,
+        start_is_integer: false,
+        start_term: |ec|::term_literal(0u64),
+        has_end_arg: false,
+        end_is_integer: false,
+        end_term: |ec|::term_literal(0u64),
+        has_mid_arg: false,
+        mid_term: |ec|::term_literal(0u64),
+        has_second_end_arg: false,
+        second_end_term: |ec|::term_literal(0u64),
+        loan_id: 0u64
+    }
+}
+
+public machine test_core_each_25_op_classifications_and_unknown_fail_closed()
+    satisfies EachCustodyTests::run
+    crashes? Trap {
+    // All 6 quantity ops (0..=5).
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_EMPTY_QUANTITY) == |ec|::FAMILY_QUANTITY);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_RETIRE_EMPTY_QUANTITY) == |ec|::FAMILY_QUANTITY);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_FROM_ONE_QUANTITY) == |ec|::FAMILY_QUANTITY);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_INTO_ONE_QUANTITY) == |ec|::FAMILY_QUANTITY);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_SPLIT_QUANTITY) == |ec|::FAMILY_QUANTITY);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_MERGE_QUANTITY) == |ec|::FAMILY_QUANTITY);
+
+    // All 10 contiguous ops (6..=15).
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_EMPTY) == |ec|::FAMILY_CONTIGUOUS);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_RETIRE_EMPTY) == |ec|::FAMILY_CONTIGUOUS);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_FROM_ONE) == |ec|::FAMILY_CONTIGUOUS);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_INTO_ONE) == |ec|::FAMILY_CONTIGUOUS);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_SPLIT) == |ec|::FAMILY_CONTIGUOUS);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_MERGE) == |ec|::FAMILY_CONTIGUOUS);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_SHIFT_LEFT) == |ec|::FAMILY_CONTIGUOUS);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_SHIFT_RIGHT) == |ec|::FAMILY_CONTIGUOUS);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_BORROW_ONE) == |ec|::FAMILY_CONTIGUOUS);
+    assert_true(|ec|::core_each_operation_family(|ec|::CORE_EACH_BORROW_ONE_MUT) == |ec|::FAMILY_CONTIGUOUS);
+
+    // All 9 sparse ops (16..=24).
+    assert_true(|entry|::discharge_core_each_is_sparse(|ec|::CORE_EACH_SPARSE_EMPTY));
+    assert_true(|entry|::discharge_core_each_is_sparse(|ec|::CORE_EACH_SPARSE_RETIRE_EMPTY));
+    assert_true(|entry|::discharge_core_each_is_sparse(|ec|::CORE_EACH_SPARSE_FROM_ONE));
+    assert_true(|entry|::discharge_core_each_is_sparse(|ec|::CORE_EACH_SPARSE_FROM_RANGE));
+    assert_true(|entry|::discharge_core_each_is_sparse(|ec|::CORE_EACH_SPARSE_INTO_RANGE));
+    assert_true(|entry|::discharge_core_each_is_sparse(|ec|::CORE_EACH_SPARSE_MERGE));
+    assert_true(|entry|::discharge_core_each_is_sparse(|ec|::CORE_EACH_SPARSE_SPLIT_ONE));
+    assert_true(|entry|::discharge_core_each_is_sparse(|ec|::CORE_EACH_SPARSE_BORROW_ONE));
+    assert_true(|entry|::discharge_core_each_is_sparse(|ec|::CORE_EACH_SPARSE_BORROW_ONE_MUT));
+
+    // Borrow classifiers.
+    assert_true(|ec|::core_each_is_borrow(|ec|::CORE_EACH_BORROW_ONE));
+    assert_true(|ec|::core_each_is_borrow(|ec|::CORE_EACH_BORROW_ONE_MUT));
+    assert_true(|ec|::core_each_is_borrow(|ec|::CORE_EACH_SPARSE_BORROW_ONE));
+    assert_true(|ec|::core_each_is_borrow(|ec|::CORE_EACH_SPARSE_BORROW_ONE_MUT));
+    assert_true(!|ec|::core_each_is_borrow(|ec|::CORE_EACH_SPARSE_MERGE));
+    assert_true(|ec|::core_each_is_mutable_borrow(|ec|::CORE_EACH_BORROW_ONE_MUT));
+    assert_true(|ec|::core_each_is_mutable_borrow(|ec|::CORE_EACH_SPARSE_BORROW_ONE_MUT));
+    assert_true(!|ec|::core_each_is_mutable_borrow(|ec|::CORE_EACH_BORROW_ONE));
+
+    // Negative twins: unknown operation tags fail closed.
+    assert_true(!|entry|::discharge_core_each_is_valid(25u8));
+    assert_true(!|entry|::discharge_core_each_is_valid(255u8));
+    assert_true(|ec|::core_each_operation_family(25u8) == |ec|::FAMILY_UNKNOWN);
+
+    mutable domains: [|ec|::SparseDomainEntry; 4] = [
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry()
+    ];
+    let zero_iv: |ec|::SparseInterval = |ec|::SparseInterval {
+        start: |ec|::term_literal(0u64),
+        end: |ec|::term_literal(0u64)
+    };
+    mutable intervals: [|ec|::SparseInterval; 4] = [zero_iv, zero_iv, zero_iv, zero_iv];
+    mutable scratch: [|ec|::SparseInterval; 4] = [zero_iv, zero_iv, zero_iv, zero_iv];
+    mutable loans: [|ec|::ActiveLoanEntry; 4] = [
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry()
+    ];
+    let empty_facts: [|ec|::TermRelationFact; 1] = [|ec|::TermRelationFact { left: |ec|::term_literal(0u64), right: |ec|::term_literal(0u64), relation: |ec|::TERM_REL_EQUAL }];
+    let bad_outcome: |ec|::CustodyCheckOutcome = |entry|::discharge_check_core_each_operation(
+        base_op_input(25u8, 99u64),
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        |ec|::empty_counts(),
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(bad_outcome.status == |ec|::CUSTODY_REFUSE_UNKNOWN_OP);
+}
+
+public machine test_sparse_split_merge_coalesce_and_negative_twins()
+    satisfies EachCustodyTests::run
+    crashes? Trap {
+    mutable domains: [|ec|::SparseDomainEntry; 8] = [
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry()
+    ];
+    let zero_iv: |ec|::SparseInterval = |ec|::SparseInterval {
+        start: |ec|::term_literal(0u64),
+        end: |ec|::term_literal(0u64)
+    };
+    mutable intervals: [|ec|::SparseInterval; 16] = [
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv
+    ];
+    mutable scratch: [|ec|::SparseInterval; 8] = [
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv
+    ];
+    mutable loans: [|ec|::ActiveLoanEntry; 8] = [
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry()
+    ];
+    let empty_facts: [|ec|::TermRelationFact; 1] = [|ec|::TermRelationFact { left: |ec|::term_literal(0u64), right: |ec|::term_literal(0u64), relation: |ec|::TERM_REL_EQUAL }];
+
+    // 1. SparseFromRange [0, 5) into place 10.
+    mutable op_range: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPARSE_FROM_RANGE, 1u64);
+    op_range.has_dest = true;
+    op_range.dest_place_id = 10u64;
+    op_range.has_start_arg = true;
+    op_range.start_is_integer = true;
+    op_range.start_term = |ec|::term_literal(0u64);
+    op_range.has_end_arg = true;
+    op_range.end_is_integer = true;
+    op_range.end_term = |ec|::term_literal(5u64);
+    let r1: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_range,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        |ec|::empty_counts(),
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(r1.status == |ec|::CUSTODY_OK);
+
+    // 2. SparseSplitOne at index 2 produces rest = [0, 2) U [3, 5) under place 11.field(7).
+    mutable op_split: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPARSE_SPLIT_ONE, 2u64);
+    op_split.has_left_operand = true;
+    op_split.left_key = |ec|::key_root(10u64);
+    op_split.has_index_arg = true;
+    op_split.index_is_integer = true;
+    op_split.index_term = |ec|::term_literal(2u64);
+    op_split.has_dest = true;
+    op_split.dest_place_id = 11u64;
+    op_split.has_rest_field = true;
+    op_split.rest_field_identity = 7u64;
+    let r2: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_split,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        r1.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(r2.status == |ec|::CUSTODY_OK);
+
+    // 3. SparseFromOne at index 2 into place 12 -> [2, 3).
+    mutable op_one: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPARSE_FROM_ONE, 3u64);
+    op_one.has_dest = true;
+    op_one.dest_place_id = 12u64;
+    op_one.has_index_arg = true;
+    op_one.index_is_integer = true;
+    op_one.index_term = |ec|::term_literal(2u64);
+    let r3: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_one,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        r2.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(r3.status == |ec|::CUSTODY_OK);
+
+    // 4. Negative twin: SparseBorrowOne at missing index 2 on rest (place 11.field(7)) refuses.
+    let rest_key_res: |ec|::SparseKeyResolution = |ec|::key_with_field(|ec|::key_root(11u64), 7u64);
+    assert_true(rest_key_res.resolved);
+    mutable op_bad_borrow: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPARSE_BORROW_ONE, 4u64);
+    op_bad_borrow.has_left_operand = true;
+    op_bad_borrow.left_key = rest_key_res.key;
+    op_bad_borrow.has_index_arg = true;
+    op_bad_borrow.index_is_integer = true;
+    op_bad_borrow.index_term = |ec|::term_literal(2u64);
+    op_bad_borrow.loan_id = 100u64;
+    let r_bad_borrow: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_bad_borrow,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        r3.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(r_bad_borrow.status == |ec|::CUSTODY_REFUSE_INDEX_NOT_CONTAINED);
+
+    // 5. Positive SparseMerge of rest ([0,2) U [3,5)) and place 12 ([2,3)) into place 13.
+    mutable op_merge: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPARSE_MERGE, 5u64);
+    op_merge.has_left_operand = true;
+    op_merge.left_key = rest_key_res.key;
+    op_merge.has_right_operand = true;
+    op_merge.right_key = |ec|::key_root(12u64);
+    op_merge.has_dest = true;
+    op_merge.dest_place_id = 13u64;
+    let r4: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_merge,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        r3.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(r4.status == |ec|::CUSTODY_OK);
+
+    // 6. Positive SparseIntoRange coalesces [0,2), [3,5), [2,3) -> exact [0, 5).
+    mutable op_into: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPARSE_INTO_RANGE, 6u64);
+    op_into.has_left_operand = true;
+    op_into.left_key = |ec|::key_root(13u64);
+    op_into.has_start_arg = true;
+    op_into.start_is_integer = true;
+    op_into.start_term = |ec|::term_literal(0u64);
+    op_into.has_end_arg = true;
+    op_into.end_is_integer = true;
+    op_into.end_term = |ec|::term_literal(5u64);
+    let r5: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_into,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        r4.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(r5.status == |ec|::CUSTODY_OK);
+
+    // 7. Negative twin: overlapping SparseMerge ([1, 4) and [3, 6)) refuses with NOT_DISJOINT.
+    mutable op_left: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPARSE_FROM_RANGE, 7u64);
+    op_left.has_dest = true;
+    op_left.dest_place_id = 20u64;
+    op_left.has_start_arg = true;
+    op_left.start_is_integer = true;
+    op_left.start_term = |ec|::term_literal(1u64);
+    op_left.has_end_arg = true;
+    op_left.end_is_integer = true;
+    op_left.end_term = |ec|::term_literal(4u64);
+    let r6: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_left,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        r5.counts,
+        @empty_facts[0u64..0u64]
+    );
+    mutable op_right: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPARSE_FROM_RANGE, 8u64);
+    op_right.has_dest = true;
+    op_right.dest_place_id = 21u64;
+    op_right.has_start_arg = true;
+    op_right.start_is_integer = true;
+    op_right.start_term = |ec|::term_literal(3u64);
+    op_right.has_end_arg = true;
+    op_right.end_is_integer = true;
+    op_right.end_term = |ec|::term_literal(6u64);
+    let r7: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_right,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        r6.counts,
+        @empty_facts[0u64..0u64]
+    );
+    mutable op_bad_merge: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPARSE_MERGE, 9u64);
+    op_bad_merge.has_left_operand = true;
+    op_bad_merge.left_key = |ec|::key_root(20u64);
+    op_bad_merge.has_right_operand = true;
+    op_bad_merge.right_key = |ec|::key_root(21u64);
+    op_bad_merge.has_dest = true;
+    op_bad_merge.dest_place_id = 22u64;
+    let r_bad_merge: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_bad_merge,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        r7.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(r_bad_merge.status == |ec|::CUSTODY_REFUSE_NOT_DISJOINT);
+}
+
+public machine test_loans_retire_conservation_and_loop_join()
+    satisfies EachCustodyTests::run
+    crashes? Trap {
+    mutable domains: [|ec|::SparseDomainEntry; 6] = [
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry(),
+        |ec|::empty_domain_entry()
+    ];
+    let zero_iv: |ec|::SparseInterval = |ec|::SparseInterval {
+        start: |ec|::term_literal(0u64),
+        end: |ec|::term_literal(0u64)
+    };
+    mutable intervals: [|ec|::SparseInterval; 8] = [
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv
+    ];
+    mutable scratch: [|ec|::SparseInterval; 4] = [zero_iv, zero_iv, zero_iv, zero_iv];
+    mutable loans: [|ec|::ActiveLoanEntry; 6] = [
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry(),
+        |ec|::empty_loan_entry()
+    ];
+    let empty_facts: [|ec|::TermRelationFact; 1] = [|ec|::TermRelationFact { left: |ec|::term_literal(0u64), right: |ec|::term_literal(0u64), relation: |ec|::TERM_REL_EQUAL }];
+
+    // Contiguous BorrowOneMut at index 1 succeeds, distinct index 3 succeeds, overlapping index 1 refuses.
+    mutable op_mut1: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_BORROW_ONE_MUT, 10u64);
+    op_mut1.has_left_operand = true;
+    op_mut1.left_key = |ec|::key_root(30u64);
+    op_mut1.has_start_arg = true;
+    op_mut1.start_is_integer = true;
+    op_mut1.start_term = |ec|::term_literal(0u64);
+    op_mut1.has_end_arg = true;
+    op_mut1.end_is_integer = true;
+    op_mut1.end_term = |ec|::term_literal(5u64);
+    op_mut1.has_index_arg = true;
+    op_mut1.index_is_integer = true;
+    op_mut1.index_term = |ec|::term_literal(1u64);
+    op_mut1.loan_id = 1u64;
+    let l1: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_mut1,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        |ec|::empty_counts(),
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(l1.status == |ec|::CUSTODY_OK && l1.counts.loan_count == 1u64);
+
+    // Distinct position mutable borrow succeeds.
+    mutable op_mut3: |ec|::CoreEachOpInput = op_mut1;
+    op_mut3.index_term = |ec|::term_literal(3u64);
+    op_mut3.loan_id = 2u64;
+    let l2: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_mut3,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        l1.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(l2.status == |ec|::CUSTODY_OK && l2.counts.loan_count == 2u64);
+
+    // Negative twin: overlapping borrow at index 1 refuses.
+    mutable op_overlap: |ec|::CoreEachOpInput = op_mut1;
+    op_overlap.operation_tag = |ec|::CORE_EACH_BORROW_ONE;
+    op_overlap.loan_id = 3u64;
+    let l_bad: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_overlap,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        l2.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(l_bad.status == |ec|::CUSTODY_REFUSE_OVERLAPPING_LOAN);
+
+    // Negative twin: retiring while loans remain active refuses with UNRETURNED_LOAN.
+    mutable op_retire: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_RETIRE_EMPTY, 11u64);
+    op_retire.has_left_operand = true;
+    op_retire.left_key = |ec|::key_root(30u64);
+    op_retire.has_start_arg = true;
+    op_retire.start_term = |ec|::term_literal(0u64);
+    op_retire.has_end_arg = true;
+    op_retire.end_term = |ec|::term_literal(0u64);
+    let r_unret: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_retire,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        l2.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(r_unret.status == |ec|::CUSTODY_REFUSE_UNRETURNED_LOAN);
+
+    // Release both loans -> empty retirement passes, non-empty retirement refuses.
+    assert_true(|ec|::release_position_loan(@mutable loans[..], l2.counts.loan_count, 1u64));
+    assert_true(|ec|::release_position_loan(@mutable loans[..], l2.counts.loan_count, 2u64));
+    let r_ok: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_retire,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        l2.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(r_ok.status == |ec|::CUSTODY_OK);
+
+    op_retire.end_term = |ec|::term_literal(1u64);
+    let r_nonempty: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_retire,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        l2.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(r_nonempty.status == |ec|::CUSTODY_REFUSE_NOT_EMPTY_ON_RETIRE);
+
+    // Contiguous split & shift conservation (positive + negative twins).
+    mutable op_c_split: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPLIT, 12u64);
+    op_c_split.has_start_arg = true;
+    op_c_split.start_term = |ec|::term_literal(0u64);
+    op_c_split.has_mid_arg = true;
+    op_c_split.mid_term = |ec|::term_literal(2u64);
+    op_c_split.has_end_arg = true;
+    op_c_split.end_term = |ec|::term_literal(5u64);
+    let cs_ok: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_c_split,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        l2.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(cs_ok.status == |ec|::CUSTODY_OK);
+
+    op_c_split.mid_term = |ec|::term_literal(7u64);
+    let cs_bad: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_c_split,
+        @mutable domains[..],
+        @mutable intervals[..],
+        @mutable loans[..],
+        @mutable scratch[..],
+        l2.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(cs_bad.status == |ec|::CUSTODY_REFUSE_CONSERVATION_MISMATCH);
+
+    // Loop-header join marks carried loans conservative -> blocks borrowing even a distinct index!
+    let left_loans: [|ec|::ActiveLoanEntry; 1] = [|ec|::ActiveLoanEntry { occupied: true, loan_id: 77u64, carrier_key: |ec|::key_root(30u64), has_exact_index: true, index_term: |ec|::term_literal(1u64), is_mutable: true, is_conservative_join: false }];
+    let empty_aliases: [|ec|::ReferenceAliasEntry; 1] = [|ec|::empty_alias_entry()];
+    mutable out_domains: [|ec|::SparseDomainEntry; 2] = [|ec|::empty_domain_entry(), |ec|::empty_domain_entry()];
+    mutable out_intervals: [|ec|::SparseInterval; 2] = [zero_iv, zero_iv];
+    mutable out_aliases: [|ec|::ReferenceAliasEntry; 2] = [|ec|::empty_alias_entry(), |ec|::empty_alias_entry()];
+    mutable out_loans: [|ec|::ActiveLoanEntry; 2] = [|ec|::empty_loan_entry(), |ec|::empty_loan_entry()];
+    let joined: |ec|::CustodyCheckOutcome = |ec|::join_custody_states(
+        true,
+        @domains[0u64..0u64],
+        0u64,
+        @intervals[0u64..0u64],
+        @empty_aliases[0u64..0u64],
+        0u64,
+        @left_loans[..],
+        1u64,
+        @domains[0u64..0u64],
+        0u64,
+        @intervals[0u64..0u64],
+        @empty_aliases[0u64..0u64],
+        0u64,
+        @left_loans[0u64..0u64],
+        0u64,
+        @mutable out_domains[..],
+        @mutable out_intervals[..],
+        @mutable out_aliases[..],
+        @mutable out_loans[..]
+    );
+    assert_true(joined.status == |ec|::CUSTODY_OK && joined.counts.loan_count == 1u64);
+    assert_true(out_loans[0u64].is_conservative_join);
+    let loop_conflict: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+        op_mut3,
+        @mutable out_domains[..],
+        @mutable out_intervals[..],
+        @mutable out_loans[..],
+        @mutable scratch[..],
+        joined.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(loop_conflict.status == |ec|::CUSTODY_REFUSE_OVERLAPPING_LOAN);
+}
+
+public machine test_use_verdict_merge_and_facade()
+    satisfies EachCustodyTests::run
+    crashes? Trap {
+    let empty_use: |ec|::StorageUseRow = |ec|::StorageUseRow {
+        operation_id: 0u64,
+        verdict_state: |ec|::USE_VERDICT_OK,
+        detail_code: 0u8
+    };
+    mutable uses: [|ec|::StorageUseRow; 4] = [
+        |ec|::StorageUseRow {
+            operation_id: 10u64,
+            verdict_state: |ec|::USE_VERDICT_OK,
+            detail_code: 0u8
+        },
+        |ec|::StorageUseRow {
+            operation_id: 20u64,
+            verdict_state: |ec|::USE_VERDICT_ERR,
+            detail_code: |ec|::CUSTODY_REFUSE_NOT_DISJOINT
+        },
+        empty_use,
+        empty_use
+    ];
+    // Overwrites existing OK at op 10.
+    let m1: |ec|::UseMergeResult = |entry|::discharge_merge_custody_use_verdict(@mutable uses[..], 2u64, 10u64, |ec|::CUSTODY_REFUSE_INDEX_NOT_CONTAINED);
+    assert_true(m1.status == |ec|::CUSTODY_OK && m1.use_count == 2u64);
+    assert_true(uses[0u64].verdict_state == |ec|::USE_VERDICT_ERR && uses[0u64].detail_code == |ec|::CUSTODY_REFUSE_INDEX_NOT_CONTAINED);
+
+    // Preserves earlier ERR at op 20.
+    let m2: |ec|::UseMergeResult = |entry|::discharge_merge_custody_use_verdict(
+        @mutable uses[..],
+        m1.use_count,
+        20u64,
+        |ec|::CUSTODY_REFUSE_NOT_EMPTY_ON_RETIRE
+    );
+    assert_true(m2.status == |ec|::CUSTODY_OK && m2.use_count == 2u64);
+    assert_true(uses[1u64].detail_code == |ec|::CUSTODY_REFUSE_NOT_DISJOINT);
+
+    // Appends new ERR at op 30.
+    let m3: |ec|::UseMergeResult = |entry|::discharge_merge_custody_use_verdict(@mutable uses[..], m2.use_count, 30u64, |ec|::CUSTODY_REFUSE_OVERLAPPING_LOAN);
+    assert_true(m3.status == |ec|::CUSTODY_OK && m3.use_count == 3u64);
+    assert_true(uses[2u64].operation_id == 30u64 && uses[2u64].detail_code == |ec|::CUSTODY_REFUSE_OVERLAPPING_LOAN);
+}

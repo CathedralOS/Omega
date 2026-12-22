@@ -426,3 +426,207 @@ public machine test_wired_log_entrypoints()
     assert_true(|ep|::log_call_identity_transfer_eligible(false, true, 1u64, 2u64, 1u64, |tp|::ACCESS_OWNED, true, true));
     assert_true(!|ep|::log_call_identity_transfer_eligible(true, true, 1u64, 2u64, 1u64, |tp|::ACCESS_OWNED, true, true));
 }
+
+public machine test_core_resident_core_each_and_backed_range_preservation()
+    satisfies StorageLogTests::run
+    crashes? Trap {
+    // 1. Exhaustive check across all 16 CoreResident ops (0..=15) + unknown tag fail-closed.
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_INITIALIZE));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_INITIALIZE_PINNED));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_MOVE_OUT));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_DESTROY_TAKE));
+    assert_true(|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_BORROW_SHARED));
+    assert_true(|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_BORROW_MUT));
+    assert_true(|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_BORROW_PINNED_MUT));
+    assert_true(|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_PINNED_AS_REF));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_STACK_BACKING_OPEN));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_STACK_BACKING_CLOSE));
+    assert_true(|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_BORROW_SLICE));
+    assert_true(|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_BORROW_SLICE_MUT));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_ADOPT_ZEROED));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_ZERO_INITIALIZE));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_RETIRE_PLAIN));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(|tp|::CORE_RESIDENT_RELOCATE));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(16u8));
+    assert_true(!|tp|::core_resident_op_preserves_borrowed_view(255u8));
+
+    // 2. Exhaustive check across all 25 CoreEach ops (0..=24) + unknown tag fail-closed.
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_EMPTY_QUANTITY));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_RETIRE_EMPTY_QUANTITY));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_FROM_ONE_QUANTITY));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_INTO_ONE_QUANTITY));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPLIT_QUANTITY));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_MERGE_QUANTITY));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_EMPTY));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_RETIRE_EMPTY));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_FROM_ONE));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_INTO_ONE));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPLIT));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_MERGE));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SHIFT_LEFT));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SHIFT_RIGHT));
+    assert_true(|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_BORROW_ONE));
+    assert_true(|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_BORROW_ONE_MUT));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPARSE_EMPTY));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPARSE_RETIRE_EMPTY));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPARSE_FROM_ONE));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPARSE_FROM_RANGE));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPARSE_INTO_RANGE));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPARSE_MERGE));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPARSE_SPLIT_ONE));
+    assert_true(|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPARSE_BORROW_ONE));
+    assert_true(|tp|::core_each_op_preserves_borrowed_view(|tp|::CORE_EACH_SPARSE_BORROW_ONE_MUT));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(25u8));
+    assert_true(!|tp|::core_each_op_preserves_borrowed_view(255u8));
+
+    // 3. BackedRange descriptor root dereference chain (positive <= 7 refs, negative 8-ref cycle & non-BackedRange).
+    let desc_nodes: [|tp|::DescriptorRootNode; 4] = [
+        |tp|::DescriptorRootNode {
+            shape_kind: |tp|::SHAPE_COMPOSITE,
+            referent_type: 0u64,
+            declaration_identity_kind: |tp|::DECL_IDENTITY_TOOLCHAIN_BACKED_RANGE
+        },
+        |tp|::DescriptorRootNode {
+            shape_kind: |tp|::SHAPE_REF,
+            referent_type: 0u64,
+            declaration_identity_kind: |tp|::DECL_IDENTITY_OTHER
+        },
+        |tp|::DescriptorRootNode {
+            shape_kind: |tp|::SHAPE_COMPOSITE,
+            referent_type: 0u64,
+            declaration_identity_kind: |tp|::DECL_IDENTITY_OTHER
+        },
+        |tp|::DescriptorRootNode {
+            shape_kind: |tp|::SHAPE_REF,
+            referent_type: 3u64,
+            declaration_identity_kind: |tp|::DECL_IDENTITY_OTHER
+        }
+    ];
+    assert_true(|ep|::log_is_borrowed_descriptor_root(0u64, @desc_nodes[..]));
+    assert_true(|ep|::log_is_borrowed_descriptor_root(1u64, @desc_nodes[..]));
+    assert_true(!|ep|::log_is_borrowed_descriptor_root(2u64, @desc_nodes[..]));
+    assert_true(!|ep|::log_is_borrowed_descriptor_root(3u64, @desc_nodes[..]));
+    assert_true(!|ep|::log_is_borrowed_descriptor_root(99u64, @desc_nodes[..]));
+
+    // 4. operation_preserves_borrowed_extent_descriptor positive + negative twins.
+    let backed_roots: [u64; 1] = [1u64];
+    let other_roots: [u64; 1] = [2u64];
+    // CoreResident / CoreResidentPinnedFieldMut / CoreEach view ops preserve regardless of root identity.
+    assert_true(|ep|::log_operation_preserves_borrowed_extent_descriptor(
+        true,
+        |tp|::BOUNDARY_EXEC_CORE_RESIDENT,
+        |tp|::CORE_RESIDENT_BORROW_SLICE_MUT,
+        @other_roots[..],
+        @desc_nodes[..]
+    ));
+    assert_true(|ep|::log_operation_preserves_borrowed_extent_descriptor(
+        true,
+        |tp|::BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT,
+        0u8,
+        @other_roots[..],
+        @desc_nodes[..]
+    ));
+    assert_true(|ep|::log_operation_preserves_borrowed_extent_descriptor(
+        true,
+        |tp|::BOUNDARY_EXEC_CORE_EACH,
+        |tp|::CORE_EACH_SPARSE_BORROW_ONE_MUT,
+        @other_roots[..],
+        @desc_nodes[..]
+    ));
+    // Negative twins: non-view CoreResident/CoreEach, non-boundary call, or empty roots refuse.
+    assert_true(!|ep|::log_operation_preserves_borrowed_extent_descriptor(
+        true,
+        |tp|::BOUNDARY_EXEC_CORE_RESIDENT,
+        |tp|::CORE_RESIDENT_MOVE_OUT,
+        @backed_roots[..],
+        @desc_nodes[..]
+    ));
+    assert_true(!|ep|::log_operation_preserves_borrowed_extent_descriptor(
+        false,
+        |tp|::BOUNDARY_EXEC_CORE_EACH,
+        |tp|::CORE_EACH_BORROW_ONE,
+        @backed_roots[..],
+        @desc_nodes[..]
+    ));
+    assert_true(!|ep|::log_operation_preserves_borrowed_extent_descriptor(
+        true,
+        |tp|::BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT,
+        0u8,
+        @backed_roots[0u64..0u64],
+        @desc_nodes[..]
+    ));
+    // AccessView preserves iff all roots are BackedRange.
+    assert_true(|ep|::log_operation_preserves_borrowed_extent_descriptor(true, |tp|::BOUNDARY_EXEC_ACCESS_VIEW, 0u8, @backed_roots[..], @desc_nodes[..]));
+    assert_true(!|ep|::log_operation_preserves_borrowed_extent_descriptor(true, |tp|::BOUNDARY_EXEC_ACCESS_VIEW, 0u8, @other_roots[..], @desc_nodes[..]));
+    assert_true(!|ep|::log_operation_preserves_borrowed_extent_descriptor(true, 99u8, 0u8, @backed_roots[..], @desc_nodes[..]));
+
+    // 5. result_preserves_borrowed_extent_descriptor positive + negative twins.
+    let shape_nodes: [|tp|::TypeShapeNode; 3] = [
+        |tp|::TypeShapeNode {
+            shape_kind: |tp|::SHAPE_ACCESS_VIEW_RECORD,
+            ref_access: 0u64,
+            child_type: 0u64,
+            field_offset: 0u64,
+            field_len: 0u64
+        },
+        |tp|::TypeShapeNode {
+            shape_kind: |tp|::SHAPE_REF,
+            ref_access: |tp|::ACCESS_MUTABLE,
+            child_type: 0u64,
+            field_offset: 0u64,
+            field_len: 0u64
+        },
+        |tp|::TypeShapeNode {
+            shape_kind: |tp|::SHAPE_REF,
+            ref_access: |tp|::ACCESS_MUTABLE,
+            child_type: 1u64,
+            field_offset: 0u64,
+            field_len: 0u64
+        }
+    ];
+    let empty_edges: [|tp|::CompositeFieldEdge; 1] = [|tp|::CompositeFieldEdge { field_kind: 0u64, structural_type: 0u64 }];
+    mutable visited: [bool8; 4] = [false, false, false, false];
+    mutable stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    // Mutable ref to AccessView record over BackedRange root preserves descriptor.
+    assert_true(|ep|::log_result_preserves_borrowed_extent_descriptor(
+        true,
+        1u64,
+        @backed_roots[..],
+        @desc_nodes[..],
+        @shape_nodes[..],
+        @empty_edges[0u64..0u64],
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+    // Negative twins: non-BackedRange root or mutable ref to non-AccessView target refuses.
+    assert_true(!|ep|::log_result_preserves_borrowed_extent_descriptor(
+        true,
+        1u64,
+        @other_roots[..],
+        @desc_nodes[..],
+        @shape_nodes[..],
+        @empty_edges[0u64..0u64],
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+    assert_true(!|ep|::log_result_preserves_borrowed_extent_descriptor(
+        true,
+        2u64,
+        @backed_roots[..],
+        @desc_nodes[..],
+        @shape_nodes[..],
+        @empty_edges[0u64..0u64],
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+    assert_true(!|ep|::log_result_preserves_borrowed_extent_descriptor(
+        false,
+        1u64,
+        @backed_roots[..],
+        @desc_nodes[..],
+        @shape_nodes[..],
+        @empty_edges[0u64..0u64],
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+}

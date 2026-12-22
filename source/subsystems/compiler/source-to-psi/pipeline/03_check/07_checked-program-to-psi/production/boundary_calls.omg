@@ -229,31 +229,153 @@ machine bound_nonwaiting_provider(
 }
 
 public const CORE_RESIDENT_NONE: u8 = 0u8;
+public const CORE_RESIDENT_INITIALIZE: u8 = 0u8;
+public const CORE_RESIDENT_INITIALIZE_PINNED: u8 = 1u8;
+public const CORE_RESIDENT_MOVE_OUT: u8 = 2u8;
+public const CORE_RESIDENT_DESTROY_TAKE: u8 = 3u8;
+public const CORE_RESIDENT_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_BORROW_PINNED_MUT: u8 = 6u8;
+public const CORE_RESIDENT_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_STACK_BACKING_OPEN: u8 = 8u8;
+public const CORE_RESIDENT_STACK_BACKING_CLOSE: u8 = 9u8;
 public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
 public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
 public const CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_ZERO_INITIALIZE: u8 = 13u8;
 public const CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
+public const CORE_RESIDENT_RELOCATE: u8 = 15u8;
+
+public const CORE_EACH_EMPTY_QUANTITY: u8 = 0u8;
+public const CORE_EACH_RETIRE_EMPTY_QUANTITY: u8 = 1u8;
+public const CORE_EACH_FROM_ONE_QUANTITY: u8 = 2u8;
+public const CORE_EACH_INTO_ONE_QUANTITY: u8 = 3u8;
+public const CORE_EACH_SPLIT_QUANTITY: u8 = 4u8;
+public const CORE_EACH_MERGE_QUANTITY: u8 = 5u8;
+public const CORE_EACH_EMPTY: u8 = 6u8;
+public const CORE_EACH_RETIRE_EMPTY: u8 = 7u8;
+public const CORE_EACH_FROM_ONE: u8 = 8u8;
+public const CORE_EACH_INTO_ONE: u8 = 9u8;
+public const CORE_EACH_SPLIT: u8 = 10u8;
+public const CORE_EACH_MERGE: u8 = 11u8;
+public const CORE_EACH_SHIFT_LEFT: u8 = 12u8;
+public const CORE_EACH_SHIFT_RIGHT: u8 = 13u8;
+public const CORE_EACH_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_SPARSE_EMPTY: u8 = 16u8;
+public const CORE_EACH_SPARSE_RETIRE_EMPTY: u8 = 17u8;
+public const CORE_EACH_SPARSE_FROM_ONE: u8 = 18u8;
+public const CORE_EACH_SPARSE_FROM_RANGE: u8 = 19u8;
+public const CORE_EACH_SPARSE_INTO_RANGE: u8 = 20u8;
+public const CORE_EACH_SPARSE_MERGE: u8 = 21u8;
+public const CORE_EACH_SPARSE_SPLIT_ONE: u8 = 22u8;
+public const CORE_EACH_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
+
+public data CoreExecutionBinding [copy] {
+    found: bool8;
+    tag: u8;
+    operation: u8;
+}
+
+public machine lookup_core_memory_execution(
+    bindings: @|primitives|::Primitives,
+    symbol: u32
+) -> CoreExecutionBinding {
+    let sealed: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(bindings, symbol);
+    transition sealed.found {
+        true -> {
+            transition {
+                sealed.kind == |primitives|::PRIMITIVE_KIND_CORE_RESIDENT && sealed.op <= 15u8 ->
+                    CoreExecutionBinding {
+                        found: true,
+                        tag: |execution|::CORE_RESIDENT,
+                        operation: sealed.op
+                    },
+                sealed.kind == |primitives|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT && sealed.op == 0u8 ->
+                    CoreExecutionBinding {
+                        found: true,
+                        tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+                        operation: 0u8
+                    },
+                sealed.kind == |primitives|::PRIMITIVE_KIND_CORE_EACH && sealed.op <= 24u8 ->
+                    CoreExecutionBinding {
+                        found: true,
+                        tag: |execution|::CORE_EACH,
+                        operation: sealed.op
+                    },
+                _ -> CoreExecutionBinding { found: false, tag: |execution|::PROVIDER, operation: 0u8 }
+            }
+        },
+        false -> {
+            let legacy_kind: u8 = |primitives|::run_kind(bindings, symbol);
+            transition {
+                legacy_kind == |primitives|::SEALED_RESIDENT_BORROW_SLICE ->
+                    CoreExecutionBinding {
+                        found: true,
+                        tag: |execution|::CORE_RESIDENT,
+                        operation: CORE_RESIDENT_BORROW_SLICE
+                    },
+                legacy_kind == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT ->
+                    CoreExecutionBinding {
+                        found: true,
+                        tag: |execution|::CORE_RESIDENT,
+                        operation: CORE_RESIDENT_BORROW_SLICE_MUT
+                    },
+                legacy_kind == |primitives|::SEALED_RESIDENT_ADOPT_ZEROED ->
+                    CoreExecutionBinding {
+                        found: true,
+                        tag: |execution|::CORE_RESIDENT,
+                        operation: CORE_RESIDENT_ADOPT_ZEROED
+                    },
+                legacy_kind == |primitives|::SEALED_RESIDENT_RETIRE_PLAIN ->
+                    CoreExecutionBinding {
+                        found: true,
+                        tag: |execution|::CORE_RESIDENT,
+                        operation: CORE_RESIDENT_RETIRE_PLAIN
+                    },
+                _ -> CoreExecutionBinding { found: false, tag: |execution|::PROVIDER, operation: 0u8 }
+            }
+        }
+    }
+}
 
 public machine core_resident_operation(
     bindings: @|primitives|::Primitives,
     symbol: u32
 ) -> u8 {
-    let kind: u8 = |primitives|::run_kind(bindings, symbol);
-    transition {
-        kind == |primitives|::SEALED_RESIDENT_BORROW_SLICE -> CORE_RESIDENT_BORROW_SLICE,
-        kind == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT -> CORE_RESIDENT_BORROW_SLICE_MUT,
-        kind == |primitives|::SEALED_RESIDENT_ADOPT_ZEROED -> CORE_RESIDENT_ADOPT_ZEROED,
-        kind == |primitives|::SEALED_RESIDENT_RETIRE_PLAIN -> CORE_RESIDENT_RETIRE_PLAIN,
-        _ -> CORE_RESIDENT_NONE
+    let binding: CoreExecutionBinding = lookup_core_memory_execution(bindings, symbol);
+    match binding.found && binding.tag == |execution|::CORE_RESIDENT {
+        true -> binding.operation,
+        false -> CORE_RESIDENT_NONE
     }
 }
 
 public machine is_core_resident_primitive(
     boundary: |codec|::PublishedBoundaryMachineSpec
 ) -> bool8 {
-    let op: u8 = boundary.source.execution.operation;
-    boundary.source.execution.tag == |execution|::CORE_RESIDENT && (op == CORE_RESIDENT_BORROW_SLICE || op == CORE_RESIDENT_BORROW_SLICE_MUT || op == CORE_RESIDENT_ADOPT_ZEROED
-        || op == CORE_RESIDENT_RETIRE_PLAIN) && !boundary.has_owning_service && boundary.owning_service == 0
+    boundary.source.execution.tag == |execution|::CORE_RESIDENT && boundary.source.execution.operation <= 15u8 && boundary.source.execution.id == 0u64
+        && boundary.source.execution.secondary_id == 0u64 && !boundary.has_owning_service && boundary.owning_service == 0
+}
+
+public machine is_core_resident_pinned_field_mut_primitive(
+    boundary: |codec|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    boundary.source.execution.tag == |execution|::CORE_RESIDENT_PINNED_FIELD_MUT && boundary.source.execution.operation == 0u8 && boundary.source.execution.id != 0u64
+        && boundary.source.execution.secondary_id != 0u64 && !boundary.has_owning_service && boundary.owning_service == 0
+}
+
+public machine is_core_each_primitive(
+    boundary: |codec|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    boundary.source.execution.tag == |execution|::CORE_EACH && boundary.source.execution.operation <= 24u8 && boundary.source.execution.id == 0u64
+        && boundary.source.execution.secondary_id == 0u64 && !boundary.has_owning_service && boundary.owning_service == 0
+}
+
+public machine is_core_memory_primitive(
+    boundary: |codec|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    is_core_resident_primitive(boundary) || is_core_resident_pinned_field_mut_primitive(boundary) || is_core_each_primitive(boundary)
 }
 
 machine append_application_suffix(
@@ -303,20 +425,20 @@ machine owner_of(
     let id: u64 = row.symbol as u64;
     let service: u32 = |primitives|::owner(@resolved.primitives, row.symbol);
     let primitive: bool8 = service != 0;
-    let core_resident: bool8 = core_resident_operation(@resolved.primitives, row.symbol) != 0u8;
+    let core_memory: bool8 = lookup_core_memory_execution(@resolved.primitives, row.symbol).found;
     transition {
         id == 0 || id > resolved.symbol_kind.length || id > typed.boundary_owner.length || id >(resolved.symbol_count as u64) -> 0,
-        row.receiver != 0 && (primitive || core_resident || applied || row.member_arguments != 0) -> 0,
-        (primitive || core_resident) && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
-        !primitive && !core_resident && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
-        !core_resident && !applied && (row.member_arguments != 0 || resolved.parameter_count[id - 1] != 0) -> 0,
-        !core_resident && (resolved.lifetime_count[id - 1] != 0 && !independent_result(typed, shape, input)) -> 0,
+        row.receiver != 0 && (primitive || core_memory || applied || row.member_arguments != 0) -> 0,
+        (primitive || core_memory) && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
+        !primitive && !core_memory && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
+        !core_memory && !applied && (row.member_arguments != 0 || resolved.parameter_count[id - 1] != 0) -> 0,
+        !core_memory && (resolved.lifetime_count[id - 1] != 0 && !independent_result(typed, shape, input)) -> 0,
         typed.waiting[id - 1].block_modality == |semantics|::MODALITY_MUST -> 0,
         typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
         typed.waiting[id - 1].suspend_modality == |semantics|::MODALITY_MUST -> 0,
         typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
             0,
-        core_resident ->
+        core_memory ->
             match typed.boundary_owner[id - 1] == 0 && declaration_scope(resolved, resolved.symbol_parent[id - 1]) {
                 true -> row.symbol,
                 false -> 0
@@ -720,18 +842,22 @@ machine declare(
 ) -> u64 {
     let member: u32 = row.symbol;
     let primitive: bool8 = member != 0 && owner != 0 && owner == |primitives|::owner(@resolved.primitives, member);
-    let core_op: u8 = core_resident_operation(@resolved.primitives, member);
-    let core_resident: bool8 = core_op != 0u8 && member != 0 && owner == member;
-    let direct_machine: bool8 = primitive || core_resident;
-    let terminal: bool8 = !core_resident && owner != 0 && owner == resolved.primitives.process_exit.service;
+    let core_binding: CoreExecutionBinding = lookup_core_memory_execution(@resolved.primitives, member);
+    let core_memory: bool8 = core_binding.found && member != 0 && owner == member;
+    let direct_machine: bool8 = primitive || core_memory;
+    let terminal: bool8 = !core_memory && owner != 0 && owner == resolved.primitives.process_exit.service;
     let op: u8 = match {
-        core_resident -> |execution|::CORE_RESIDENT,
+        core_memory -> core_binding.tag,
         primitive && member == resolved.primitives.read_byte.primitive -> |execution|::ALPHA_CONSOLE_READ_BYTE,
         primitive && member == resolved.primitives.write_byte.primitive -> |execution|::ALPHA_CONSOLE_WRITE_BYTE,
         _ -> |execution|::PROVIDER
     };
+    let exec_op: u8 = match core_memory {
+        true -> core_binding.operation,
+        false -> 0u8
+    };
     let at: u64 = input.boundary_machine_count;
-    let svc: u64 = match core_resident {
+    let svc: u64 = match core_memory {
         true -> 0,
         false -> service(resolved, owner, row.receiver, catalog, input)
     };
@@ -739,8 +865,8 @@ machine declare(
     let requirement: u64 = |ir|::requirement_id(program, member);
     transition {
         !|codec|::has_room(input, at, input.boundary_machines.length) || !|codec|::has_room(input, at, catalog.applications.length) -> 0,
-        (!core_resident && svc == 0) || at >= input.boundary_machines.length || at >= catalog.applications.length -> 0,
-        !core_resident && !publish_requirement(@program.requirement_reach, resolved, requirement, catalog, input) -> 0,
+        (!core_memory && svc == 0) || at >= input.boundary_machines.length || at >= catalog.applications.length -> 0,
+        !core_memory && !publish_requirement(@program.requirement_reach, resolved, requirement, catalog, input) -> 0,
         primitive && input.boundary_service_id_count == first && input.boundary_service_id_count >= input.boundary_service_ids.length -> {
             input.exhausted = true;
             0
@@ -769,7 +895,7 @@ machine declare(
                 true -> root,
                 false -> |storage|::push_name(resolved, member, "::", input)
             };
-            let core_suffix_ok: bool8 = match core_resident && row.member_arguments != |types|::TYPE_NONE && root.len != 0 {
+            let core_suffix_ok: bool8 = match core_memory && row.member_arguments != |types|::TYPE_NONE && root.len != 0 {
                 true -> append_application_suffix(input, application),
                 false -> true
             };
@@ -789,7 +915,7 @@ machine declare(
                 true -> {
                     input.boundary_machines[at] = |codec|::PublishedBoundaryMachineSpec {
                         source: |codec|::PublishedBoundarySource {
-                            execution: |execution|::Execution { tag: op, operation: core_op, .. },
+                            execution: |execution|::Execution { tag: op, operation: exec_op, .. },
                             package_key: package,
                             may_block: may_block,
                             ..

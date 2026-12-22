@@ -970,3 +970,87 @@ public machine lookup_literal_landing(
         }
     }
 }
+
+// ============================================================================
+// Structural search strategy ordering (`proofs/prove/search/structural.rs`):
+// - `Proposition::Equal`: runs `by_transport` immediately after `closed_ref`
+//   and BEFORE the non-address integer carrier gate so `address`, `bool`, and
+//   `ScalarTerm::Application` equalities discharge via transport.
+// - `Proposition::IntegerMathEqual`: dispatches `math_remainder_zero` right
+//   after `lifted_scalar_math_relation` and BEFORE `linear_equality` (even in
+//   `floor_only` mode).
+// ============================================================================
+
+public const SEARCH_STRAT_UNPROVED: u8 = 0u8;
+public const SEARCH_STRAT_REFLEXIVE: u8 = 1u8;
+public const SEARCH_STRAT_REVERSED_FACT: u8 = 2u8;
+public const SEARCH_STRAT_CLOSED_REF: u8 = 3u8;
+public const SEARCH_STRAT_BY_TRANSPORT: u8 = 4u8;
+public const SEARCH_STRAT_LIFTED_SCALAR_MATH: u8 = 5u8;
+public const SEARCH_STRAT_MATH_REMAINDER_ZERO: u8 = 6u8;
+public const SEARCH_STRAT_EQUAL_THROUGH_EQUATIONS: u8 = 7u8;
+public const SEARCH_STRAT_LINEAR_EQUALITY: u8 = 8u8;
+public const SEARCH_STRAT_GUARDED_SATURATING_CANCEL: u8 = 9u8;
+public const SEARCH_STRAT_PRODUCT_EQUALITY: u8 = 10u8;
+public const SEARCH_STRAT_ANTISYMMETRY: u8 = 11u8;
+public const SEARCH_STRAT_REFUSED_CARRIER: u8 = 12u8;
+
+public data EqualSearchAvailability [copy] {
+    is_reflexive: bool8;
+    has_reversed_fact: bool8;
+    has_closed_ref: bool8;
+    has_by_transport: bool8;
+    is_same_non_address_integer_carrier: bool8;
+    floor_only: bool8;
+    has_equal_through_equations: bool8;
+    has_linear_equality: bool8;
+    has_guarded_saturating_cancel: bool8;
+    has_antisymmetry: bool8;
+}
+
+public data MathEqualSearchAvailability [copy] {
+    has_reflexive_ref: bool8;
+    has_closed_ref: bool8;
+    has_by_transport: bool8;
+    has_lifted_scalar_math: bool8;
+    has_math_remainder_zero: bool8;
+    floor_only: bool8;
+    has_linear_equality: bool8;
+    has_product_equality: bool8;
+    has_antisymmetry: bool8;
+}
+
+// Mirrors `structural.rs:934-974` (`Proposition::Equal` dispatch ordering).
+public machine select_equal_search_strategy(
+    availability: EqualSearchAvailability
+) -> u8 {
+    transition {
+        availability.is_reflexive -> SEARCH_STRAT_REFLEXIVE,
+        availability.has_reversed_fact -> SEARCH_STRAT_REVERSED_FACT,
+        availability.has_closed_ref -> SEARCH_STRAT_CLOSED_REF,
+        availability.has_by_transport -> SEARCH_STRAT_BY_TRANSPORT,
+        !availability.is_same_non_address_integer_carrier -> SEARCH_STRAT_REFUSED_CARRIER,
+        !availability.floor_only && availability.has_equal_through_equations -> SEARCH_STRAT_EQUAL_THROUGH_EQUATIONS,
+        !availability.floor_only && availability.has_linear_equality -> SEARCH_STRAT_LINEAR_EQUALITY,
+        !availability.floor_only && availability.has_guarded_saturating_cancel -> SEARCH_STRAT_GUARDED_SATURATING_CANCEL,
+        availability.has_antisymmetry -> SEARCH_STRAT_ANTISYMMETRY,
+        _ -> SEARCH_STRAT_UNPROVED
+    }
+}
+
+// Mirrors `structural.rs:1031-1059` (`Proposition::IntegerMathEqual` dispatch ordering).
+public machine select_integer_math_equal_search_strategy(
+    availability: MathEqualSearchAvailability
+) -> u8 {
+    transition {
+        availability.has_reflexive_ref -> SEARCH_STRAT_REFLEXIVE,
+        availability.has_closed_ref -> SEARCH_STRAT_CLOSED_REF,
+        availability.has_by_transport -> SEARCH_STRAT_BY_TRANSPORT,
+        availability.has_lifted_scalar_math -> SEARCH_STRAT_LIFTED_SCALAR_MATH,
+        availability.has_math_remainder_zero -> SEARCH_STRAT_MATH_REMAINDER_ZERO,
+        !availability.floor_only && availability.has_linear_equality -> SEARCH_STRAT_LINEAR_EQUALITY,
+        !availability.floor_only && availability.has_product_equality -> SEARCH_STRAT_PRODUCT_EQUALITY,
+        availability.has_antisymmetry -> SEARCH_STRAT_ANTISYMMETRY,
+        _ -> SEARCH_STRAT_UNPROVED
+    }
+}

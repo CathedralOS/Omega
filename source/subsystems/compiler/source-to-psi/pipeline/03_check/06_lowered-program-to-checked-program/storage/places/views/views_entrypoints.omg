@@ -142,3 +142,29 @@ public machine views_multi_case_sum_is_fully_vacated(
     reaches none {
     |bvp|::multi_case_sum_is_fully_vacated(has_regions, max_residuals, emit_cleanup, all_declared_cases_have_payloads, remaining_residual_count)
 }
+
+public machine views_single_exact_access_formation(
+    regions: @[|bw|::CapturedStorageRegion],
+    backing: |bw|::StorageBacking
+) -> |bw|::ExactAccessFormationMatch {
+    |bw|::single_exact_access_formation(regions, backing)
+}
+
+public machine views_native_referent_origin_supported(
+    origin_kind: u64,
+    provider_is_access_view: bool8
+) -> bool8 {
+    |bw|::native_referent_origin_supported(origin_kind, provider_is_access_view)
+}
+
+public machine views_resolve_native_referent_origin(
+    input: |bw|::NativeReferentOriginInput
+) -> |bw|::NativeReferentOriginResult {
+    |bw|::resolve_native_referent_origin(input)
+}
+
+public machine views_descriptor_prefix_len(
+    steps: @[|bw|::SegmentDescriptorStep]
+) -> u64 {
+    |bw|::descriptor_prefix_len(steps)
+}

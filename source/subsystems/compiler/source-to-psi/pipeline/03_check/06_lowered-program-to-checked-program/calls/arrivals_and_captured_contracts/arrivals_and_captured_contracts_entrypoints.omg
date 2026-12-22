@@ -22,3 +22,12 @@ public machine arrivals_contracts_checking_header(
 ) -> |cap|::CheckingHeaderResult {
     |cap|::checking_header(spec)
 }
+
+public machine arrivals_contracts_checking_header_with_routes(
+    spec: @|cap|::CapturedHeaderSpec,
+    specialization: @|cap|::TemplateSpecializationContext,
+    routes: @[|cap|::EstablishmentRouteRow],
+    route_count: u64
+) -> |cap|::CheckingHeaderResult {
+    |cap|::checking_header_with_routes(spec, specialization, routes, route_count)
+}

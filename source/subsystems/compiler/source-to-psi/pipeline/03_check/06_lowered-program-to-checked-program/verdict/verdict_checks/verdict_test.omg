@@ -336,3 +336,86 @@ public machine test_wired_verdict_checks_entrypoints()
     assert_true(located.refusal.site_kind == |vd|::SITE_PROGRAM);
     assert_true(origin.kind == |ed|::ORIGIN_SPAN_ABSENT);
 }
+
+public machine test_each_custody_remainder_zero_and_core_boundary_verdicts()
+    satisfies VerdictTests::run
+    crashes? Trap {
+    // 1. each_custody refusal maps valid non-OK codes (1..=13) to REASON_UNESTABLISHED -> VERDICT_REJECTED.
+    let valid_refusal: |vd|::Refusal = |ep|::verdict_each_custody_refusal(7u64, 42u64, 6u8);
+    assert_true(valid_refusal.reason == |vd|::REASON_UNESTABLISHED && valid_refusal.site_kind == |vd|::SITE_MACHINE);
+    assert_true(valid_refusal.machine == 7u64 && valid_refusal.construct == 42u64 && valid_refusal.detail_code == 6u64);
+    let summary_from_refusal: |vd|::VerdictSummary = |vd|::fall_back_or_defect(valid_refusal);
+    assert_true(summary_from_refusal.outcome == |vd|::VERDICT_REJECTED && summary_from_refusal.unestablished_count == 1u64);
+
+    // Negative twin: OK (0u8) or out-of-range status (99u8) fails closed with REASON_FOREIGN_IDENTITY -> VERDICT_DEFECT.
+    let bad_zero: |vd|::Refusal = |ep|::verdict_each_custody_refusal(7u64, 42u64, 0u8);
+    assert_true(bad_zero.reason == |vd|::REASON_FOREIGN_IDENTITY);
+    assert_true(|vd|::fall_back_or_defect(bad_zero).outcome == |vd|::VERDICT_DEFECT);
+    let bad_unknown: |vd|::Refusal = |ep|::verdict_each_custody_refusal(7u64, 42u64, 99u8);
+    assert_true(bad_unknown.reason == |vd|::REASON_FOREIGN_IDENTITY);
+
+    // 2. conclude_verdict_with_each_custody: custody refusal rejects even when unproved is empty or Incomplete.
+    let incomplete_unproved: [|vd|::UnprovedObligation; 1] = [|vd|::UnprovedObligation { machine: 7u64, kind: |vd|::OBL_OTHER, source_obligation: 1u64, published_target: 0u64, is_incomplete: true }];
+    mutable filtered_out: [|vd|::UnprovedObligation; 2];
+    let accepted_clean: |vd|::VerdictSummary = |vd|::conclude_verdict_with_each_custody(
+        false,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        @incomplete_unproved[..],
+        0u64,
+        @mutable filtered_out[..]
+    );
+    assert_true(accepted_clean.outcome == |vd|::VERDICT_ACCEPTED);
+
+    let rejected_custody: |vd|::VerdictSummary = |vd|::conclude_verdict_with_each_custody(
+        false,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        0u64,
+        @incomplete_unproved[..],
+        1u64,
+        @mutable filtered_out[..]
+    );
+    assert_true(rejected_custody.outcome == |vd|::VERDICT_REJECTED && rejected_custody.unestablished_count == 2u64);
+
+    // Unsupported still takes strict precedence over each_custody refusals.
+    let fallback_wins: |vd|::VerdictSummary = |vd|::conclude_verdict_with_each_custody(
+        true,
+        9u64,
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        0u64,
+        @incomplete_unproved[..],
+        1u64,
+        @mutable filtered_out[..]
+    );
+    assert_true(fallback_wins.outcome == |vd|::VERDICT_FALLBACK && fallback_wins.primary_machine == 9u64);
+
+    // 3. IntegerMathRemainderZero proof rule is admitted for premise-list remapping; forbidden roots & unknown fail closed.
+    assert_true(|ep|::verdict_proof_rule_supports_premise_list_remapping(|vd|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO));
+    assert_true(|ep|::verdict_proof_rule_supports_premise_list_remapping(|vd|::PROOF_RULE_CONJUNCTION_INTRODUCTION));
+    assert_true(!|ep|::verdict_proof_rule_supports_premise_list_remapping(|vd|::PROOF_RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS));
+    assert_true(!|ep|::verdict_proof_rule_supports_premise_list_remapping(99u8));
+
+    // 4. CoreResident (0..=15), CoreResidentPinnedFieldMut, and CoreEach (0..=24) boundary admissibility + negative twins.
+    assert_true(|ep|::verdict_boundary_execution_admitted(|vd|::VERDICT_BOUNDARY_EXEC_CORE_RESIDENT, 0u8));
+    assert_true(|ep|::verdict_boundary_execution_admitted(|vd|::VERDICT_BOUNDARY_EXEC_CORE_RESIDENT, 15u8));
+    assert_true(!|ep|::verdict_boundary_execution_admitted(|vd|::VERDICT_BOUNDARY_EXEC_CORE_RESIDENT, 16u8));
+    assert_true(|ep|::verdict_boundary_execution_admitted(|vd|::VERDICT_BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8));
+    assert_true(|ep|::verdict_boundary_execution_admitted(|vd|::VERDICT_BOUNDARY_EXEC_CORE_EACH, 0u8));
+    assert_true(|ep|::verdict_boundary_execution_admitted(|vd|::VERDICT_BOUNDARY_EXEC_CORE_EACH, 24u8));
+    assert_true(!|ep|::verdict_boundary_execution_admitted(|vd|::VERDICT_BOUNDARY_EXEC_CORE_EACH, 25u8));
+    assert_true(!|ep|::verdict_boundary_execution_admitted(99u8, 0u8));
+}

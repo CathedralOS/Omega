@@ -404,3 +404,115 @@ public machine test_admit_invariant_8_reverse_arrivals_heapsort()
     };
     assert_true(|arr|::admit_invariant(@inv).status == 3u64);
 }
+
+public machine test_captured_header_template_specialization_establishment_routes()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    crashes? Trap {
+    let row_template_domain: |cap|::MembershipRow = |cap|::MembershipRow {
+        root_place: 5u64,
+        is_current: true,
+        domain_id: 11u64,
+        authorizes_boundary: false
+    };
+    let row_other_domain: |cap|::MembershipRow = |cap|::MembershipRow {
+        root_place: 5u64,
+        is_current: true,
+        domain_id: 12u64,
+        authorizes_boundary: false
+    };
+    let param_u64: |cap|::ScalarParam = |cap|::ScalarParam { id: 1u64, scalar_type: 64u64, has_qualifications: false };
+    mutable spec: |cap|::CapturedHeaderSpec = |cap|::CapturedHeaderSpec {
+        has_provider_boundary: true,
+        result_place: 5u64,
+        memberships: [
+            row_template_domain,
+            row_other_domain,
+            row_other_domain,
+            row_other_domain
+        ],
+        membership_count: 2u64,
+        required_scalars: [param_u64, param_u64, param_u64, param_u64],
+        required_scalar_count: 1u64,
+        max_existing_id: 4u64,
+        captured_types: [0u64, 0u64, 0u64, 0u64],
+        captured_count: 0u64,
+        is_machine_impl: true,
+        machine_value_param_count: 0u64,
+        selected_scalars: [
+            param_u64,
+            param_u64,
+            param_u64,
+            param_u64,
+            param_u64,
+            param_u64,
+            param_u64,
+            param_u64
+        ],
+        selected_scalar_count: 1u64
+    };
+    let specialization: |cap|::TemplateSpecializationContext = |cap|::TemplateSpecializationContext { has_specialization: true, template_callable: 700u64 };
+    // Positive twin: BoundaryRequirement route matching template_callable authorizes stripping domain 11.
+    let routes_boundary: [|cap|::EstablishmentRouteRow; 2] = [
+        |cap|::EstablishmentRouteRow {
+            domain_id: 11u64,
+            route_kind: |cap|::ROUTE_BOUNDARY_REQUIREMENT,
+            declaration_id: 90u64,
+            identity_id: 700u64
+        },
+        |cap|::EstablishmentRouteRow {
+            domain_id: 12u64,
+            route_kind: |cap|::ROUTE_CHECKED_REQUIREMENT,
+            declaration_id: 90u64,
+            identity_id: 700u64
+        }
+    ];
+    let authorized_result: |cap|::CheckingHeaderResult = |entry|::arrivals_contracts_checking_header_with_routes(
+        @spec,
+        @specialization,
+        @routes_boundary[..],
+        2u64
+    );
+    assert_true((authorized_result.status == 0u64) && authorized_result.cloned_header && (authorized_result.kept_memberships == 1u64));
+
+    // Negative twin 1: CheckedRequirement or ExactMachine route alone must NOT authorize boundary stripping.
+    let routes_non_boundary: [|cap|::EstablishmentRouteRow; 2] = [
+        |cap|::EstablishmentRouteRow {
+            domain_id: 11u64,
+            route_kind: |cap|::ROUTE_CHECKED_REQUIREMENT,
+            declaration_id: 90u64,
+            identity_id: 700u64
+        },
+        |cap|::EstablishmentRouteRow {
+            domain_id: 11u64,
+            route_kind: |cap|::ROUTE_EXACT_MACHINE,
+            declaration_id: 90u64,
+            identity_id: 700u64
+        }
+    ];
+    let borrowed_result: |cap|::CheckingHeaderResult = |entry|::arrivals_contracts_checking_header_with_routes(
+        @spec,
+        @specialization,
+        @routes_non_boundary[..],
+        2u64
+    );
+    assert_true((borrowed_result.status == 0u64) && !borrowed_result.cloned_header && (borrowed_result.kept_memberships == 2u64));
+
+    // Negative twin 2: absent template specialization must NOT match BoundaryRequirement routes.
+    let no_specialization: |cap|::TemplateSpecializationContext = |cap|::TemplateSpecializationContext { has_specialization: false, template_callable: 700u64 };
+    let unspecialized_result: |cap|::CheckingHeaderResult = |entry|::arrivals_contracts_checking_header_with_routes(
+        @spec,
+        @no_specialization,
+        @routes_boundary[..],
+        2u64
+    );
+    assert_true((unspecialized_result.status == 0u64) && !unspecialized_result.cloned_header && (unspecialized_result.kept_memberships == 2u64));
+
+    // Negative twin 3: out-of-bounds route_count fails closed without cloning.
+    let overflow_result: |cap|::CheckingHeaderResult = |entry|::arrivals_contracts_checking_header_with_routes(
+        @spec,
+        @specialization,
+        @routes_boundary[..],
+        9u64
+    );
+    assert_true((overflow_result.status == 2u64) && !overflow_result.cloned_header);
+}

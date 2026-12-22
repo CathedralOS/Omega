@@ -634,3 +634,111 @@ public machine test_build_value_family_reverse_heapsort_and_sorted_fast_path()
     let fam2: |vr|::ValueFamilyMeta = |vr|::build_value_family(1u64, 100u64, @members[..24], 24u64, @mutable members2[..]);
     assert_true(fam2.member_count == 24u64 && verify_sorted_members_step(@members2[..], fam2.member_count, 0u64));
 }
+
+// Mirrors Rust `known/tests.rs::application_transport_keeps_the_available_equation_prefix_and_carrier`
+// and derived `ScalarTerm::Application == literal` registration (`known.rs:2403-2430`).
+public machine test_application_literal_known_registration_prefix_and_discharge()
+    satisfies KnownTests::run
+    crashes? Trap {
+    let bool_carrier: |ep|::KnownScalarCarrier = |ep|::KnownScalarCarrier { kind: 0u8, bits: 1u64, is_signed: false, is_address: false };
+    let u64_carrier: |ep|::KnownScalarCarrier = |ep|::KnownScalarCarrier { kind: 1u8, bits: 64u64, is_signed: false, is_address: false };
+    let facts: [|ep|::KnownFactEquation; 4] = [
+        |ep|::KnownFactEquation {
+            is_application_equality: true,
+            application_id: 1u64,
+            carrier: bool_carrier,
+            rhs_kind: |ep|::APP_RHS_BOOLEAN_LITERAL,
+            rhs_bits: 1u64
+        },
+        |ep|::KnownFactEquation {
+            is_application_equality: true,
+            application_id: 1u64,
+            carrier: bool_carrier,
+            rhs_kind: |ep|::APP_RHS_BOOLEAN_LITERAL,
+            rhs_bits: 0u64
+        },
+        |ep|::KnownFactEquation {
+            is_application_equality: true,
+            application_id: 2u64,
+            carrier: u64_carrier,
+            rhs_kind: |ep|::APP_RHS_INTEGER_LITERAL,
+            rhs_bits: 16u64
+        },
+        |ep|::KnownFactEquation {
+            is_application_equality: true,
+            application_id: 3u64,
+            carrier: u64_carrier,
+            rhs_kind: |ep|::APP_RHS_OTHER,
+            rhs_bits: 0u64
+        }
+    ];
+    mutable equations: [u64; 8];
+    let reg0: |ep|::RegisterApplicationResult = |ep|::register_derived_application_literal(@facts[..], 0u64, @mutable equations[..], 0u64);
+    assert_true(reg0.registered && reg0.equation_count == 1u64 && equations[0u64] == 0u64);
+
+    // Duplicate (app=1, bool) is not registered a second time.
+    let reg_dup: |ep|::RegisterApplicationResult = |ep|::register_derived_application_literal(@facts[..], 1u64, @mutable equations[..], reg0.equation_count);
+    assert_true(!reg_dup.registered && reg_dup.equation_count == 1u64);
+
+    // Non-literal RHS is not registered.
+    let reg_non_lit: |ep|::RegisterApplicationResult = |ep|::register_derived_application_literal(
+        @facts[..],
+        3u64,
+        @mutable equations[..],
+        reg_dup.equation_count
+    );
+    assert_true(!reg_non_lit.registered && reg_non_lit.equation_count == 1u64);
+
+    // Integer literal (app=2, u64) == 16 registers cleanly.
+    let reg2: |ep|::RegisterApplicationResult = |ep|::register_derived_application_literal(@facts[..], 2u64, @mutable equations[..], reg_non_lit.equation_count);
+    assert_true(reg2.registered && reg2.equation_count == 2u64 && equations[1u64] == 2u64);
+
+    // Build sorted application index over equations[0..2].
+    mutable index_entries: [|ep|::ApplicationIndexEntry; 8];
+    let init_state: |ep|::ApplicationIndexState = |ep|::ApplicationIndexState { entry_count: 0u64, indexed_equations: 0u64 };
+    let idx_state: |ep|::ApplicationIndexState = |ep|::update_application_index(
+        @facts[..],
+        @equations[..],
+        reg2.equation_count,
+        init_state,
+        @mutable index_entries[..]
+    );
+    assert_true(idx_state.entry_count == 2u64 && idx_state.indexed_equations == 2u64);
+
+    // Shorter prefix does not shrink `indexed_equations` and hides equations outside the prefix.
+    let shorter_state: |ep|::ApplicationIndexState = |ep|::update_application_index(@facts[..], @equations[..], 1u64, idx_state, @mutable index_entries[..]);
+    assert_true(shorter_state.indexed_equations == 2u64);
+    assert_true(|ep|::lookup_application_equation(@index_entries[..], idx_state.entry_count, 1u64, 1u64, bool_carrier) == 0u64);
+    assert_true(|ep|::lookup_application_equation(@index_entries[..], idx_state.entry_count, 1u64, 2u64, u64_carrier) == |ep|::NO_EQUATION_INDEX);
+    assert_true(|ep|::lookup_application_equation(@index_entries[..], idx_state.entry_count, 0u64, 1u64, bool_carrier) == |ep|::NO_EQUATION_INDEX);
+
+    // Wrong carrier for app=1 (u64 instead of bool) must NOT match.
+    assert_true(|ep|::lookup_application_equation(@index_entries[..], idx_state.entry_count, 2u64, 1u64, u64_carrier) == |ep|::NO_EQUATION_INDEX);
+
+    // Positive discharge for app=2 == 16u64 and negative twin for app=2 == 8u64.
+    let hit: |ep|::ApplicationDischargeResult = |ep|::discharge_application_literal_goal(
+        @facts[..],
+        @equations[..],
+        2u64,
+        @index_entries[..],
+        idx_state.entry_count,
+        2u64,
+        u64_carrier,
+        |ep|::APP_RHS_INTEGER_LITERAL,
+        16u64
+    );
+    assert_true(hit.discharged && hit.equation_index == 1u64 && hit.fact_index == 2u64);
+
+    let miss: |ep|::ApplicationDischargeResult = |ep|::discharge_application_literal_goal(
+        @facts[..],
+        @equations[..],
+        2u64,
+        @index_entries[..],
+        idx_state.entry_count,
+        2u64,
+        u64_carrier,
+        |ep|::APP_RHS_INTEGER_LITERAL,
+        8u64
+    );
+    assert_true(!miss.discharged);
+}
