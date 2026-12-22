@@ -1,1 +1,1 @@
-data Bytes=[u8;2];machine main()->u8{42}
+data Bytes=[u8;2];machine second(bytes:@Bytes)->u8{bytes[1]}machine main()->u8{let bytes:[u8;2]=[7,42];second(@bytes)}
