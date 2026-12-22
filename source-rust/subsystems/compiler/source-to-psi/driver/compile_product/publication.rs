@@ -3,19 +3,28 @@ use super::provider_binding::{
     collect_supplied_provider_declarations, side_table_provider_to_selection,
 };
 use super::{
-    Arc, CompletedProductSource, Diagnostic, DriverRefusalKind, ProductSourceInputs,
-    SideTableAuthoredBehaviorExclusion, SideTableAuthoredRootGrant, SideTableBehaviorExclusionKind,
-    SideTableCompiledProduct, SideTableRootGrantSubject, materialize_target_native_bindings,
+    Arc, CompletedProductSource, Diagnostic, DriverRefusalKind, LoweredExport, LoweredRequirement,
+    ProductSourceInputs, SideTableAuthoredBehaviorExclusion, SideTableAuthoredRootGrant,
+    SideTableBehaviorExclusionKind, SideTableCompiledProduct, SideTableProviderSelection,
+    SideTableRootGrantSubject, materialize_target_native_bindings,
 };
 
-impl SideTableCompiledProduct {
+/// The checked facts that decide whether each target may use its dependencies.
+/// Publication changes none of them, so the driver can decide beside it.
+pub(super) struct DependencyAdmissionInputs<'product> {
+    pub summary: &'product crate::publication::AcceptedTerminalSummary,
+    pub exports: &'product [LoweredExport],
+    pub providers: &'product [SideTableProviderSelection],
+    pub lowered_requirements: &'product [LoweredRequirement],
+    pub reach_policy: &'product semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
+    pub unsafe_services: &'product semantic_vocabulary::dependency_reach::UnsafeServices,
+    pub targets: &'product [super::source_targets::SourceTarget],
+}
+
+impl DependencyAdmissionInputs<'_> {
     /// Validates dependency reach ceilings across `targets` (or the portable entry
     /// when `targets` is empty) against the source policy.
-    pub fn admit_dependency_uses(
-        &self,
-        source: &crate::StageSource<'_>,
-        targets: &[&str],
-    ) -> Result<(), Vec<Diagnostic>> {
+    pub(super) fn admit(&self, targets: &[&str]) -> Result<(), Vec<Diagnostic>> {
         let has_unsafe_services = self.unsafe_services.iter().any(|(_, atom)| atom.is_some());
         if self.reach_policy.edges.is_empty() && !has_unsafe_services {
             return Ok(());
@@ -40,8 +49,8 @@ impl SideTableCompiledProduct {
                 );
             let imported_calls = self.summary.dependency_calls();
             let source_reach = psi_provider_selections::dependency_reach::SourceReach {
-                policy: &self.reach_policy,
-                unsafe_services: &self.unsafe_services,
+                policy: self.reach_policy,
+                unsafe_services: self.unsafe_services,
                 imported_calls: &imported_calls,
             };
             if let Some(entry) = self.summary.entry() {
@@ -57,9 +66,7 @@ impl SideTableCompiledProduct {
             return Ok(());
         }
         let numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities> =
-            source
-                .product
-                .targets
+            self.targets
                 .iter()
                 .map(|target| target.numeric_support.clone())
                 .collect();
@@ -68,17 +75,47 @@ impl SideTableCompiledProduct {
                 module,
                 identity,
                 target,
-                &self.exports,
-                &self.prepared.providers,
-                &self.lowered_requirements,
+                self.exports,
+                self.providers,
+                self.lowered_requirements,
                 &numeric_supports,
-                &self.reach_policy,
-                &self.unsafe_services,
-                &self.summary,
+                self.reach_policy,
+                self.unsafe_services,
+                self.summary,
                 false,
             )?;
         }
         Ok(())
+    }
+}
+
+impl SideTableCompiledProduct {
+    /// Validates dependency reach ceilings across `targets` (or the portable entry
+    /// when `targets` is empty) against the source policy. A verdict the driver
+    /// already reached for this Product's own calling target is returned as is.
+    pub fn admit_dependency_uses(
+        &self,
+        source: &crate::StageSource<'_>,
+        targets: &[&str],
+    ) -> Result<(), Vec<Diagnostic>> {
+        if let [target] = targets
+            && let Some((_, verdict)) = self
+                .settled_admissions
+                .iter()
+                .find(|(settled, _)| settled == target)
+        {
+            return verdict.clone();
+        }
+        DependencyAdmissionInputs {
+            summary: &self.summary,
+            exports: &self.exports,
+            providers: &self.prepared.providers,
+            lowered_requirements: &self.lowered_requirements,
+            reach_policy: &self.reach_policy,
+            unsafe_services: &self.unsafe_services,
+            targets: source.product.targets,
+        }
+        .admit(targets)
     }
 
     /// Returns `true` when any lowered machine in `self.psi` contains an

@@ -571,3 +571,64 @@ fn prepare_product_from_side_tables_runs_end_to_end_without_typed_trees() {
             .contains(&prepared.root_bindings[0].implementation_symbol)
     );
 }
+
+#[test]
+fn admission_beside_publication_reaches_the_verdict_a_later_request_reaches() {
+    let target = semantic_vocabulary::source_selections::ProductTarget::LinuxX86_64;
+    let calling_targets = [target.canonical_name()];
+    let source_targets = [crate::driver::tests::standalone_target(target)];
+    let root = PackageKeyIdentity::from_digest([0x71; 32]).expect("fixture package key");
+    let requester = PackageKeyIdentity::from_digest([0x72; 32]).expect("requesting package key");
+    let contained = "machine main() -> u64 { 42u64 }";
+    // The requester's empty ceiling admits no service this Product reaches.
+    let excessive = "boundary trait Clock { machine read() -> u64 reaches Clock; }
+        machine main() -> u64 reaches Clock { Clock::read() }";
+    for (text, admitted) in [(contained, true), (excessive, false)] {
+        for optimized in [true, false] {
+            let mut stage = crate::driver::tests::standalone_stage(text);
+            stage.product.subject = Some(root);
+            stage.product.targets = &source_targets;
+            stage.product.calling_targets = &calling_targets;
+            stage.product.realization_targets = &calling_targets;
+            stage.product.reach_policy = Arc::new(ExecutionReachPolicy {
+                root: Some(root),
+                edges: vec![DependencyServiceEdge {
+                    requester: Some(requester),
+                    package: root,
+                    alias: "product".to_owned(),
+                    max_reach: DependencyReach::default(),
+                }],
+                ..Default::default()
+            });
+            if optimized {
+                stage.product.optimizations = optimization::PsiOptimizationSelections::new([
+                    optimization::PsiOptimization::ControlFlowCleanup,
+                ])
+                .expect("one optimization");
+            }
+            let compile = |admission| {
+                compile_product(
+                    &stage,
+                    Some("main"),
+                    None,
+                    &mut crate::CompileTimings::default(),
+                    None,
+                    &[],
+                    admission,
+                )
+                .expect("admission never fails the shared source judgment")
+            };
+            let settled = compile(DependencyAdmission::BesidePublication);
+            let requested = compile(DependencyAdmission::OnRequest);
+            // Without an executed optimization, publication fixes the identity
+            // admission reads, so the verdict must wait.
+            assert_eq!(settled.settled_admissions.len(), usize::from(optimized));
+            assert!(requested.settled_admissions.is_empty());
+            let early = settled.admit_dependency_uses(&stage, &calling_targets);
+            let late = requested.admit_dependency_uses(&stage, &calling_targets);
+            assert_eq!(early.is_ok(), admitted, "{early:?}");
+            assert_eq!(early, late);
+            assert_eq!(settled.psi.to_bytes(), requested.psi.to_bytes());
+        }
+    }
+}
