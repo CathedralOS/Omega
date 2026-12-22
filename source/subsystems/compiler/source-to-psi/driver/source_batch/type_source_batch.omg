@@ -1160,6 +1160,9 @@ public data TypedRange {
 }
 
 public data TypedPage {
+    // Only unpacked pages have a file-local expression prefix. A saved
+    // workspace may contain facts at any index.
+    expr_count: u64;
     ranges: [TypedRange; |batch|::RANGES_PER_BLOCK];
     headers_only: bool8;
     member_owner: u32;
@@ -1257,6 +1260,7 @@ public machine save_page(
     typed: @|tside|::TypedSyntaxSideTable,
     page: @mutable TypedPage
 ) {
+    page.expr_count = page.expr_types.length;
     page.static_types = typed.static_types;
     page.type_ref_types = typed.type_ref_types;
     page.expr_types = typed.expr_types;
@@ -1442,6 +1446,7 @@ machine visit(
                 }
             };
             save_page(typed, page);
+            page.expr_count = roots.tables.expressions.count;
             transition |tside|::is_ok(typed) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: typed.refusal }
@@ -1823,15 +1828,7 @@ public machine unpack(
             transition {
                 storage.ranges[slot].start != start || storage.ranges[slot].len != count || start > 18446744073709551615u64 - count -> false,
                 _ -> {
-                    page.expr_types = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-                    page.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-                    page.selection_ids = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-                    page.call_targets = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-                    page.inferred_calls = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-                    page.default_trait_applications = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-                    page.membership_domains = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-                    page.expr_meaning_kinds = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
-                    page.expr_result_routes = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+                    resize_page(page, count);
                     page.headers_only = storage.ranges[slot].headers_only;
                     page.member_owner = storage.ranges[slot].member_owner;
                     page.source_id = storage.ranges[slot].source_id;
@@ -1846,6 +1843,55 @@ public machine unpack(
                 }
             }
         }
+    }
+}
+
+// Each read overwrites the new prefix. Clear only the rows left over
+// from a longer file, unless the incoming workspace has unknown extent.
+machine resize_page(
+    page: @mutable TypedPage,
+    count: u64
+) {
+    let old: u64 = page.expr_count;
+    match page.generation == 0 || old >= page.expr_types.length {
+        true -> {
+            page.expr_types = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+            page.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+            page.selection_ids = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+            page.call_targets = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+            page.inferred_calls = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+            page.default_trait_applications = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+            page.membership_domains = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+            page.expr_meaning_kinds = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+            page.expr_result_routes = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+        },
+        false -> retire_rows(page, count, old)
+    };
+    page.expr_count = count;
+}
+
+machine retire_rows(
+    page: @mutable TypedPage,
+    count: u64,
+    end: u64
+)
+    requires end <= |tside|::MAX_EXPR_TYPES
+    terminates by end {
+    transition count < end {
+        true -> {
+            let index: u64 = end - 1;
+            page.expr_types[index] = 0;
+            page.member_fields[index] = 0;
+            page.selection_ids[index] = 0;
+            page.call_targets[index] = 0;
+            page.inferred_calls[index] = 0;
+            page.default_trait_applications[index] = 0;
+            page.membership_domains[index] = 0;
+            page.expr_meaning_kinds[index] = 0;
+            page.expr_result_routes[index] = 0;
+            retire_rows(page, count, index)
+        },
+        false -> {}
     }
 }
 
