@@ -1,0 +1,83 @@
+// Stable fields, ordinary region permissions and stable observation demands
+// have the same four independent flags. Atomic operations use another wire form.
+use {psi_access_policies}/fields.omg;
+use wire.omg;
+use error.omg as codec;
+
+public data ReadPermissions [copy] {
+    status: u8;
+    value: |fields|::StablePermissions;
+}
+
+public machine encode_region(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    permissions: |fields|::AccessPermissions
+) -> u8 {
+    transition permissions.atomic.mask == 0 {
+        false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+        true -> encode_ordinary(writer, bytes, |fields|::access_perms_ordinary(permissions))
+    }
+}
+
+public machine encode_ordinary(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    flags: |fields|::StablePermissions
+) -> u8 {
+    let read: u8 = |wire|::write_bool(writer, bytes, flags.read);
+    transition read == |codec|::CODEC_OK {
+        false -> read,
+        true -> {
+            let take: u8 = |wire|::write_bool(writer, bytes, flags.take);
+            transition take == |codec|::CODEC_OK {
+                false -> take,
+                true -> {
+                    let write: u8 = |wire|::write_bool(writer, bytes, flags.write);
+                    transition write == |codec|::CODEC_OK {
+                        false -> write,
+                        true -> |wire|::write_bool(writer, bytes, flags.swap)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_ordinary(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> ReadPermissions {
+    let read: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+    transition read.status == |codec|::CODEC_OK {
+        false -> ReadPermissions { status: read.status, .. },
+        true -> {
+            let take: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+            transition take.status == |codec|::CODEC_OK {
+                false -> ReadPermissions { status: take.status, .. },
+                true -> {
+                    let write: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                    transition write.status == |codec|::CODEC_OK {
+                        false -> ReadPermissions { status: write.status, .. },
+                        true -> {
+                            let swap: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                            transition swap.status == |codec|::CODEC_OK {
+                                false -> ReadPermissions { status: swap.status, .. },
+                                true ->
+                                    ReadPermissions {
+                                        status: |codec|::CODEC_OK,
+                                        value: |fields|::StablePermissions {
+                                            read: read.value,
+                                            take: take.value,
+                                            write: write.value,
+                                            swap: swap.value
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

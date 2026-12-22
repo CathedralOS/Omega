@@ -82,7 +82,7 @@ public machine subsystem_rule_reason(
         15u64 -> "the synchronization adapter may only depend on omega and the portable protocol model",
         16u64 -> "the linear synchronization verifier may only depend on omega and the portable protocol model",
         17u64 -> "callable-encoding may only depend on omega, wire, and its own child subpackages",
-        18u64 -> "declaration-encoding may only depend on omega, wire, and its own child subpackages",
+        18u64 -> "declaration-encoding may only depend on omega, wire and access policies",
         19u64 -> "application identities may only depend on omega, wire, and its own child subpackages",
         20u64 -> "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-code, or interpreter",
         21u64 -> "the parse batch driver requires its declared source inputs, syntax trees, store, wire, advisories or diagnostics",
@@ -162,8 +162,8 @@ machine rule_allows_first_half(
         18u64 ->
             |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
                 package_name,
-                "psi_declaration_encoding_order_and_domains"
-            ) || |byte_buffers|::slice_equal(package_name, "psi_declaration_encoding_term_tables_and_access"),
+                "psi_access_policies"
+            ),
         19u64 ->
             |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
                 package_name,

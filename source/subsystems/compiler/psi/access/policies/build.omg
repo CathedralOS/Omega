@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_access_policies" };
-    _ = builder.tests.group::<|aptest|::PsiAccessPoliciesTests::run, |aptest|::run_psi_access_policies_test>();
+    _ = builder.tests.group::<|aptest|::PsiAccessPoliciesTests::run>();
 }

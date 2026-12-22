@@ -2,6 +2,7 @@
 // module_wire::Module. Index immutable rows in one pass without admitting the
 // domain graph or discharging obligations.
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/access_permissions.omg as permissions;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg;
@@ -1303,7 +1304,13 @@ machine decode_observation_permissions_and_exposure(
     family: u8
 ) -> u8 {
     transition {
-        family == OBSERVATION_FAMILY_STABLE -> read_flags_and_exposure(reader, bytes, 4u64),
+        family == OBSERVATION_FAMILY_STABLE -> {
+            let status: u8 = |permissions|::decode_ordinary(reader, bytes).status;
+            transition status == |codec|::CODEC_OK {
+                false -> status,
+                true -> read_flags_and_exposure(reader, bytes, 0u64)
+            }
+        },
         family == OBSERVATION_FAMILY_EXTERNAL -> {
             let read_kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             transition {

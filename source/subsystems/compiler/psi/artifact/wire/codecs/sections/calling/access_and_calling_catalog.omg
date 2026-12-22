@@ -15,6 +15,7 @@ use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use codecs/proofs/proposition_table.omg as propositions;
 use {psi_callable_encoding}/machine_declarations.omg as declarations;
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/access_permissions.omg as permissions;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -905,7 +906,7 @@ machine read_ordinary_permissions_and_exposure(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
-    let status: u8 = skip_booleans(reader, bytes, 4u64);
+    let status: u8 = |permissions|::decode_ordinary(reader, bytes).status;
     transition (status == |codec|::CODEC_OK) {
         true -> read_exposure_tag(reader, bytes),
         false -> status

@@ -5,18 +5,10 @@ use access_operations.omg as ao;
 use fields.omg as fld;
 use observation.omg as obs;
 use resources.omg as res;
-use access_policies_entrypoints.omg as ape;
 
 public trait PsiAccessPoliciesTests {
     machine run()
         crashes? Trap;
-}
-
-public data PsiAccessPoliciesTestFn = machine() crashes? Trap;
-
-public machine run_psi_access_policies_test<const Test: PsiAccessPoliciesTestFn>()
-    crashes? Trap {
-    Test();
 }
 
 machine require_true(
@@ -144,22 +136,22 @@ public machine test_boundary_reach_and_resource_capabilities()
         && !|res|::stable_cap_permits(|res|::STABLE_CAP_READ, true, true) && !|res|::stable_cap_any(|res|::STABLE_CAP_NONE) && |res|::stable_cap_any(|res|::STABLE_CAP_WRITE));
 }
 
-public machine test_wired_all_access_policies_entrypoints()
+public machine test_atomic_and_stable_defaults()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap {
     // 1. access_operations.omg
-    let op: |ao|::AtomicAccessOperation = |ape|::ap_atomic_op_single(|ao|::ATOMIC_OP_LOAD, |ao|::MEM_RECEIVE);
+    let op: |ao|::AtomicAccessOperation = |ao|::atomic_op_single(|ao|::ATOMIC_OP_LOAD, |ao|::MEM_RECEIVE);
     require_true(op.kind == |ao|::ATOMIC_OP_LOAD && op.success == |ao|::MEM_RECEIVE);
 
     // 2. fields.omg
-    let perms: |fld|::AtomicPermissions = |ape|::ap_atomic_perms_empty();
+    let perms: |fld|::AtomicPermissions = |fld|::atomic_perms_empty();
     require_true(perms.mask == 0u16);
 
     // 3. observation.omg
-    let dem: |obs|::ObservationDemand = |ape|::ap_demand_stable(true, false, false, false);
+    let dem: |obs|::ObservationDemand = |obs|::demand_stable(true, false, false, false);
     require_true(dem.stable_read && !dem.stable_write);
 
     // 4. resources.omg
-    require_true(|ape|::ap_boundary_service_reach_id_new(5u64).valid);
-    require_true(!|ape|::ap_boundary_service_reach_id_new(0u64).valid);
+    require_true(|res|::boundary_service_reach_id_new(5u64).valid);
+    require_true(!|res|::boundary_service_reach_id_new(0u64).valid);
 }

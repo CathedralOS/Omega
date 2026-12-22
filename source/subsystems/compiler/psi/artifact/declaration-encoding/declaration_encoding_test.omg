@@ -1,3 +1,5 @@
+use {psi_access_policies}/fields.omg;
+use declarations/access_permissions.omg as permissions;
 use declarations/places.omg;
 // Unit tests for `source/subsystems/compiler/psi/artifact/declaration-encoding/`.
 
@@ -11,7 +13,12 @@ use declarations/structural_fields.omg as de_sf;
 use terms/content_projections.omg as de_cp;
 use terms/integer_values.omg as de_iv;
 use terms/quotients.omg as de_qt;
-use declaration_encoding_entrypoints.omg as de_ep;
+use declarations/invocations.omg as de_inv;
+use declarations/results_dispatch.omg as de_rd;
+use declarations/structural_requirements.omg as de_sr;
+use terms/comparison_terms.omg as de_ct;
+use terms/integer_term_leaves.omg as de_itl;
+use terms/integer_types.omg as de_it;
 
 public trait PsiDeclarationEncodingTests {
     machine run()
@@ -284,19 +291,13 @@ public machine test_structural_fields_and_place_kind_roundtrip()
     require_true(|w|::reader_remaining(@rd, @buf[0u64..63u64]) == 0u64);
 }
 
-public machine test_wired_declaration_encoding_subpackages()
+public machine test_structural_multiplicity_tags()
     satisfies PsiDeclarationEncodingTests::run
     crashes? Trap {
-    // 1. terms/order_and_domains (`psi_declaration_encoding_order_and_domains`)
-    require_true(|de_ep|::decl_decode_multiplicity_tag(1u8) == 1u8);
-    require_true(|de_ep|::decl_decode_multiplicity_tag(3u8) == 3u8);
-    require_true(|de_ep|::decl_decode_multiplicity_tag(0u8) == 0u8);
-    require_true(|de_ep|::decl_decode_multiplicity_tag(9u8) == 0u8);
-
-    // 2. terms/term_tables_and_access (`psi_declaration_encoding_term_tables_and_access`)
-    require_true(|de_ep|::decl_decode_accessor_kind(0u8) == 0u8);
-    require_true(|de_ep|::decl_decode_accessor_kind(3u8) == 3u8);
-    require_true(|de_ep|::decl_decode_accessor_kind(9u8) == 255u8);
+    require_true(|tags|::decode_multiplicity_tag(1u8).value == 1u8);
+    require_true(|tags|::decode_multiplicity_tag(3u8).value == 3u8);
+    require_true(|tags|::decode_multiplicity_tag(0u8).status == |err|::CODEC_ERR_INVALID_TAG);
+    require_true(|tags|::decode_multiplicity_tag(9u8).status == |err|::CODEC_ERR_INVALID_TAG);
 }
 
 public machine test_cpu_feature_consumes_only_its_two_bytes()
@@ -311,79 +312,83 @@ public machine test_cpu_feature_consumes_only_its_two_bytes()
     require_true(|cpu_feature|::skip(@mutable reader, @bytes[..]) == |err|::CODEC_ERR_UNEXPECTED_END && reader.offset == 5);
 }
 
-public machine test_wired_all_declaration_encoding_direct_modules()
+public machine test_declaration_reader_refusals_and_capacity_slices()
     satisfies PsiDeclarationEncodingTests::run
     crashes? Trap {
     // 1. error + tags + wire
-    require_true(|de_ep|::decl_codec_error_is_resource_refusal(|err|::CODEC_ERR_INPUT_TOO_LARGE));
-    require_true(!|de_ep|::decl_codec_error_is_resource_refusal(|err|::CODEC_ERR_INVALID_TAG));
-    require_true(|de_ep|::decl_decode_structural_access_tag(|tags|::ACCESS_MUTABLE_BORROW).status == |err|::CODEC_OK);
-    require_true(|de_ep|::decl_decode_structural_access_tag(99u8).status == |err|::CODEC_ERR_INVALID_TAG);
-    require_true(|de_ep|::decl_writer_is_checking_identity(true));
-    require_true(!|de_ep|::decl_writer_is_checking_identity(false));
+    require_true(|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_INPUT_TOO_LARGE));
+    require_true(!|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_INVALID_TAG));
+    require_true(|tags|::decode_structural_access_tag(|tags|::ACCESS_MUTABLE_BORROW).status == |err|::CODEC_OK);
+    require_true(|tags|::decode_structural_access_tag(99u8).status == |err|::CODEC_ERR_INVALID_TAG);
+    let checking: |w|::WireWriter = |w|::writer_checking_identity();
+    let normal: |w|::WireWriter = |w|::writer_new();
+    require_true(|w|::writer_is_checking_identity(@checking) && !|w|::writer_is_checking_identity(@normal));
 
     // 2. declarations/crash_routes
     mutable cr_tbl: |de_cr|::CrashRouteTable;
     cr_tbl.buckets_len = 0u64;
     cr_tbl.guards_len = 0u64;
-    require_true(|de_ep|::decl_crash_routes_are_canonical(@cr_tbl));
+    require_true(|de_cr|::crash_routes_are_canonical(@cr_tbl));
 
     // 3. declarations/invocations, places, results_dispatch, structural_fields (truncated / invalid tags refused)
     let empty: [u8; 1] = [255u8];
     mutable r_inv: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ep|::decl_decode_invocation_site(@mutable r_inv, @empty[..]).status != |err|::CODEC_OK);
+    require_true(|de_inv|::decode_invocation_site(@mutable r_inv, @empty[..]).status != |err|::CODEC_OK);
     mutable r_pl: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ep|::decl_decode_integer_type_wire(@mutable r_pl, @empty[..]).status != |err|::CODEC_OK);
+    require_true(|places|::decode_integer_type_wire(@mutable r_pl, @empty[..]).status != |err|::CODEC_OK);
     mutable r_rd: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ep|::decl_decode_family_scalar(@mutable r_rd, @empty[..]).status != |err|::CODEC_OK);
+    require_true(|de_rd|::decode_family_scalar(@mutable r_rd, @empty[..]).status != |err|::CODEC_OK);
 
     let ok_fmt: [u8; 1] = [|de_sf|::IEEE_FORMAT_BINARY32];
     mutable r_sf_ok: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ep|::decl_decode_ieee_float_format(@mutable r_sf_ok, @ok_fmt[..]).status == |err|::CODEC_OK);
+    require_true(|de_sf|::decode_ieee_float_format(@mutable r_sf_ok, @ok_fmt[..]).status == |err|::CODEC_OK);
     mutable r_sf_bad: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ep|::decl_decode_ieee_float_format(@mutable r_sf_bad, @empty[..]).status == |err|::CODEC_ERR_INVALID_TAG);
+    require_true(|de_sf|::decode_ieee_float_format(@mutable r_sf_bad, @empty[..]).status == |err|::CODEC_ERR_INVALID_TAG);
 
     // 4. declarations/structural_requirements + terms/comparison_terms
     mutable scratch: [|de_sf|::CanonicalStructuralSegment; 4];
     mutable r_sr: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ep|::decl_decode_proposition(@mutable r_sr, @empty[..], @mutable scratch[..]) != |err|::CODEC_OK);
+    require_true(|de_sr|::decode_proposition(@mutable r_sr, @empty[..], @mutable scratch[..]) != |err|::CODEC_OK);
     mutable r_ct: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ep|::decl_decode_scalar_term(@mutable r_ct, @empty[..], @mutable scratch[..]) != |err|::CODEC_OK);
+    require_true(|de_ct|::decode_scalar_term(@mutable r_ct, @empty[..], @mutable scratch[..]) != |err|::CODEC_OK);
 
     // 5. terms/content_projections + terms/quotients
     mutable cp_tbl: |de_cp|::CapacityTableWire;
-    require_true(|de_ep|::decl_cp_table_push_string(@mutable cp_tbl, "cap") == 0u64);
+    |de_cp|::cp_table_reset(@mutable cp_tbl);
+    require_true(|de_cp|::cp_table_push_string(@mutable cp_tbl, "cap") == 0u64);
     require_true(cp_tbl.text_len == 3u64);
     mutable qt_cat: |de_qt|::QuotientCatalogWire;
-    require_true(|de_ep|::decl_quotient_append_text(@mutable qt_cat, "quot") == 4u64);
+    |de_qt|::quotient_catalog_reset(@mutable qt_cat);
+    require_true(|de_qt|::quotient_append_text(@mutable qt_cat, "quot").len == 4u64);
 
     // 6. terms/integer_term_leaves, integer_types, integer_values, terms_table_and_fields
     let leaf_ok: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 7u8];
     mutable r_itl: |w|::WireReader = |w|::reader_new();
-    let leaf_res: |w|::ReadU8Result = |de_ep|::decl_read_leaf_tag(@mutable r_itl, @leaf_ok[..]);
+    let leaf_res: |w|::ReadU8Result = |de_itl|::read_leaf_tag(@mutable r_itl, @leaf_ok[..]);
     require_true(leaf_res.status == |err|::CODEC_OK && leaf_res.value == 7u8);
     mutable r_itl_bad: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ep|::decl_read_leaf_tag(@mutable r_itl_bad, @empty[..]).status != |err|::CODEC_OK);
-    require_true(|de_ep|::decl_valid_closed_width(false, 64u16));
-    require_true(!|de_ep|::decl_valid_closed_width(false, 0u16));
-    require_true(!|de_ep|::decl_valid_closed_width(true, 129u16));
+    require_true(|de_itl|::read_leaf_tag(@mutable r_itl_bad, @empty[..]).status != |err|::CODEC_OK);
+    require_true(|de_it|::valid_closed_width(false, 64u16));
+    require_true(!|de_it|::valid_closed_width(false, 0u16));
+    require_true(!|de_it|::valid_closed_width(true, 129u16));
     mutable iv_out: |de_iv|::IntegerValue;
     mutable r_iv: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ep|::decl_read_integer_value(@mutable r_iv, @empty[..], @mutable iv_out) != |err|::CODEC_OK);
+    require_true(|de_iv|::read_value(@mutable r_iv, @empty[..], @mutable iv_out) != |err|::CODEC_OK);
     mutable r_ttf: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ep|::decl_validate_capacity_scalar_wire(@mutable r_ttf, @empty[..]) != |err|::CODEC_OK);
+    require_true(|ttf|::validate_capacity_scalar_wire(@mutable r_ttf, @empty[..]) != |err|::CODEC_OK);
 
     // 7. Unbounded UTF-8 slice validator + capacity scalar slice encode/decode roundtrip (positive + fail-closed).
     let utf8_ok: [u8; 2] = [0xC3u8, 0xA9u8];
     let utf8_bad: [u8; 1] = [0xFFu8];
     let utf8_trunc: [u8; 1] = [0xC3u8];
-    require_true(|de_ep|::decl_is_valid_utf8_slice("hello"));
-    require_true(|de_ep|::decl_is_valid_utf8_slice(@utf8_ok[..]));
-    require_true(!|de_ep|::decl_is_valid_utf8_slice(@utf8_bad[..]));
-    require_true(!|de_ep|::decl_is_valid_utf8_slice(@utf8_trunc[..]));
+    require_true(|w|::is_valid_utf8_slice("hello"));
+    require_true(|w|::is_valid_utf8_slice(@utf8_ok[..]));
+    require_true(!|w|::is_valid_utf8_slice(@utf8_bad[..]));
+    require_true(!|w|::is_valid_utf8_slice(@utf8_trunc[..]));
 
     mutable enc_tbl: |de_cp|::CapacityTableWire;
-    let nat_str_idx: u64 = |de_ep|::decl_cp_table_push_string(@mutable enc_tbl, "42");
+    |de_cp|::cp_table_reset(@mutable enc_tbl);
+    let nat_str_idx: u64 = |de_cp|::cp_table_push_string(@mutable enc_tbl, "42");
     require_true(nat_str_idx == 0u64);
     enc_tbl.rows[0u64] = |de_cp|::CapacityRowWire {
         tag: |de_cp|::CP_SCALAR_NATURAL,
@@ -403,20 +408,20 @@ public machine test_wired_all_declaration_encoding_direct_modules()
 
     mutable wire_buf: [u8; 64];
     mutable cp_writer: |w|::WireWriter = |w|::writer_new();
-    require_true(|de_ep|::decl_encode_capacity_scalar_slice(@mutable cp_writer, @mutable wire_buf[..], @enc_tbl, 0u64, 0u64) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
-    require_true(|de_ep|::decl_encode_capacity_scalar_slice(@mutable cp_writer, @mutable wire_buf[..], @enc_tbl, 0u64, 2u64) == |err|::CODEC_OK);
+    require_true(|de_cp|::encode_capacity_scalar_slice(@mutable cp_writer, @mutable wire_buf[..], @enc_tbl, 0u64, 0u64) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    require_true(|de_cp|::encode_capacity_scalar_slice(@mutable cp_writer, @mutable wire_buf[..], @enc_tbl, 0u64, 2u64) == |err|::CODEC_OK);
     require_true(cp_writer.offset > 0u64 && cp_writer.offset <= 64u64);
 
     mutable dec_tbl: |de_cp|::CapacityTableWire;
     |de_cp|::cp_table_reset(@mutable dec_tbl);
     mutable cp_reader: |w|::WireReader = |w|::reader_new();
-    let dec_ok: |w|::ReadSpanResult = |de_ep|::decl_decode_capacity_scalar_into(@mutable cp_reader, @wire_buf[0u64..cp_writer.offset], @mutable dec_tbl);
+    let dec_ok: |w|::ReadSpanResult = |de_cp|::decode_capacity_scalar_into(@mutable cp_reader, @wire_buf[0u64..cp_writer.offset], @mutable dec_tbl);
     require_true(dec_ok.status == |err|::CODEC_OK && dec_ok.start == 0u64 && dec_ok.len == 2u64 && dec_tbl.row_len == 2u64);
     require_true(dec_tbl.rows[0u64].tag == |de_cp|::CP_SCALAR_NATURAL && dec_tbl.rows[1u64].tag == |de_cp|::CP_SCALAR_SUCCESSOR && dec_tbl.rows[1u64].left == 0u32);
 
     let zero_rows_wire: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     mutable bad_reader: |w|::WireReader = |w|::reader_new();
-    let dec_bad: |w|::ReadSpanResult = |de_ep|::decl_decode_capacity_scalar_into(@mutable bad_reader, @zero_rows_wire[..], @mutable dec_tbl);
+    let dec_bad: |w|::ReadSpanResult = |de_cp|::decode_capacity_scalar_into(@mutable bad_reader, @zero_rows_wire[..], @mutable dec_tbl);
     require_true(dec_bad.status == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
 }
 
@@ -488,4 +493,52 @@ public machine test_postorder_handles_commit_only_after_matching_the_suffix()
     bytes[0] = 0;
     let last: |ttf|::TakeOneHandleResult = |ttf|::term_table_take_one(@mutable stack, @mutable reader, @bytes[..4]);
     require_true(last.status == |err|::CODEC_OK && last.child == 0 && stack.len == 0);
+}
+
+public machine test_stable_and_region_permissions_are_independent()
+    satisfies PsiDeclarationEncodingTests::run
+    crashes? Trap {
+    check_flags(0);
+    mutable bytes: [u8; 4];
+    mutable writer: |w|::WireWriter = |w|::writer_new();
+    mutable atomic: |fields|::AccessPermissions;
+    atomic.atomic.mask = 1;
+    require_true(|permissions|::encode_region(@mutable writer, @mutable bytes[..], atomic) == |err|::CODEC_ERR_NON_CANONICAL_ENCODING && writer.offset == 0);
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    bytes[3] = 2;
+    require_true(|permissions|::decode_ordinary(@mutable reader, @bytes[..]).status == |err|::CODEC_ERR_INVALID_BOOLEAN);
+    reader = |w|::reader_new();
+    require_true(|permissions|::decode_ordinary(@mutable reader, @bytes[..3]).status == |err|::CODEC_ERR_UNEXPECTED_END);
+
+    machine check_flags(
+        mask: u8
+    )
+        requires mask <= 16u8
+        terminates by 16u8 - mask
+        crashes? Trap {
+        transition mask < 16u8 {
+            false -> {},
+            true -> {
+                let p: |fields|::AccessPermissions = |fields|::AccessPermissions {
+                    read: (mask & 1u8) != 0u8,
+                    take: (mask & 2u8) != 0u8,
+                    write: (mask & 4u8) != 0u8,
+                    swap: (mask & 8u8) != 0u8,
+                    ..
+                };
+                mutable buf: [u8; 8];
+                mutable writer: |w|::WireWriter = |w|::writer_new();
+                require_true(|permissions|::encode_region(@mutable writer, @mutable buf[..], p) == |err|::CODEC_OK);
+                require_true(|permissions|::encode_ordinary(@mutable writer, @mutable buf[..], |fields|::access_perms_ordinary(p)) == |err|::CODEC_OK);
+                require_true(writer.offset == 8 && buf[0] == (mask & 1u8) && buf[1] == ((mask >> 1u8) & 1u8) && buf[2] == ((mask >> 2u8) & 1u8)
+                    && buf[3] == ((mask >> 3u8) & 1u8));
+                require_true(buf[0] == buf[4] && buf[1] == buf[5] && buf[2] == buf[6] && buf[3] == buf[7]);
+                mutable r: |w|::WireReader = |w|::reader_new();
+                let decoded: |permissions|::ReadPermissions = |permissions|::decode_ordinary(@mutable r, @buf[..]);
+                require_true(decoded.status == |err|::CODEC_OK && r.offset == 4);
+                require_true(decoded.value.read == p.read && decoded.value.take == p.take && decoded.value.write == p.write && decoded.value.swap == p.swap);
+                check_flags(mask + 1u8)
+            }
+        }
+    }
 }

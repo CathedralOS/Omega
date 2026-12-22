@@ -442,7 +442,8 @@ public machine test_access_view_plans_catalog_positive_and_negative()
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
-    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    let stable_swap_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::EXPOSURE_EXPORTED));
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::FIELD_ACCESS_EXTERNAL));
     require_ok(|wire|::write_u16(@mutable writer, @mutable buffer[..], 16u16));
@@ -536,6 +537,12 @@ public machine test_access_view_plans_catalog_positive_and_negative()
     write_byte_checked(@mutable buffer[..], atomic_flag_offset, 2u8);
     require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
     write_byte_checked(@mutable buffer[..], atomic_flag_offset, saved_atomic_flag);
+
+    write_byte_checked(@mutable buffer[..], stable_swap_offset, 0u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_OK);
+    write_byte_checked(@mutable buffer[..], stable_swap_offset, 2u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    write_byte_checked(@mutable buffer[..], stable_swap_offset, 1u8);
 
     let saved_stable_reads: u8 = read_byte_checked(@buffer[..], stable_reads_offset);
     write_byte_checked(@mutable buffer[..], stable_reads_offset, 2u8);
