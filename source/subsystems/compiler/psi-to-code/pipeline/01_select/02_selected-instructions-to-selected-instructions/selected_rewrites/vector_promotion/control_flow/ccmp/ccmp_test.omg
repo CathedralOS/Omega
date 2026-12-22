@@ -255,6 +255,7 @@ public machine test_ccmp_case_a_3step_chain_and_dce(
         @mutable bufs.delete_flags[..]
     );
     require_true(res.changed && res.fold_count == 2u64);
+    require_true(bufs.insts[1].nzcv == 0 && bufs.insts[2].nzcv == 0);
     // Final 4 instructions: cmp v0,#0; ccmp v1,#5; ccmp v2,#7; cset v7, ILE (both mov #1/#0 and both inner cset removed!)
     require_true(res.kept_len == 4u64);
     require_true(bufs.insts[0u64].kind == |cm|::INST_CMP_IMM && bufs.insts[0u64].imm_val == 0u64);
@@ -294,6 +295,7 @@ public machine test_ccmp_case_b_reorder_for_large_imm(
         @mutable bufs.delete_flags[..]
     );
     require_true(res.changed && res.fold_count == 1u64 && res.kept_len == 3u64);
+    require_true(bufs.insts[1].nzcv == 0);
     // Expected: cmp v1, #100; ccmp v0, #3, #nzcv_false(EQ)=0, UGE; cset v5, EQ
     require_true(bufs.insts[0u64].kind == |cm|::INST_CMP_IMM && bufs.insts[0u64].op0 == 1u64 && bufs.insts[0u64].imm_val == 100u64);
     require_true(bufs.insts[1u64].kind == |cm|::INST_CCMP_IMM && bufs.insts[1u64].op0 == 0u64 && bufs.insts[1u64].imm_val == 3u64 && bufs.insts[1u64].cond == |conditions|::UGE);

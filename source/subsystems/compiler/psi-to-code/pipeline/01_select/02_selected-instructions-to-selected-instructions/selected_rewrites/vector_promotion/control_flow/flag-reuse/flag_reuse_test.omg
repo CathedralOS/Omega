@@ -270,6 +270,55 @@ public machine test_fold_cset_compare_select_and_dce(
     require_true(bufs.insts[2u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[2u64].cond == |conditions|::ULT);
 }
 
+public machine test_flag_reuse_through_copy_and_duplicate_compare(
+    bufs: @mutable TestBufs
+)
+    satisfies FlagReuseTests::run
+    crashes? Trap {
+    _ = reset_bufs(bufs);
+    bufs.insts[0] = make_cmp_pair(0, 1);
+    bufs.insts[1] = make_mat_bool(2, |conditions|::UGE);
+    bufs.insts[2] = |fs|::InstRec {
+        kind: |fs|::INST_COPY_I64,
+        cond: |conditions|::NONE,
+        op_count: 2,
+        op0: 2,
+        op0_access: |fs|::ACCESS_USE,
+        op1: 7,
+        op1_access: |fs|::ACCESS_DEF,
+        unprotected: true,
+        ..
+    };
+    bufs.insts[3] = make_cmp_zero(7);
+    bufs.insts[4] = make_select(3, 4, 5, |conditions|::NE);
+    bufs.insts[5] = make_select(3, 4, 6, |conditions|::EQ);
+    bufs.insts[6] = make_cmp_pair(0, 1);
+    bufs.use_counts[0] = 2;
+    bufs.use_counts[1] = 2;
+    bufs.use_counts[2] = 1;
+    bufs.use_counts[7] = 1;
+    bufs.use_counts[3] = 2;
+    bufs.use_counts[4] = 2;
+    bufs.use_counts[5] = 1;
+    bufs.use_counts[6] = 1;
+    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+        @mutable bufs.insts[..],
+        7,
+        |fs|::term_other(true),
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(res.changed && res.kept_len == 3);
+    require_true(bufs.insts[0].kind == |fs|::INST_CMP_PAIR);
+    require_true(bufs.insts[1].kind == |fs|::INST_SELECT_I64 && bufs.insts[1].cond == |conditions|::UGE);
+    require_true(bufs.insts[2].kind == |fs|::INST_SELECT_I64 && bufs.insts[2].cond == |conditions|::ULT);
+    require_true(bufs.use_counts[2] == 0 && bufs.use_counts[7] == 0);
+}
+
 public machine test_fold_boolean_select_to_branch_terminator(
     bufs: @mutable TestBufs
 )
