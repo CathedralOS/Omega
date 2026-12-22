@@ -10305,16 +10305,16 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
     }
 }
 
-machine OmegaScalarCompiler::array_layout_oversized(@mutable self, source: @[u8], kind: i32) -> i32 {
+machine OmegaScalarCompiler::array_storage_status(@mutable self, source: @[u8], kind: i32) -> OmegaDataLayoutStatus {
     let row: i32 = self.fixed_array_row(kind);
     transition row >= 0 {
         true -> check_count(row, self.array_element_kind(source, row), self.array_count(source, row))
-        _ -> 0
+        _ -> OmegaDataLayoutStatus::Unvisited
     }
     machine check_count(row: i32, element: i32, count: i32) {
         transition (count > 0) && (element > 0) && (element != 2) && (element < 4000000) {
             true -> check_element(element, count)
-            _ -> 0
+            _ -> OmegaDataLayoutStatus::Unvisited
         }
     }
     machine check_element(element: i32, count: i32) {
@@ -10325,13 +10325,17 @@ machine OmegaScalarCompiler::array_layout_oversized(@mutable self, source: @[u8]
     }
     machine check_nominal(index: i32, count: i32) {
         transition self.data_layouts[index] {
-            OmegaDataLayoutStatus::Oversized -> 1
+            OmegaDataLayoutStatus::Unbound -> OmegaDataLayoutStatus::Unbound
+            OmegaDataLayoutStatus::Oversized -> OmegaDataLayoutStatus::Oversized
             OmegaDataLayoutStatus::Known -> check_stride(count, self.data_sizes[index])
-            _ -> 0
+            _ -> OmegaDataLayoutStatus::Unvisited
         }
     }
     machine check_stride(count: i32, stride: i32) {
-        return (stride > 0) && (count > omega_layout_limit() / stride);
+        transition (stride > 0) && (count > omega_layout_limit() / stride) {
+            true -> OmegaDataLayoutStatus::Oversized
+            _ -> OmegaDataLayoutStatus::Unvisited
+        }
     }
 }
 
@@ -11387,15 +11391,15 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine unbound_field(offset: i32, size: i32, slot: i32, kind: i32) {
-        transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
-            true -> field_layout(offset, size, slot, self.data_layouts[kind - 1000000])
-            _ -> oversized_array_field(offset, size, slot, kind)
+        transition kind == omega_atomic_storage() {
+            true -> field_name(offset, -1, slot, 0)
+            _ -> child_storage(offset, size, slot, kind)
         }
     }
-    machine oversized_array_field(offset: i32, size: i32, slot: i32, kind: i32) {
-        transition self.array_layout_oversized(source, kind) {
-            1 -> oversized_child(offset, size, slot)
-            _ -> unsupported()
+    machine child_storage(offset: i32, size: i32, slot: i32, kind: i32) {
+        transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
+            true -> field_layout(offset, size, slot, self.data_layouts[kind - 1000000])
+            _ -> field_layout(offset, size, slot, self.array_storage_status(source, kind))
         }
     }
     machine oversized_child(offset: i32, size: i32, slot: i32) {

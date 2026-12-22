@@ -1,0 +1,4 @@
+data Counter { count: AtomicU64; }
+machine read(counter: @Counter) -> u64 { counter.count }
+
+machine main() -> u8 { 42 }

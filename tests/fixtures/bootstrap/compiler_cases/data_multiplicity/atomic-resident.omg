@@ -1,0 +1,3 @@
+data Counter { ready: Atomic<bool8>; count: Atomic<i32>; bits: Atomic<u128>; }
+
+machine main() -> u8 { 42 }

@@ -158,10 +158,15 @@ machine OmegaScalarCompiler::abstract_atomic_borrow(@mutable self, source: @[u8]
     }
     machine shared(view: OmegaTypeReferenceSyntax) {
         transition (view.payload1 == 0) && (view.payload2 == 0) {
-            true -> cell(self.parser.type_references[view.payload0])
+            true -> self.atomic_cell(source, view.payload0)
             _ -> 0
         }
     }
+}
+
+// Declaration checks share the resident rules for short and applied spellings.
+machine OmegaScalarCompiler::atomic_cell(@mutable self, source: @[u8], index: i32) -> i32 {
+    transition true { true -> cell(self.parser.type_references[index]) }
     machine cell(ref: OmegaTypeReferenceSyntax) {
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> self.parser.atomic_shorthand(source, ref.payload0, ref.payload1)
