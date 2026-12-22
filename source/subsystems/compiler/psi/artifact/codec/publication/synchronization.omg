@@ -318,15 +318,28 @@ machine find_boundary_index(
     boundary_id: u64
 ) -> u64
     requires index <= boundaries.length
-    ensures result <= boundaries.length
-    terminates by boundaries.length - index {
-    transition index < boundaries.length {
-        false -> boundaries.length,
-        true ->
-            match boundaries[index].boundary_id == boundary_id {
-                true -> index,
-                false -> find_boundary_index(boundaries, index + 1u64, boundary_id)
-            }
+    ensures result <= boundaries.length {
+    transition index == 0u64 && boundary_id > 0u64 && boundary_id <= boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id {
+        true -> boundary_id - 1u64,
+        false -> scan(boundaries, index, boundary_id)
+    }
+
+    machine scan(
+        boundaries: @[BoundaryDeclRow],
+        cur: u64,
+        boundary_id: u64
+    ) -> u64
+        requires cur <= boundaries.length
+        ensures result <= boundaries.length
+        terminates by boundaries.length - cur {
+        transition cur < boundaries.length {
+            false -> boundaries.length,
+            true ->
+                match boundaries[cur].boundary_id == boundary_id {
+                    true -> cur,
+                    false -> scan(boundaries, cur + 1u64, boundary_id)
+                }
+        }
     }
 }
 
@@ -458,7 +471,7 @@ machine row_admitted(
     }
 }
 
-// Binary search over `machines` sorted strictly by `machine_id`.
+// O(1) direct-index fast path with binary search fallback over `machines` sorted strictly by `machine_id`.
 machine find_machine_index(
     machines: @[SyncMachineRow],
     lo: u64,
@@ -466,23 +479,37 @@ machine find_machine_index(
     machine_id: u64
 ) -> u64
     requires lo <= hi && hi <= machines.length
-    ensures result <= machines.length
-    terminates by hi - lo {
-    transition lo < hi {
-        false -> machines.length,
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                false -> machines.length,
-                true -> {
-                    let cur_id: u64 = machines[mid].machine_id;
-                    match cur_id == machine_id {
-                        true -> mid,
-                        false ->
-                            match cur_id < machine_id {
-                                true -> find_machine_index(machines, mid + 1u64, hi, machine_id),
-                                false -> find_machine_index(machines, lo, mid, machine_id)
-                            }
+    ensures result <= machines.length {
+    transition lo == 0u64 && hi == machines.length && machine_id > 0u64 && machine_id <= machines.length && machines[machine_id - 1u64].machine_id == machine_id {
+        true -> machine_id - 1u64,
+        false -> search(machines, lo, hi, machine_id)
+    }
+
+    machine search(
+        machines: @[SyncMachineRow],
+        lo: u64,
+        hi: u64,
+        machine_id: u64
+    ) -> u64
+        requires lo <= hi && hi <= machines.length
+        ensures result <= machines.length
+        terminates by hi - lo {
+        transition lo < hi {
+            false -> machines.length,
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    false -> machines.length,
+                    true -> {
+                        let cur_id: u64 = machines[mid].machine_id;
+                        match cur_id == machine_id {
+                            true -> mid,
+                            false ->
+                                match cur_id < machine_id {
+                                    true -> search(machines, mid + 1u64, hi, machine_id),
+                                    false -> search(machines, lo, mid, machine_id)
+                                }
+                        }
                     }
                 }
             }
@@ -1617,15 +1644,28 @@ machine find_transfer_boundary_index(
     boundary_id: u64
 ) -> u64
     requires index <= boundaries.length
-    ensures result <= boundaries.length
-    terminates by boundaries.length - index {
-    transition index < boundaries.length {
-        false -> boundaries.length,
-        true ->
-            match boundaries[index].boundary_id == boundary_id {
-                true -> index,
-                false -> find_transfer_boundary_index(boundaries, index + 1u64, boundary_id)
-            }
+    ensures result <= boundaries.length {
+    transition index == 0u64 && boundary_id > 0u64 && boundary_id <= boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id {
+        true -> boundary_id - 1u64,
+        false -> scan(boundaries, index, boundary_id)
+    }
+
+    machine scan(
+        boundaries: @[TransferBoundaryRow],
+        cur: u64,
+        boundary_id: u64
+    ) -> u64
+        requires cur <= boundaries.length
+        ensures result <= boundaries.length
+        terminates by boundaries.length - cur {
+        transition cur < boundaries.length {
+            false -> boundaries.length,
+            true ->
+                match boundaries[cur].boundary_id == boundary_id {
+                    true -> cur,
+                    false -> scan(boundaries, cur + 1u64, boundary_id)
+                }
+        }
     }
 }
 
@@ -3195,19 +3235,44 @@ machine app_slot_matches(
     app.registrar_machine_id == machine_id && app.registrar_operation_id == op_id && app.static_machine_ordinal == ordinal
 }
 
+machine slot_tuple_gt(
+    m_a: u64,
+    op_a: u64,
+    ord_a: u32,
+    m_b: u64,
+    op_b: u64,
+    ord_b: u32
+) -> bool8 {
+    m_a > m_b || (m_a == m_b && (op_a > op_b || (op_a == op_b && ord_a > ord_b)))
+}
+
 machine has_duplicate_app_slot(
     apps: @[CallbackApplicationRow],
     idx: u64
 ) -> bool8
-    requires idx <= apps.length
-    terminates by apps.length - idx {
-    transition idx < apps.length {
-        false -> false,
-        true -> {
-            let cur: CallbackApplicationRow = apps[idx];
-            match seen_before(apps, idx, 0u64, cur.registrar_machine_id, cur.registrar_operation_id, cur.static_machine_ordinal) {
-                true -> true,
-                false -> has_duplicate_app_slot(apps, idx + 1u64)
+    requires idx <= apps.length {
+    transition idx == 0u64 && strictly_increasing(apps, 0u64, 0u64, 0u64, 0u32) {
+        true -> false,
+        false -> scan_outer(apps, idx)
+    }
+
+    machine strictly_increasing(
+        arr: @[CallbackApplicationRow],
+        cur: u64,
+        prev_m: u64,
+        prev_op: u64,
+        prev_ord: u32
+    ) -> bool8
+        requires cur <= arr.length
+        terminates by arr.length - cur {
+        transition cur < arr.length {
+            false -> true,
+            true -> {
+                let row: CallbackApplicationRow = arr[cur];
+                match cur == 0u64 || slot_tuple_gt(row.registrar_machine_id, row.registrar_operation_id, row.static_machine_ordinal, prev_m, prev_op, prev_ord) {
+                    true -> strictly_increasing(arr, cur + 1u64, row.registrar_machine_id, row.registrar_operation_id, row.static_machine_ordinal),
+                    false -> false
+                }
             }
         }
     }
@@ -3229,6 +3294,24 @@ machine has_duplicate_app_slot(
                     true -> true,
                     false -> seen_before(arr, limit, probe + 1u64, machine_id, op_id, ordinal)
                 }
+        }
+    }
+
+    machine scan_outer(
+        arr: @[CallbackApplicationRow],
+        cur: u64
+    ) -> bool8
+        requires cur <= arr.length
+        terminates by arr.length - cur {
+        transition cur < arr.length {
+            false -> false,
+            true -> {
+                let row: CallbackApplicationRow = arr[cur];
+                match seen_before(arr, cur, 0u64, row.registrar_machine_id, row.registrar_operation_id, row.static_machine_ordinal) {
+                    true -> true,
+                    false -> scan_outer(arr, cur + 1u64)
+                }
+            }
         }
     }
 }
@@ -3259,15 +3342,28 @@ machine find_inbound_boundary(
     boundary_id: u64
 ) -> u64
     requires idx <= inbounds.length
-    ensures result <= inbounds.length
-    terminates by inbounds.length - idx {
-    transition idx < inbounds.length {
-        false -> inbounds.length,
-        true ->
-            match inbounds[idx].boundary_id == boundary_id {
-                true -> idx,
-                false -> find_inbound_boundary(inbounds, idx + 1u64, boundary_id)
-            }
+    ensures result <= inbounds.length {
+    transition idx == 0u64 && boundary_id > 0u64 && boundary_id <= inbounds.length && inbounds[boundary_id - 1u64].boundary_id == boundary_id {
+        true -> boundary_id - 1u64,
+        false -> scan(inbounds, idx, boundary_id)
+    }
+
+    machine scan(
+        inbounds: @[CallbackInboundBoundaryRow],
+        cur: u64,
+        boundary_id: u64
+    ) -> u64
+        requires cur <= inbounds.length
+        ensures result <= inbounds.length
+        terminates by inbounds.length - cur {
+        transition cur < inbounds.length {
+            false -> inbounds.length,
+            true ->
+                match inbounds[cur].boundary_id == boundary_id {
+                    true -> cur,
+                    false -> scan(inbounds, cur + 1u64, boundary_id)
+                }
+        }
     }
 }
 
@@ -3549,15 +3645,29 @@ machine has_duplicate_helper_slot(
     helpers: @[InterruptHelperAppRow],
     idx: u64
 ) -> bool8
-    requires idx <= helpers.length
-    terminates by helpers.length - idx {
-    transition idx < helpers.length {
-        false -> false,
-        true -> {
-            let cur: InterruptHelperAppRow = helpers[idx];
-            match seen_before(helpers, idx, 0u64, cur.registrar_machine_id, cur.registrar_operation_id, cur.static_machine_ordinal) {
-                true -> true,
-                false -> has_duplicate_helper_slot(helpers, idx + 1u64)
+    requires idx <= helpers.length {
+    transition idx == 0u64 && strictly_increasing(helpers, 0u64, 0u64, 0u64, 0u32) {
+        true -> false,
+        false -> scan_outer(helpers, idx)
+    }
+
+    machine strictly_increasing(
+        arr: @[InterruptHelperAppRow],
+        cur: u64,
+        prev_m: u64,
+        prev_op: u64,
+        prev_ord: u32
+    ) -> bool8
+        requires cur <= arr.length
+        terminates by arr.length - cur {
+        transition cur < arr.length {
+            false -> true,
+            true -> {
+                let row: InterruptHelperAppRow = arr[cur];
+                match cur == 0u64 || slot_tuple_gt(row.registrar_machine_id, row.registrar_operation_id, row.static_machine_ordinal, prev_m, prev_op, prev_ord) {
+                    true -> strictly_increasing(arr, cur + 1u64, row.registrar_machine_id, row.registrar_operation_id, row.static_machine_ordinal),
+                    false -> false
+                }
             }
         }
     }
@@ -3579,6 +3689,24 @@ machine has_duplicate_helper_slot(
                     true -> true,
                     false -> seen_before(arr, limit, probe + 1u64, machine_id, op_id, ordinal)
                 }
+        }
+    }
+
+    machine scan_outer(
+        arr: @[InterruptHelperAppRow],
+        cur: u64
+    ) -> bool8
+        requires cur <= arr.length
+        terminates by arr.length - cur {
+        transition cur < arr.length {
+            false -> false,
+            true -> {
+                let row: InterruptHelperAppRow = arr[cur];
+                match seen_before(arr, cur, 0u64, row.registrar_machine_id, row.registrar_operation_id, row.static_machine_ordinal) {
+                    true -> true,
+                    false -> scan_outer(arr, cur + 1u64)
+                }
+            }
         }
     }
 }
