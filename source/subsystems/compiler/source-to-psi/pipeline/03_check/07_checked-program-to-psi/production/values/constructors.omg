@@ -72,7 +72,10 @@ public machine establish(
             let count: u64 = inst.arg_b as u64;
             transition {
                 spec.id != storage || !fields.valid || count != fields.count -> 0,
-                base > input.record_field_inits.length || count > input.record_field_inits.length - base -> 0,
+                base > input.record_field_inits.length || count > input.record_field_inits.length - base -> {
+                    input.exhausted = true;
+                    0
+                },
                 first + count >(program.arg_count as u64) || first + count > program.args.length -> 0,
                 !append_fields(typed, program, slot, values, places, fields, input, first, 0) -> 0,
                 _ -> |codec|::push_constructor(input, producer, storage, fields.variant, base, count)
@@ -143,7 +146,11 @@ machine append_value(
     requires target < input.record_field_inits.length {
     let arg: u64 = input.struct_arg_count;
     transition {
-        (place == 0) == (value == 0) || (place != 0 && arg >= input.struct_args.length) -> false,
+        (place == 0) == (value == 0) -> false,
+        place != 0 && arg >= input.struct_args.length -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             mutable row: |codec|::PublishedRecordFieldInit = |codec|::PublishedRecordFieldInit {
                 field_id: key,

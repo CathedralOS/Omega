@@ -14,6 +14,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
 use {psi_wire_call_operations}/call_operations.omg as register_catalog;
+use codecs/sections/structure/module_catalog.omg as modules;
 
 public const ASSEMBLY_TARGET_ANY: u8 = 0u8;
 public const ASSEMBLY_TARGET_X86_64: u8 = 1u8;
@@ -38,12 +39,12 @@ machine has_callables(
     }
 }
 
-// Descriptor IDs densely index the module's 512-row catalog. Keep a set
+// Descriptor IDs densely index the module's machine catalog. Keep a set
 // per owner so repeated selections cost one edge and dormant descriptors
 // never become dependencies of the entry.
 public data DescriptorSet [copy] {
     limit: u64;
-    words: [u64; 8];
+    words: [u64; |modules|::MACHINE_WORDS];
 }
 
 public data MachineBodyRow [copy] {

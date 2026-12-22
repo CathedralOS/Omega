@@ -394,6 +394,7 @@ public machine declare_process_exit(
             transition {
                 owner == 0 || owner == resolved.selection_protocol || !|scalar|::same_type(carrier, |scalar|::signed_type(32u16)) -> 0,
                 old != 0 -> old,
+                !|codec|::has_room(input, order, input.boundary_param_order.length) -> 0,
                 order >= input.boundary_param_order.length || |codec|::scalar_storage_type(input, carrier, false, 0) == 0 -> 0,
                 !|codec|::push_boundary_scalar_param(input, carrier) -> 0,
                 _ -> {
@@ -437,6 +438,7 @@ public machine emit(
         inst.type_id != |types|::type_data_c(@typed.pool, signature) || inst.imm_u64 != (|types|::type_data_b(@typed.pool, signature) as u64) ->
             |args|::Emitted { .. },
         inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> |args|::Emitted { .. },
+        !|codec|::has_room(input, target, input.ops.length) || !|codec|::has_room(input, index, input.struct_ops.length) -> |args|::Emitted { .. },
         target >= input.ops.length || index >= input.struct_ops.length -> |args|::Emitted { .. },
         _ -> {
             let row: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
@@ -608,9 +610,13 @@ machine declare(
     let first: u64 = input.boundary_service_id_count;
     let requirement: u64 = |ir|::requirement_id(program, member);
     transition {
+        !|codec|::has_room(input, at, input.boundary_machines.length) || !|codec|::has_room(input, at, catalog.applications.length) -> 0,
         svc == 0 || at >= input.boundary_machines.length || at >= catalog.applications.length -> 0,
         !publish_requirement(@program.requirement_reach, resolved, requirement, catalog, input) -> 0,
-        primitive && input.boundary_service_id_count == first && input.boundary_service_id_count >= input.boundary_service_ids.length -> 0,
+        primitive && input.boundary_service_id_count == first && input.boundary_service_id_count >= input.boundary_service_ids.length -> {
+            input.exhausted = true;
+            0
+        },
         _ -> {
             match primitive && input.boundary_service_id_count == first {
                 true -> {

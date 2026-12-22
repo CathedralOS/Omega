@@ -201,12 +201,14 @@ public data SemanticModuleResult [copy] {
 
 // Execution indexes one zero-initialization shape per decoded type.
 public const MAX_STRUCTURAL_TYPES: u64 = 768;
-public const MACHINE_WORDS: u64 = 8;
+// Every scalar machine owns at least one row of the reader's shared block
+// table, so a larger directory needs a larger scalar MAX_BLOCKS as well.
+public const MACHINE_WORDS: u64 = 16;
 public const MAX_MACHINES: u64 = MACHINE_WORDS * 64u64;
 public const MAX_CALLING_POLICY_REQUESTS: u64 = 256;
 
 public data ModuleCatalogTables {
-    scalar_invariants: [|proof_crash|::InvariantSpan; 512];
+    scalar_invariants: [|proof_crash|::InvariantSpan; MAX_MACHINES];
     qualifications: |prelude|::QualificationRows;
     proof_scope_start: u64;
     proof_scope_end: u64;
@@ -777,7 +779,7 @@ machine decode_module_middle_stages(
                             counts.declaration_envelope_count = callables_result.declaration_envelope_count;
                             let proof_offset: u64 = callables_result.next;
                             // Stage 10: proof_and_crash (lines 218-232)
-                            tables.scalar_invariants = zero_value::<[|proof_crash|::InvariantSpan; 512]>();
+                            tables.scalar_invariants = zero_value::<[|proof_crash|::InvariantSpan; MAX_MACHINES]>();
                             let proof_result: |proof_crash|::ProofAndCrashCatalogsResult = |proof_crash|::index_proof_and_crash_catalogs(
                                 bytes,
                                 proof_offset,

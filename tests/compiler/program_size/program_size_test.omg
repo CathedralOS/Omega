@@ -1,0 +1,40 @@
+// Publish and read back programs around the whole-program machine limit.
+use {psi_artifact_codec}/inspection/call_components_test.omg as chains;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+
+public trait ProgramSizeTests {
+    machine run(
+        bufs: @mutable |chains|::CallChainBufs
+    )
+        crashes? Trap;
+}
+
+// One machine beyond the former whole-program directory.
+public machine test_513_machines_publish_and_read_back(
+    bufs: @mutable |chains|::CallChainBufs
+)
+    satisfies ProgramSizeTests::run
+    crashes? Trap {
+    |chains|::check_groups(bufs, 513, 0);
+}
+
+public machine test_full_directory_publishes_and_the_next_machine_is_refused(
+    bufs: @mutable |chains|::CallChainBufs
+)
+    satisfies ProgramSizeTests::run
+    crashes? Trap {
+    |chains|::check_groups(bufs, |canon|::CANONICAL_MAX_MACHINES, 0);
+    bufs.input.machine_count = |canon|::CANONICAL_MAX_MACHINES + 1;
+    let refused: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    |chains|::check(!refused.ok && refused.written == 0);
+}
+
+// The cycle starts partway along the chain, on both sides of slot 512.
+public machine test_long_cycles_keep_their_exact_members(
+    bufs: @mutable |chains|::CallChainBufs
+)
+    satisfies ProgramSizeTests::run
+    crashes? Trap {
+    |chains|::check_groups(bufs, 130, 65);
+    |chains|::check_groups(bufs, 600, 513);
+}

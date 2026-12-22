@@ -1,0 +1,287 @@
+// Group the machines of one checked program by mutual recursion.
+//
+// A call is recursive exactly when caller and callee share a strongly
+// connected component. Visit every operation and folded block once, so the
+// cost follows the program rather than the square of its machine count.
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use inspection/scalar_inspection.omg as program;
+
+// Machine references are one-based here. Zero means none.
+data Visit [copy] {
+    discovery: u64;
+    earliest: u64;
+    parent: u64;
+    next_edge: u64;
+    component: u64;
+    // Read only on the machine that names a component.
+    recursive: bool8;
+    first_member: u64;
+}
+
+public data CallComponents {
+    discovered: u64;
+    open_count: u64;
+    visits: [Visit; |catalog|::MAX_MACHINES];
+    // Machines reached but not yet assigned to a component.
+    open: [u64; |catalog|::MAX_MACHINES];
+}
+
+data Edge {
+    case Finished;
+    case Local;
+    case Invalid;
+    case Target(index: u64);
+}
+
+// The caller must already have a direct edge to the callee. Two unassigned
+// machines never count as one cycle.
+public machine calls_back(
+    components: @CallComponents,
+    caller: u64,
+    callee: u64
+) -> bool8 {
+    transition {
+        caller >= components.visits.length || callee >= components.visits.length -> false,
+        _ -> components.visits[caller].component != 0 && components.visits[caller].component == components.visits[callee].component
+    }
+}
+
+// Expect a fresh, zeroed table. Runtime calls must already name the machine
+// selected for them.
+public machine find(
+    components: @mutable CallComponents,
+    graph: @|scope|::ScalarGraph,
+    summary: @|program|::ScalarProgram,
+    heads: @[u64],
+    operations: @[|scalar|::ScalarOperation]
+) -> bool8 {
+    // Every step consumes one edge position or closes one machine.
+    let steps: u64 = heads.length +| operations.length +| graph.count +| 1;
+    transition graph.count > components.visits.length || graph.count > summary.machines.length {
+        true -> false,
+        false -> visit_roots(components, graph, summary, heads, operations, steps, 0)
+    }
+}
+
+machine visit_roots(
+    components: @mutable CallComponents,
+    graph: @|scope|::ScalarGraph,
+    summary: @|program|::ScalarProgram,
+    heads: @[u64],
+    operations: @[|scalar|::ScalarOperation],
+    steps: u64,
+    index: u64
+) -> bool8
+    requires index <= graph.count
+    terminates by graph.count - index {
+    transition {
+        index == graph.count -> true,
+        index >= components.visits.length -> false,
+        components.visits[index].discovery != 0 -> visit_roots(components, graph, summary, heads, operations, steps, index + 1),
+        !discover(components, index, 0) || !walk(components, graph, summary, heads, operations, index + 1, steps) -> false,
+        _ -> visit_roots(components, graph, summary, heads, operations, steps, index + 1)
+    }
+}
+
+machine discover(
+    components: @mutable CallComponents,
+    index: u64,
+    parent: u64
+) -> bool8 {
+    let position: u64 = components.open_count;
+    let discovery: u64 = components.discovered +| 1;
+    transition {
+        index >= components.visits.length || position >= components.open.length -> false,
+        _ -> {
+            components.visits[index] = Visit { discovery: discovery, earliest: discovery, parent: parent, .. };
+            components.open[position] = index;
+            components.open_count = position + 1;
+            components.discovered = discovery;
+            true
+        }
+    }
+}
+
+machine walk(
+    components: @mutable CallComponents,
+    graph: @|scope|::ScalarGraph,
+    summary: @|program|::ScalarProgram,
+    heads: @[u64],
+    operations: @[|scalar|::ScalarOperation],
+    current: u64,
+    steps: u64
+) -> bool8
+    terminates by steps {
+    let index: u64 = current -| 1;
+    transition {
+        current == 0 -> true,
+        steps == 0 || index >= components.visits.length || index >= summary.machines.length -> false,
+        _ -> {
+            let row: Visit = components.visits[index];
+            let edge: Edge = edge_at(graph, @summary.machines[index], heads, operations, row.next_edge);
+            components.visits[index].next_edge = row.next_edge +| 1;
+            match edge {
+                Edge::Invalid -> false,
+                Edge::Local -> walk(components, graph, summary, heads, operations, current, steps - 1),
+                Edge::Finished -> {
+                    transition row.earliest != row.discovery || close(components, index) {
+                        false -> false,
+                        true -> {
+                            lower(components, row.parent -| 1, row.parent != 0, row.earliest);
+                            walk(components, graph, summary, heads, operations, row.parent, steps - 1)
+                        }
+                    }
+                },
+                Edge::Target { index as target } -> {
+                    transition {
+                        target >= components.visits.length -> false,
+                        components.visits[target].discovery == 0 -> {
+                            transition discover(components, target, current) {
+                                true -> walk(components, graph, summary, heads, operations, target +| 1, steps - 1),
+                                false -> false
+                            }
+                        },
+                        _ -> {
+                            // A finished component cannot reach this machine.
+                            lower(components, index, components.visits[target].component == 0, components.visits[target].discovery);
+                            match target == index {
+                                true -> {
+                                    components.visits[index].recursive = true;
+                                },
+                                false -> {}
+                            };
+                            walk(components, graph, summary, heads, operations, current, steps - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower(
+    components: @mutable CallComponents,
+    index: u64,
+    applies: bool8,
+    discovery: u64
+) {
+    match applies && index < components.visits.length && discovery < components.visits[index].earliest {
+        true -> {
+            components.visits[index].earliest = discovery;
+        },
+        false -> {}
+    };
+}
+
+// Folded heads precede operations. Boundary calls leave the program, and a
+// machine selection alone does not transfer control.
+machine edge_at(
+    graph: @|scope|::ScalarGraph,
+    caller: @|program|::MachineSummary,
+    heads: @[u64],
+    operations: @[|scalar|::ScalarOperation],
+    position: u64
+) -> Edge {
+    let blocks: u64 = match caller.body.tail_count == 0 {
+        true -> 0,
+        false -> caller.body.block_count
+    };
+    let block: u64 = caller.body.first_block +| position;
+    let ordinal: u64 = position -| blocks;
+    let operation: u64 = caller.first_operation +| ordinal;
+    transition {
+        position < blocks && block >= heads.length -> Edge::Invalid,
+        position < blocks && heads[block] == 0 -> Edge::Local,
+        position < blocks -> target_edge(graph, heads[block]),
+        ordinal >= caller.body.operation_count -> Edge::Finished,
+        operation >= operations.length -> Edge::Invalid,
+        operations[operation].kind == |scalar|::CALL_MACHINE -> target_edge(graph, operations[operation].callee),
+        !|scalar|::direct_call(operations[operation].kind) || !(operations[operation].external in |scalar|::ExternalCall::None) -> Edge::Local,
+        _ -> target_edge(graph, operations[operation].callee)
+    }
+}
+
+machine target_edge(
+    graph: @|scope|::ScalarGraph,
+    callee: u64
+) -> Edge {
+    let index: u64 = |scope|::machine_index(graph, callee);
+    transition callee == 0 || index >= graph.count {
+        true -> Edge::Invalid,
+        false -> Edge::Target { index: index }
+    }
+}
+
+// The root and everything opened after it form one component.
+machine close(
+    components: @mutable CallComponents,
+    root: u64
+) -> bool8 {
+    assign(components, root, components.open_count)
+
+    machine assign(
+        components: @mutable CallComponents,
+        root: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 || remaining > components.open.length || root >= components.visits.length -> false,
+            _ -> {
+                let member: u64 = components.open[remaining - 1];
+                transition {
+                    member >= components.visits.length -> false,
+                    _ -> {
+                        components.visits[member].component = root + 1;
+                        components.open_count = remaining - 1;
+                        transition member == root {
+                            true -> true,
+                            false -> {
+                                components.visits[root].recursive = true;
+                                assign(components, root, remaining - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The smallest member slot names a checked recursive group. Reserve zero
+// for machines outside cycles. Only publish after linking has checked the
+// return and termination obligations of recursive calls.
+public machine publish_groups(
+    components: @mutable CallComponents,
+    summary: @mutable |program|::ScalarProgram,
+    index: u64
+) -> bool8
+    requires index <= summary.machines.length
+    terminates by summary.machines.length - index {
+    transition {
+        index == summary.count -> true,
+        index >= summary.machines.length || index >= components.visits.length -> false,
+        _ -> {
+            let component: u64 = components.visits[index].component;
+            let root: u64 = component -| 1;
+            transition {
+                component == 0 || root >= components.visits.length -> false,
+                _ -> {
+                    match components.visits[root].first_member == 0 {
+                        true -> {
+                            components.visits[root].first_member = index + 1;
+                        },
+                        false -> {}
+                    };
+                    summary.machines[index].recursive_group = match components.visits[root].recursive {
+                        true -> components.visits[root].first_member,
+                        false -> 0
+                    };
+                    publish_groups(components, summary, index + 1)
+                }
+            }
+        }
+    }
+}

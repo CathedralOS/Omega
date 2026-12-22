@@ -557,7 +557,6 @@
 2 source/subsystems/compiler/psi/artifact/callable-encoding/machine_declarations.omg
 1 source/subsystems/compiler/psi/artifact/codec/inspection/module_observation_profile.omg
 12 source/subsystems/compiler/psi/artifact/codec/inspection/module_psi_report.omg
-2 source/subsystems/compiler/psi/artifact/codec/inspection/scalar_inspection.omg
 1 source/subsystems/compiler/psi/artifact/codec/inspection/selected_providers.omg
 4 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg
 1 source/subsystems/compiler/psi/artifact/codec/publication/closed_module.omg

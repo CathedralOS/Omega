@@ -23,8 +23,8 @@ public data PublicationTestBufs {
     pub_b: |pe|::PublishedEntryMetadata;
     writer: |rw|::RecordWriter;
     reader: |rr|::RecordReader;
-    wire_a: [u8; 16384];
-    wire_b: [u8; 16384];
+    wire_a: [u8; 65536];
+    wire_b: [u8; 65536];
 }
 
 public trait PublicationTests {

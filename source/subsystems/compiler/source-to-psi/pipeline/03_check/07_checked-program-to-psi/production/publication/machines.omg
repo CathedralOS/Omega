@@ -39,7 +39,8 @@ machine translate_program(
     let base: u64 = workspace.input.machine_count;
     workspace.callbacks = |callbacks|::Bindings { entry: entry, .. };
     transition {
-        count == 0 || count > |lowered_ir|::MAX_LOWERED_MACHINES || count > |canonical_publish|::CANONICAL_MAX_MACHINES -> |publisher|::CANONICAL_PUB_CAPACITY,
+        count == 0 -> |publisher|::CANONICAL_PUB_EMPTY,
+        count > |lowered_ir|::MAX_LOWERED_MACHINES || count > |canonical_publish|::CANONICAL_MAX_MACHINES -> |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {

@@ -18,6 +18,12 @@ Follow [machine numbering and signatures](production/publication/machines.omg) i
 - [Place translation](production/publication/places.omg) uses [storage uses](production/publication/place_uses.omg), [scalar homes](production/publication/scalar_homes.omg) and [replacements](production/publication/place_updates.omg) to preserve storage identity.
 - [Array construction](production/publication/arrays.omg), [indexed access](production/publication/indexed_access.omg), [view reads](production/publication/view_reads.omg) and [view writes](production/publication/view_writes.omg) carry bounds and descriptor evidence.
 
+## Program size
+
+[Publication tables](../../../../psi/artifact/codec/publication/canonical_publish.omg) hold one whole program. A program with no machines returns `CANONICAL_PUB_EMPTY`. A valid program that outgrows a table returns `CANONICAL_PUB_CAPACITY`. An emitter that finds its table full sets `exhausted` on the input, so the final status does not blame the operand it could not store. `CANONICAL_PUB_INVALID_OPERAND` means the operand itself was refused.
+
+[Scalar inspection](../../../../psi/artifact/codec/inspection/scalar_inspection.omg) reads the program back. It finds recursive calls with [one pass over the call graph](../../../../psi/artifact/codec/inspection/call_components.omg). The [program size tests](../../../../../../../tests/compiler/program_size/build.omg) publish and read back programs up to the machine limit.
+
 ## Layout queries
 
 Stage 07 publishes a size or alignment as an integer constant only when the

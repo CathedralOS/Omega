@@ -1,0 +1,377 @@
+// Publish whole call chains, then read them back through scalar inspection.
+// Chains too long for the interpreter's default work limit are checked in
+// tests/compiler/program_size.
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use inspection/scalar_inspection.omg as inspection;
+use inspection/call_components.omg as components;
+use publication/canonical_publish.omg as canon;
+use publication/closed_module.omg as closed;
+
+public data CallChainBufs {
+    input: |canon|::CanonicalPublishInput;
+    scratch: |canon|::CanonicalPublishScratch;
+    artifact: [u8; 2097152];
+    parameters: [|scalar|::ScalarValue; 16];
+    operations: [|scalar|::ScalarOperation; |canon|::CANONICAL_MAX_MACHINES];
+    arguments: [u64; 16];
+}
+
+public data CallChainTest = machine(bufs: @mutable CallChainBufs) crashes? Trap;
+
+public machine with_call_chain_bufs<const Test: CallChainTest>()
+    crashes? Trap {
+    mutable bufs: CallChainBufs;
+    Test(@mutable bufs);
+}
+
+public trait CallComponentTests {
+    machine run(
+        bufs: @mutable CallChainBufs
+    )
+        crashes? Trap;
+}
+
+public machine check(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Machine 1 calls 2, and so on. The last machine calls `back`, or returns
+// a constant when `back` is zero. Only an acyclic chain can promise to end.
+machine call_chain(
+    input: @mutable |canon|::CanonicalPublishInput,
+    count: u64,
+    back: u64
+)
+    requires count > 0 && count <= 9999
+    crashes? Trap {
+    |canon|::reset_publish_input(input);
+    check(count <= input.machines.length && count <= input.blocks.rows.length && count <= input.ops.length);
+    input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    input.machine_count = count;
+    input.blocks.count = count;
+    input.op_count = count;
+    add_machines(input, count, back, count);
+
+    machine add_machines(
+        input: @mutable |canon|::CanonicalPublishInput,
+        count: u64,
+        back: u64,
+        remaining: u64
+    )
+        requires remaining <= 9999
+        terminates by remaining
+        crashes? Trap {
+        transition {
+            remaining == 0 -> {},
+            remaining > input.machines.length || remaining > input.blocks.rows.length || remaining > input.ops.length -> {
+                crash Trap;
+            },
+            _ -> {
+                let index: u64 = remaining - 1;
+                mutable name: [u8; 11] = "root::f0000";
+                name[7] = (48 + index / 1000) as u8;
+                name[8] = (48 + index / 100 % 10) as u8;
+                name[9] = (48 + index / 10 % 10) as u8;
+                name[10] = (48 + index % 10) as u8;
+                let start: u64 = |canon|::push_name_bytes(input, @name[..]);
+                let value: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(64) };
+                let callee: u64 = match remaining == count {
+                    true -> back,
+                    false -> remaining + 1
+                };
+                mutable key: [u8; 32];
+                key[0] = 1;
+                input.machines[index] = |canon|::PublishedMachineSpec {
+                    package_key: key,
+                    promises: |canon|::ScalarPromises { termination: back == 0, .. },
+                    id: remaining,
+                    name_start: start,
+                    name_len: 11,
+                    first_block: index,
+                    block_count: 1,
+                    entry_block: 1,
+                    result: value,
+                    ..
+                };
+                input.blocks.rows[index] = |scalar|::ScalarBlock {
+                    id: 1,
+                    first_op: index,
+                    op_count: 1,
+                    exit: |scalar|::ScalarExit::Return { edge: 1, value: 1 },
+                    ..
+                };
+                input.ops[index] = match callee == 0 {
+                    true -> |scalar|::ScalarOperation {
+                            id: 1,
+                            result: value,
+                            kind: |scalar|::INTEGER_CONSTANT,
+                            constant: 42,
+                            ..
+                        },
+                    false -> |scalar|::ScalarOperation {
+                            id: 1,
+                            result: value,
+                            kind: |scalar|::SCALAR_CALL,
+                            callee: callee,
+                            ..
+                        }
+                };
+                add_machines(input, count, back, remaining - 1)
+            }
+        }
+    }
+}
+
+machine check_operation(
+    operations: @[|scalar|::ScalarOperation],
+    slot: u64,
+    callee: u64
+)
+    crashes? Trap {
+    transition {
+        slot >= operations.length -> {
+            crash Trap;
+        },
+        callee == 0 -> check(operations[slot].kind == |scalar|::INTEGER_CONSTANT && operations[slot].constant == 42),
+        _ -> check(operations[slot].kind == |scalar|::SCALAR_CALL && operations[slot].callee == callee)
+    }
+}
+
+public machine check_groups(
+    bufs: @mutable CallChainBufs,
+    count: u64,
+    back: u64
+)
+    requires count > 0 && count <= 9999
+    crashes? Trap {
+    call_chain(@mutable bufs.input, count, back);
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    check(published.ok && published.written > 0 && published.written <= bufs.artifact.length);
+    let inspected: |inspection|::Inspection = |inspection|::read_with_arguments(
+        @bufs.artifact[..published.written],
+        |closed|::default_load_limits(),
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..]
+    );
+    match inspected {
+        |inspection|::Inspection::Program { summary } -> {
+            check(summary.count == count);
+            groups(@summary, @bufs.operations[..], back, count);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Everything from `back` onward is one cycle, named by its first slot.
+    machine groups(
+        summary: @|inspection|::ScalarProgram,
+        operations: @[|scalar|::ScalarOperation],
+        back: u64,
+        remaining: u64
+    )
+        terminates by remaining
+        crashes? Trap {
+        transition {
+            remaining == 0 -> {},
+            remaining > summary.machines.length -> {
+                crash Trap;
+            },
+            _ -> {
+                let expected: u64 = match back != 0 && remaining >= back {
+                    true -> back,
+                    false -> 0
+                };
+                let row: |inspection|::MachineSummary = summary.machines[remaining - 1];
+                check(row.id == remaining && row.recursive_group == expected && row.body.operation_count == 1);
+                let callee: u64 = match remaining == summary.count {
+                    true -> back,
+                    false -> remaining + 1
+                };
+                check_operation(operations, row.first_operation, callee);
+                groups(summary, operations, back, remaining - 1)
+            }
+        }
+    }
+}
+
+// A lead-in to a cycle is not part of it, and one self-call is a cycle.
+public machine test_call_cycles_keep_their_exact_members(
+    bufs: @mutable CallChainBufs
+)
+    satisfies CallComponentTests::run
+    crashes? Trap {
+    check_groups(bufs, 3, 0);
+    check_groups(bufs, 3, 3);
+    check_groups(bufs, 3, 2);
+    check_groups(bufs, 3, 1);
+}
+
+// A full table is a capacity refusal. A malformed row is not.
+public machine test_full_tables_are_distinct_from_malformed_rows(
+    bufs: @mutable CallChainBufs
+)
+    satisfies CallComponentTests::run
+    crashes? Trap {
+    |canon|::reset_publish_input(@mutable bufs.input);
+    check(!bufs.input.exhausted);
+    check(|canon|::push_block_place(@mutable bufs.input, 0) == 0 && !bufs.input.exhausted);
+    check(|canon|::push_block_place(@mutable bufs.input, 1) == 1 && !bufs.input.exhausted);
+    bufs.input.structural_place_count = bufs.input.structural_places.length;
+    check(|canon|::push_block_place(@mutable bufs.input, 1) == 0 && bufs.input.exhausted);
+    |canon|::reset_publish_input(@mutable bufs.input);
+    check(!bufs.input.exhausted);
+    bufs.input.name_len = |canon|::CANONICAL_MAX_NAMES;
+    check(|canon|::push_name_bytes(@mutable bufs.input, "") == |canon|::CANONICAL_MAX_NAMES && !bufs.input.exhausted);
+    check(|canon|::push_name_bytes(@mutable bufs.input, "f") == |canon|::CANONICAL_MAX_NAMES && bufs.input.exhausted);
+}
+
+// Six machines with two calls each. Compare every edge and group with the
+// definition: a call is recursive when its callee can reach the caller.
+data SmallGraph {
+    graph: |scope|::ScalarGraph;
+    summary: |inspection|::ScalarProgram;
+    operations: [|scalar|::ScalarOperation; 12];
+    reaches: [u64; 6];
+}
+
+public machine test_components_match_reachability_on_mixed_graphs(
+    bufs: @mutable CallChainBufs
+)
+    satisfies CallComponentTests::run
+    crashes? Trap {
+    mutable small: SmallGraph = SmallGraph { .. };
+    small.graph.count = 6;
+    small.summary.count = 6;
+    graphs(@mutable small, 40, 7);
+
+    machine graphs(
+        small: @mutable SmallGraph,
+        remaining: u64,
+        seed: u64
+    )
+        terminates by remaining
+        crashes? Trap {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                small.reaches = zero_value::<[u64; 6]>();
+                let next: u64 = connect(small, seed, 0);
+                close_paths(small, 0);
+                mutable found: |components|::CallComponents = |components|::CallComponents { .. };
+                let heads: [u64; 0] = [];
+                check(|components|::find(@mutable found, @small.graph, @small.summary, @heads[..], @small.operations[..]));
+                check(|components|::publish_groups(@mutable found, @mutable small.summary, 0));
+                compare(small, @found, 0);
+                graphs(small, remaining - 1, next)
+            }
+        }
+    }
+
+    // An unused operation keeps some machines sparse or without calls.
+    machine connect(
+        small: @mutable SmallGraph,
+        seed: u64,
+        slot: u64
+    ) -> u64
+        requires slot <= 12
+        terminates by 12 - slot {
+        transition slot < 12 {
+            false -> seed,
+            true -> {
+                let next: u64 = seed *% 6364136223846793005u64 +% 1442695040888963407u64;
+                let pick: u64 = (next >> 33) % 9;
+                let caller: u64 = slot / 2;
+                small.graph.rows[caller].decl.
+
+                machine = caller + 1;
+
+                small.summary.machines[caller].first_operation = caller * 2;
+                small.summary.machines[caller].body.operation_count = 2;
+                small.operations[slot] = match pick < 6 {
+                    true -> |scalar|::ScalarOperation { kind: |scalar|::SCALAR_CALL, callee: pick + 1, .. },
+                    false -> |scalar|::ScalarOperation { kind: |scalar|::INTEGER_CONSTANT, .. }
+                };
+                match pick < 6 {
+                    true -> {
+                        small.reaches [caller] = small.reaches [caller] | (1u64 <<% pick);
+                    },
+                    false -> {}
+                };
+                connect(small, next, slot + 1)
+            }
+        }
+    }
+
+    machine close_paths(
+        small: @mutable SmallGraph,
+        step: u64
+    )
+        requires step <= 36
+        terminates by 36 - step {
+        transition step < 36 {
+            false -> {},
+            true -> {
+                let pivot: u64 = step / 6;
+                let index: u64 = step % 6;
+                match (small.reaches [index] & (1u64 <<% pivot)) != 0 {
+                    true -> {
+                        small.reaches [index] = small.reaches [index] | small.reaches [pivot];
+                    },
+                    false -> {}
+                };
+                close_paths(small, step + 1)
+            }
+        }
+    }
+
+    machine compare(
+        small: @SmallGraph,
+        found: @|components|::CallComponents,
+        slot: u64
+    )
+        requires slot <= 12
+        terminates by 12 - slot
+        crashes? Trap {
+        transition slot < 12 {
+            false -> {},
+            true -> {
+                let caller: u64 = slot / 2;
+                let callee: u64 = small.operations[slot].callee -| 1;
+                match small.operations[slot].callee != 0 && callee < 6 {
+                    true -> check(|components|::calls_back(found, caller, callee) == ((small.reaches [callee] & (1u64 <<% caller)) != 0)),
+                    false -> {}
+                };
+                check(small.summary.machines[caller].recursive_group == group(small, caller, 0));
+                compare(small, found, slot + 1)
+            }
+        }
+    }
+
+    machine group(
+        small: @SmallGraph,
+        member: u64,
+        candidate: u64
+    ) -> u64
+        requires member < 6 && candidate <= 6
+        terminates by 6 - candidate {
+        transition {
+            candidate >= 6 || (small.reaches [member] & (1u64 <<% member)) == 0 -> 0,
+            candidate == member || ((small.reaches [member] & (1u64 <<% candidate)) != 0 && (small.reaches [candidate] & (1u64 <<% member)) != 0) ->
+                candidate + 1,
+            _ -> group(small, member, candidate + 1)
+        }
+    }
+}
