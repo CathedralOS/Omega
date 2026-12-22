@@ -2,6 +2,7 @@
 // checker's facts. The range proof consumes the remaining possible orders.
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/projection_bounds.omg as projection;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -44,7 +45,17 @@ machine order(
                     let lhs: u32 = |bounds|::unique_immutable_init(program, inst.arg_a);
                     let a: Subject = subject(program, facts, lhs, left.local);
                     let b: Subject = subject(program, facts, rhs, right.local);
-                    transition a.length && |projection|::guarded_field_length(
+                    let bounded: bool8 = a.length && inst.type_id == |types|::TYPE_U64 && |order_proof|::at_most(
+                        program,
+                        machine_idx,
+                        right,
+                        a.local,
+                        true,
+                        branches,
+                        @dominators.positive,
+                        @dominators.negative
+                    );
+                    transition bounded || (a.length && |projection|::guarded_field_length(
                             program,
                             facts,
                             history,
@@ -54,7 +65,7 @@ machine order(
                             branches,
                             @dominators.positive,
                             @dominators.negative
-                        ) {
+                        )) {
                         true -> |bounds|::Order { equal: true, greater: true, .. },
                         false -> |scalar_facts|::difference_order(program, facts, machine_idx, inst.type_id, a.local, a.length, b.local, b.length, edge)
                     }

@@ -658,9 +658,12 @@ machine build_diff_alt(
             let sub: |ir|::LoweredInst = program.insts[sub_index - 1u64];
             let a_op: Operand = affine_operand(program, facts, verdict, sub.arg_a);
             let b_op: Operand = affine_operand(program, facts, verdict, sub.arg_b);
-            transition a_op.float_kind != FLOAT_NONE || b_op.float_kind != FLOAT_NONE || !a_op.range.known || !b_op.range.known || b_op.local == 0u32
-                    || (a_op.local == 0u32 && !singleton(a_op)) || a_op.local == b_op.local || b_op.delta < -DELTA_LIMIT || b_op.delta > DELTA_LIMIT
-                    || b_op.range.minimum < -DELTA_LIMIT || b_op.range.minimum > DELTA_LIMIT || b_op.range.maximum < -DELTA_LIMIT || b_op.range.maximum > DELTA_LIMIT {
+            // A literal trim is also an exact subtrahend. For example,
+            // n - 1 > 1 narrows n above 2 on that branch.
+            transition a_op.float_kind != FLOAT_NONE || b_op.float_kind != FLOAT_NONE || !a_op.range.known || !b_op.range.known || (b_op.local == 0u32
+                    && !singleton(b_op)) || (a_op.local == 0u32 && !singleton(a_op)) || a_op.local == b_op.local || b_op.delta < -DELTA_LIMIT
+                    || b_op.delta > DELTA_LIMIT || b_op.range.minimum < -DELTA_LIMIT || b_op.range.minimum > DELTA_LIMIT || b_op.range.maximum < -DELTA_LIMIT
+                    || b_op.range.maximum > DELTA_LIMIT {
                 true -> AltOperands { .. },
                 false -> {
                     let shifted_delta: i128 = b_op.delta + const_val;
