@@ -89,6 +89,10 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     crashes? Trap {
     mutable program: |ir|::LoweredProgram;
     |ir|::init_lowered_program(@mutable program);
+    // Cross the former whole-product limit without constructing a million rows.
+    program.inst_count = 1048576;
+    let next: u32 = |ir|::append_inst(@mutable program, 0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 10);
+    check(next == 1048577 && |ir|::is_ok(@program));
     program.inst_count = (|ir|::MAX_LOWERED_INSTS - 1) as u32;
     let last: u32 = |ir|::append_inst(@mutable program, 0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 11);
     check(last as u64 == |verdict|::MAX_CHECKED_VALUES);
@@ -97,6 +101,8 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     check(program.insts[|ir|::MAX_LOWERED_INSTS - 1].imm_u64 == 11);
     mutable facts: |verdict|::CheckedProgramVerdict;
     |verdict|::init_checked_verdict(@mutable facts);
+    |verdict|::set_value_range(@mutable facts, next, |verdict|::unsigned_interval(10, 10));
+    check(facts.ranges[1048576].known);
     |verdict|::set_value_range(@mutable facts, last, |verdict|::unsigned_interval(11, 11));
     let tail: u64 = |verdict|::MAX_CHECKED_VALUES - 1;
     check(facts.ranges[tail].known);

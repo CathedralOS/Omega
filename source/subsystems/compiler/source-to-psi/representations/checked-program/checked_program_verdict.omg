@@ -5,7 +5,7 @@
 // pipeline stages never import each other (`check-boundary`).
 // Each one-based lowered instruction ID has a verdict row. The Stage 06
 // capacity tests check the final ID across both representation packages.
-public const MAX_CHECKED_VALUES: u64 = 1048576u64;
+public const MAX_CHECKED_VALUES: u64 = 1572864u64;
 
 // Fail-closed Stage 06 lowered-form checker refusal kinds.
 public const CHECK_REFUSAL_NONE: u8 = 0u8;
