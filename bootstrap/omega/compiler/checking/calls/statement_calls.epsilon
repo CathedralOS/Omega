@@ -9,8 +9,12 @@ machine OmegaScalarCompiler::check_statement_call(@mutable self, source: @[u8],
     let before: i32 = statement - self.parser.machine_states[local].first_statement;
     let call: OmegaCallStatementSyntax = self.parser.call_statements[self.parser.statements[statement].item_index];
     transition self.static_bodies[owner] {
-        OmegaStaticBody::Concrete -> self.check_statement_destination(source, owner, state, before, statement, terminal, call)
+        OmegaStaticBody::Concrete -> written(call, before)
+        OmegaStaticBody::Implementation{index} -> written(call, before)
         _ -> callback(call, before)
+    }
+    machine written(site: OmegaCallStatementSyntax, offset: i32) {
+        return self.check_statement_destination(source, owner, state, offset, statement, terminal, site);
     }
     machine callback(site: OmegaCallStatementSyntax, offset: i32) {
         transition self.check_helper_name(source, state, offset, self.parser.members[site.target_member]) {
@@ -63,16 +67,21 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
     }
     machine explicit(member: OmegaRelativeSpan, argument: OmegaStaticMachineArgumentSyntax) {
         let callee: i32 = self.resolve_machine(source, member.start, member.end);
-        let selected: i32 = self.static_callback_target(source, call);
-        transition (callee >= 0) && (selected >= 0) && (self.demand.machines[callee] == 1) &&
+        transition (callee >= 0) && (self.demand.machines[callee] == 1) &&
             (self.declaration_unit(OmegaDeclarationKind::Machine, owner) == self.declaration_unit(OmegaDeclarationKind::Machine, callee)) &&
             (self.resolve_state(source, state, member.start, member.end) < 0) &&
             (self.resolve_state(source, state, argument.start, argument.end) < 0) {
-            true -> explicit_names(member, argument, callee, selected)
+            true -> explicit_names(member, argument, callee, self.selected_argument(source, owner, callee, argument))
             _ -> unsupported(call.start)
         }
     }
     machine explicit_names(member: OmegaRelativeSpan, argument: OmegaStaticMachineArgumentSyntax, callee: i32, selected: i32) {
+        transition selected >= 0 {
+            true -> names(member, argument, callee, selected)
+            _ -> unsupported(call.start)
+        }
+    }
+    machine names(member: OmegaRelativeSpan, argument: OmegaStaticMachineArgumentSyntax, callee: i32, selected: i32) {
         transition argument.kind {
             OmegaStaticMachineArgumentKind::Path{first, count} -> shadowing(member, self.parser.members[first], callee, selected)
             _ -> unsupported(call.start)
@@ -108,15 +117,15 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
         }
     }
     machine global(member: OmegaRelativeSpan) {
-        let callee: i32 = self.resolve_named_call(source, call.first_receiver_member, call.receiver_member_count, member);
+        let callee: i32 = self.resolve_named_call(source, owner, call.first_receiver_member, call.receiver_member_count, member);
         transition callee >= 0 {
             true -> global_shadow(member, callee)
             _ -> intrinsic(member)
         }
     }
     machine global_shadow(member: OmegaRelativeSpan, callee: i32) {
-        transition (call.receiver_member_count != 0) || (self.check_helper_name(source, state, before, member) == 1) {
-            true -> demanded_global(callee)
+        transition self.visible_call_name(source, state, before, member, call.first_receiver_member, call.receiver_member_count) {
+            1 -> demanded_global(callee)
             _ -> OmegaStatementCallFlow::Refused
         }
     }

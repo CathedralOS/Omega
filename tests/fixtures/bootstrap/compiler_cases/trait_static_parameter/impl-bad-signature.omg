@@ -1,0 +1,21 @@
+Worker satisfies File {
+    machine value(
+    ) -> i32 {
+        42
+    }
+}
+
+trait File {
+    machine value(
+    ) -> u8;
+}
+
+machine read<const F: File>(
+) -> u8 {
+    F::value()
+}
+
+machine main(
+) -> u8 {
+    read::<Worker>()
+}

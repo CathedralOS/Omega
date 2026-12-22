@@ -346,7 +346,7 @@ machine OmegaScalarCompiler::call_has_static_target(@mutable self, call: OmegaCa
 
 // A file selection belongs to the receiver span. Resolve its visibility
 // before looking up the ordinary member or selected service operation.
-machine OmegaScalarCompiler::resolve_named_call(@mutable self, source: @[u8],
+machine OmegaScalarCompiler::resolve_named_call(@mutable self, source: @[u8], owner: i32,
     first: i32, count: i32, target: OmegaRelativeSpan) -> i32 {
     transition count {
         0 -> self.resolve_machine(source, target.start, target.end)
@@ -355,7 +355,19 @@ machine OmegaScalarCompiler::resolve_named_call(@mutable self, source: @[u8],
     }
     machine receiver(name: OmegaRelativeSpan) {
         transition (self.parser.implementation_count > 0) && (self.build.checking_scope == 0) {
-            true -> block(name, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Implementation))
+            true -> scoped(name)
+            _ -> -1
+        }
+    }
+    machine scoped(name: OmegaRelativeSpan) {
+        transition self.binder_named(source, owner, name) {
+            1 -> bound(self.demand.selections[self.selection_root(owner)])
+            _ -> block(name, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Implementation))
+        }
+    }
+    machine bound(choice: OmegaStaticSelection) {
+        transition choice {
+            OmegaStaticSelection::Implementation{index} -> self.block_member(source, index, target, 1)
             _ -> -1
         }
     }
@@ -402,7 +414,7 @@ machine OmegaScalarCompiler::block_member(@mutable self, source: @[u8],
 }
 
 machine OmegaScalarCompiler::resolve_call_machine(
-    @mutable self, source: @[u8], call: OmegaCallExpressionSyntax
+    @mutable self, source: @[u8], owner: i32, call: OmegaCallExpressionSyntax
 ) -> i32 {
     transition call.has_receiver {
         0 -> self.resolve_machine(source, call.target.start, call.target.end)
@@ -419,7 +431,7 @@ machine OmegaScalarCompiler::resolve_call_machine(
     }
     machine named(row: OmegaExpressionSyntax) {
         transition call.name_member_count == row.payload1 + 1 {
-            true -> self.resolve_named_call(source, row.payload0, row.payload1, call.target)
+            true -> self.resolve_named_call(source, owner, row.payload0, row.payload1, call.target)
             _ -> -1
         }
     }

@@ -15,7 +15,8 @@ data OmegaDemandedDeclaration {
 
 data OmegaDeclarationDemand {
     machines: [i32; 65536];
-    selections: [OmegaCallbackSelection; 65536];
+    owner: i32;
+    selections: [OmegaStaticSelection; 65536];
     types: [i32; 16384];
     consts: [i32; 49152];
     aliases: [i32; 4096];
@@ -416,7 +417,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
         transition true { true -> expr_one(row.payload0) }
     }
     machine expr_call(call: OmegaCallExpressionSyntax) {
-        let target: i32 = self.resolve_call_machine(source, call);
+        let target: i32 = self.resolve_call_machine(source, self.demand.owner, call);
         self.demand_machine(target);
         transition (target < 0) && (call.has_receiver == 0) && (call.argument_count == 2) {
             true -> predicate_call(call)
@@ -427,8 +428,20 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
         transition (call.machine_argument_count == 1) && ((target >= 0) ||
             ((call.has_receiver == 0) && (call.argument_count == 0) &&
             (self.span_equals(source, call.target.start, call.target.end, "zero_value") == 1))) {
-            true -> static_type_arg(call, self.parser.static_machine_arguments[call.first_machine_argument])
+            true -> selection_target(call, target)
             _ -> call_arguments(call)
+        }
+    }
+    machine selection_target(call: OmegaCallExpressionSyntax, target: i32) {
+        transition target >= 0 {
+            true -> select_operand(call, target)
+            _ -> static_type_arg(call, self.parser.static_machine_arguments[call.first_machine_argument])
+        }
+    }
+    machine select_operand(call: OmegaCallExpressionSyntax, target: i32) {
+        self.demand_static_operand(source, target, call.first_machine_argument);
+        transition true {
+            true -> static_type_arg(call, self.parser.static_machine_arguments[call.first_machine_argument])
         }
     }
     machine static_type_arg(call: OmegaCallExpressionSyntax, arg: OmegaStaticMachineArgumentSyntax) {
@@ -666,15 +679,15 @@ machine OmegaScalarCompiler::demand_statement(@mutable self, source: @[u8], stmt
     }
     machine call_target(row: OmegaCallStatementSyntax) {
         let target: OmegaRelativeSpan = self.parser.members[row.target_member];
-        let callee: i32 = self.resolve_named_call(source, row.first_receiver_member, row.receiver_member_count, target);
+        let callee: i32 = self.resolve_named_call(source, self.demand.owner, row.first_receiver_member, row.receiver_member_count, target);
         self.demand_machine(callee);
         transition (callee >= 0) && (row.machine_argument_count == 1) && (row.receiver_member_count == 0) {
-            true -> selection(row, callee, self.static_callback_target(source, row))
+            true -> selection(row, callee)
             _ -> call_args(row.first_argument, row.argument_count)
         }
     }
-    machine selection(row: OmegaCallStatementSyntax, callee: i32, target: i32) {
-        self.demand_callback(callee, target);
+    machine selection(row: OmegaCallStatementSyntax, callee: i32) {
+        self.demand_static_operand(source, callee, row.first_machine_argument);
         transition true { true -> call_args(row.first_argument, row.argument_count) }
     }
     machine call_args(first: i32, count: i32) {
@@ -758,6 +771,7 @@ machine OmegaScalarCompiler::demand_statement(@mutable self, source: @[u8], stmt
 }
 
 machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: @[u8]) -> i32 {
+    self.demand.owner = -1;
     self.demand.head = 0;
     self.demand.tail = 0;
     self.demand.expr_top = 0;
@@ -771,7 +785,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     }
     machine zero_machine(index: i32) {
         self.demand.machines[index] = 0;
-        self.demand.selections[index] = OmegaCallbackSelection::Absent;
+        self.demand.selections[index] = OmegaStaticSelection::Absent;
         transition true { true -> clear_machines(index + 1) }
     }
     machine clear_data(index: i32) {
@@ -920,6 +934,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         transition true { true -> member(index, current + 1, end) }
     }
     machine pop() {
+        self.demand.owner = -1;
         transition self.demand.head < self.demand.tail {
             true -> dispatch(self.demand.queue[self.demand.head])
             _ -> 1
@@ -965,6 +980,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         transition true { true -> pop() }
     }
     machine load_machine(index: i32) {
+        self.demand.owner = index;
         transition self.select_construction_unit_full(source, self.declaration_unit(OmegaDeclarationKind::Machine, index)) {
             1 -> machine_clauses(index, self.parser.machine_items[index].first_clause,
                 self.parser.machine_items[index].first_clause + self.parser.machine_items[index].clause_count)
@@ -992,7 +1008,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         }
     }
     machine binder_type(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax) {
-        transition self.static_callable_header(st) {
+        transition self.static_named_header(st) {
             1 -> demand_callable(index, state_idx, limit, st)
             _ -> state_params(index, state_idx, limit, st, 0)
         }

@@ -2236,7 +2236,7 @@ machine OmegaScalarCompiler::expression_type(
         transition target >= 0 { true -> self.state_types[target] _ -> global_call(call) }
     }
     machine global_call(call: OmegaCallExpressionSyntax) {
-        let callee: i32 = self.resolve_call_machine(source, call);
+        let callee: i32 = self.resolve_call_machine(source, self.state_owners[state_index], call);
         transition callee >= 0 {
             true -> demanded_global_call(callee)
             _ -> io_call_type(call)
@@ -3182,15 +3182,41 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine checked_call(call: OmegaCallExpressionSyntax, target: i32) {
-        let element: i32 = self.copy_call_element(source, state_index, target, call);
+        transition (call.machine_argument_count == 1) && (self.copy_binders[target].end == 0) &&
+            (self.state_owners[target] >= 0) {
+            true -> static_call(call, target, self.state_owners[target])
+            _ -> invoke(call, target, -1, self.copy_call_element(source, state_index, target, call))
+        }
+    }
+    machine static_call(call: OmegaCallExpressionSyntax, target: i32, callee: i32) {
+        let arg: OmegaStaticMachineArgumentSyntax = self.parser.static_machine_arguments[call.first_machine_argument];
+        let selected: i32 = self.selected_argument(source, owner, callee, arg);
+        transition (selected >= 0) && (target == self.parser.machine_items[callee].first_state) {
+            true -> static_name(call, target, selected, arg)
+            _ -> unsupported(call.start)
+        }
+    }
+    machine static_name(call: OmegaCallExpressionSyntax, target: i32, selected: i32, arg: OmegaStaticMachineArgumentSyntax) {
+        transition arg.kind {
+            OmegaStaticMachineArgumentKind::Path{first, count} -> static_visible(call, target, selected, self.parser.members[first])
+            _ -> unsupported(call.start)
+        }
+    }
+    machine static_visible(call: OmegaCallExpressionSyntax, target: i32, selected: i32, name: OmegaRelativeSpan) {
+        transition self.check_helper_name(source, state_index, before, name) == 1 {
+            true -> invoke(call, target, selected, 0)
+            _ -> unsupported(call.start)
+        }
+    }
+    machine invoke(call: OmegaCallExpressionSyntax, target: i32, selected: i32, element: i32) {
         transition self.check_ordinary_call(source, state_index, before, target, call.first_argument,
-            call.argument_count, call.start, call.acknowledgements, -1, self.value_tail_expr == expression, element) {
+            call.argument_count, call.start, call.acknowledgements, selected, self.value_tail_expr == expression, element) {
             1 -> retain(OmegaCheckedValueKind::Call, target)
             _ -> 0
         }
     }
     machine global_target(call: OmegaCallExpressionSyntax) {
-        let callee: i32 = self.resolve_call_machine(source, call);
+        let callee: i32 = self.resolve_call_machine(source, owner, call);
         transition callee >= 0 {
             true -> global_target_shadow(call, callee)
             _ -> unknown_target(call)
@@ -3203,8 +3229,17 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine global_target_shadow(call: OmegaCallExpressionSyntax, callee: i32) {
-        transition (call.has_receiver != 0) || (self.check_helper_name(source, state_index, before, call.target) == 1) {
-            true -> demanded_global_target(call, callee)
+        transition call.has_receiver {
+            0 -> visible_target(call, callee, 0, 0)
+            _ -> receiver_name(call, callee, self.parser.expressions[call.receiver])
+        }
+    }
+    machine receiver_name(call: OmegaCallExpressionSyntax, callee: i32, row: OmegaExpressionSyntax) {
+        transition true { true -> visible_target(call, callee, row.payload0, row.payload1) }
+    }
+    machine visible_target(call: OmegaCallExpressionSyntax, callee: i32, first: i32, count: i32) {
+        transition self.visible_call_name(source, state_index, before, call.target, first, count) {
+            1 -> demanded_global_target(call, callee)
             _ -> 0
         }
     }
@@ -5010,6 +5045,21 @@ machine OmegaScalarCompiler::is_constant_expression(@mutable self, expression: i
 // A visible value binding takes precedence over a nested machine of the
 // same name. A scalar cannot be called. Other indirect calls need a checked
 // callable representation before this compiler can emit them.
+machine OmegaScalarCompiler::visible_call_name(@mutable self, source: @[u8], state: i32,
+    before: i32, target: OmegaRelativeSpan, first: i32, count: i32) -> i32 {
+    transition count {
+        0 -> self.check_helper_name(source, state, before, target)
+        1 -> receiver(self.parser.members[first])
+        _ -> 1
+    }
+    machine receiver(name: OmegaRelativeSpan) {
+        transition self.binder_named(source, self.state_owners[state], name) {
+            1 -> self.check_helper_name(source, state, before, name)
+            _ -> 1
+        }
+    }
+}
+
 machine OmegaScalarCompiler::check_helper_name(
     @mutable self, source: @[u8], state_index: i32, before: i32, name: OmegaRelativeSpan
 ) -> i32 {
