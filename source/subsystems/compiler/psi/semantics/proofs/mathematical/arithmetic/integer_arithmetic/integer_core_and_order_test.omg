@@ -2,6 +2,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/tests.rs`.
 
 use integer_core_and_order.omg as ico;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/levels.omg as lv;
+use integer_theory.omg as theory;
 
 public data IntegerArithmeticTestBufs {
     arena: |ico|::IntegerProofArena;
@@ -46,7 +49,7 @@ public machine test_lazy_compare_ops_layer_isolation(
 
     // Mirrors `compare.rs::emit_compare_ops`: emits `IntegerCore` (28) + `IntegerCompareOps` (11) = 39
     // without pulling in `IntegerOrderLaws`, `IntegerClampLaws`, `IntegerMulLaws`, or `IntegerPow2Laws`.
-    let emitted_ok: bool8 = |ico|::ensure_integer_compare_ops(@mutable buffers.arena, @mutable buffers.theory);
+    let emitted_ok: bool8 = |theory|::ensure_integer_compare_ops(@mutable buffers.arena, @mutable buffers.theory);
     require_true(emitted_ok);
     require_true(buffers.theory.has_core);
     require_true(buffers.theory.has_compare_ops);
@@ -64,7 +67,7 @@ public machine test_lazy_compare_ops_layer_isolation(
     require_true(report.assumption_count == 0u64);
 }
 
-public machine test_full_integer_theory_checks_with_zero_assumptions(
+public machine test_integer_declaration_shapes_and_assumption_closure(
     buffers: @mutable IntegerArithmeticTestBufs
 )
     satisfies IntegerCoreAndOrderTests::run
@@ -72,7 +75,7 @@ public machine test_full_integer_theory_checks_with_zero_assumptions(
     |ico|::integer_arena_init(@mutable buffers.arena);
     |ico|::integer_theory_reset(@mutable buffers.theory);
 
-    let standard_ok: bool8 = |ico|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory);
+    let standard_ok: bool8 = |theory|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory);
     require_true(standard_ok);
     require_true(buffers.arena.status == |ico|::ARITH_STATUS_OK);
     require_true(buffers.theory.has_core);
@@ -91,16 +94,16 @@ public machine test_full_integer_theory_checks_with_zero_assumptions(
 
     // Lazy re-emission must be completely idempotent (zero new declarations or terms).
     require_true(|ico|::ensure_integer_core(@mutable buffers.arena, @mutable buffers.theory));
-    require_true(|ico|::ensure_integer_order_laws(@mutable buffers.arena, @mutable buffers.theory));
-    require_true(|ico|::ensure_integer_compare_ops(@mutable buffers.arena, @mutable buffers.theory));
-    require_true(|ico|::ensure_integer_compare_laws(@mutable buffers.arena, @mutable buffers.theory));
-    require_true(|ico|::ensure_integer_clamp_laws(@mutable buffers.arena, @mutable buffers.theory));
-    require_true(|ico|::ensure_integer_mul_laws(@mutable buffers.arena, @mutable buffers.theory));
-    require_true(|ico|::ensure_integer_pow2_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|theory|::ensure_integer_order_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|theory|::ensure_integer_compare_ops(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|theory|::ensure_integer_compare_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|theory|::ensure_integer_clamp_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|theory|::ensure_integer_mul_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|theory|::ensure_integer_pow2_laws(@mutable buffers.arena, @mutable buffers.theory));
     require_true(buffers.arena.declaration_count == initial_decl_count);
     require_true(buffers.arena.term_count == initial_term_count);
 
-    // Full signature verification: zero assumptions, closed de Bruijn terms, exact binder arity & conclusion shape.
+    // Check scope, binder arity and conclusion shape. These are structural checks.
     let core_table: |ico|::IntegerCore = buffers.theory.core;
     let order_table: |ico|::IntegerOrderLaws = buffers.theory.order_laws;
     let compare_ops_table: |ico|::IntegerCompareOps = buffers.theory.compare_ops;
@@ -152,7 +155,7 @@ public machine test_forged_multiply_pow2_and_assumption_conclusions_rejected(
     crashes? Trap {
     |ico|::integer_arena_init(@mutable buffers.arena);
     |ico|::integer_theory_reset(@mutable buffers.theory);
-    require_true(|ico|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|theory|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory));
 
     let core_table: |ico|::IntegerCore = buffers.theory.core;
     let mul_table: |ico|::IntegerMulLaws = buffers.theory.mul_laws;
@@ -303,24 +306,24 @@ public machine test_proof_combinators_shifting_and_structural_equality(
     require_true(!|ico|::terms_structurally_equal(@buffers.arena, 9999u32, 9999u32));
     let dummy_term: u32 = |ico|::arena_push_term(
         @mutable buffers.arena,
-        |ico|::ProofTermNode {
-            tag: |ico|::PROOF_TERM_DUMMY,
+        |tw|::TermNode {
+            tag: |tw|::TERM_DUMMY,
             payload: 0u32,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
         }
     );
     let unknown_tag_term: u32 = |ico|::arena_push_term(
         @mutable buffers.arena,
-        |ico|::ProofTermNode {
+        |tw|::TermNode {
             tag: 99u8,
             payload: 0u32,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
         }
     );
     require_true(!|ico|::terms_structurally_equal(@buffers.arena, dummy_term, dummy_term));
@@ -589,7 +592,7 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     //    dirty-scratch count_reachable_assumptions_slice on standard integer theory.
     |ico|::integer_arena_init(@mutable buffers.arena);
     |ico|::integer_theory_reset(@mutable buffers.theory);
-    require_true(|ico|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|theory|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory));
     let core_table: |ico|::IntegerCore = buffers.theory.core;
     let pow2_table: |ico|::IntegerPow2Laws = buffers.theory.pow2_laws;
 
@@ -704,4 +707,45 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
         4096u64,
         512u64
     ) == |ico|::INTEGER_ASSUMPTION_ERR);
+}
+
+machine check_motive_level(
+    arena: @|ico|::IntegerProofArena,
+    recursor: u32
+)
+    crashes? Trap {
+    let declaration: |ico|::ProofDeclaration = |ico|::arena_get_declaration(arena, recursor);
+    require_true(declaration.level_arity == 1);
+    let signature: |tw|::TermNode = |ico|::arena_get_term(arena, declaration.type_term);
+    let motive: |tw|::TermNode = |ico|::arena_get_term(arena, signature.c0);
+    let sort: |tw|::TermNode = |ico|::arena_get_term(arena, motive.c1);
+    require_true(signature.tag == |tw|::TERM_PI && motive.tag == |tw|::TERM_PI);
+    require_true(sort.tag == |tw|::TERM_SORT && sort.payload == (|lv|::SORT_TYPE as u32));
+    require_true(sort.c0 == |ico|::MOTIVE_LEVEL);
+}
+
+public machine test_group_proofs_use_universe_polymorphic_induction(
+    buffers: @mutable IntegerArithmeticTestBufs
+)
+    satisfies IntegerCoreAndOrderTests::run
+    crashes? Trap {
+    |ico|::integer_arena_init(@mutable buffers.arena);
+    |ico|::integer_theory_reset(@mutable buffers.theory);
+    require_true(|theory|::ensure_integer_order_laws(@mutable buffers.arena, @mutable buffers.theory));
+    check_motive_level(@buffers.arena, buffers.theory.core.nat_rec);
+    check_motive_level(@buffers.arena, buffers.theory.core.int_rec);
+
+    // Commutativity uses two-sided induction with both successor and predecessor steps.
+    let laws: |ico|::IntegerOrderLaws = buffers.theory.order_laws;
+    let comm: |ico|::ProofDeclaration = |ico|::arena_get_declaration(@buffers.arena, laws.int_add_comm);
+    let proof: |tw|::TermNode = |ico|::arena_get_term(@buffers.arena, comm.body_term);
+    require_true(comm.has_body && proof.tag == |tw|::TERM_LAMBDA);
+    let pred: |tw|::TermNode = |ico|::arena_get_term(@buffers.arena, proof.c1);
+    let succ: |tw|::TermNode = |ico|::arena_get_term(@buffers.arena, pred.c0);
+    let zero: |tw|::TermNode = |ico|::arena_get_term(@buffers.arena, succ.c0);
+    let motive: |tw|::TermNode = |ico|::arena_get_term(@buffers.arena, zero.c0);
+    let induction: |tw|::TermNode = |ico|::arena_get_term(@buffers.arena, motive.c0);
+    require_true(pred.tag == |tw|::TERM_APPLY && succ.tag == |tw|::TERM_APPLY);
+    require_true(zero.tag == |tw|::TERM_APPLY && motive.tag == |tw|::TERM_APPLY);
+    require_true(induction.tag == |tw|::TERM_CONSTANT && induction.payload == laws.int_step_ind);
 }
