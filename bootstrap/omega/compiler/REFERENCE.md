@@ -2754,9 +2754,9 @@ For standalone process entry lowering,
   propagation, transitive `reaches StandardInput` / `reaches StandardOutput` /
   `reaches ProcessExit`, and Build-owned provider selection (refusing ambient
   I/O or exit power when uninstalled);
-- resolve the seventeen ordinary Build target values for provider selection.
-  Alpha, eight native targets including `linux_riscv64`, and five WebAssembly
-  targets have `ProgramEntry` slots. Entries and providers are distinct per target.
+- resolve the nineteen ordinary Build target values for provider selection.
+  Alpha, ten native targets (including `ios_arm64` and `ios_arm64_simulator`),
+  and five WebAssembly targets have `ProgramEntry` slots. Entries and providers are distinct per target.
   Each executed binding retains the resolved machine declaration in its
   target's slot. The request must match both its file and its name. Only
   an executed Alpha choice supplies the standalone process.
