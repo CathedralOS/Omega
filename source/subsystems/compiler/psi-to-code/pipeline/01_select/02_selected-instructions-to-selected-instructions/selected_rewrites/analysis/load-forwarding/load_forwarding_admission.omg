@@ -72,9 +72,20 @@ public const ORIGIN_BLOCK_PARAM: u8 = 2u8;
 
 public const U32_MAX_U64: u64 = 4294967295u64;
 public const U64_MAX: u64 = 18446744073709551615u64;
-public const MAX_LF_BLOCKS: u64 = 16u64;
-public const MAX_LF_BETWEEN: u64 = 32u64;
-public const MAX_LF_CROSSED: u64 = 32u64;
+
+// One row tracks a block from the backward scan through both consensus passes.
+public data BlockFacts [copy] {
+    visited: bool8;
+    resolved: OptU32;
+    via_parameter: bool8;
+    open: bool8;
+    conflicted: bool8;
+}
+
+public data PendingBlock [copy] {
+    block: u64;
+    end: u64;
+}
 
 public data OptU32 [copy] {
     some: bool8;
@@ -1150,21 +1161,19 @@ machine all_preds_bind_param_loop(
     blocks: @[LfBlock],
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
-    resolved_has: @[bool8],
-    resolved_val: @[u32],
+    facts: @[BlockFacts],
     target_block_id: u32,
     param_id: u32
 ) -> bool8
     requires pred_start <= idx && idx <= pred_end && pred_end <= csr_preds.length
     requires
-    blocks.length <= resolved_has.length &&
-    blocks.length <= resolved_val.length
+    blocks.length <= facts.length
     terminates by pred_end - idx {
     transition idx >= pred_end {
         true -> true,
         false -> {
             let pred: u64 = csr_preds[idx];
-            transition pred >= blocks.length || !resolved_has[pred] {
+            transition pred >= blocks.length || !facts[pred].resolved.some {
                 true -> false,
                 false -> {
                     let pb: LfBlock = blocks[pred];
@@ -1173,7 +1182,7 @@ machine all_preds_bind_param_loop(
                     transition es > edges.length || el > edges.length - es {
                         true -> false,
                         false -> {
-                            transition !pred_edges_bind_param_loop(edges, edge_bindings, es, es + el, es, target_block_id, param_id, resolved_val[pred]) {
+                            transition !pred_edges_bind_param_loop(edges, edge_bindings, es, es + el, es, target_block_id, param_id, facts[pred].resolved.value) {
                                 true -> false,
                                 false ->
                                     all_preds_bind_param_loop(
@@ -1184,8 +1193,7 @@ machine all_preds_bind_param_loop(
                                         blocks,
                                         edges,
                                         edge_bindings,
-                                        resolved_has,
-                                        resolved_val,
+                                        facts,
                                         target_block_id,
                                         param_id
                                     )
@@ -1208,34 +1216,19 @@ machine merged_parameter_loop(
     blocks: @[LfBlock],
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
-    resolved_has: @[bool8],
-    resolved_val: @[u32]
+    facts: @[BlockFacts]
 ) -> OptU32
     requires vidx <= vregs.length
     requires pred_start <= pred_end && pred_end <= csr_preds.length
     requires
-    blocks.length <= resolved_has.length &&
-    blocks.length <= resolved_val.length
+    blocks.length <= facts.length
     terminates by vregs.length - vidx {
     transition vidx >= vregs.length {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
             let r: LfVreg = vregs[vidx];
             transition r.origin_kind == ORIGIN_BLOCK_PARAM && r.origin_id == target_block_id {
-                false ->
-                    merged_parameter_loop(
-                        vregs,
-                        vidx + 1u64,
-                        target_block_id,
-                        csr_preds,
-                        pred_start,
-                        pred_end,
-                        blocks,
-                        edges,
-                        edge_bindings,
-                        resolved_has,
-                        resolved_val
-                    ),
+                false -> merged_parameter_loop(vregs, vidx + 1u64, target_block_id, csr_preds, pred_start, pred_end, blocks, edges, edge_bindings, facts),
                 true -> {
                     transition all_preds_bind_param_loop(
                             csr_preds,
@@ -1245,26 +1238,13 @@ machine merged_parameter_loop(
                             blocks,
                             edges,
                             edge_bindings,
-                            resolved_has,
-                            resolved_val,
+                            facts,
                             target_block_id,
                             r.id
                         ) {
                         true -> OptU32 { some: true, value: r.id },
                         false ->
-                            merged_parameter_loop(
-                                vregs,
-                                vidx + 1u64,
-                                target_block_id,
-                                csr_preds,
-                                pred_start,
-                                pred_end,
-                                blocks,
-                                edges,
-                                edge_bindings,
-                                resolved_has,
-                                resolved_val
-                            )
+                            merged_parameter_loop(vregs, vidx + 1u64, target_block_id, csr_preds, pred_start, pred_end, blocks, edges, edge_bindings, facts)
                     }
                 }
             }
@@ -1281,25 +1261,11 @@ public machine merged_parameter(
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
     vregs: @[LfVreg],
-    resolved_has: @[bool8],
-    resolved_val: @[u32]
+    facts: @[BlockFacts]
 ) -> OptU32 {
-    transition pred_start > csr_preds.length || pred_len > csr_preds.length - pred_start || blocks.length > resolved_has.length || blocks.length > resolved_val.length {
+    transition pred_start > csr_preds.length || pred_len > csr_preds.length - pred_start || blocks.length > facts.length {
         true -> OptU32 { some: false, value: 0u32 },
-        false ->
-            merged_parameter_loop(
-                vregs,
-                0u64,
-                target_block_id,
-                csr_preds,
-                pred_start,
-                pred_start + pred_len,
-                blocks,
-                edges,
-                edge_bindings,
-                resolved_has,
-                resolved_val
-            )
+        false -> merged_parameter_loop(vregs, 0u64, target_block_id, csr_preds, pred_start, pred_start + pred_len, blocks, edges, edge_bindings, facts)
     }
 }
 
@@ -1788,9 +1754,7 @@ machine scan_pred_consensus_loop(
     start: u64,
     end: u64,
     idx: u64,
-    resolved_has: @[bool8],
-    resolved_val: @[u32],
-    conflicted: @[bool8],
+    facts: @[BlockFacts],
     all_res: bool8,
     any_conf: bool8,
     has_cand: bool8,
@@ -1809,7 +1773,7 @@ machine scan_pred_consensus_loop(
             },
         false -> {
             let p: u64 = csr_preds[idx];
-            transition p >= resolved_has.length || p >= resolved_val.length || p >= conflicted.length {
+            transition p >= facts.length {
                 true -> PredConsensus {
                         all_resolved: false,
                         unanimous: false,
@@ -1818,9 +1782,9 @@ machine scan_pred_consensus_loop(
                         candidate: 0u32
                     },
                 false -> {
-                    let pc: bool8 = conflicted[p];
-                    let pr: bool8 = resolved_has[p];
-                    let pv: u32 = resolved_val[p];
+                    let pc: bool8 = facts[p].conflicted;
+                    let pr: bool8 = facts[p].resolved.some;
+                    let pv: u32 = facts[p].resolved.value;
                     let next_all: bool8 = all_res && pr;
                     let next_conf: bool8 = any_conf || pc || (pr && has_cand && pv != cand);
                     let next_has: bool8 = has_cand || pr;
@@ -1828,19 +1792,7 @@ machine scan_pred_consensus_loop(
                         true -> pv,
                         false -> cand
                     };
-                    scan_pred_consensus_loop(
-                        csr_preds,
-                        start,
-                        end,
-                        idx + 1u64,
-                        resolved_has,
-                        resolved_val,
-                        conflicted,
-                        next_all,
-                        next_conf,
-                        next_has,
-                        next_cand
-                    )
+                    scan_pred_consensus_loop(csr_preds, start, end, idx + 1u64, facts, next_all, next_conf, next_has, next_cand)
                 }
             }
         }
@@ -1854,9 +1806,7 @@ machine phase1_sweep_loop(
     idx: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
-    resolved_has: @mutable [bool8],
-    resolved_val: @mutable [u32],
-    conflicted: @[bool8],
+    facts: @mutable [BlockFacts],
     progressed: bool8
 ) -> bool8
     requires def_count <= deferred_blocks.length && idx <= def_count
@@ -1865,32 +1815,19 @@ machine phase1_sweep_loop(
         true -> progressed,
         false -> {
             let b: u64 = deferred_blocks[idx];
-            transition b >= resolved_has.length || b >= resolved_val.length || resolved_has[b] {
-                true -> phase1_sweep_loop(deferred_blocks, def_count, idx + 1u64, pred_offsets, csr_preds, resolved_has, resolved_val, conflicted, progressed),
+            transition b >= facts.length || facts[b].resolved.some {
+                true -> phase1_sweep_loop(deferred_blocks, def_count, idx + 1u64, pred_offsets, csr_preds, facts, progressed),
                 false -> {
                     let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, b);
                     transition span.len == 0u64 || span.start > csr_preds.length || span.len > csr_preds.length - span.start {
-                        true ->
-                            phase1_sweep_loop(
-                                deferred_blocks,
-                                def_count,
-                                idx + 1u64,
-                                pred_offsets,
-                                csr_preds,
-                                resolved_has,
-                                resolved_val,
-                                conflicted,
-                                progressed
-                            ),
+                        true -> phase1_sweep_loop(deferred_blocks, def_count, idx + 1u64, pred_offsets, csr_preds, facts, progressed),
                         false -> {
                             let pc: PredConsensus = scan_pred_consensus_loop(
                                 csr_preds,
                                 span.start,
                                 span.start + span.len,
                                 span.start,
-                                resolved_has,
-                                resolved_val,
-                                conflicted,
+                                facts,
                                 true,
                                 false,
                                 false,
@@ -1898,32 +1835,10 @@ machine phase1_sweep_loop(
                             );
                             transition pc.unanimous {
                                 true -> {
-                                    resolved_has[b] = true;
-                                    resolved_val[b] = pc.candidate;
-                                    phase1_sweep_loop(
-                                        deferred_blocks,
-                                        def_count,
-                                        idx + 1u64,
-                                        pred_offsets,
-                                        csr_preds,
-                                        resolved_has,
-                                        resolved_val,
-                                        conflicted,
-                                        true
-                                    )
+                                    facts[b].resolved = OptU32 { some: true, value: pc.candidate };
+                                    phase1_sweep_loop(deferred_blocks, def_count, idx + 1u64, pred_offsets, csr_preds, facts, true)
                                 },
-                                false ->
-                                    phase1_sweep_loop(
-                                        deferred_blocks,
-                                        def_count,
-                                        idx + 1u64,
-                                        pred_offsets,
-                                        csr_preds,
-                                        resolved_has,
-                                        resolved_val,
-                                        conflicted,
-                                        progressed
-                                    )
+                                false -> phase1_sweep_loop(deferred_blocks, def_count, idx + 1u64, pred_offsets, csr_preds, facts, progressed)
                             }
                         }
                     }
@@ -1939,27 +1854,68 @@ machine phase1_fixed_point(
     block_index: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
-    resolved_has: @mutable [bool8],
-    resolved_val: @mutable [u32],
-    conflicted: @[bool8],
+    facts: @mutable [BlockFacts],
     fuel: u64
 )
-    requires def_count <= deferred_blocks.length && block_index < resolved_has.length
+    requires def_count <= deferred_blocks.length && block_index < facts.length
     terminates by fuel {
-    transition fuel == 0u64 || resolved_has[block_index] {
+    transition fuel == 0u64 || facts[block_index].resolved.some {
         true -> {},
         false -> {
-            let prog: bool8 = phase1_sweep_loop(deferred_blocks, def_count, 0u64, pred_offsets, csr_preds, resolved_has, resolved_val, conflicted, false);
+            let prog: bool8 = phase1_sweep_loop(deferred_blocks, def_count, 0u64, pred_offsets, csr_preds, facts, false);
             transition !prog {
                 true -> {},
-                false ->
-                    phase1_fixed_point(deferred_blocks, def_count, block_index, pred_offsets, csr_preds, resolved_has, resolved_val, conflicted, fuel - 1u64)
+                false -> phase1_fixed_point(deferred_blocks, def_count, block_index, pred_offsets, csr_preds, facts, fuel - 1u64)
             }
         }
     }
 }
 
-// Phase 2 propagation pass: resolve open deferred blocks via unanimous legs, merged_parameter, or partial candidate/conflict lattice.
+// Once every predecessor resolves, disagreement can only be reconciled
+// by a block parameter with matching bindings on all incoming edges.
+machine resolve_open_block(
+    b: u64,
+    pred_offsets: @[u64],
+    csr_preds: @[u64],
+    blocks: @[LfBlock],
+    edges: @[LfSuccessorEdge],
+    edge_bindings: @[LfEdgeBinding],
+    vregs: @[LfVreg],
+    facts: @mutable [BlockFacts]
+) -> bool8
+    requires
+    blocks.length <= facts.length {
+    transition {
+        b >= blocks.length || !facts[b].open || facts[b].conflicted -> false,
+        _ -> {
+            let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, b);
+            transition {
+                span.len == 0 || span.start > csr_preds.length || span.len > csr_preds.length - span.start -> false,
+                _ -> {
+                    let pc: PredConsensus = scan_pred_consensus_loop(csr_preds, span.start, span.start + span.len, span.start, facts, true, false, false, 0);
+                    let needs_parameter: bool8 = pc.all_resolved && !pc.unanimous;
+                    let value: OptU32 = match needs_parameter {
+                        true -> merged_parameter(blocks[b].id, csr_preds, span.start, span.len, blocks, edges, edge_bindings, vregs, facts),
+                        false -> OptU32 {
+                                some: pc.has_candidate && !pc.any_conflict,
+                                value: pc.candidate
+                            }
+                    };
+                    let conflict: bool8 = match needs_parameter {
+                        true -> !value.some,
+                        false -> pc.any_conflict
+                    };
+                    let previous: OptU32 = facts[b].resolved;
+                    facts[b].resolved = value;
+                    facts[b].via_parameter = needs_parameter && value.some;
+                    facts[b].conflicted = conflict;
+                    conflict || previous.some != value.some || (value.some && previous.value != value.value)
+                }
+            }
+        }
+    }
+}
+
 machine phase2_sweep_loop(
     deferred_blocks: @[u64],
     def_count: u64,
@@ -1970,233 +1926,17 @@ machine phase2_sweep_loop(
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
     vregs: @[LfVreg],
-    open_arr: @[bool8],
-    resolved_has: @mutable [bool8],
-    resolved_val: @mutable [u32],
-    merged_has: @mutable [bool8],
-    merged_val: @mutable [u32],
-    conflicted: @mutable [bool8],
+    facts: @mutable [BlockFacts],
     progressed: bool8
 ) -> bool8
-    requires def_count <= deferred_blocks.length && idx <= def_count
-    requires
-    blocks.length <= open_arr.length &&
-    blocks.length <= resolved_has.length &&
-    blocks.length <= resolved_val.length
-    requires
-    blocks.length <= merged_has.length &&
-    blocks.length <= merged_val.length &&
-    blocks.length <= conflicted.length
+    requires def_count <= deferred_blocks.length && idx <= def_count &&
+    blocks.length <= facts.length
     terminates by def_count - idx {
-    transition idx >= def_count {
-        true -> progressed,
-        false -> {
-            let b: u64 = deferred_blocks[idx];
-            transition b >= blocks.length || !open_arr[b] || conflicted[b] {
-                true ->
-                    phase2_sweep_loop(
-                        deferred_blocks,
-                        def_count,
-                        idx + 1u64,
-                        pred_offsets,
-                        csr_preds,
-                        blocks,
-                        edges,
-                        edge_bindings,
-                        vregs,
-                        open_arr,
-                        resolved_has,
-                        resolved_val,
-                        merged_has,
-                        merged_val,
-                        conflicted,
-                        progressed
-                    ),
-                false -> {
-                    let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, b);
-                    transition span.len == 0u64 || span.start > csr_preds.length || span.len > csr_preds.length - span.start {
-                        true ->
-                            phase2_sweep_loop(
-                                deferred_blocks,
-                                def_count,
-                                idx + 1u64,
-                                pred_offsets,
-                                csr_preds,
-                                blocks,
-                                edges,
-                                edge_bindings,
-                                vregs,
-                                open_arr,
-                                resolved_has,
-                                resolved_val,
-                                merged_has,
-                                merged_val,
-                                conflicted,
-                                progressed
-                            ),
-                        false -> {
-                            let pc: PredConsensus = scan_pred_consensus_loop(
-                                csr_preds,
-                                span.start,
-                                span.start + span.len,
-                                span.start,
-                                resolved_has,
-                                resolved_val,
-                                conflicted,
-                                true,
-                                false,
-                                false,
-                                0u32
-                            );
-                            transition pc.all_resolved {
-                                true -> {
-                                    transition pc.unanimous {
-                                        true -> {
-                                            let changed: bool8 = !resolved_has[b] || resolved_val[b] != pc.candidate;
-                                            resolved_has[b] = true;
-                                            resolved_val[b] = pc.candidate;
-                                            merged_has[b] = false;
-                                            phase2_sweep_loop(
-                                                deferred_blocks,
-                                                def_count,
-                                                idx + 1u64,
-                                                pred_offsets,
-                                                csr_preds,
-                                                blocks,
-                                                edges,
-                                                edge_bindings,
-                                                vregs,
-                                                open_arr,
-                                                resolved_has,
-                                                resolved_val,
-                                                merged_has,
-                                                merged_val,
-                                                conflicted,
-                                                progressed || changed
-                                            )
-                                        },
-                                        false -> {
-                                            let mp: OptU32 = merged_parameter(
-                                                blocks[b].id,
-                                                csr_preds,
-                                                span.start,
-                                                span.len,
-                                                blocks,
-                                                edges,
-                                                edge_bindings,
-                                                vregs,
-                                                resolved_has,
-                                                resolved_val
-                                            );
-                                            transition mp.some {
-                                                true -> {
-                                                    let changed: bool8 = !resolved_has[b] || resolved_val[b] != mp.value;
-                                                    resolved_has[b] = true;
-                                                    resolved_val[b] = mp.value;
-                                                    merged_has[b] = true;
-                                                    merged_val[b] = mp.value;
-                                                    phase2_sweep_loop(
-                                                        deferred_blocks,
-                                                        def_count,
-                                                        idx + 1u64,
-                                                        pred_offsets,
-                                                        csr_preds,
-                                                        blocks,
-                                                        edges,
-                                                        edge_bindings,
-                                                        vregs,
-                                                        open_arr,
-                                                        resolved_has,
-                                                        resolved_val,
-                                                        merged_has,
-                                                        merged_val,
-                                                        conflicted,
-                                                        progressed || changed
-                                                    )
-                                                },
-                                                false -> {
-                                                    conflicted[b] = true;
-                                                    resolved_has[b] = false;
-                                                    merged_has[b] = false;
-                                                    phase2_sweep_loop(
-                                                        deferred_blocks,
-                                                        def_count,
-                                                        idx + 1u64,
-                                                        pred_offsets,
-                                                        csr_preds,
-                                                        blocks,
-                                                        edges,
-                                                        edge_bindings,
-                                                        vregs,
-                                                        open_arr,
-                                                        resolved_has,
-                                                        resolved_val,
-                                                        merged_has,
-                                                        merged_val,
-                                                        conflicted,
-                                                        true
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition pc.any_conflict {
-                                        true -> {
-                                            conflicted[b] = true;
-                                            resolved_has[b] = false;
-                                            merged_has[b] = false;
-                                            phase2_sweep_loop(
-                                                deferred_blocks,
-                                                def_count,
-                                                idx + 1u64,
-                                                pred_offsets,
-                                                csr_preds,
-                                                blocks,
-                                                edges,
-                                                edge_bindings,
-                                                vregs,
-                                                open_arr,
-                                                resolved_has,
-                                                resolved_val,
-                                                merged_has,
-                                                merged_val,
-                                                conflicted,
-                                                true
-                                            )
-                                        },
-                                        false -> {
-                                            let changed: bool8 = resolved_has[b] != pc.has_candidate || (pc.has_candidate && resolved_val[b] != pc.candidate);
-                                            resolved_has[b] = pc.has_candidate;
-                                            resolved_val[b] = pc.candidate;
-                                            merged_has[b] = false;
-                                            phase2_sweep_loop(
-                                                deferred_blocks,
-                                                def_count,
-                                                idx + 1u64,
-                                                pred_offsets,
-                                                csr_preds,
-                                                blocks,
-                                                edges,
-                                                edge_bindings,
-                                                vregs,
-                                                open_arr,
-                                                resolved_has,
-                                                resolved_val,
-                                                merged_has,
-                                                merged_val,
-                                                conflicted,
-                                                progressed || changed
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    transition idx < def_count {
+        false -> progressed,
+        true -> {
+            let changed: bool8 = resolve_open_block(deferred_blocks[idx], pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts);
+            phase2_sweep_loop(deferred_blocks, def_count, idx + 1, pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts, progressed || changed)
         }
     }
 }
@@ -2210,65 +1950,20 @@ machine phase2_fixed_point(
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
     vregs: @[LfVreg],
-    open_arr: @[bool8],
-    resolved_has: @mutable [bool8],
-    resolved_val: @mutable [u32],
-    merged_has: @mutable [bool8],
-    merged_val: @mutable [u32],
-    conflicted: @mutable [bool8],
+    facts: @mutable [BlockFacts],
     fuel: u64
 )
     requires def_count <= deferred_blocks.length
     requires
-    blocks.length <= open_arr.length &&
-    blocks.length <= resolved_has.length &&
-    blocks.length <= resolved_val.length
-    requires
-    blocks.length <= merged_has.length &&
-    blocks.length <= merged_val.length &&
-    blocks.length <= conflicted.length
+    blocks.length <= facts.length
     terminates by fuel {
     transition fuel == 0u64 {
         true -> {},
         false -> {
-            let prog: bool8 = phase2_sweep_loop(
-                deferred_blocks,
-                def_count,
-                0u64,
-                pred_offsets,
-                csr_preds,
-                blocks,
-                edges,
-                edge_bindings,
-                vregs,
-                open_arr,
-                resolved_has,
-                resolved_val,
-                merged_has,
-                merged_val,
-                conflicted,
-                false
-            );
+            let prog: bool8 = phase2_sweep_loop(deferred_blocks, def_count, 0u64, pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts, false);
             transition !prog {
                 true -> {},
-                false ->
-                    phase2_fixed_point(
-                        deferred_blocks,
-                        def_count,
-                        pred_offsets,
-                        csr_preds,
-                        blocks,
-                        edges,
-                        edge_bindings,
-                        vregs,
-                        open_arr,
-                        resolved_has,
-                        resolved_val,
-                        merged_has,
-                        merged_val,
-                        conflicted,
-                        fuel - 1u64
-                    )
+                false -> phase2_fixed_point(deferred_blocks, def_count, pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts, fuel - 1u64)
             }
         }
     }
@@ -2338,15 +2033,14 @@ machine walk_predecessors_loop(
     carrier_count: u64,
     fwd: ForwardedTarget,
     target_block_id: u32,
-    visited: @[bool8],
-    pending_block: @mutable [u64],
-    pending_end: @mutable [u64],
+    facts: @mutable [BlockFacts],
+    pending: @mutable [PendingBlock],
     pending_len: u64,
     crossed: @mutable [u64],
     crossed_len: u64
 ) -> PushPredEdgesResult
     requires ps <= idx && idx <= pe && pe <= csr_preds.length
-    requires pending_len <= pending_block.length && pending_len <= pending_end.length
+    requires pending_len <= pending.length
     requires crossed_len <= crossed.length
     terminates by pe - idx {
     transition idx >= pe {
@@ -2357,7 +2051,7 @@ machine walk_predecessors_loop(
             },
         false -> {
             let pred: u64 = csr_preds[idx];
-            transition pred >= blocks.length || pred >= visited.length {
+            transition pred >= blocks.length || pred >= facts.length {
                 true -> PushPredEdgesResult {
                         status: LF_ERR_SOURCE_MISMATCH,
                         crossed_len: crossed_len,
@@ -2400,9 +2094,9 @@ machine walk_predecessors_loop(
                                                 pending_len: pending_len
                                             },
                                         false -> {
-                                            transition !visited[pred] {
+                                            transition !facts[pred].visited {
                                                 true -> {
-                                                    transition pending_len >= pending_block.length || pending_len >= pending_end.length {
+                                                    transition pending_len >= pending.length {
                                                         true ->
                                                             PushPredEdgesResult {
                                                                 status: LF_ERR_BUDGET_EXCEEDED,
@@ -2410,8 +2104,7 @@ machine walk_predecessors_loop(
                                                                 pending_len: pending_len
                                                             },
                                                         false -> {
-                                                            pending_block[pending_len] = pred;
-                                                            pending_end[pending_len] = pb.insts_len as u64;
+                                                            pending[pending_len] = PendingBlock { block: pred, end: pb.insts_len as u64 };
                                                             walk_predecessors_loop(
                                                                 csr_preds,
                                                                 ps,
@@ -2428,9 +2121,8 @@ machine walk_predecessors_loop(
                                                                 carrier_count,
                                                                 fwd,
                                                                 target_block_id,
-                                                                visited,
-                                                                pending_block,
-                                                                pending_end,
+                                                                facts,
+                                                                pending,
                                                                 pending_len + 1u64,
                                                                 crossed,
                                                                 er.crossed_len
@@ -2455,9 +2147,8 @@ machine walk_predecessors_loop(
                                                         carrier_count,
                                                         fwd,
                                                         target_block_id,
-                                                        visited,
-                                                        pending_block,
-                                                        pending_end,
+                                                        facts,
+                                                        pending,
                                                         pending_len,
                                                         crossed,
                                                         er.crossed_len
@@ -2503,9 +2194,7 @@ machine walk_cfg_backward_loop(
     pred_offsets: @[u64],
     csr_preds: @[u64],
     fwd: ForwardedTarget,
-    visited: @mutable [bool8],
-    resolved_has: @mutable [bool8],
-    resolved_val: @mutable [u32],
+    facts: @mutable [BlockFacts],
     walked: @mutable [u64],
     walked_len: u64,
     deferred: @mutable [u64],
@@ -2514,14 +2203,13 @@ machine walk_cfg_backward_loop(
     between_len: u64,
     crossed: @mutable [u64],
     crossed_len: u64,
-    pending_block: @mutable [u64],
-    pending_end: @mutable [u64],
+    pending: @mutable [PendingBlock],
     pending_len: u64,
     fuel: u64
 ) -> WalkCfgResult
     requires walked_len <= walked.length && deferred_len <= deferred.length
     requires between_len <= between.length && crossed_len <= crossed.length
-    requires pending_len <= pending_block.length && pending_len <= pending_end.length
+    requires pending_len <= pending.length
     terminates by fuel {
     transition pending_len == 0u64 {
         true -> WalkCfgResult {
@@ -2543,9 +2231,9 @@ machine walk_cfg_backward_loop(
                     },
                 false -> {
                     let top: u64 = pending_len - 1u64;
-                    let cursor: u64 = pending_block[top];
-                    let cursor_end: u64 = pending_end[top];
-                    transition cursor >= blocks.length || cursor >= visited.length || cursor >= resolved_has.length || cursor >= resolved_val.length {
+                    let cursor: u64 = pending[top].block;
+                    let cursor_end: u64 = pending[top].end;
+                    transition cursor >= blocks.length || cursor >= facts.length {
                         true ->
                             WalkCfgResult {
                                 status: LF_ERR_SOURCE_MISMATCH,
@@ -2555,7 +2243,7 @@ machine walk_cfg_backward_loop(
                                 crossed_len: crossed_len
                             },
                         false -> {
-                            transition visited[cursor] {
+                            transition facts[cursor].visited {
                                 true ->
                                     walk_cfg_backward_loop(
                                         blocks,
@@ -2577,9 +2265,7 @@ machine walk_cfg_backward_loop(
                                         pred_offsets,
                                         csr_preds,
                                         fwd,
-                                        visited,
-                                        resolved_has,
-                                        resolved_val,
+                                        facts,
                                         walked,
                                         walked_len,
                                         deferred,
@@ -2588,8 +2274,7 @@ machine walk_cfg_backward_loop(
                                         between_len,
                                         crossed,
                                         crossed_len,
-                                        pending_block,
-                                        pending_end,
+                                        pending,
                                         top,
                                         fuel - 1u64
                                     ),
@@ -2604,7 +2289,7 @@ machine walk_cfg_backward_loop(
                                                 crossed_len: crossed_len
                                             },
                                         false -> {
-                                            visited[cursor] = true;
+                                            facts[cursor].visited = true;
                                             walked[walked_len] = cursor;
                                             let cur_blk: LfBlock = blocks[cursor];
                                             let bs: u64 = cur_blk.insts_start as u64;
@@ -2649,8 +2334,7 @@ machine walk_cfg_backward_loop(
                                                         false -> {
                                                             transition scan.found {
                                                                 true -> {
-                                                                    resolved_has[cursor] = true;
-                                                                    resolved_val[cursor] = scan.value_vreg;
+                                                                    facts[cursor].resolved = OptU32 { some: true, value: scan.value_vreg };
                                                                     between[between_len] = BetweenRange {
                                                                         block: cursor,
                                                                         start: scan.between_start as u64,
@@ -2676,9 +2360,7 @@ machine walk_cfg_backward_loop(
                                                                         pred_offsets,
                                                                         csr_preds,
                                                                         fwd,
-                                                                        visited,
-                                                                        resolved_has,
-                                                                        resolved_val,
+                                                                        facts,
                                                                         walked,
                                                                         walked_len + 1u64,
                                                                         deferred,
@@ -2687,8 +2369,7 @@ machine walk_cfg_backward_loop(
                                                                         between_len + 1u64,
                                                                         crossed,
                                                                         crossed_len,
-                                                                        pending_block,
-                                                                        pending_end,
+                                                                        pending,
                                                                         top,
                                                                         fuel - 1u64
                                                                     )
@@ -2733,15 +2414,14 @@ machine walk_cfg_backward_loop(
                                                                                         carrier_count,
                                                                                         fwd,
                                                                                         cur_blk.id,
-                                                                                        visited,
-                                                                                        pending_block,
-                                                                                        pending_end,
+                                                                                        facts,
+                                                                                        pending,
                                                                                         top,
                                                                                         crossed,
                                                                                         crossed_len
                                                                                     );
-                                                                                    transition wp.status != LF_OK || wp.pending_len > pending_block.length
-                                                                                            || wp.pending_len > pending_end.length || wp.crossed_len > crossed.length {
+                                                                                    transition wp.status != LF_OK || wp.pending_len > pending.length
+                                                                                            || wp.crossed_len > crossed.length {
                                                                                         true ->
                                                                                             WalkCfgResult {
                                                                                                 status: wp.status,
@@ -2772,9 +2452,7 @@ machine walk_cfg_backward_loop(
                                                                                                 pred_offsets,
                                                                                                 csr_preds,
                                                                                                 fwd,
-                                                                                                visited,
-                                                                                                resolved_has,
-                                                                                                resolved_val,
+                                                                                                facts,
                                                                                                 walked,
                                                                                                 walked_len + 1u64,
                                                                                                 deferred,
@@ -2783,8 +2461,7 @@ machine walk_cfg_backward_loop(
                                                                                                 between_len + 1u64,
                                                                                                 crossed,
                                                                                                 wp.crossed_len,
-                                                                                                pending_block,
-                                                                                                pending_end,
+                                                                                                pending,
                                                                                                 wp.pending_len,
                                                                                                 fuel - 1u64
                                                                                             )
@@ -2816,8 +2493,7 @@ machine mark_open_blocks_loop(
     deferred: @[u64],
     def_count: u64,
     idx: u64,
-    resolved_has: @[bool8],
-    open_arr: @mutable [bool8]
+    facts: @mutable [BlockFacts]
 )
     requires def_count <= deferred.length && idx <= def_count
     terminates by def_count - idx {
@@ -2825,12 +2501,12 @@ machine mark_open_blocks_loop(
         true -> {},
         false -> {
             let b: u64 = deferred[idx];
-            transition b < resolved_has.length && b < open_arr.length {
+            transition b < facts.length {
                 true -> {
-                    open_arr[b] = !resolved_has[b];
-                    mark_open_blocks_loop(deferred, def_count, idx + 1u64, resolved_has, open_arr)
+                    facts[b].open = !facts[b].resolved.some;
+                    mark_open_blocks_loop(deferred, def_count, idx + 1u64, facts)
                 },
-                false -> mark_open_blocks_loop(deferred, def_count, idx + 1u64, resolved_has, open_arr)
+                false -> mark_open_blocks_loop(deferred, def_count, idx + 1u64, facts)
             }
         }
     }
@@ -2843,10 +2519,7 @@ machine check_crossed_edges_loop(
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
     payload_params: @[u32],
-    resolved_has: @[bool8],
-    resolved_val: @[u32],
-    merged_has: @[bool8],
-    merged_val: @[u32],
+    facts: @[BlockFacts],
     output: u32
 ) -> u8
     requires crossed_len <= crossed.length && idx <= crossed_len
@@ -2861,35 +2534,22 @@ machine check_crossed_edges_loop(
                     let e: LfSuccessorEdge = edges[ei];
                     let fb: u64 = e.from_block as u64;
                     let tb: u64 = e.to_block as u64;
-                    transition fb >= resolved_has.length || fb >= resolved_val.length || tb >= merged_has.length || tb >= merged_val.length {
+                    transition fb >= facts.length || tb >= facts.length {
                         true -> LF_ERR_SOURCE_MISMATCH,
                         false -> {
                             let st: u8 = edge_preserves(
                                 e,
                                 edge_bindings,
                                 payload_params,
-                                resolved_has[fb],
-                                resolved_val[fb],
-                                merged_has[tb],
-                                merged_val[tb],
+                                facts[fb].resolved.some,
+                                facts[fb].resolved.value,
+                                facts[tb].via_parameter,
+                                facts[tb].resolved.value,
                                 output
                             );
                             transition st != LF_OK {
                                 true -> st,
-                                false ->
-                                    check_crossed_edges_loop(
-                                        crossed,
-                                        crossed_len,
-                                        idx + 1u64,
-                                        edges,
-                                        edge_bindings,
-                                        payload_params,
-                                        resolved_has,
-                                        resolved_val,
-                                        merged_has,
-                                        merged_val,
-                                        output
-                                    )
+                                false -> check_crossed_edges_loop(crossed, crossed_len, idx + 1u64, edges, edge_bindings, payload_params, facts, output)
                             }
                         }
                     }
@@ -2929,8 +2589,7 @@ machine check_between_ranges_loop(
     blocks: @[LfBlock],
     insts: @[LfInstruction],
     ops: @[LfOperand],
-    resolved_has: @[bool8],
-    resolved_val: @[u32],
+    facts: @[BlockFacts],
     output: u32
 ) -> u8
     requires between_len <= between.length && idx <= between_len
@@ -2939,7 +2598,7 @@ machine check_between_ranges_loop(
         true -> LF_OK,
         false -> {
             let br: BetweenRange = between[idx];
-            transition br.block >= blocks.length || br.block >= resolved_has.length || br.block >= resolved_val.length {
+            transition br.block >= blocks.length || br.block >= facts.length {
                 true -> LF_ERR_SOURCE_MISMATCH,
                 false -> {
                     let bs: u64 = blocks[br.block].insts_start as u64;
@@ -2952,11 +2611,18 @@ machine check_between_ranges_loop(
                             transition r_s > r_e || r_e > insts.length {
                                 true -> LF_ERR_SOURCE_MISMATCH,
                                 false -> {
-                                    let st: u8 = check_inst_range_untouched_loop(insts, ops, r_s, r_e, resolved_has[br.block], resolved_val[br.block], output);
+                                    let st: u8 = check_inst_range_untouched_loop(
+                                        insts,
+                                        ops,
+                                        r_s,
+                                        r_e,
+                                        facts[br.block].resolved.some,
+                                        facts[br.block].resolved.value,
+                                        output
+                                    );
                                     transition st != LF_OK {
                                         true -> st,
-                                        false ->
-                                            check_between_ranges_loop(between, between_len, idx + 1u64, blocks, insts, ops, resolved_has, resolved_val, output)
+                                        false -> check_between_ranges_loop(between, between_len, idx + 1u64, blocks, insts, ops, facts, output)
                                     }
                                 }
                             }
@@ -2977,8 +2643,7 @@ machine check_walked_terminators_loop(
     blocks: @[LfBlock],
     insts: @[LfInstruction],
     ops: @[LfOperand],
-    resolved_has: @[bool8],
-    resolved_val: @[u32],
+    facts: @[BlockFacts],
     output: u32
 ) -> u8
     requires walked_len <= walked.length && idx <= walked_len
@@ -2988,29 +2653,16 @@ machine check_walked_terminators_loop(
         false -> {
             let b: u64 = walked[idx];
             transition b == head_block && !head_looped {
-                true ->
-                    check_walked_terminators_loop(
-                        walked,
-                        walked_len,
-                        idx + 1u64,
-                        head_block,
-                        head_looped,
-                        blocks,
-                        insts,
-                        ops,
-                        resolved_has,
-                        resolved_val,
-                        output
-                    ),
+                true -> check_walked_terminators_loop(walked, walked_len, idx + 1u64, head_block, head_looped, blocks, insts, ops, facts, output),
                 false -> {
-                    transition b >= blocks.length || b >= resolved_has.length || b >= resolved_val.length {
+                    transition b >= blocks.length || b >= facts.length {
                         true -> LF_ERR_SOURCE_MISMATCH,
                         false -> {
                             let ti: u64 = blocks[b].terminator_inst_idx as u64;
                             transition ti >= insts.length {
                                 true -> LF_ERR_SOURCE_MISMATCH,
                                 false -> {
-                                    let st: u8 = registers_untouched(insts[ti], ops, resolved_has[b], resolved_val[b], output);
+                                    let st: u8 = registers_untouched(insts[ti], ops, facts[b].resolved.some, facts[b].resolved.value, output);
                                     transition st != LF_OK {
                                         true -> st,
                                         false ->
@@ -3023,8 +2675,7 @@ machine check_walked_terminators_loop(
                                                 blocks,
                                                 insts,
                                                 ops,
-                                                resolved_has,
-                                                resolved_val,
+                                                facts,
                                                 output
                                             )
                                     }
@@ -3103,38 +2754,19 @@ machine build_deferred_pred_csr_loop(
     }
 }
 
-machine zero_block_scratch(
-    visited: @mutable [bool8],
-    resolved_has: @mutable [bool8],
-    resolved_val: @mutable [u32],
-    merged_has: @mutable [bool8],
-    merged_val: @mutable [u32],
-    open_arr: @mutable [bool8],
-    conflicted: @mutable [bool8],
+machine clear_facts(
+    facts: @mutable [BlockFacts],
     count: u64,
     idx: u64
 )
-    requires count <= visited.length
-        && count <= resolved_has.length
-        && count <= resolved_val.length
-        && count <= merged_has.length
-        && count <= merged_val.length
-        && count <= open_arr.length
-        && count <= conflicted.length
-    requires idx <= count
+    requires idx <= count && count <= facts.length
     terminates by count - idx {
     transition idx < count {
+        false -> {},
         true -> {
-            visited[idx] = false;
-            resolved_has[idx] = false;
-            resolved_val[idx] = 0u32;
-            merged_has[idx] = false;
-            merged_val[idx] = 0u32;
-            open_arr[idx] = false;
-            conflicted[idx] = false;
-            zero_block_scratch(visited, resolved_has, resolved_val, merged_has, merged_val, open_arr, conflicted, count, idx + 1u64)
-        },
-        false -> {}
+            facts[idx] = BlockFacts { .. };
+            clear_facts(facts, count, idx + 1)
+        }
     }
 }
 
@@ -3177,10 +2809,7 @@ machine finalize_load_forwarding(
     between_len: u64,
     crossed: @[u64],
     crossed_len: u64,
-    resolved_has: @[bool8],
-    resolved_val: @[u32],
-    merged_has: @[bool8],
-    merged_val: @[u32],
+    facts: @mutable [BlockFacts],
     def_pred_offsets: @mutable [u64],
     def_pred_blocks: @mutable [u64],
     def_idx_scratch: @mutable [u64],
@@ -3270,10 +2899,7 @@ machine finalize_load_forwarding(
                                                                         edges,
                                                                         edge_bindings,
                                                                         payload_params,
-                                                                        resolved_has,
-                                                                        resolved_val,
-                                                                        merged_has,
-                                                                        merged_val,
+                                                                        facts,
                                                                         out_vreg
                                                                     );
                                                                     transition e_st != LF_OK {
@@ -3286,8 +2912,7 @@ machine finalize_load_forwarding(
                                                                                 blocks,
                                                                                 insts,
                                                                                 ops,
-                                                                                resolved_has,
-                                                                                resolved_val,
+                                                                                facts,
                                                                                 out_vreg
                                                                             );
                                                                             transition b_st != LF_OK {
@@ -3302,8 +2927,7 @@ machine finalize_load_forwarding(
                                                                                         blocks,
                                                                                         insts,
                                                                                         ops,
-                                                                                        resolved_has,
-                                                                                        resolved_val,
+                                                                                        facts,
                                                                                         out_vreg
                                                                                     );
                                                                                     transition t_st != LF_OK {
@@ -3369,7 +2993,7 @@ machine finalize_load_forwarding(
 
 // Mirrors `admission.rs::admit` (lines 68-568) end-to-end over caller-owned
 // scratch slices of arbitrary capacity (zero heap allocation, dirty-scratch safe).
-public machine admit_load_forwarding_slice(
+public machine admit_load_forwarding(
     blocks: @[LfBlock],
     entry_block_id: u32,
     block_index: u64,
@@ -3393,19 +3017,12 @@ public machine admit_load_forwarding_slice(
     carrier_count: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
-    visited: @mutable [bool8],
-    resolved_has: @mutable [bool8],
-    resolved_val: @mutable [u32],
-    merged_has: @mutable [bool8],
-    merged_val: @mutable [u32],
-    open_arr: @mutable [bool8],
-    conflicted: @mutable [bool8],
+    facts: @mutable [BlockFacts],
     walked: @mutable [u64],
     deferred: @mutable [u64],
     between: @mutable [BetweenRange],
     crossed: @mutable [u64],
-    pending_block: @mutable [u64],
-    pending_end: @mutable [u64],
+    pending: @mutable [PendingBlock],
     def_pred_offsets: @mutable [u64],
     def_pred_blocks: @mutable [u64],
     def_idx_scratch: @mutable [u64],
@@ -3416,11 +3033,8 @@ public machine admit_load_forwarding_slice(
     transition blocks.length == 0u64 || block_index >= blocks.length || row_count > sorted_rows.length || carrier_count > carriers.length {
         true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
         false ->
-            match blocks.length > 4611686018427387900u64 || visited.length < blocks.length || resolved_has.length < blocks.length || resolved_val.length < blocks.length
-                    || merged_has.length < blocks.length || merged_val.length < blocks.length || open_arr.length < blocks.length || conflicted.length < blocks.length
-                    || walked.length < blocks.length || deferred.length < blocks.length || pending_block.length == 0u64 || pending_end.length == 0u64
-                    || def_pred_offsets.length <= blocks.length || def_idx_scratch.length < blocks.length || seen_scratch.length < blocks.length
-                    || stack_scratch.length < blocks.length {
+            match facts.length < blocks.length || walked.length < blocks.length || deferred.length < blocks.length || pending.length == 0u64 || def_pred_offsets.length <= blocks.length
+                    || def_idx_scratch.length < blocks.length || seen_scratch.length < blocks.length || stack_scratch.length < blocks.length {
                 true -> fail_admission(LF_ERR_BUDGET_EXCEEDED),
                 false -> {
                     let head_blk: LfBlock = blocks[block_index];
@@ -3522,19 +3136,11 @@ public machine admit_load_forwarding_slice(
                                                                                                         ) {
                                                                                                         true -> fail_admission(LF_ERR_CONSTRAINT_MISMATCH),
                                                                                                         false -> {
-                                                                                                            zero_block_scratch(
-                                                                                                                visited,
-                                                                                                                resolved_has,
-                                                                                                                resolved_val,
-                                                                                                                merged_has,
-                                                                                                                merged_val,
-                                                                                                                open_arr,
-                                                                                                                conflicted,
-                                                                                                                blocks.length,
-                                                                                                                0u64
-                                                                                                            );
-                                                                                                            pending_block[0u64] = block_index;
-                                                                                                            pending_end[0u64] = load_index;
+                                                                                                            clear_facts(facts, blocks.length, 0u64);
+                                                                                                            pending[0u64] = PendingBlock {
+                                                                                                                block: block_index,
+                                                                                                                end: load_index
+                                                                                                            };
                                                                                                             let wres: WalkCfgResult = walk_cfg_backward_loop(
                                                                                                                 blocks,
                                                                                                                 entry_block_id,
@@ -3555,9 +3161,7 @@ public machine admit_load_forwarding_slice(
                                                                                                                 pred_offsets,
                                                                                                                 csr_preds,
                                                                                                                 fwd,
-                                                                                                                visited,
-                                                                                                                resolved_has,
-                                                                                                                resolved_val,
+                                                                                                                facts,
                                                                                                                 walked,
                                                                                                                 0u64,
                                                                                                                 deferred,
@@ -3566,8 +3170,7 @@ public machine admit_load_forwarding_slice(
                                                                                                                 0u64,
                                                                                                                 crossed,
                                                                                                                 0u64,
-                                                                                                                pending_block,
-                                                                                                                pending_end,
+                                                                                                                pending,
                                                                                                                 1u64,
                                                                                                                 walk_budget
                                                                                                             );
@@ -3583,17 +3186,14 @@ public machine admit_load_forwarding_slice(
                                                                                                                         block_index,
                                                                                                                         pred_offsets,
                                                                                                                         csr_preds,
-                                                                                                                        resolved_has,
-                                                                                                                        resolved_val,
-                                                                                                                        conflicted,
+                                                                                                                        facts,
                                                                                                                         blocks.length + 1u64
                                                                                                                     );
                                                                                                                     mark_open_blocks_loop(
                                                                                                                         deferred,
                                                                                                                         wres.deferred_len,
                                                                                                                         0u64,
-                                                                                                                        resolved_has,
-                                                                                                                        open_arr
+                                                                                                                        facts
                                                                                                                     );
                                                                                                                     phase2_fixed_point(
                                                                                                                         deferred,
@@ -3604,15 +3204,10 @@ public machine admit_load_forwarding_slice(
                                                                                                                         edges,
                                                                                                                         edge_bindings,
                                                                                                                         vregs,
-                                                                                                                        open_arr,
-                                                                                                                        resolved_has,
-                                                                                                                        resolved_val,
-                                                                                                                        merged_has,
-                                                                                                                        merged_val,
-                                                                                                                        conflicted,
-                                                                                                                        blocks.length * 2u64 + 2u64
+                                                                                                                        facts,
+                                                                                                                        (blocks.length *| 2) +| 2
                                                                                                                     );
-                                                                                                                    transition !resolved_has[block_index] {
+                                                                                                                    transition !facts[block_index].resolved.some {
                                                                                                                         true ->
                                                                                                                             fail_admission(LF_ERR_UNSUPPORTED_PAIR),
                                                                                                                         false ->
@@ -3627,7 +3222,7 @@ public machine admit_load_forwarding_slice(
                                                                                                                                 fwd,
                                                                                                                                 sd.vreg,
                                                                                                                                 out_reg.reg_class,
-                                                                                                                                resolved_val[block_index],
+                                                                                                                                facts[block_index].resolved.value,
                                                                                                                                 insts,
                                                                                                                                 ops,
                                                                                                                                 vregs,
@@ -3655,10 +3250,7 @@ public machine admit_load_forwarding_slice(
                                                                                                                                 wres.between_len,
                                                                                                                                 crossed,
                                                                                                                                 wres.crossed_len,
-                                                                                                                                resolved_has,
-                                                                                                                                resolved_val,
-                                                                                                                                merged_has,
-                                                                                                                                merged_val,
+                                                                                                                                facts,
                                                                                                                                 def_pred_offsets,
                                                                                                                                 def_pred_blocks,
                                                                                                                                 def_idx_scratch,
@@ -3692,101 +3284,5 @@ public machine admit_load_forwarding_slice(
                     }
                 }
             }
-    }
-}
-
-// Legacy fixed-capacity wrapper (up to `MAX_LF_BLOCKS = 16`, delegates to
-// `admit_load_forwarding_slice`).
-public machine admit_load_forwarding(
-    blocks: @[LfBlock],
-    entry_block_id: u32,
-    block_index: u64,
-    load_index: u64,
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
-    vregs: @[LfVreg],
-    edges: @[LfSuccessorEdge],
-    edge_bindings: @[LfEdgeBinding],
-    payload_params: @[u32],
-    all_accesses: @[LfMemoryAccess],
-    structural_places: @[StructuralPlaceDecl],
-    constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
-    copy_key: u32,
-    has_store64_key: bool8,
-    store64_key: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
-    row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
-    carrier_count: u64,
-    pred_offsets: @[u64],
-    csr_preds: @[u64]
-) -> AdmissionResult {
-    transition blocks.length > MAX_LF_BLOCKS {
-        true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
-        false -> {
-            mutable visited: [bool8; 16];
-            mutable resolved_has: [bool8; 16];
-            mutable resolved_val: [u32; 16];
-            mutable merged_has: [bool8; 16];
-            mutable merged_val: [u32; 16];
-            mutable open_arr: [bool8; 16];
-            mutable conflicted: [bool8; 16];
-            mutable walked: [u64; 16];
-            mutable deferred: [u64; 16];
-            mutable between: [BetweenRange; 32];
-            mutable crossed: [u64; 32];
-            mutable pending_block: [u64; 32];
-            mutable pending_end: [u64; 32];
-            mutable def_pred_offsets: [u64; 17];
-            mutable def_pred_blocks: [u64; 64];
-            mutable def_idx_scratch: [u64; 16];
-            mutable seen_scratch: [bool8; 16];
-            mutable stack_scratch: [u64; 32];
-            admit_load_forwarding_slice(
-                blocks,
-                entry_block_id,
-                block_index,
-                load_index,
-                insts,
-                ops,
-                vregs,
-                edges,
-                edge_bindings,
-                payload_params,
-                all_accesses,
-                structural_places,
-                constraint_rows,
-                constraint_ops,
-                copy_key,
-                has_store64_key,
-                store64_key,
-                sorted_rows,
-                row_count,
-                carriers,
-                carrier_count,
-                pred_offsets,
-                csr_preds,
-                @mutable visited[..],
-                @mutable resolved_has[..],
-                @mutable resolved_val[..],
-                @mutable merged_has[..],
-                @mutable merged_val[..],
-                @mutable open_arr[..],
-                @mutable conflicted[..],
-                @mutable walked[..],
-                @mutable deferred[..],
-                @mutable between[..],
-                @mutable crossed[..],
-                @mutable pending_block[..],
-                @mutable pending_end[..],
-                @mutable def_pred_offsets[..],
-                @mutable def_pred_blocks[..],
-                @mutable def_idx_scratch[..],
-                @mutable seen_scratch[..],
-                @mutable stack_scratch[..],
-                64u64
-            )
-        }
     }
 }
