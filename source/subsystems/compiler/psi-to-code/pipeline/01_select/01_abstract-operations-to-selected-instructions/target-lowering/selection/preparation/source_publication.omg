@@ -501,22 +501,7 @@ machine invalid_encoded_scalar(
         ok: false,
         byte_width: 0u64,
         bytes: [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ]
     }
 }
@@ -1129,6 +1114,30 @@ machine find_published_site_loop(
     }
 }
 
+machine site_key_gt(
+    left: PublicationSiteRow,
+    right: PublicationSiteRow
+) -> bool8 {
+    left.provenance_kind > right.provenance_kind || (left.provenance_kind == right.provenance_kind && left.provenance_identifier > right.provenance_identifier)
+}
+
+machine site_keys_strictly_increasing(
+    sites: @[PublicationSiteRow],
+    site_count: u64,
+    cursor: u64
+) -> bool8
+    requires site_count <= sites.length && cursor <= site_count
+    terminates by site_count - cursor {
+    transition site_count > 1u64 && cursor < site_count - 1u64 {
+        false -> true,
+        true ->
+            match site_key_gt(sites[cursor + 1u64], sites[cursor]) {
+                true -> site_keys_strictly_increasing(sites, site_count, cursor + 1u64),
+                false -> false
+            }
+    }
+}
+
 machine has_duplicate_site_keys_loop(
     sites: @[PublicationSiteRow],
     site_count: u64,
@@ -1149,6 +1158,17 @@ machine has_duplicate_site_keys_loop(
     }
 }
 
+machine has_duplicate_site_keys(
+    sites: @[PublicationSiteRow],
+    site_count: u64
+) -> bool8
+    requires site_count <= sites.length {
+    transition site_keys_strictly_increasing(sites, site_count, 0u64) {
+        true -> false,
+        false -> has_duplicate_site_keys_loop(sites, site_count, 0u64)
+    }
+}
+
 machine verify_sites_direction_loop(
     expected_sites: @[PublicationSiteRow],
     expected_site_count: u64,
@@ -1163,13 +1183,11 @@ machine verify_sites_direction_loop(
         false -> PUBLICATION_OK,
         _ -> {
             let expected_site: PublicationSiteRow = expected_sites[cursor];
-            let matched_index: u64 = find_published_site_loop(
-                actual_sites,
-                actual_site_count,
-                expected_site.provenance_kind,
-                expected_site.provenance_identifier,
-                0u64
-            );
+            let matched_index: u64 = match cursor < actual_site_count && actual_sites[cursor].provenance_kind == expected_site.provenance_kind
+                    && actual_sites[cursor].provenance_identifier == expected_site.provenance_identifier {
+                true -> cursor,
+                false -> find_published_site_loop(actual_sites, actual_site_count, expected_site.provenance_kind, expected_site.provenance_identifier, 0u64)
+            };
             match matched_index < actual_site_count && actual_sites[matched_index].ordinal == expected_site.ordinal {
                 false -> PUBLICATION_ERR_SITE_ORDINAL_MISMATCH,
                 _ -> verify_sites_direction_loop(expected_sites, expected_site_count, actual_sites, actual_site_count, cursor + 1u64)
@@ -1197,6 +1215,23 @@ machine find_published_literal_loop(
     }
 }
 
+machine literal_keys_strictly_increasing(
+    literals: @[ByteLiteralRow],
+    literal_count: u64,
+    cursor: u64
+) -> bool8
+    requires literal_count <= literals.length && cursor <= literal_count
+    terminates by literal_count - cursor {
+    transition literal_count > 1u64 && cursor < literal_count - 1u64 {
+        false -> true,
+        true ->
+            match literals[cursor + 1u64].operation_identifier > literals[cursor].operation_identifier {
+                true -> literal_keys_strictly_increasing(literals, literal_count, cursor + 1u64),
+                false -> false
+            }
+    }
+}
+
 machine has_duplicate_literal_keys_loop(
     literals: @[ByteLiteralRow],
     literal_count: u64,
@@ -1216,6 +1251,17 @@ machine has_duplicate_literal_keys_loop(
     }
 }
 
+machine has_duplicate_literal_keys(
+    literals: @[ByteLiteralRow],
+    literal_count: u64
+) -> bool8
+    requires literal_count <= literals.length {
+    transition literal_keys_strictly_increasing(literals, literal_count, 0u64) {
+        true -> false,
+        false -> has_duplicate_literal_keys_loop(literals, literal_count, 0u64)
+    }
+}
+
 machine verify_literals_direction_loop(
     expected_literals: @[ByteLiteralRow],
     expected_literal_count: u64,
@@ -1230,7 +1276,10 @@ machine verify_literals_direction_loop(
         false -> PUBLICATION_OK,
         _ -> {
             let expected_literal: ByteLiteralRow = expected_literals[cursor];
-            let matched_index: u64 = find_published_literal_loop(actual_literals, actual_literal_count, expected_literal.operation_identifier, 0u64);
+            let matched_index: u64 = match cursor < actual_literal_count && actual_literals[cursor].operation_identifier == expected_literal.operation_identifier {
+                true -> cursor,
+                false -> find_published_literal_loop(actual_literals, actual_literal_count, expected_literal.operation_identifier, 0u64)
+            };
             match matched_index < actual_literal_count {
                 false -> PUBLICATION_ERR_LITERAL_CONTENT_MISMATCH,
                 _ -> {
@@ -1266,6 +1315,23 @@ machine find_published_call_loop(
     }
 }
 
+machine call_keys_strictly_increasing(
+    calls: @[PublicationCallRow],
+    call_count: u64,
+    cursor: u64
+) -> bool8
+    requires call_count <= calls.length && cursor <= call_count
+    terminates by call_count - cursor {
+    transition call_count > 1u64 && cursor < call_count - 1u64 {
+        false -> true,
+        true ->
+            match calls[cursor + 1u64].operation_identifier > calls[cursor].operation_identifier {
+                true -> call_keys_strictly_increasing(calls, call_count, cursor + 1u64),
+                false -> false
+            }
+    }
+}
+
 machine has_duplicate_call_keys_loop(
     calls: @[PublicationCallRow],
     call_count: u64,
@@ -1285,6 +1351,17 @@ machine has_duplicate_call_keys_loop(
     }
 }
 
+machine has_duplicate_call_keys(
+    calls: @[PublicationCallRow],
+    call_count: u64
+) -> bool8
+    requires call_count <= calls.length {
+    transition call_keys_strictly_increasing(calls, call_count, 0u64) {
+        true -> false,
+        false -> has_duplicate_call_keys_loop(calls, call_count, 0u64)
+    }
+}
+
 machine verify_calls_direction_loop(
     expected_calls: @[PublicationCallRow],
     expected_call_count: u64,
@@ -1299,7 +1376,10 @@ machine verify_calls_direction_loop(
         false -> PUBLICATION_OK,
         _ -> {
             let expected_call: PublicationCallRow = expected_calls[cursor];
-            let matched_index: u64 = find_published_call_loop(actual_calls, actual_call_count, expected_call.operation_identifier, 0u64);
+            let matched_index: u64 = match cursor < actual_call_count && actual_calls[cursor].operation_identifier == expected_call.operation_identifier {
+                true -> cursor,
+                false -> find_published_call_loop(actual_calls, actual_call_count, expected_call.operation_identifier, 0u64)
+            };
             match matched_index < actual_call_count {
                 false -> PUBLICATION_ERR_CALL_TARGET_MISMATCH,
                 _ -> {
@@ -1344,24 +1424,18 @@ public machine verify_publication_tables(
                     match source_call_count == published_call_count {
                         false -> PUBLICATION_ERR_CALL_COUNT_MISMATCH,
                         _ ->
-                            match has_duplicate_site_keys_loop(source_sites, source_site_count, 0u64) || has_duplicate_site_keys_loop(
-                                    published_sites,
-                                    published_site_count,
-                                    0u64
-                                ) {
+                            match has_duplicate_site_keys(source_sites, source_site_count) || has_duplicate_site_keys(published_sites, published_site_count) {
                                 true -> PUBLICATION_ERR_DUPLICATE_SITE_KEY,
                                 _ ->
-                                    match has_duplicate_literal_keys_loop(source_literals, source_literal_count, 0u64) || has_duplicate_literal_keys_loop(
+                                    match has_duplicate_literal_keys(source_literals, source_literal_count) || has_duplicate_literal_keys(
                                             published_literals,
-                                            published_literal_count,
-                                            0u64
+                                            published_literal_count
                                         ) {
                                         true -> PUBLICATION_ERR_DUPLICATE_LITERAL_KEY,
                                         _ ->
-                                            match has_duplicate_call_keys_loop(source_calls, source_call_count, 0u64) || has_duplicate_call_keys_loop(
+                                            match has_duplicate_call_keys(source_calls, source_call_count) || has_duplicate_call_keys(
                                                     published_calls,
-                                                    published_call_count,
-                                                    0u64
+                                                    published_call_count
                                                 ) {
                                                 true -> PUBLICATION_ERR_DUPLICATE_CALL_KEY,
                                                 _ -> {
