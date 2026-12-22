@@ -87,6 +87,7 @@ impl TerminalExecution<'_> {
                 }
                 self.retire_home_companions(*place);
             }
+            self.mark_retired_storage_dirty_if_needed();
         }
         if matches!(&continuation, CleanupContinuation::Return(_)) {
             if !self.live_affine_frontier.is_empty() || !self.live_claims.is_empty() {

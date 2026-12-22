@@ -202,12 +202,18 @@ pub(crate) fn push_retired_structural_home(
     value: TerminalStructuralValue,
     origin: Option<ReferenceReferent>,
 ) {
-    // Only machines with a structural result ever consult `retired_structural_homes`
-    // (`memory/references/returns.rs`), and only for places produced by an operation.
-    if machine.is_some_and(|machine| {
-        machine.result.structural().is_none() || machine.producing_operation(place).is_none()
-    }) {
-        return;
+    // Only machines whose structural return declares `reference_sources` ever
+    // consult `retired_structural_homes` (`memory/references/returns.rs`), and
+    // only for places produced by an operation.
+    if let Some(machine) = machine {
+        let needs_record = machine
+            .result
+            .structural()
+            .is_some_and(|signature| !signature.reference_sources.is_empty())
+            && machine.producing_operation(place).is_some();
+        if !needs_record {
+            return;
+        }
     }
     let boxed = origin.map(Box::new);
     if let Some((_, existing_value, existing_origin)) =

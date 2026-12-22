@@ -40,8 +40,8 @@ use crate::engine::execution::{OperationFlow, SuspendedCallResult, TerminalExecu
 use crate::engine::scalar_operations::terminal_scalar_belongs_to_type;
 use crate::storage::scalar_slots::ScalarSlots;
 use semantic_vocabulary::{
-    BlockId, EdgeId, IntegerType, IntegerValue, MachineId, ObligationId, PlaceId, ScalarType,
-    StructuralFieldId, StructuralTypeId, ValueId,
+    BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ObligationId, PlaceId,
+    ScalarType, StructuralFieldId, StructuralTypeId, ValueId,
 };
 use terminal_psi::{
     Operation, OperationKind, StructuralAccess, StructuralMultiplicity, StructuralPathSegment,
@@ -138,13 +138,104 @@ pub(crate) enum CompiledOp {
         args: Box<[usize]>,
         dst: Option<(usize, ValueId)>,
     },
-    /// Direct unit call to a machine taking only unrestricted borrowed
-    /// structural parameters (empty path, no qualifications) and dense scalar
-    /// parameters.
-    FastBorrowedUnitCall {
+    /// Direct unit, scalar, or plain structural call to a machine taking
+    /// only unrestricted borrowed structural parameters (or none) and dense
+    /// scalar parameters.
+    FastBorrowedCall {
         callee_idx: usize,
         scalar_args: Box<[usize]>,
-        structural_args: Box<[(PlaceId, StructuralTypeId)]>,
+        structural_args: Box<[(PlaceId, StructuralTypeId, BorrowedParamKind)]>,
+        dst: FastCallDestination,
+    },
+    /// Direct construction of a plain scalar-only record with no structural
+    /// fields, no consumed operands, and no claims.
+    FastEstablishScalarRecord {
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        is_affine: bool,
+        fields: Box<[(StructuralFieldId, usize, ScalarType)]>,
+    },
+    /// Direct whole or single-field copy of a shared immutable byte-sequence
+    /// or element-view descriptor.
+    FastSharedDescriptorCopy {
+        source: PlaceId,
+        expected_source_type: StructuralTypeId,
+        field: Option<terminal_psi::TerminalIdentityIndex>,
+        result_place: PlaceId,
+        result_type: StructuralTypeId,
+        is_affine: bool,
+        kind: FastDescriptorKind,
+    },
+    /// Direct whole or single-field copy of a plain scalar-only record.
+    FastCopyScalarRecord {
+        source: PlaceId,
+        expected_source_type: StructuralTypeId,
+        parent_field: Option<terminal_psi::TerminalIdentityIndex>,
+        result_place: PlaceId,
+        result_type: StructuralTypeId,
+        is_affine: bool,
+        fields: Box<[StructuralFieldId]>,
+    },
+    /// Direct whole or single-field store of a plain scalar-only record.
+    FastStoreScalarRecord {
+        destination: PlaceId,
+        expected_destination_type: StructuralTypeId,
+        parent_field: Option<terminal_psi::TerminalIdentityIndex>,
+        source: PlaceId,
+        expected_source_type: StructuralTypeId,
+        is_vacant: bool,
+        destination_is_affine: bool,
+        source_is_affine: bool,
+        fields: Box<[StructuralFieldId]>,
+    },
+    /// Direct immutable shared byte-sequence subslice.
+    FastByteSequenceSubslice {
+        source: PlaceId,
+        expected_source_type: StructuralTypeId,
+        start_slot: usize,
+        end_slot: usize,
+        length_slot: usize,
+        result_place: PlaceId,
+        result_type: StructuralTypeId,
+        is_affine: bool,
+    },
+    /// Direct establishment of an unqualified unrestricted/affine vacant
+    /// structural local.
+    FastEstablishStructuralLocal {
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        is_affine: bool,
+    },
+    /// Direct empty-path release of a shared byte-sequence or element-view
+    /// descriptor.
+    FastReleaseDescriptor {
+        source: PlaceId,
+        expected_type: StructuralTypeId,
+        kind: FastDescriptorKind,
+        owns_unrestricted: bool,
+        records_retired_home: bool,
+    },
+    /// Direct length read of a whole byte-sequence descriptor.
+    FastByteSequenceLength {
+        dst: usize,
+        source: PlaceId,
+        expected_type: StructuralTypeId,
+    },
+    /// Direct little-endian 1/4/8-byte read from an immutable byte-sequence descriptor.
+    FastByteSequenceRead {
+        dst: usize,
+        source: PlaceId,
+        expected_type: StructuralTypeId,
+        index_slot: usize,
+        length_slot: usize,
+        result_int_type: IntegerType,
+        width: u8,
+    },
+    /// Direct length read of a whole element-view descriptor.
+    FastElementViewLength {
+        dst: usize,
+        source: PlaceId,
+        expected_type: StructuralTypeId,
     },
     /// Direct read of a single non-atomic scalar field of a record place.
     FastRecordFieldRead {
@@ -321,6 +412,57 @@ impl FastArrayTable {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BorrowedParamKind {
+    Plain,
+    SharedByteSequence,
+    SharedElementView,
+    OwnedPlain { is_affine: bool },
+    OwnedByteSequence { is_affine: bool },
+    OwnedElementView { is_affine: bool },
+}
+
+impl BorrowedParamKind {
+    #[inline]
+    pub(crate) fn is_owned(self) -> bool {
+        matches!(
+            self,
+            Self::OwnedPlain { .. }
+                | Self::OwnedByteSequence { .. }
+                | Self::OwnedElementView { .. }
+        )
+    }
+
+    #[inline]
+    pub(crate) fn is_affine_owned(self) -> bool {
+        matches!(
+            self,
+            Self::OwnedPlain { is_affine: true }
+                | Self::OwnedByteSequence { is_affine: true }
+                | Self::OwnedElementView { is_affine: true }
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FastDescriptorKind {
+    ByteSequence,
+    ElementView,
+}
+
+#[derive(Debug)]
+pub(crate) enum FastCallDestination {
+    Unit,
+    Scalar { slot: usize, id: ValueId },
+    Structural(Box<terminal_psi::StructuralOperationResult>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FastCleanupAction {
+    DiscardRoot(PlaceId),
+    RetireHome(PlaceId),
+}
+
 #[derive(Debug)]
 pub(crate) struct FastEdge {
     pub(crate) edge: EdgeId,
@@ -332,11 +474,19 @@ pub(crate) struct FastEdge {
     /// (`j > i`) could clobber that source slot, requiring simultaneous staging.
     pub(crate) has_self_rebind: bool,
     /// Borrowed structural block parameters that rebind directly from a live
-    /// borrowed structural place (`(arg_place, param_place, expected_type)`).
-    pub(crate) rebind_places: Box<[(PlaceId, PlaceId, StructuralTypeId)]>,
-    /// Sorted non-local borrowed structural block parameters from non-dominating
-    /// blocks to remove from `structural_values` when entering `target_id`.
+    /// borrowed structural place.
+    pub(crate) rebind_places: Box<[(PlaceId, PlaceId, StructuralTypeId, BorrowedParamKind)]>,
+    /// Sorted structural places defined in `target_id` or in non-dominating
+    /// blocks that must be retired if live when entering `target_id`.
     pub(crate) retire_places: Box<[PlaceId]>,
+    /// True if any entry in `retire_places` is produced by `EstablishPrimitiveLocal`.
+    pub(crate) retire_has_primitive_locals: bool,
+    /// Trivial whole-place cleanup actions (`DiscardRoot` / `RetireHome`) to
+    /// run before installing the successor's bindings.
+    pub(crate) cleanup_actions: Box<[FastCleanupAction]>,
+    /// True when the enclosing machine returns a structural value and
+    /// `DiscardRoot` / `RetireHome` must record retired producer homes.
+    pub(crate) records_retired_homes: bool,
 }
 
 #[derive(Debug)]
@@ -350,10 +500,19 @@ pub(crate) enum CompiledTerminator {
     FastReturnScalar {
         value_slot: usize,
         expected_type: ScalarType,
-        has_structural_locals: bool,
+        has_primitive_locals: bool,
+        cleanup_actions: Box<[FastCleanupAction]>,
     },
     FastReturnUnit {
-        has_structural_locals: bool,
+        has_primitive_locals: bool,
+        cleanup_actions: Box<[FastCleanupAction]>,
+    },
+    FastReturnStructural {
+        source: PlaceId,
+        expected_type: StructuralTypeId,
+        multiplicity: StructuralMultiplicity,
+        has_primitive_locals: bool,
+        cleanup_actions: Box<[FastCleanupAction]>,
     },
     Generic,
 }
@@ -370,7 +529,7 @@ pub(crate) struct CompiledMachine {
     pub(crate) entry_block_id: BlockId, // Entry block ID entered on fast call dispatch.
     pub(crate) blocks: Vec<CompiledBlock>, // Indexed 1:1 with `TerminalMachine::blocks`.
     pub(crate) scalar_params: Box<[(usize, ScalarType)]>, // Dense `(slot, type)` pairs for entry scalar parameters.
-    pub(crate) structural_params: Box<[(PlaceId, StructuralTypeId)]>, // Entry borrowed structural parameters for `FastBorrowedUnitCall`.
+    pub(crate) structural_params: Box<[(PlaceId, StructuralTypeId, BorrowedParamKind)]>, // Entry borrowed structural parameters for `FastBorrowedCall`.
 }
 
 impl CompiledMachine {
@@ -396,37 +555,160 @@ pub(crate) struct CompiledProgram {
     dense_machine_map: Vec<u32>,
     /// Sorted fallback map for machine IDs above the dense table cap.
     overflow_machine_map: Vec<(MachineId, usize)>,
-    /// Precomputed pure-scalar eligibility for each machine in `module.machines` order.
-    pure_scalar_flags: Vec<bool>,
-    /// Precomputed borrowed-structural unit-call eligibility for each machine.
-    borrowed_unit_callable_flags: Vec<bool>,
+    /// Lazily classified pure-scalar eligibility per machine (0=unclassified, 1=false, 2=true).
+    pure_scalar_states: Box<[std::sync::atomic::AtomicU8]>,
+    /// Lazily classified fast-structural call eligibility per machine (0=unclassified, 1=false, 2=true).
+    borrowed_callable_states: Box<[std::sync::atomic::AtomicU8]>,
 }
 
-// Fast calls and edges only copy the descriptor. Primitive borrows need
-// the loan that selects the caller's cell, even with an empty argument path.
-fn can_copy_borrowed_parameter(
+// Fast calls and edges copy plain record/sum descriptors and immutable
+// shared byte-sequence or element-view descriptors (both borrowed and
+// claim-free owned). Primitive borrows, scalar arrays, linear values,
+// and mutable byte/view loans keep the full loan-binding path.
+fn classify_fast_parameter(
     parameter: &terminal_psi::StructuralParameterDeclaration,
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
         terminal_psi::StructuralTypeDeclaration,
     >,
+    program: &AdmittedTerminalProgram<'_>,
+) -> Option<BorrowedParamKind> {
+    if !parameter.qualifications.is_empty() || !parameter.projected_qualifications.is_empty() {
+        return None;
+    }
+    let declaration = types.get(&parameter.structural_type)?;
+    if parameter.access == StructuralAccess::Owned {
+        if parameter.multiplicity == StructuralMultiplicity::Linear
+            || types
+                .scalar_array_leaf_shape(parameter.structural_type)
+                .is_some()
+        {
+            return None;
+        }
+        let is_affine = parameter.multiplicity == StructuralMultiplicity::Affine;
+        if !program_structural_type_is_claim_free(program, types, parameter.structural_type) {
+            return None;
+        }
+        return match &declaration.shape {
+            StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => None,
+            StructuralTypeShape::ByteSequence(_) => declaration
+                .shape
+                .is_borrowed_byte_carrier()
+                .then_some(BorrowedParamKind::OwnedByteSequence { is_affine }),
+            StructuralTypeShape::ElementView { .. } => {
+                Some(BorrowedParamKind::OwnedElementView { is_affine })
+            }
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
+                Some(BorrowedParamKind::OwnedPlain { is_affine })
+            }
+        };
+    }
+    if parameter.multiplicity != StructuralMultiplicity::Unrestricted {
+        return None;
+    }
+    match &declaration.shape {
+        StructuralTypeShape::PrimitiveScalar(_) => None,
+        StructuralTypeShape::ByteSequence(_) => {
+            if parameter.access == StructuralAccess::SharedBorrow
+                && declaration.shape.is_borrowed_byte_carrier()
+            {
+                Some(BorrowedParamKind::SharedByteSequence)
+            } else {
+                None
+            }
+        }
+        StructuralTypeShape::ElementView { .. } => {
+            if parameter.access == StructuralAccess::SharedBorrow {
+                Some(BorrowedParamKind::SharedElementView)
+            } else {
+                None
+            }
+        }
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => matches!(
+            parameter.access,
+            StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+        )
+        .then_some(BorrowedParamKind::Plain),
+    }
+}
+
+fn program_structural_type_is_claim_free(
+    program: &AdmittedTerminalProgram<'_>,
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    structural_type: StructuralTypeId,
 ) -> bool {
-    matches!(
-        parameter.access,
-        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-    ) && parameter.multiplicity == StructuralMultiplicity::Unrestricted
-        && parameter.qualifications.is_empty()
-        && parameter.projected_qualifications.is_empty()
-        && types
-            .get(&parameter.structural_type)
-            .is_some_and(|declaration| {
-                !matches!(
-                    declaration.shape,
-                    StructuralTypeShape::PrimitiveScalar(_)
-                        | StructuralTypeShape::ByteSequence(_)
-                        | StructuralTypeShape::ElementView { .. }
-                )
-            })
+    let Ok(claim_roster) = program.claim_roster() else {
+        return false;
+    };
+    let claim_lookup = |identity| types.get(&identity);
+    let prepared = terminal_semantics::owned_structure::ClaimTypes::prepared(
+        &claim_lookup,
+        claim_roster.as_ref(),
+    );
+    structural_type_is_claim_free(Some(&prepared), structural_type)
+}
+
+fn can_fast_borrow_descriptor(
+    machine: &terminal_psi::TerminalMachine,
+    place: PlaceId,
+    expected_type: StructuralTypeId,
+    requested: StructuralAccess,
+) -> bool {
+    if let Some(parameter) = machine.structural_parameter(place).or_else(|| {
+        machine
+            .blocks
+            .iter()
+            .flat_map(|block| block.structural_parameters.iter())
+            .find(|parameter| parameter.place == place)
+    }) {
+        if parameter.structural_type != expected_type {
+            return false;
+        }
+        if parameter.access != StructuralAccess::Owned {
+            return parameter.multiplicity != StructuralMultiplicity::Linear
+                && crate::storage::reference::access_covers(parameter.access, requested);
+        }
+        return parameter.multiplicity == StructuralMultiplicity::Unrestricted
+            && requested == StructuralAccess::SharedBorrow;
+    }
+    if requested != StructuralAccess::SharedBorrow {
+        return false;
+    }
+    machine
+        .structural_place(place)
+        .is_some_and(|declared| match declared.kind {
+            semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral { .. } => true,
+            semantic_vocabulary::StructuralPlaceKind::OperationResult { producer, .. } => machine
+                .operation(producer)
+                .and_then(|operation| operation.result.structural())
+                .is_some_and(|result| result.multiplicity == StructuralMultiplicity::Unrestricted),
+            semantic_vocabulary::StructuralPlaceKind::Parameter { .. }
+            | semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+            | semantic_vocabulary::StructuralPlaceKind::Result
+            | semantic_vocabulary::StructuralPlaceKind::ProviderAttachment { .. }
+            | semantic_vocabulary::StructuralPlaceKind::TrivialAffineLocal { .. } => false,
+        })
 }
 
 impl AdmittedTerminalProgram<'_> {
@@ -464,56 +746,107 @@ impl CompiledProgram {
             overflow_machine_map.sort_unstable_by_key(|&(id, _)| id);
         }
 
-        let pure_scalar_flags: Vec<bool> = module
-            .machines
-            .iter()
-            .map(|m| {
-                m.structural_parameters.is_empty()
-                    && m.entry_claims.is_empty()
-                    && m.content_entry_claims.is_empty()
-                    && m.block_entry_claims.is_empty()
-                    && matches!(
-                        m.result,
-                        TerminalMachineResult::Scalar(_) | TerminalMachineResult::Unit
-                    )
-                    && m.parameters
-                        .iter()
-                        .all(|p| ScalarSlots::dense_index(p.id).is_some())
-            })
+        let machine_count = module.machines.len();
+        let mut machines = Vec::with_capacity(machine_count);
+        machines.resize_with(machine_count, std::sync::OnceLock::new);
+        let pure_scalar_states = (0..machine_count)
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
             .collect();
-
-        let types = program.structural_types();
-        let borrowed_unit_callable_flags: Vec<bool> = module
-            .machines
-            .iter()
-            .map(|machine| {
-                !machine.structural_parameters.is_empty()
-                    && machine.entry_claims.is_empty()
-                    && machine.content_entry_claims.is_empty()
-                    && machine.block_entry_claims.is_empty()
-                    && matches!(machine.result, TerminalMachineResult::Unit)
-                    && machine
-                        .parameters
-                        .iter()
-                        .all(|param| ScalarSlots::dense_index(param.id).is_some())
-                    && machine
-                        .structural_parameters
-                        .iter()
-                        .all(|parameter| can_copy_borrowed_parameter(parameter, &types))
-            })
-            .collect();
-
-        let machines = (0..module.machines.len())
-            .map(|_| std::sync::OnceLock::new())
+        let borrowed_callable_states = (0..machine_count)
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
             .collect();
 
         Self {
             machines,
             dense_machine_map,
             overflow_machine_map,
-            pure_scalar_flags,
-            borrowed_unit_callable_flags,
+            pure_scalar_states,
+            borrowed_callable_states,
         }
+    }
+
+    fn is_pure_scalar_callee(&self, program: &AdmittedTerminalProgram<'_>, idx: usize) -> bool {
+        let slot = &self.pure_scalar_states[idx];
+        let state = slot.load(std::sync::atomic::Ordering::Relaxed);
+        if state == 1 {
+            return false;
+        }
+        if state == 2 {
+            return true;
+        }
+        let machine = &program.catalogs.machines[idx];
+        let eligible = machine.structural_parameters.is_empty()
+            && machine.entry_claims.is_empty()
+            && machine.content_entry_claims.is_empty()
+            && machine.block_entry_claims.is_empty()
+            && matches!(
+                machine.result,
+                TerminalMachineResult::Scalar(_) | TerminalMachineResult::Unit
+            )
+            && machine
+                .parameters
+                .iter()
+                .all(|param| ScalarSlots::dense_index(param.id).is_some());
+        slot.store(
+            if eligible { 2 } else { 1 },
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        eligible
+    }
+
+    fn is_fast_structural_callee(
+        &self,
+        program: &AdmittedTerminalProgram<'_>,
+        types: &crate::embedding::program::ProgramDeclarations<
+            '_,
+            terminal_psi::StructuralTypeDeclaration,
+        >,
+        idx: usize,
+    ) -> bool {
+        let slot = &self.borrowed_callable_states[idx];
+        let state = slot.load(std::sync::atomic::Ordering::Relaxed);
+        if state == 1 {
+            return false;
+        }
+        if state == 2 {
+            return true;
+        }
+        let machine = &program.catalogs.machines[idx];
+        let eligible = machine.entry_claims.is_empty()
+            && machine.content_entry_claims.is_empty()
+            && machine.block_entry_claims.is_empty()
+            && match &machine.result {
+                TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => {
+                    !machine.structural_parameters.is_empty()
+                }
+                TerminalMachineResult::Structural(signature) => {
+                    signature.multiplicity != StructuralMultiplicity::Linear
+                        && signature.qualifications.is_empty()
+                        && signature.projected_qualifications.is_empty()
+                        && signature.reference_sources.is_empty()
+                        && program_structural_type_is_claim_free(
+                            program,
+                            types,
+                            signature.structural_type,
+                        )
+                        && types.get(&signature.structural_type).is_some_and(|decl| {
+                            !matches!(decl.shape, StructuralTypeShape::Reference { .. })
+                        })
+                }
+            }
+            && machine
+                .parameters
+                .iter()
+                .all(|param| ScalarSlots::dense_index(param.id).is_some())
+            && machine
+                .structural_parameters
+                .iter()
+                .all(|parameter| classify_fast_parameter(parameter, types, program).is_some());
+        slot.store(
+            if eligible { 2 } else { 1 },
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        eligible
     }
 
     /// Returns the compiled representation of `module.machines[idx]`,
@@ -557,8 +890,16 @@ impl CompiledProgram {
                     OperationKind::StructuralScalarFieldStore { path, .. } if path.is_empty()
                 ) || matches!(
                     &op.kind,
-                    OperationKind::PrimitiveScalarRead { path, .. } if path.len() == 2
-                )
+                    OperationKind::PrimitiveScalarRead { path, .. } if matches!(path.len(), 1 | 2)
+                ) || matches!(&op.kind, OperationKind::EstablishRecord { .. })
+                    || matches!(
+                        &op.kind,
+                        OperationKind::StructuralLeafCopy { path, .. } if path.len() <= 1
+                    )
+                    || matches!(
+                        &op.kind,
+                        OperationKind::StoreStructuralField { path, .. } if path.len() <= 1
+                    )
             })
         });
         let package_sites = if needs_package_sites {
@@ -568,22 +909,12 @@ impl CompiledProgram {
         };
         let lookup_machine = |id: MachineId| -> Option<usize> { self.machine_index(id) };
 
-        let has_structural_locals = machine.structural_places.iter().any(|place| {
-            !matches!(
-                place.kind,
-                semantic_vocabulary::StructuralPlaceKind::Parameter { .. }
-                    | semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
-            )
-        });
-
-        // Precompute per-block metadata once so the dominance check avoids
-        // rescanning operations for every block pair and skips dominator
-        // construction entirely when no block carries structural state.
+        let mut has_primitive_locals = false;
         let mut block_scalar_params: Vec<Box<[(usize, ScalarType)]>> =
             Vec::with_capacity(machine.blocks.len());
         let mut block_scalar_params_dense = Vec::with_capacity(machine.blocks.len());
-        let mut block_has_structural_ops = Vec::with_capacity(machine.blocks.len());
-        let mut block_pure_borrowed = Vec::with_capacity(machine.blocks.len());
+        let mut block_op_places: Vec<Vec<PlaceId>> = Vec::with_capacity(machine.blocks.len());
+        let mut block_has_primitive_local: Vec<bool> = Vec::with_capacity(machine.blocks.len());
         let mut structural_blocks: Vec<(usize, BlockId)> = Vec::new();
         for (block_idx, block) in machine.blocks.iter().enumerate() {
             let mut scalar_params = Vec::with_capacity(block.parameters.len());
@@ -597,57 +928,50 @@ impl CompiledProgram {
             }
             block_scalar_params.push(scalar_params.into_boxed_slice());
             block_scalar_params_dense.push(all_dense);
-            let has_structural_ops = block
-                .operations
-                .iter()
-                .any(|op| op.result.structural().is_some());
-            let pure_borrowed = !has_structural_ops
-                && block
-                    .structural_parameters
-                    .iter()
-                    .all(|parameter| can_copy_borrowed_parameter(parameter, &types));
-            if has_structural_ops || !block.structural_parameters.is_empty() {
+            let mut op_places = Vec::new();
+            let mut primitive_local = false;
+            for op in &block.operations {
+                if let Some(result) = op.result.structural() {
+                    op_places.push(result.place);
+                    if matches!(op.kind, OperationKind::EstablishPrimitiveLocal { .. }) {
+                        primitive_local = true;
+                        has_primitive_locals = true;
+                    }
+                }
+            }
+            if !op_places.is_empty() || !block.structural_parameters.is_empty() {
                 structural_blocks.push((block_idx, block.id));
             }
-            block_has_structural_ops.push(has_structural_ops);
-            block_pure_borrowed.push(pure_borrowed);
+            block_op_places.push(op_places);
+            block_has_primitive_local.push(primitive_local);
         }
 
-        let all_blocks_have_structural_ops =
-            block_has_structural_ops.iter().all(|&has_ops| has_ops);
-        let block_retire_borrowed: Vec<Option<Box<[PlaceId]>>> = if structural_blocks.is_empty() {
+        let block_retire_places: Vec<(Box<[PlaceId]>, bool)> = if structural_blocks.is_empty() {
             (0..machine.blocks.len())
-                .map(|_| Some(Box::from([])))
-                .collect()
-        } else if all_blocks_have_structural_ops {
-            (0..machine.blocks.len()).map(|_| None).collect()
-        } else if machine.blocks.len() <= 1 {
-            block_has_structural_ops
-                .iter()
-                .map(|&has_ops| (!has_ops).then(|| Box::from([])))
+                .map(|_| (Box::from([]), false))
                 .collect()
         } else {
-            let dominators = terminal_semantics::control_graph::dominators(machine);
+            let dominators = (machine.blocks.len() > 1)
+                .then(|| terminal_semantics::control_graph::dominators(machine));
             machine
                 .blocks
                 .iter()
                 .enumerate()
                 .map(|(block_idx, block)| {
-                    if block_has_structural_ops[block_idx] {
-                        return None;
-                    }
-                    let mut retire = Vec::new();
-                    for &(other_idx, other_id) in &structural_blocks {
-                        if other_idx != block_idx && !dominators.dominates(other_id, block.id) {
-                            if !block_pure_borrowed[other_idx] {
-                                return None;
+                    let mut retire = block_op_places[block_idx].clone();
+                    let mut retire_primitive_local = block_has_primitive_local[block_idx];
+                    if let Some(dominators) = &dominators {
+                        for &(other_idx, other_id) in &structural_blocks {
+                            if other_idx != block_idx && !dominators.dominates(other_id, block.id) {
+                                retire.extend(
+                                    machine.blocks[other_idx]
+                                        .structural_parameters
+                                        .iter()
+                                        .map(|param| param.place),
+                                );
+                                retire.extend_from_slice(&block_op_places[other_idx]);
+                                retire_primitive_local |= block_has_primitive_local[other_idx];
                             }
-                            retire.extend(
-                                machine.blocks[other_idx]
-                                    .structural_parameters
-                                    .iter()
-                                    .map(|param| param.place),
-                            );
                         }
                     }
                     if retire.len() > 1 && !retire.windows(2).all(|pair| pair[0] < pair[1]) {
@@ -656,7 +980,7 @@ impl CompiledProgram {
                         }
                         retire.dedup();
                     }
-                    Some(retire.into_boxed_slice())
+                    (retire.into_boxed_slice(), retire_primitive_local)
                 })
                 .collect()
         };
@@ -682,25 +1006,37 @@ impl CompiledProgram {
                         module,
                         &types,
                         package_sites,
-                        &self.pure_scalar_flags,
-                        &self.borrowed_unit_callable_flags,
+                        self,
                         &lookup_machine,
                     )
                 })
                 .collect();
 
+            let return_type_is_claim_free = match &machine.result {
+                TerminalMachineResult::Structural(signature) => {
+                    program_structural_type_is_claim_free(
+                        program,
+                        &types,
+                        signature.structural_type,
+                    )
+                }
+                TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => false,
+            };
             let terminator = if block.assembly_exit.is_some() {
                 CompiledTerminator::Generic
             } else {
                 compile_terminator(
                     &block.terminator,
                     machine,
+                    program,
+                    module,
                     &types,
                     &find_block_idx,
                     &block_scalar_params,
                     &block_scalar_params_dense,
-                    &block_retire_borrowed,
-                    has_structural_locals,
+                    &block_retire_places,
+                    has_primitive_locals,
+                    return_type_is_claim_free,
                 )
             };
 
@@ -716,7 +1052,13 @@ impl CompiledProgram {
         let structural_params = machine
             .structural_parameters
             .iter()
-            .map(|param| (param.place, param.structural_type))
+            .filter_map(|param| {
+                Some((
+                    param.place,
+                    param.structural_type,
+                    classify_fast_parameter(param, &types, program)?,
+                ))
+            })
             .collect::<Vec<_>>()
             .into_boxed_slice();
 
@@ -783,8 +1125,7 @@ fn compile_op(
         terminal_psi::StructuralTypeDeclaration,
     >,
     package_sites: Option<&terminal_semantics::packages::CheckedPackageSites>,
-    pure_scalar_flags: &[bool],
-    borrowed_unit_callable_flags: &[bool],
+    compiled_program: &CompiledProgram,
     lookup_machine: &impl Fn(MachineId) -> Option<usize>,
 ) -> CompiledOp {
     if operation.suspension_crossing.is_some() {
@@ -1114,7 +1455,7 @@ fn compile_op(
                     .iter()
                     .any(|completion| completion.operation == operation.id)
                 && let Some(callee_idx) = lookup_machine(*callee)
-                && pure_scalar_flags[callee_idx]
+                && compiled_program.is_pure_scalar_callee(program, callee_idx)
                 && let Some(arg_slots) = arguments
                     .iter()
                     .map(|a| dense(*a))
@@ -1148,45 +1489,558 @@ fn compile_op(
             claim_transfers,
             crash_continuations,
             ..
+        }
+        | OperationKind::CallStructuralScalar {
+            callee,
+            arguments,
+            structural_arguments,
+            claim_transfers,
+            crash_continuations,
+            ..
+        }
+        | OperationKind::CallStructuralWithScalarArguments {
+            callee,
+            arguments,
+            structural_arguments,
+            claim_transfers,
+            crash_continuations,
+            ..
         } => {
-            if claim_transfers.is_empty()
-                && crash_continuations.is_empty()
-                && matches!(operation.result, terminal_psi::OperationResult::Unit)
-                && !machine
-                    .loan_completions
-                    .iter()
-                    .any(|completion| completion.operation == operation.id)
-                && let Some(callee_idx) = lookup_machine(*callee)
-                && borrowed_unit_callable_flags[callee_idx]
+            if let Some(fast) = compile_fast_borrowed_call(
+                operation,
+                machine,
+                module,
+                types,
+                *callee,
+                arguments,
+                structural_arguments,
+                claim_transfers,
+                crash_continuations,
+                program,
+                compiled_program,
+                lookup_machine,
+            ) {
+                return fast;
+            }
+        }
+        OperationKind::CallStructural {
+            callee,
+            structural_arguments,
+            claim_transfers,
+            crash_continuations,
+            ..
+        } => {
+            if let Some(fast) = compile_fast_borrowed_call(
+                operation,
+                machine,
+                module,
+                types,
+                *callee,
+                &[],
+                structural_arguments,
+                claim_transfers,
+                crash_continuations,
+                program,
+                compiled_program,
+                lookup_machine,
+            ) {
+                return fast;
+            }
+        }
+        OperationKind::EstablishRecord { fields } => {
+            if let Some(result) = operation.result.structural()
+                && result.multiplicity != StructuralMultiplicity::Linear
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.qualification_establishments.is_empty()
+                && result.claims.is_empty()
+                && let Some(sites) = package_sites
+                && let Some(decl) = types.get(&result.structural_type)
+                && decl.quotient_carrier.is_none()
+                && let StructuralTypeShape::Record {
+                    fields: field_decls,
+                    ..
+                } = &decl.shape
             {
-                let callee_machine = &module.machines[callee_idx];
-                if arguments.len() == callee_machine.parameters.len()
-                    && structural_arguments.len() == callee_machine.structural_parameters.len()
-                    && let Some(scalar_args) = arguments
-                        .iter()
-                        .map(|arg| dense(*arg))
-                        .collect::<Option<Vec<_>>>()
-                {
-                    let mut structural_args = Vec::with_capacity(structural_arguments.len());
-                    let mut all_valid = true;
-                    for (arg, param) in structural_arguments
-                        .iter()
-                        .zip(&callee_machine.structural_parameters)
-                    {
-                        if !arg.path.is_empty() || arg.access != param.access {
-                            all_valid = false;
+                let live_decls: Vec<_> = field_decls
+                    .iter()
+                    .filter(|field| !field.relevance.is_erased())
+                    .collect();
+                if fields.len() == live_decls.len() && !fields.is_empty() {
+                    let mut compiled_fields = Vec::with_capacity(fields.len());
+                    let mut all_plain_scalars = true;
+                    for (binding, field_decl) in fields.iter().zip(live_decls.iter()) {
+                        if binding.field != field_decl.id
+                            || sites
+                                .field_type(machine.id, operation.id, binding.field)
+                                .is_some()
+                            || sites
+                                .repacked_field(machine.id, operation.id, binding.field)
+                                .is_some()
+                            || matches!(
+                                field_decl.field_type,
+                                terminal_psi::StructuralFieldType::Atomic(_)
+                                    | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+                            )
+                        {
+                            all_plain_scalars = false;
                             break;
                         }
-                        structural_args.push((arg.place, param.structural_type));
+                        let Some(scalar_type) = field_decl.field_type.scalar_type() else {
+                            all_plain_scalars = false;
+                            break;
+                        };
+                        if matches!(scalar_type, ScalarType::Callable(_)) {
+                            all_plain_scalars = false;
+                            break;
+                        }
+                        let operand = match &binding.value {
+                            terminal_psi::RecordFieldValue::Scalar { value, .. }
+                            | terminal_psi::RecordFieldValue::PendingScalar { value } => *value,
+                            terminal_psi::RecordFieldValue::Structural(_)
+                            | terminal_psi::RecordFieldValue::Uninitialized => {
+                                all_plain_scalars = false;
+                                break;
+                            }
+                        };
+                        let Some(slot) = dense(operand) else {
+                            all_plain_scalars = false;
+                            break;
+                        };
+                        compiled_fields.push((binding.field, slot, scalar_type));
                     }
-                    if all_valid {
-                        return CompiledOp::FastBorrowedUnitCall {
-                            callee_idx,
-                            scalar_args: scalar_args.into_boxed_slice(),
-                            structural_args: structural_args.into_boxed_slice(),
+                    if all_plain_scalars {
+                        return CompiledOp::FastEstablishScalarRecord {
+                            place: result.place,
+                            structural_type: result.structural_type,
+                            is_affine: result.multiplicity == StructuralMultiplicity::Affine,
+                            fields: compiled_fields.into_boxed_slice(),
                         };
                     }
                 }
+            }
+        }
+        OperationKind::StructuralLeafCopy { source, path } => {
+            if path.len() <= 1
+                && let Some(result) = operation.result.structural()
+                && matches!(
+                    result.multiplicity,
+                    StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                )
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.qualification_establishments.is_empty()
+                && result.claims.is_empty()
+                && let Some(sites) = package_sites
+                && sites.projected_field(machine.id, operation.id).is_none()
+                && terminal_semantics::quotients::quotient_copy_adaptation(
+                    module, machine, operation,
+                )
+                .is_none()
+                && let Some(expected_source_type) = machine.structural_place_type(*source)
+                && let Some(decl) = types.get(&result.structural_type)
+            {
+                let parent_field = match path.as_slice() {
+                    [] => {
+                        if expected_source_type == result.structural_type {
+                            Some(None)
+                        } else {
+                            None
+                        }
+                    }
+                    [StructuralPathSegment::Field(field_id)] => {
+                        if record_field_structural_type(types, expected_source_type, *field_id)
+                            == Some(result.structural_type)
+                        {
+                            Some(Some(*field_id))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(parent_field) = parent_field {
+                    let descriptor_kind = if decl.shape.is_borrowed_byte_carrier()
+                        && can_fast_borrow_descriptor(
+                            machine,
+                            *source,
+                            expected_source_type,
+                            StructuralAccess::SharedBorrow,
+                        ) {
+                        Some(FastDescriptorKind::ByteSequence)
+                    } else if matches!(decl.shape, StructuralTypeShape::ElementView { .. })
+                        && can_fast_borrow_descriptor(
+                            machine,
+                            *source,
+                            expected_source_type,
+                            StructuralAccess::SharedBorrow,
+                        )
+                    {
+                        Some(FastDescriptorKind::ElementView)
+                    } else {
+                        None
+                    };
+                    if let Some(kind) = descriptor_kind {
+                        return CompiledOp::FastSharedDescriptorCopy {
+                            source: *source,
+                            expected_source_type,
+                            field: parent_field,
+                            result_place: result.place,
+                            result_type: result.structural_type,
+                            is_affine: result.multiplicity == StructuralMultiplicity::Affine,
+                            kind,
+                        };
+                    }
+                    if let Some(fields) = plain_scalar_record_fields(types, result.structural_type)
+                    {
+                        return CompiledOp::FastCopyScalarRecord {
+                            source: *source,
+                            expected_source_type,
+                            parent_field,
+                            result_place: result.place,
+                            result_type: result.structural_type,
+                            is_affine: result.multiplicity == StructuralMultiplicity::Affine,
+                            fields,
+                        };
+                    }
+                }
+            }
+        }
+        OperationKind::StoreStructuralField {
+            disposition,
+            destination,
+            path,
+            field,
+            value,
+            ..
+        } => {
+            if operation.result == terminal_psi::OperationResult::Unit
+                && value.access == StructuralAccess::Owned
+                && value.path.is_empty()
+                && value.place != *destination
+                && machine.content_entry_claims.is_empty()
+                && matches!(
+                    disposition,
+                    terminal_psi::StructuralStoreDisposition::Vacant
+                        | terminal_psi::StructuralStoreDisposition::ReplaceDiscardable
+                )
+                && terminal_semantics::structural_store_value_admitted(
+                    machine,
+                    *types,
+                    *disposition,
+                    value.place,
+                )
+                && let Some(expected_source_type) = machine.structural_place_type(value.place)
+                && let Some(expected_destination_type) = machine.structural_place_type(*destination)
+                && let Some(fields) = plain_scalar_record_fields(types, expected_source_type)
+            {
+                let parent_field = match (path.as_slice(), field) {
+                    ([], None) if expected_destination_type == expected_source_type => Some(None),
+                    ([], Some(field_id)) => record_field_identity_and_structural_type(
+                        types,
+                        expected_destination_type,
+                        *field_id,
+                    )
+                    .filter(|&(_, field_ty)| field_ty == expected_source_type)
+                    .map(|(identity, _)| Some(identity)),
+                    ([StructuralPathSegment::Field(identity)], None)
+                        if record_field_structural_type(
+                            types,
+                            expected_destination_type,
+                            *identity,
+                        ) == Some(expected_source_type) =>
+                    {
+                        Some(Some(*identity))
+                    }
+                    _ => None,
+                };
+                let source_multiplicity = machine
+                    .structural_parameter(value.place)
+                    .map(|parameter| parameter.multiplicity)
+                    .or_else(|| {
+                        machine
+                            .producing_operation(value.place)
+                            .and_then(|(producer, _)| {
+                                producer
+                                    .result
+                                    .structural()
+                                    .map(|result| result.multiplicity)
+                            })
+                    });
+                let dest_info = machine
+                    .structural_parameter(*destination)
+                    .filter(|parameter| {
+                        matches!(
+                            parameter.access,
+                            StructuralAccess::Owned
+                                | StructuralAccess::MutableBorrow
+                                | StructuralAccess::WriteOnlyBorrow
+                        ) && parameter.qualifications.is_empty()
+                            && parameter.projected_qualifications.is_empty()
+                    })
+                    .map(|parameter| {
+                        (
+                            parameter.multiplicity == StructuralMultiplicity::Affine,
+                            false,
+                        )
+                    })
+                    .or_else(|| {
+                        let (producer, _) = machine.producing_operation(*destination)?;
+                        let result = producer.result.structural()?;
+                        (result.place == *destination
+                            && result.multiplicity != StructuralMultiplicity::Linear
+                            && result.qualifications.is_empty()
+                            && result.projected_qualifications.is_empty())
+                        .then_some((
+                            result.multiplicity == StructuralMultiplicity::Affine,
+                            matches!(producer.kind, OperationKind::EstablishStructuralLocal {}),
+                        ))
+                    });
+                if let Some(parent_field) = parent_field
+                    && let Some(source_mult) = source_multiplicity
+                    && source_mult != StructuralMultiplicity::Linear
+                    && let Some((destination_is_affine, _is_local)) = dest_info
+                    && package_sites.is_some_and(|sites| {
+                        sites.projected_field(machine.id, operation.id).is_none()
+                    })
+                {
+                    return CompiledOp::FastStoreScalarRecord {
+                        destination: *destination,
+                        expected_destination_type,
+                        parent_field,
+                        source: value.place,
+                        expected_source_type,
+                        is_vacant: *disposition == terminal_psi::StructuralStoreDisposition::Vacant,
+                        destination_is_affine,
+                        source_is_affine: source_mult == StructuralMultiplicity::Affine,
+                        fields,
+                    };
+                }
+            }
+        }
+        OperationKind::ByteSequenceSubslice {
+            source,
+            start,
+            end,
+            length,
+            ..
+        } => {
+            if source.path.is_empty()
+                && let Some(result) = operation.result.structural()
+                && matches!(
+                    result.multiplicity,
+                    StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                )
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.qualification_establishments.is_empty()
+                && result.claims.is_empty()
+                && machine.structural_place(result.place).is_some_and(|place| {
+                    place.kind.as_operation_result() == Some((operation.id, result.structural_type))
+                })
+                && terminal_semantics::descriptor_results::descriptor_value_access_in(
+                    *types,
+                    result.structural_type,
+                    result.multiplicity,
+                ) == Some(StructuralAccess::SharedBorrow)
+                && types
+                    .get(&result.structural_type)
+                    .is_some_and(|decl| decl.shape.is_borrowed_byte_view())
+                && let Some(expected_source_type) = machine.structural_place_type(source.place)
+                && can_fast_borrow_descriptor(
+                    machine,
+                    source.place,
+                    expected_source_type,
+                    StructuralAccess::SharedBorrow,
+                )
+                && terminal_semantics::descriptor_reborrow_matches(
+                    *types,
+                    expected_source_type,
+                    source.access,
+                    Some(StructuralAccess::SharedBorrow),
+                    result.structural_type,
+                    StructuralAccess::SharedBorrow,
+                )
+                && let (Some(start_slot), Some(end_slot), Some(length_slot)) =
+                    (dense(*start), dense(*end), dense(*length))
+            {
+                return CompiledOp::FastByteSequenceSubslice {
+                    source: source.place,
+                    expected_source_type,
+                    start_slot,
+                    end_slot,
+                    length_slot,
+                    result_place: result.place,
+                    result_type: result.structural_type,
+                    is_affine: result.multiplicity == StructuralMultiplicity::Affine,
+                };
+            }
+        }
+        OperationKind::EstablishStructuralLocal {} => {
+            if let Some(result) = operation.result.structural()
+                && matches!(
+                    result.multiplicity,
+                    StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                )
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.claims.is_empty()
+                && let Some(declaration) = types.get(&result.structural_type)
+                && terminal_semantics::validate_vacant_structural_local_declaration(
+                    declaration,
+                    result,
+                )
+                .is_ok()
+            {
+                return CompiledOp::FastEstablishStructuralLocal {
+                    place: result.place,
+                    structural_type: result.structural_type,
+                    is_affine: result.multiplicity == StructuralMultiplicity::Affine,
+                };
+            }
+        }
+        OperationKind::ReleaseReference { source, path } => {
+            if path.is_empty()
+                && operation.result == terminal_psi::OperationResult::Unit
+                && let Some(expected_type) = machine.structural_place_type(*source)
+                && let Some(decl) = types.get(&expected_type)
+            {
+                let kind = if decl.shape.is_borrowed_byte_carrier() {
+                    Some(FastDescriptorKind::ByteSequence)
+                } else if matches!(decl.shape, StructuralTypeShape::ElementView { .. }) {
+                    Some(FastDescriptorKind::ElementView)
+                } else {
+                    None
+                };
+                if let Some(kind) = kind {
+                    let owns_unrestricted = machine.producing_operation(*source).is_some_and(
+                        |(producer, produced_type)| {
+                            produced_type == expected_type
+                                && producer.result.structural().is_some_and(|result| {
+                                    result.place == *source
+                                        && result.structural_type == expected_type
+                                        && result.multiplicity
+                                            == StructuralMultiplicity::Unrestricted
+                                })
+                        },
+                    );
+                    let records_retired_home = machine
+                        .result
+                        .structural()
+                        .is_some_and(|signature| !signature.reference_sources.is_empty())
+                        && machine.producing_operation(*source).is_some();
+                    return CompiledOp::FastReleaseDescriptor {
+                        source: *source,
+                        expected_type,
+                        kind,
+                        owns_unrestricted,
+                        records_retired_home,
+                    };
+                }
+            }
+        }
+        OperationKind::ByteSequenceLength { source } => {
+            let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+            if source.path.is_empty()
+                && crate::storage::reference::access_covers(
+                    source.access,
+                    StructuralAccess::SharedBorrow,
+                )
+                && let Some(res) = operation.result.scalar()
+                && res.scalar_type == ScalarType::Integer(u64_type)
+                && let Some(dst) = dense(res.id)
+                && let Some(expected_type) = machine.structural_place_type(source.place)
+                && can_fast_borrow_descriptor(
+                    machine,
+                    source.place,
+                    expected_type,
+                    StructuralAccess::SharedBorrow,
+                )
+                && types.get(&expected_type).is_some_and(|decl| {
+                    decl.shape.is_borrowed_byte_carrier()
+                        || decl.shape.is_bounded_owned_byte_sequence()
+                })
+            {
+                return CompiledOp::FastByteSequenceLength {
+                    dst,
+                    source: source.place,
+                    expected_type,
+                };
+            }
+        }
+        OperationKind::ByteSequenceRead {
+            source,
+            index,
+            length,
+            ..
+        } => {
+            if source.path.is_empty()
+                && crate::storage::reference::access_covers(
+                    source.access,
+                    StructuralAccess::SharedBorrow,
+                )
+                && let Some(res) = operation.result.scalar()
+                && res.qualifications == Default::default()
+                && let ScalarType::Integer(result_int_type) = res.scalar_type
+                && result_int_type.sign() == IntegerSign::Unsigned
+                && !result_int_type.is_address()
+                && let Some(width) = match result_int_type.bits() {
+                    Some(8) => Some(1u8),
+                    Some(32) => Some(4u8),
+                    Some(64) => Some(8u8),
+                    _ => None,
+                }
+                && let (Some(dst), Some(index_slot), Some(length_slot)) =
+                    (dense(res.id), dense(*index), dense(*length))
+                && let Some(expected_type) = machine.structural_place_type(source.place)
+                && can_fast_borrow_descriptor(
+                    machine,
+                    source.place,
+                    expected_type,
+                    StructuralAccess::SharedBorrow,
+                )
+                && types.get(&expected_type).is_some_and(|decl| {
+                    decl.shape.is_borrowed_byte_carrier()
+                        || decl.shape.is_bounded_owned_byte_sequence()
+                })
+            {
+                return CompiledOp::FastByteSequenceRead {
+                    dst,
+                    source: source.place,
+                    expected_type,
+                    index_slot,
+                    length_slot,
+                    result_int_type,
+                    width,
+                };
+            }
+        }
+        OperationKind::ElementViewLength { source } => {
+            let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+            if source.path.is_empty()
+                && let Some(res) = operation.result.scalar()
+                && res.scalar_type == ScalarType::Integer(u64_type)
+                && let Some(dst) = dense(res.id)
+                && let Some(expected_type) = machine.structural_place_type(source.place)
+                && (source.access == StructuralAccess::WriteOnlyBorrow
+                    || (crate::storage::reference::access_covers(
+                        source.access,
+                        StructuralAccess::SharedBorrow,
+                    ) && can_fast_borrow_descriptor(
+                        machine,
+                        source.place,
+                        expected_type,
+                        StructuralAccess::SharedBorrow,
+                    )))
+                && types.get(&expected_type).is_some_and(|decl| {
+                    matches!(decl.shape, StructuralTypeShape::ElementView { .. })
+                })
+            {
+                return CompiledOp::FastElementViewLength {
+                    dst,
+                    source: source.place,
+                    expected_type,
+                };
             }
         }
         OperationKind::PrimitiveScalarRead { source, path } => {
@@ -1409,7 +2263,6 @@ fn compile_op(
         | OperationKind::FxState { .. }
         | OperationKind::EstablishAccessReference { .. }
         | OperationKind::EstablishReference { .. }
-        | OperationKind::ReleaseReference { .. }
         | OperationKind::EstablishScalarArray { .. }
         | OperationKind::EstablishActivationClaim { .. }
         | OperationKind::ReleaseActivationClaim { .. }
@@ -1417,7 +2270,6 @@ fn compile_op(
         | OperationKind::MergeActivationClaim { .. }
         | OperationKind::EstablishStructuralArray { .. }
         | OperationKind::EstablishZeroedStructural { .. }
-        | OperationKind::EstablishStructuralLocal { .. }
         | OperationKind::EstablishPrimitiveLocal { .. }
         | OperationKind::StructuralByteSequenceFieldLength { .. }
         | OperationKind::StructuralByteSequenceFieldByteStore { .. }
@@ -1426,37 +2278,27 @@ fn compile_op(
         | OperationKind::StructuralByteViewFieldStore { .. }
         | OperationKind::StructuralByteSequenceFieldRead { .. }
         | OperationKind::MoveStructuralField { .. }
-        | OperationKind::StoreStructuralField { .. }
         | OperationKind::EstablishScalarCase { .. }
         | OperationKind::EstablishStructuralCase { .. }
         | OperationKind::StructuralCaseMembership { .. }
         | OperationKind::MoveStructuralValue { .. }
         | OperationKind::DecomposeStructuralValue { .. }
         | OperationKind::TransformContent { .. }
-        | OperationKind::StructuralLeafCopy { .. }
         | OperationKind::StructuralCaseLeafCopy { .. }
         | OperationKind::EstablishByteSequenceConcatenation { .. }
         | OperationKind::EstablishByteSequenceLiteral { .. }
-        | OperationKind::ByteSequenceLength { .. }
-        | OperationKind::ByteSequenceRead { .. }
         | OperationKind::ByteSequenceWrite { .. }
-        | OperationKind::ByteSequenceSubslice { .. }
         | OperationKind::ByteSequencePredicate { .. }
         | OperationKind::ByteSequenceEqual { .. }
         | OperationKind::EstablishElementView { .. }
         | OperationKind::EstablishMutableElementView { .. }
-        | OperationKind::ElementViewLength { .. }
         | OperationKind::ElementViewRead { .. }
         | OperationKind::ElementViewSubslice { .. }
         | OperationKind::ElementViewFixedArray { .. }
         | OperationKind::ElementViewWrite { .. }
         | OperationKind::EstablishTrivialAffineLocal { .. }
-        | OperationKind::EstablishRecord { .. }
         | OperationKind::SelectMachine { .. }
         | OperationKind::CallMachine { .. }
-        | OperationKind::CallStructuralScalar { .. }
-        | OperationKind::CallStructural { .. }
-        | OperationKind::CallStructuralWithScalarArguments { .. }
         | OperationKind::BoundaryCall { .. }
         | OperationKind::PortWrite { .. }
         | OperationKind::RegisterAccess { .. }
@@ -1473,6 +2315,258 @@ fn compile_op(
         | OperationKind::AtomicFence { .. } => {}
     }
     CompiledOp::Generic
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_fast_borrowed_call(
+    operation: &Operation,
+    machine: &terminal_psi::TerminalMachine,
+    module: &terminal_psi::TerminalModule,
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    callee: MachineId,
+    arguments: &[ValueId],
+    structural_arguments: &[terminal_psi::StructuralArgument],
+    claim_transfers: &[terminal_psi::ClaimTransfer],
+    crash_continuations: &[terminal_psi::CrashRouteBucket],
+    program: &AdmittedTerminalProgram<'_>,
+    compiled_program: &CompiledProgram,
+    lookup_machine: &impl Fn(MachineId) -> Option<usize>,
+) -> Option<CompiledOp> {
+    if !claim_transfers.is_empty()
+        || !crash_continuations.is_empty()
+        || machine
+            .loan_completions
+            .iter()
+            .any(|completion| completion.operation == operation.id)
+    {
+        return None;
+    }
+    let callee_idx = lookup_machine(callee)?;
+    if !compiled_program.is_fast_structural_callee(program, types, callee_idx) {
+        return None;
+    }
+    let callee_machine = &module.machines[callee_idx];
+    let dst = match (&operation.result, &callee_machine.result) {
+        (terminal_psi::OperationResult::Unit, TerminalMachineResult::Unit) => {
+            FastCallDestination::Unit
+        }
+        (terminal_psi::OperationResult::Scalar(res), TerminalMachineResult::Scalar(expected))
+            if res.scalar_type == expected.scalar_type =>
+        {
+            FastCallDestination::Scalar {
+                slot: ScalarSlots::dense_index(res.id)?,
+                id: res.id,
+            }
+        }
+        (
+            terminal_psi::OperationResult::Structural(res),
+            TerminalMachineResult::Structural(expected),
+        ) if res.structural_type == expected.structural_type
+            && res.multiplicity == expected.multiplicity
+            && res.multiplicity != StructuralMultiplicity::Linear
+            && res.qualifications.is_empty()
+            && res.projected_qualifications.is_empty()
+            && res.qualification_establishments.is_empty()
+            && res.claims.is_empty() =>
+        {
+            FastCallDestination::Structural(Box::new((**res).clone()))
+        }
+        _ => return None,
+    };
+    if arguments.len() != callee_machine.parameters.len()
+        || structural_arguments.len() != callee_machine.structural_parameters.len()
+    {
+        return None;
+    }
+    let scalar_args = arguments
+        .iter()
+        .map(|arg| ScalarSlots::dense_index(*arg))
+        .collect::<Option<Vec<_>>>()?;
+    let mut structural_args = Vec::with_capacity(structural_arguments.len());
+    for (arg, param) in structural_arguments
+        .iter()
+        .zip(&callee_machine.structural_parameters)
+    {
+        let kind = classify_fast_parameter(param, types, program)?;
+        if !arg.path.is_empty() || arg.access != param.access {
+            return None;
+        }
+        if kind.is_affine_owned()
+            && structural_args
+                .iter()
+                .any(|&(prev_place, _, _)| prev_place == arg.place)
+        {
+            return None;
+        }
+        structural_args.push((arg.place, param.structural_type, kind));
+    }
+    // Reject calls where an affine owned source is also passed to another parameter.
+    if structural_args.len() > 1 {
+        for (index, &(place, _, kind)) in structural_args.iter().enumerate() {
+            if kind.is_affine_owned()
+                && structural_args
+                    .iter()
+                    .enumerate()
+                    .any(|(other_index, &(other_place, _, _))| {
+                        other_index != index && other_place == place
+                    })
+            {
+                return None;
+            }
+        }
+    }
+    Some(CompiledOp::FastBorrowedCall {
+        callee_idx,
+        scalar_args: scalar_args.into_boxed_slice(),
+        structural_args: structural_args.into_boxed_slice(),
+        dst,
+    })
+}
+
+fn compile_fast_cleanup_actions(
+    actions: &[terminal_psi::TerminalAffineCleanupAction],
+) -> Option<Box<[FastCleanupAction]>> {
+    if actions.is_empty() {
+        return Some(Box::from([]));
+    }
+    let mut compiled = Vec::with_capacity(actions.len());
+    for action in actions {
+        match action {
+            terminal_psi::TerminalAffineCleanupAction::DiscardRoot(place) => {
+                compiled.push(FastCleanupAction::DiscardRoot(*place));
+            }
+            terminal_psi::TerminalAffineCleanupAction::RetireHome(place) => {
+                compiled.push(FastCleanupAction::RetireHome(*place));
+            }
+            terminal_psi::TerminalAffineCleanupAction::DiscardResidual(_)
+            | terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_) => return None,
+        }
+    }
+    Some(compiled.into_boxed_slice())
+}
+
+fn record_field_structural_type(
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    record_type: StructuralTypeId,
+    field_identity: terminal_psi::TerminalIdentityIndex,
+) -> Option<StructuralTypeId> {
+    let decl = types.get(&record_type)?;
+    if decl.quotient_carrier.is_some() {
+        return None;
+    }
+    let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+        return None;
+    };
+    let field = fields.iter().find(|candidate| {
+        candidate.identity == field_identity && !candidate.relevance.is_erased()
+    })?;
+    match &field.field_type {
+        terminal_psi::StructuralFieldType::Structural(structural_type) => Some(*structural_type),
+        terminal_psi::StructuralFieldType::Scalar(_)
+        | terminal_psi::StructuralFieldType::BoundedInteger(_)
+        | terminal_psi::StructuralFieldType::RefinedScalar(_)
+        | terminal_psi::StructuralFieldType::IeeeFloat(_)
+        | terminal_psi::StructuralFieldType::ByteSequence(_)
+        | terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
+        | terminal_psi::StructuralFieldType::Atomic(_)
+        | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+        | terminal_psi::StructuralFieldType::Erased { .. } => None,
+    }
+}
+
+fn record_field_identity_and_structural_type(
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    record_type: StructuralTypeId,
+    field_id: StructuralFieldId,
+) -> Option<(terminal_psi::TerminalIdentityIndex, StructuralTypeId)> {
+    let decl = types.get(&record_type)?;
+    if decl.quotient_carrier.is_some() {
+        return None;
+    }
+    let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+        return None;
+    };
+    let field = fields
+        .iter()
+        .find(|candidate| candidate.id == field_id && !candidate.relevance.is_erased())?;
+    match &field.field_type {
+        terminal_psi::StructuralFieldType::Structural(structural_type) => {
+            Some((field.identity, *structural_type))
+        }
+        terminal_psi::StructuralFieldType::Scalar(_)
+        | terminal_psi::StructuralFieldType::BoundedInteger(_)
+        | terminal_psi::StructuralFieldType::RefinedScalar(_)
+        | terminal_psi::StructuralFieldType::IeeeFloat(_)
+        | terminal_psi::StructuralFieldType::ByteSequence(_)
+        | terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
+        | terminal_psi::StructuralFieldType::Atomic(_)
+        | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+        | terminal_psi::StructuralFieldType::Erased { .. } => None,
+    }
+}
+
+fn plain_scalar_record_fields(
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    record_type: StructuralTypeId,
+) -> Option<Box<[StructuralFieldId]>> {
+    let decl = types.get(&record_type)?;
+    if decl.quotient_carrier.is_some() || decl.owns_linear_claim {
+        return None;
+    }
+    let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+        return None;
+    };
+    let mut result = Vec::with_capacity(fields.len());
+    for field in fields {
+        if field.relevance.is_erased() {
+            continue;
+        }
+        if matches!(
+            field.field_type,
+            terminal_psi::StructuralFieldType::Atomic(_)
+                | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+        ) {
+            return None;
+        }
+        let scalar_type = field.field_type.scalar_type()?;
+        if matches!(scalar_type, ScalarType::Callable(_)) {
+            return None;
+        }
+        result.push(field.id);
+    }
+    if result.is_empty() {
+        return None;
+    }
+    Some(result.into_boxed_slice())
+}
+
+fn structural_type_is_claim_free(
+    claim_types: Option<&terminal_semantics::owned_structure::ClaimTypes<'_>>,
+    structural_type: StructuralTypeId,
+) -> bool {
+    claim_types.is_some_and(|prepared| {
+        terminal_semantics::owned_structure::validate_complete_component_claims(
+            prepared,
+            structural_type,
+            &[],
+            &[],
+            &mut [],
+            &|_| None,
+        )
+        .is_ok()
+    })
 }
 
 fn compile_int_binop(
@@ -1511,6 +2605,8 @@ fn compile_fast_edge(
     structural_arguments: &[terminal_psi::StructuralArgument],
     cleanup_actions: &[terminal_psi::TerminalAffineCleanupAction],
     machine: &terminal_psi::TerminalMachine,
+    program: &AdmittedTerminalProgram<'_>,
+    module: &terminal_psi::TerminalModule,
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
         terminal_psi::StructuralTypeDeclaration,
@@ -1518,13 +2614,14 @@ fn compile_fast_edge(
     find_block_idx: &impl Fn(BlockId) -> Option<usize>,
     block_scalar_params: &[Box<[(usize, ScalarType)]>],
     block_scalar_params_dense: &[bool],
-    block_retire_borrowed: &[Option<Box<[PlaceId]>>],
+    block_retire_places: &[(Box<[PlaceId]>, bool)],
 ) -> Option<FastEdge> {
-    if !cleanup_actions.is_empty() || !machine.block_entry_claims.is_empty() {
+    if !machine.block_entry_claims.is_empty() {
         return None;
     }
+    let fast_cleanups = compile_fast_cleanup_actions(cleanup_actions)?;
     let target_block = find_block_idx(target)?;
-    let retire_places = block_retire_borrowed[target_block].as_ref()?;
+    let (retire_places, retire_has_primitive_locals) = &block_retire_places[target_block];
     if !block_scalar_params_dense[target_block] {
         return None;
     }
@@ -1539,18 +2636,38 @@ fn compile_fast_edge(
         .map(|arg| ScalarSlots::dense_index(*arg))
         .collect::<Option<Vec<_>>>()?;
 
+    let changes = &module.types.structural_qualification_changes;
     let mut rebind_places = Vec::with_capacity(structural_arguments.len());
     for (arg, param) in structural_arguments
         .iter()
         .zip(&target_decl.structural_parameters)
     {
-        if !arg.path.is_empty()
-            || arg.access != param.access
-            || !can_copy_borrowed_parameter(param, types)
+        let kind = classify_fast_parameter(param, types, program)?;
+        if !arg.path.is_empty() || arg.access != param.access {
+            return None;
+        }
+        if !changes.is_empty()
+            && changes
+                .iter()
+                .any(|change| change.machine == machine.id && change.edge == edge)
         {
             return None;
         }
-        rebind_places.push((arg.place, param.place, param.structural_type));
+        rebind_places.push((arg.place, param.place, param.structural_type, kind));
+    }
+    if rebind_places.len() > 1 {
+        for (index, &(arg_place, _, _, kind)) in rebind_places.iter().enumerate() {
+            if kind.is_affine_owned()
+                && rebind_places
+                    .iter()
+                    .enumerate()
+                    .any(|(other_index, &(other_arg, _, _, _))| {
+                        other_index != index && other_arg == arg_place
+                    })
+            {
+                return None;
+            }
+        }
     }
 
     let param_slots = block_scalar_params[target_block].clone();
@@ -1572,12 +2689,20 @@ fn compile_fast_edge(
         has_self_rebind,
         rebind_places: rebind_places.into_boxed_slice(),
         retire_places: retire_places.clone(),
+        retire_has_primitive_locals: *retire_has_primitive_locals,
+        cleanup_actions: fast_cleanups,
+        records_retired_homes: machine
+            .result
+            .structural()
+            .is_some_and(|signature| !signature.reference_sources.is_empty()),
     })
 }
 
 fn compile_terminator(
     terminator: &Terminator,
     machine: &terminal_psi::TerminalMachine,
+    program: &AdmittedTerminalProgram<'_>,
+    module: &terminal_psi::TerminalModule,
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
         terminal_psi::StructuralTypeDeclaration,
@@ -1585,8 +2710,9 @@ fn compile_terminator(
     find_block_idx: &impl Fn(BlockId) -> Option<usize>,
     block_scalar_params: &[Box<[(usize, ScalarType)]>],
     block_scalar_params_dense: &[bool],
-    block_retire_borrowed: &[Option<Box<[PlaceId]>>],
-    has_structural_locals: bool,
+    block_retire_places: &[(Box<[PlaceId]>, bool)],
+    has_primitive_locals: bool,
+    return_type_is_claim_free: bool,
 ) -> CompiledTerminator {
     match terminator {
         Terminator::Jump {
@@ -1604,11 +2730,13 @@ fn compile_terminator(
                 structural_arguments,
                 cleanup_actions,
                 machine,
+                program,
+                module,
                 types,
                 find_block_idx,
                 block_scalar_params,
                 block_scalar_params_dense,
-                block_retire_borrowed,
+                block_retire_places,
             ) {
                 return CompiledTerminator::FastJump(fast);
             }
@@ -1626,11 +2754,13 @@ fn compile_terminator(
                     &when_true.structural_arguments,
                     &when_true.cleanup_actions,
                     machine,
+                    program,
+                    module,
                     types,
                     find_block_idx,
                     block_scalar_params,
                     block_scalar_params_dense,
-                    block_retire_borrowed,
+                    block_retire_places,
                 )
                 && let Some(false_edge) = compile_fast_edge(
                     when_false.edge,
@@ -1639,11 +2769,13 @@ fn compile_terminator(
                     &when_false.structural_arguments,
                     &when_false.cleanup_actions,
                     machine,
+                    program,
+                    module,
                     types,
                     find_block_idx,
                     block_scalar_params,
                     block_scalar_params_dense,
-                    block_retire_borrowed,
+                    block_retire_places,
                 )
             {
                 return CompiledTerminator::FastConditional {
@@ -1658,36 +2790,81 @@ fn compile_terminator(
             cleanup_actions,
             ..
         } => {
-            if cleanup_actions.is_empty()
+            if let Some(fast_cleanups) = compile_fast_cleanup_actions(cleanup_actions)
                 && let TerminalMachineResult::Scalar(expected) = &machine.result
                 && let Some(value_slot) = ScalarSlots::dense_index(*value)
             {
                 return CompiledTerminator::FastReturnScalar {
                     value_slot,
                     expected_type: expected.scalar_type,
-                    has_structural_locals,
+                    has_primitive_locals,
+                    cleanup_actions: fast_cleanups,
                 };
             }
         }
         Terminator::ReturnUnit {
             cleanup_actions, ..
-        } if cleanup_actions.is_empty()
-            && matches!(machine.result, TerminalMachineResult::Unit) =>
-        {
-            return CompiledTerminator::FastReturnUnit {
-                has_structural_locals,
-            };
+        } => {
+            if matches!(machine.result, TerminalMachineResult::Unit)
+                && let Some(fast_cleanups) = compile_fast_cleanup_actions(cleanup_actions)
+            {
+                return CompiledTerminator::FastReturnUnit {
+                    has_primitive_locals,
+                    cleanup_actions: fast_cleanups,
+                };
+            }
+        }
+        Terminator::ReturnStructural {
+            source,
+            returned_claims,
+            cleanup_actions,
+            ..
+        } => {
+            if returned_claims.is_empty()
+                && return_type_is_claim_free
+                && let TerminalMachineResult::Structural(signature) = &machine.result
+                && signature.multiplicity != StructuralMultiplicity::Linear
+                && signature.qualifications.is_empty()
+                && signature.projected_qualifications.is_empty()
+                && signature.reference_sources.is_empty()
+                && types.get(&signature.structural_type).is_some_and(|decl| {
+                    !matches!(decl.shape, StructuralTypeShape::Reference { .. })
+                })
+                && let Some(fast_cleanups) = compile_fast_cleanup_actions(cleanup_actions)
+                && !fast_cleanups.iter().any(|action| match action {
+                    FastCleanupAction::DiscardRoot(place)
+                    | FastCleanupAction::RetireHome(place) => *place == *source,
+                })
+            {
+                return CompiledTerminator::FastReturnStructural {
+                    source: *source,
+                    expected_type: signature.structural_type,
+                    multiplicity: signature.multiplicity,
+                    has_primitive_locals,
+                    cleanup_actions: fast_cleanups,
+                };
+            }
         }
         Terminator::EliminateEmpty { .. }
         | Terminator::InvokeNoNormal { .. }
         | Terminator::ExternalCompletion { .. }
         | Terminator::StructuralCase { .. }
-        | Terminator::ReturnUnit { .. }
-        | Terminator::ReturnStructural { .. }
         | Terminator::Crash { .. }
         | Terminator::PrivilegeExit { .. } => {}
     }
     CompiledTerminator::Generic
+}
+
+enum FastBorrowedValue {
+    Plain(TerminalStructuralValue),
+    SharedByteSequence(
+        TerminalStructuralValue,
+        crate::storage::byte_sequences::binding::ByteSequenceBinding,
+    ),
+    SharedElementView(
+        TerminalStructuralValue,
+        crate::storage::element_views::ElementView,
+    ),
 }
 
 impl TerminalExecution<'_> {
@@ -1695,22 +2872,118 @@ impl TerminalExecution<'_> {
     /// have packed backing or carry an element view from an earlier borrow.
     /// Let ordinary binding capture that storage and its loan coordinates.
     #[inline]
-    fn fast_borrowed_value(
+    fn fast_borrowed_binding(
         &self,
         place: PlaceId,
         expected_type: StructuralTypeId,
-    ) -> Option<&TerminalStructuralValue> {
+        kind: BorrowedParamKind,
+    ) -> Option<FastBorrowedValue> {
         let value = self.structural_values.get(&place)?;
         if value.structural_type != expected_type
             || !value.qualifications.is_empty()
             || !value.projected_qualifications.is_empty()
             || self.aggregate_argument_backings.contains_key(&place)
             || self.scalar_array_values.backing(&place).is_some()
-            || self.element_view_values.contains_key(&place)
         {
             return None;
         }
-        Some(value)
+        if kind.is_owned() {
+            if !value.path.is_empty()
+                || crate::engine::custody::place_is_claimed(&self.live_claims, place)
+            {
+                return None;
+            }
+            let range =
+                crate::engine::custody::frontier_place_range(&self.live_affine_frontier, place);
+            if kind.is_affine_owned() {
+                if range.len() != 1 {
+                    return None;
+                }
+                let entry = &self.live_affine_frontier.as_slice()[range.start];
+                if !entry.path.is_empty() || entry.structural_type != expected_type {
+                    return None;
+                }
+            } else if !range.is_empty() {
+                return None;
+            }
+        }
+        match kind {
+            BorrowedParamKind::Plain | BorrowedParamKind::OwnedPlain { .. } => {
+                if self.element_view_values.contains_key(&place)
+                    || self.byte_sequence_values.contains_key(&place)
+                {
+                    return None;
+                }
+                Some(FastBorrowedValue::Plain(value.clone()))
+            }
+            BorrowedParamKind::SharedByteSequence | BorrowedParamKind::OwnedByteSequence { .. } => {
+                if self.element_view_values.contains_key(&place) {
+                    return None;
+                }
+                let crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(bytes) =
+                    self.byte_sequence_values.get(&place)?
+                else {
+                    return None;
+                };
+                if !bytes.matches_descriptor_home(value) {
+                    return None;
+                }
+                Some(FastBorrowedValue::SharedByteSequence(
+                    value.clone(),
+                    crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                        bytes.clone(),
+                    ),
+                ))
+            }
+            BorrowedParamKind::SharedElementView | BorrowedParamKind::OwnedElementView { .. } => {
+                if self.byte_sequence_values.contains_key(&place) {
+                    return None;
+                }
+                let view = self.element_view_values.get(&place)?;
+                if view.access() != StructuralAccess::SharedBorrow
+                    || !view.matches_descriptor_home(value)
+                {
+                    return None;
+                }
+                if let BorrowedParamKind::OwnedElementView { is_affine } = kind {
+                    let expected_mult = if is_affine {
+                        StructuralMultiplicity::Affine
+                    } else {
+                        StructuralMultiplicity::Unrestricted
+                    };
+                    let decl = self.structural_types().get(&expected_type)?;
+                    if view.owned_multiplicity(decl) != Some(expected_mult) {
+                        return None;
+                    }
+                }
+                Some(FastBorrowedValue::SharedElementView(
+                    value.clone(),
+                    view.clone(),
+                ))
+            }
+        }
+    }
+
+    #[inline]
+    fn install_fast_borrowed(
+        &mut self,
+        param_place: PlaceId,
+        binding: FastBorrowedValue,
+    ) -> Result<(), TerminalInterpretError> {
+        match binding {
+            FastBorrowedValue::Plain(value) => {
+                self.structural_values.insert(param_place, value)?;
+            }
+            FastBorrowedValue::SharedByteSequence(value, bytes) => {
+                self.structural_values.insert(param_place, value)?;
+                self.byte_sequence_values.insert(param_place, bytes)?;
+            }
+            FastBorrowedValue::SharedElementView(value, view) => {
+                self.structural_values.insert(param_place, value)?;
+                self.element_view_values.insert(param_place, view)?;
+            }
+        }
+        Ok(())
     }
 
     /// Execute a pre-compiled fast-path operation. Returns `Ok(Some(flow))` if
@@ -2063,10 +3336,11 @@ impl TerminalExecution<'_> {
                 self.next_operation = 0;
                 Ok(Some(OperationFlow::Redispatch))
             }
-            CompiledOp::FastBorrowedUnitCall {
+            CompiledOp::FastBorrowedCall {
                 callee_idx,
                 scalar_args,
                 structural_args,
+                dst,
             } => {
                 if self.account.is_some()
                     || self.call_observations.is_some()
@@ -2086,27 +3360,30 @@ impl TerminalExecution<'_> {
                 {
                     return Ok(None);
                 }
-                let mut inline_structural: [Option<TerminalStructuralValue>; 4] =
-                    [const { None }; 4];
+                let mut inline_structural: [Option<FastBorrowedValue>; 4] = [const { None }; 4];
                 let mut overflow_structural = Vec::new();
                 if structural_args.len() <= 4 {
-                    for (slot_out, &(arg_place, expected_ty)) in inline_structural
+                    for (slot_out, &(arg_place, expected_ty, kind)) in inline_structural
                         [..structural_args.len()]
                         .iter_mut()
                         .zip(structural_args.iter())
                     {
-                        let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
+                        let Some(binding) =
+                            self.fast_borrowed_binding(arg_place, expected_ty, kind)
+                        else {
                             return Ok(None);
                         };
-                        *slot_out = Some(value.clone());
+                        *slot_out = Some(binding);
                     }
                 } else {
                     overflow_structural.reserve(structural_args.len());
-                    for &(arg_place, expected_ty) in structural_args.iter() {
-                        let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
+                    for &(arg_place, expected_ty, kind) in structural_args.iter() {
+                        let Some(binding) =
+                            self.fast_borrowed_binding(arg_place, expected_ty, kind)
+                        else {
                             return Ok(None);
                         };
-                        overflow_structural.push(value.clone());
+                        overflow_structural.push(binding);
                     }
                 }
                 let mut staged_scalars: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
@@ -2135,26 +3412,96 @@ impl TerminalExecution<'_> {
                         };
                         if val.scalar_type() != expected_ty {
                             return Ok(None);
-                        }
+                        };
                         overflow_scalars.push(val.clone());
                     }
                 }
-                self.suspend_with(SuspendedCallResult::Unit, Vec::new())?;
+                let call_result = match dst {
+                    FastCallDestination::Unit => SuspendedCallResult::Unit,
+                    FastCallDestination::Scalar { id, .. } => SuspendedCallResult::Scalar(*id),
+                    FastCallDestination::Structural(result) => {
+                        if self.structural_values.contains_key(&result.place)
+                            || self.scalar_array_values.contains_key(&result.place)
+                            || self.byte_sequence_values.contains_key(&result.place)
+                            || self.element_view_values.contains_key(&result.place)
+                            || !crate::engine::custody::frontier_place_range(
+                                &self.live_affine_frontier,
+                                result.place,
+                            )
+                            .is_empty()
+                            || self.may_have_descriptor_cells()
+                        {
+                            return Ok(None);
+                        }
+                        SuspendedCallResult::Structural {
+                            result: (**result).clone(),
+                            opened_owner: None,
+                            claim_origin: crate::engine::execution::ResultClaimOrigin::CalleeReturn,
+                            expected_reference_backings: Default::default(),
+                            preserved_projected_qualifications: Vec::new(),
+                            profile_completion: None,
+                        }
+                    }
+                };
+                // Retire affine owned sources from the caller before suspending.
+                for &(arg_place, _, kind) in structural_args.iter() {
+                    if kind.is_affine_owned() {
+                        self.structural_values.remove(&arg_place);
+                        let range = crate::engine::custody::frontier_place_range(
+                            &self.live_affine_frontier,
+                            arg_place,
+                        );
+                        if range.len() == 1 {
+                            self.live_affine_frontier.remove_range(range);
+                        }
+                        match kind {
+                            BorrowedParamKind::OwnedByteSequence { .. } => {
+                                self.byte_sequence_values.remove(&arg_place);
+                            }
+                            BorrowedParamKind::OwnedElementView { .. } => {
+                                self.element_view_values.remove(&arg_place);
+                            }
+                            BorrowedParamKind::Plain
+                            | BorrowedParamKind::SharedByteSequence
+                            | BorrowedParamKind::SharedElementView
+                            | BorrowedParamKind::OwnedPlain { .. } => {}
+                        }
+                    }
+                }
+                self.suspend_with(call_result, Vec::new())?;
                 if structural_args.len() <= 4 {
-                    for (&(param_place, _), slot_in) in callee
+                    for (&(param_place, param_ty, kind), slot_in) in callee
                         .structural_params
                         .iter()
                         .zip(inline_structural[..structural_args.len()].iter_mut())
                     {
-                        if let Some(value) = slot_in.take() {
-                            self.structural_values.insert(param_place, value)?;
+                        if let Some(binding) = slot_in.take() {
+                            self.install_fast_borrowed(param_place, binding)?;
+                            if kind.is_affine_owned() {
+                                self.live_affine_frontier.insert(
+                                    terminal_psi::StructuralAffineDiscard {
+                                        place: param_place,
+                                        path: Vec::new(),
+                                        structural_type: param_ty,
+                                    },
+                                );
+                            }
                         }
                     }
                 } else {
-                    for (&(param_place, _), value) in
+                    for (&(param_place, param_ty, kind), binding) in
                         callee.structural_params.iter().zip(overflow_structural)
                     {
-                        self.structural_values.insert(param_place, value)?;
+                        self.install_fast_borrowed(param_place, binding)?;
+                        if kind.is_affine_owned() {
+                            self.live_affine_frontier.insert(
+                                terminal_psi::StructuralAffineDiscard {
+                                    place: param_place,
+                                    path: Vec::new(),
+                                    structural_type: param_ty,
+                                },
+                            );
+                        }
                     }
                 }
                 if scalar_args.len() <= 8 {
@@ -2177,6 +3524,856 @@ impl TerminalExecution<'_> {
                 self.current = callee.entry_block_id;
                 self.next_operation = 0;
                 Ok(Some(OperationFlow::Redispatch))
+            }
+            CompiledOp::FastEstablishScalarRecord {
+                place,
+                structural_type,
+                is_affine,
+                fields,
+            } => {
+                if self.structural_values.contains_key(place)
+                    || self.scalar_array_values.contains_key(place)
+                    || (*is_affine
+                        && !crate::engine::custody::frontier_place_range(
+                            &self.live_affine_frontier,
+                            *place,
+                        )
+                        .is_empty())
+                {
+                    return Ok(None);
+                }
+                let mut inline_vals: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
+                let mut overflow_vals = Vec::new();
+                if fields.len() <= 8 {
+                    for (slot_out, &(_, value_slot, expected_ty)) in
+                        inline_vals[..fields.len()].iter_mut().zip(fields.iter())
+                    {
+                        let Some(val) = self.values.get_dense(value_slot) else {
+                            return Ok(None);
+                        };
+                        if val.scalar_type() != expected_ty || !terminal_scalar_belongs_to_type(val)
+                        {
+                            return Ok(None);
+                        }
+                        *slot_out = Some(val.clone());
+                    }
+                } else {
+                    overflow_vals.reserve(fields.len());
+                    for &(_, value_slot, expected_ty) in fields.iter() {
+                        let Some(val) = self.values.get_dense(value_slot) else {
+                            return Ok(None);
+                        };
+                        if val.scalar_type() != expected_ty || !terminal_scalar_belongs_to_type(val)
+                        {
+                            return Ok(None);
+                        };
+                        overflow_vals.push(val.clone());
+                    }
+                }
+                if self.account.is_some() {
+                    // Accounted runs must preserve transactional rollback if cell
+                    // reservation fails mid-record; delegate to the staging path.
+                    return Ok(None);
+                }
+                let identity = self.local_structural_identities.allocate()?;
+                let value = TerminalStructuralValue::minted(identity, *structural_type, Vec::new());
+                let root = StructuralRuntimePlace::from(&value);
+                if fields.len() <= 8 {
+                    for (&(field_id, _, _), slot_in) in
+                        fields.iter().zip(inline_vals[..fields.len()].iter_mut())
+                    {
+                        if let Some(val) = slot_in.take() {
+                            self.structural_scalar_fields.insert(
+                                StructuralScalarRuntimeField::member(root.clone(), field_id),
+                                val,
+                            )?;
+                        }
+                    }
+                } else {
+                    for (&(field_id, _, _), val) in fields.iter().zip(overflow_vals) {
+                        self.structural_scalar_fields.insert(
+                            StructuralScalarRuntimeField::member(root.clone(), field_id),
+                            val,
+                        )?;
+                    }
+                }
+                self.structural_values.insert(*place, value)?;
+                if *is_affine {
+                    self.live_affine_frontier
+                        .insert(terminal_psi::StructuralAffineDiscard {
+                            place: *place,
+                            path: Vec::new(),
+                            structural_type: *structural_type,
+                        });
+                }
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastSharedDescriptorCopy {
+                source,
+                expected_source_type,
+                field,
+                result_place,
+                result_type,
+                is_affine,
+                kind,
+            } => {
+                if self.account.is_some()
+                    || self.structural_values.contains_key(result_place)
+                    || !crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *result_place,
+                    )
+                    .is_empty()
+                {
+                    return Ok(None);
+                }
+                let Some(source_val) = self.structural_values.get(source) else {
+                    return Ok(None);
+                };
+                if source_val.structural_type != *expected_source_type
+                    || !source_val.qualifications.is_empty()
+                    || !source_val.projected_qualifications.is_empty()
+                    || !source_val.path.is_empty()
+                {
+                    return Ok(None);
+                }
+                match kind {
+                    FastDescriptorKind::ByteSequence => {
+                        if self.byte_sequence_values.contains_key(result_place) {
+                            return Ok(None);
+                        }
+                        let copied_bytes = if let Some(field_id) = field {
+                            let field_place = StructuralRuntimePlace {
+                                opaque_identity: source_val.opaque_identity,
+                                path: vec![StructuralPathSegment::Field(*field_id)],
+                            };
+                            let Some(
+                                crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                                    bytes,
+                                ),
+                            ) = self.structural_byte_descriptors.get(&field_place)
+                            else {
+                                return Ok(None);
+                            };
+                            bytes.clone()
+                        } else {
+                            let Some(
+                                crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                                    bytes,
+                                ),
+                            ) = self.byte_sequence_values.get(source)
+                            else {
+                                return Ok(None);
+                            };
+                            if !bytes.matches_descriptor_home(source_val) {
+                                return Ok(None);
+                            }
+                            bytes.clone()
+                        };
+                        let identity = self.local_structural_identities.allocate()?;
+                        let copied =
+                            TerminalStructuralValue::minted(identity, *result_type, Vec::new());
+                        self.byte_sequence_values.insert(
+                            *result_place,
+                            crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                                copied_bytes.with_descriptor_home(copied.clone()),
+                            ),
+                        )?;
+                        self.structural_values.insert(*result_place, copied)?;
+                    }
+                    FastDescriptorKind::ElementView => {
+                        if self.element_view_values.contains_key(result_place) {
+                            return Ok(None);
+                        }
+                        let copied_view = if let Some(field_id) = field {
+                            let field_place = StructuralRuntimePlace {
+                                opaque_identity: source_val.opaque_identity,
+                                path: vec![StructuralPathSegment::Field(*field_id)],
+                            };
+                            let Some(view) = self.structural_element_view_fields.get(&field_place)
+                            else {
+                                return Ok(None);
+                            };
+                            if view.access() != StructuralAccess::SharedBorrow {
+                                return Ok(None);
+                            }
+                            view.clone()
+                        } else {
+                            let Some(view) = self.element_view_values.get(source) else {
+                                return Ok(None);
+                            };
+                            if view.access() != StructuralAccess::SharedBorrow
+                                || !view.matches_descriptor_home(source_val)
+                            {
+                                return Ok(None);
+                            }
+                            view.clone()
+                        };
+                        let identity = self.local_structural_identities.allocate()?;
+                        let copied =
+                            TerminalStructuralValue::minted(identity, *result_type, Vec::new());
+                        self.element_view_values.insert(
+                            *result_place,
+                            copied_view.with_descriptor_home(copied.clone()),
+                        )?;
+                        self.structural_values.insert(*result_place, copied)?;
+                    }
+                }
+                if *is_affine {
+                    self.live_affine_frontier
+                        .insert(terminal_psi::StructuralAffineDiscard {
+                            place: *result_place,
+                            path: Vec::new(),
+                            structural_type: *result_type,
+                        });
+                }
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastCopyScalarRecord {
+                source,
+                expected_source_type,
+                parent_field,
+                result_place,
+                result_type,
+                is_affine,
+                fields,
+            } => {
+                if self.account.is_some()
+                    || self.may_have_descriptor_cells()
+                    || !self.original_storage_roots.is_empty()
+                    || !self.structural_primitive_entry_places.is_empty()
+                    || !self.borrowed_entry_storage.is_empty()
+                    || !self.provider_storage.descriptors.is_empty()
+                    || !self.structural_host_atoms.is_empty()
+                    || !self.package_owner_storage.is_empty()
+                    || !self.component_byte_arrays.is_empty()
+                    || !self.component_lent_host_atoms.is_empty()
+                    || !self.access_view_occurrences.is_empty()
+                    || !self.aggregate_argument_backings.is_empty()
+                    || !self.structural_byte_descriptors.is_empty()
+                    || self.structural_values.contains_key(result_place)
+                    || self.scalar_array_values.contains_key(result_place)
+                    || !crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *result_place,
+                    )
+                    .is_empty()
+                {
+                    return Ok(None);
+                }
+                let Some(source_val) = self.structural_values.get(source) else {
+                    return Ok(None);
+                };
+                if source_val.structural_type != *expected_source_type
+                    || !source_val.qualifications.is_empty()
+                    || !source_val.projected_qualifications.is_empty()
+                    || !source_val.path.is_empty()
+                {
+                    return Ok(None);
+                }
+                let source_root = match parent_field {
+                    None => StructuralRuntimePlace::from(source_val),
+                    Some(field_id) => StructuralRuntimePlace {
+                        opaque_identity: source_val.opaque_identity,
+                        path: vec![StructuralPathSegment::Field(*field_id)],
+                    },
+                };
+                let mut inline_vals: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
+                let mut overflow_vals = Vec::new();
+                if fields.len() <= 8 {
+                    for (slot_out, &field_id) in
+                        inline_vals[..fields.len()].iter_mut().zip(fields.iter())
+                    {
+                        let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) = self
+                            .structural_scalar_fields
+                            .get(&StructuralScalarRuntimeField::member(
+                                source_root.clone(),
+                                field_id,
+                            ))
+                        else {
+                            return Ok(None);
+                        };
+                        *slot_out = Some(val.clone());
+                    }
+                } else {
+                    overflow_vals.reserve(fields.len());
+                    for &field_id in fields.iter() {
+                        let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) = self
+                            .structural_scalar_fields
+                            .get(&StructuralScalarRuntimeField::member(
+                                source_root.clone(),
+                                field_id,
+                            ))
+                        else {
+                            return Ok(None);
+                        };
+                        overflow_vals.push(val.clone());
+                    }
+                }
+                let identity = self.local_structural_identities.allocate()?;
+                let copied = TerminalStructuralValue::minted(identity, *result_type, Vec::new());
+                let dest_root = StructuralRuntimePlace::from(&copied);
+                if fields.len() <= 8 {
+                    for (&field_id, slot_in) in
+                        fields.iter().zip(inline_vals[..fields.len()].iter_mut())
+                    {
+                        if let Some(val) = slot_in.take() {
+                            self.structural_scalar_fields.insert(
+                                StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
+                                val,
+                            )?;
+                        }
+                    }
+                } else {
+                    for (&field_id, val) in fields.iter().zip(overflow_vals) {
+                        self.structural_scalar_fields.insert(
+                            StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
+                            val,
+                        )?;
+                    }
+                }
+                self.structural_values.insert(*result_place, copied)?;
+                if *is_affine {
+                    self.live_affine_frontier
+                        .insert(terminal_psi::StructuralAffineDiscard {
+                            place: *result_place,
+                            path: Vec::new(),
+                            structural_type: *result_type,
+                        });
+                }
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastStoreScalarRecord {
+                destination,
+                expected_destination_type,
+                parent_field,
+                source,
+                expected_source_type,
+                is_vacant,
+                destination_is_affine,
+                source_is_affine,
+                fields,
+            } => {
+                if self.account.is_some()
+                    || !self.live_claims.is_empty()
+                    || !self.linear_homes.is_empty()
+                    || self.may_have_descriptor_cells()
+                    || !self.original_storage_roots.is_empty()
+                    || !self.structural_primitive_entry_places.is_empty()
+                    || !self.borrowed_entry_storage.is_empty()
+                    || !self.provider_storage.descriptors.is_empty()
+                    || !self.structural_host_atoms.is_empty()
+                    || !self.package_owner_storage.is_empty()
+                    || !self.component_byte_arrays.is_empty()
+                    || !self.component_lent_host_atoms.is_empty()
+                    || !self.access_view_occurrences.is_empty()
+                    || !self.aggregate_argument_backings.is_empty()
+                    || !self.structural_byte_descriptors.is_empty()
+                    || self.scalar_array_values.contains_key(destination)
+                    || self.scalar_array_values.contains_key(source)
+                    || self.byte_sequence_values.contains_key(destination)
+                    || self.byte_sequence_values.contains_key(source)
+                    || self.element_view_values.contains_key(destination)
+                    || self.element_view_values.contains_key(source)
+                {
+                    return Ok(None);
+                }
+                let Some(source_val) = self.structural_values.get(source) else {
+                    return Ok(None);
+                };
+                if source_val.structural_type != *expected_source_type
+                    || !source_val.qualifications.is_empty()
+                    || !source_val.projected_qualifications.is_empty()
+                    || !source_val.path.is_empty()
+                {
+                    return Ok(None);
+                }
+                let source_frontier_idx = if *source_is_affine {
+                    let range = crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *source,
+                    );
+                    if range.len() != 1 {
+                        return Ok(None);
+                    }
+                    let entry = &self.live_affine_frontier.as_slice()[range.start];
+                    if !entry.path.is_empty() || entry.structural_type != *expected_source_type {
+                        return Ok(None);
+                    }
+                    Some(range.start)
+                } else {
+                    None
+                };
+                let existing_dest = self.structural_values.get(destination);
+                let needs_materialize = match (existing_dest, *is_vacant, parent_field) {
+                    (Some(dest_val), _, _) => {
+                        if dest_val.structural_type != *expected_destination_type
+                            || !dest_val.qualifications.is_empty()
+                            || !dest_val.projected_qualifications.is_empty()
+                            || !dest_val.path.is_empty()
+                        {
+                            return Ok(None);
+                        }
+                        if *is_vacant {
+                            // Vacant store into a live home must not already have a live
+                            // frontier entry for the destination's target path.
+                            let range = crate::engine::custody::frontier_place_range(
+                                &self.live_affine_frontier,
+                                *destination,
+                            );
+                            if !range.is_empty() {
+                                return Ok(None);
+                            }
+                        }
+                        false
+                    }
+                    (None, true, None) => {
+                        if !crate::engine::custody::frontier_place_range(
+                            &self.live_affine_frontier,
+                            *destination,
+                        )
+                        .is_empty()
+                        {
+                            return Ok(None);
+                        }
+                        true
+                    }
+                    (None, false, _) | (None, true, Some(_)) => return Ok(None),
+                };
+                let source_root = StructuralRuntimePlace::from(source_val);
+                let mut inline_vals: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
+                let mut overflow_vals = Vec::new();
+                if fields.len() <= 8 {
+                    for (slot_out, &field_id) in
+                        inline_vals[..fields.len()].iter_mut().zip(fields.iter())
+                    {
+                        let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) = self
+                            .structural_scalar_fields
+                            .get(&StructuralScalarRuntimeField::member(
+                                source_root.clone(),
+                                field_id,
+                            ))
+                        else {
+                            return Ok(None);
+                        };
+                        *slot_out = Some(val.clone());
+                    }
+                } else {
+                    overflow_vals.reserve(fields.len());
+                    for &field_id in fields.iter() {
+                        let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) = self
+                            .structural_scalar_fields
+                            .get(&StructuralScalarRuntimeField::member(
+                                source_root.clone(),
+                                field_id,
+                            ))
+                        else {
+                            return Ok(None);
+                        };
+                        overflow_vals.push(val.clone());
+                    }
+                }
+                let dest_identity = if needs_materialize {
+                    let id = self.local_structural_identities.allocate()?;
+                    let minted =
+                        TerminalStructuralValue::minted(id, *expected_destination_type, Vec::new());
+                    self.structural_values.insert(*destination, minted)?;
+                    if *destination_is_affine {
+                        self.live_affine_frontier
+                            .insert(terminal_psi::StructuralAffineDiscard {
+                                place: *destination,
+                                path: Vec::new(),
+                                structural_type: *expected_destination_type,
+                            });
+                    }
+                    id
+                } else {
+                    self.structural_values
+                        .get(destination)
+                        .expect("validated live destination")
+                        .opaque_identity
+                };
+                let dest_root = match parent_field {
+                    None => StructuralRuntimePlace {
+                        opaque_identity: dest_identity,
+                        path: Vec::new(),
+                    },
+                    Some(field_id) => StructuralRuntimePlace {
+                        opaque_identity: dest_identity,
+                        path: vec![StructuralPathSegment::Field(*field_id)],
+                    },
+                };
+                if fields.len() <= 8 {
+                    for (&field_id, slot_in) in
+                        fields.iter().zip(inline_vals[..fields.len()].iter_mut())
+                    {
+                        if let Some(val) = slot_in.take() {
+                            self.structural_scalar_fields.insert(
+                                StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
+                                val,
+                            )?;
+                        }
+                    }
+                } else {
+                    for (&field_id, val) in fields.iter().zip(overflow_vals) {
+                        self.structural_scalar_fields.insert(
+                            StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
+                            val,
+                        )?;
+                    }
+                }
+                if let Some(index) = source_frontier_idx {
+                    self.live_affine_frontier.remove_range(index..index + 1);
+                    self.structural_values.remove(source);
+                }
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastByteSequenceSubslice {
+                source,
+                expected_source_type,
+                start_slot,
+                end_slot,
+                length_slot,
+                result_place,
+                result_type,
+                is_affine,
+            } => {
+                if self.account.is_some()
+                    || crate::engine::custody::place_is_claimed(&self.live_claims, *source)
+                    || crate::engine::custody::place_is_claimed(&self.live_claims, *result_place)
+                    || !crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *result_place,
+                    )
+                    .is_empty()
+                    || self.structural_values.contains_key(result_place)
+                    || self.byte_sequence_values.contains_key(result_place)
+                {
+                    return Ok(None);
+                }
+                let Some(TerminalScalarValue::Integer {
+                    scalar_type: start_ty,
+                    value: IntegerValue::Unsigned(start_u128),
+                }) = self.values.get_dense(*start_slot)
+                else {
+                    return Ok(None);
+                };
+                let Some(TerminalScalarValue::Integer {
+                    scalar_type: end_ty,
+                    value: IntegerValue::Unsigned(end_u128),
+                }) = self.values.get_dense(*end_slot)
+                else {
+                    return Ok(None);
+                };
+                let Some(TerminalScalarValue::Integer {
+                    scalar_type: len_ty,
+                    value: IntegerValue::Unsigned(len_u128),
+                }) = self.values.get_dense(*length_slot)
+                else {
+                    return Ok(None);
+                };
+                if start_ty.bits() != Some(64)
+                    || end_ty.bits() != Some(64)
+                    || len_ty.bits() != Some(64)
+                    || start_ty.sign() != IntegerSign::Unsigned
+                    || end_ty.sign() != IntegerSign::Unsigned
+                    || len_ty.sign() != IntegerSign::Unsigned
+                {
+                    return Ok(None);
+                }
+                let (Ok(start), Ok(end), Ok(length)) = (
+                    usize::try_from(*start_u128),
+                    usize::try_from(*end_u128),
+                    usize::try_from(*len_u128),
+                ) else {
+                    return Ok(None);
+                };
+                let Some(source_val) = self.structural_values.get(source) else {
+                    return Ok(None);
+                };
+                if source_val.structural_type != *expected_source_type
+                    || !source_val.path.is_empty()
+                {
+                    return Ok(None);
+                }
+                let Some(crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                    bytes,
+                )) = self.byte_sequence_values.get(source)
+                else {
+                    return Ok(None);
+                };
+                if !bytes.matches_descriptor_home(source_val)
+                    || bytes.len() != length
+                    || start > end
+                    || end > length
+                {
+                    return Ok(None);
+                }
+                let Some(narrowed) = bytes.subslice(start, end) else {
+                    return Ok(None);
+                };
+                let identity = self.local_structural_identities.allocate()?;
+                let destination =
+                    TerminalStructuralValue::minted(identity, *result_type, Vec::new());
+                self.byte_sequence_values.insert(
+                    *result_place,
+                    crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                        narrowed.with_descriptor_home(destination.clone()),
+                    ),
+                )?;
+                self.structural_values.insert(*result_place, destination)?;
+                if *is_affine {
+                    self.live_affine_frontier
+                        .insert(terminal_psi::StructuralAffineDiscard {
+                            place: *result_place,
+                            path: Vec::new(),
+                            structural_type: *result_type,
+                        });
+                }
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastEstablishStructuralLocal {
+                place,
+                structural_type,
+                is_affine,
+            } => {
+                if self.account.is_some() || self.result_place_in_use(*place) {
+                    return Ok(None);
+                }
+                let identity = self.local_structural_identities.allocate()?;
+                let home = TerminalStructuralValue::minted(identity, *structural_type, Vec::new());
+                self.structural_values.insert(*place, home)?;
+                if *is_affine {
+                    self.live_affine_frontier
+                        .insert(terminal_psi::StructuralAffineDiscard {
+                            place: *place,
+                            path: Vec::new(),
+                            structural_type: *structural_type,
+                        });
+                }
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastReleaseDescriptor {
+                source,
+                expected_type,
+                kind,
+                owns_unrestricted,
+                records_retired_home,
+            } => {
+                if self.may_have_descriptor_cells() || *records_retired_home {
+                    return Ok(None);
+                }
+                let Some(owner) = self.structural_values.get(source) else {
+                    return Ok(None);
+                };
+                if owner.structural_type != *expected_type || !owner.path.is_empty() {
+                    return Ok(None);
+                }
+                match kind {
+                    FastDescriptorKind::ByteSequence => {
+                        let Some(
+                            crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                                bytes,
+                            ),
+                        ) = self.byte_sequence_values.get(source)
+                        else {
+                            return Ok(None);
+                        };
+                        if !bytes.matches_descriptor_home(owner) {
+                            return Ok(None);
+                        }
+                    }
+                    FastDescriptorKind::ElementView => {
+                        let Some(view) = self.element_view_values.get(source) else {
+                            return Ok(None);
+                        };
+                        if !view.matches_descriptor_home(owner) {
+                            return Ok(None);
+                        }
+                    }
+                }
+                let range = crate::engine::custody::frontier_place_range(
+                    &self.live_affine_frontier,
+                    *source,
+                );
+                let remove_frontier_index = match range.len() {
+                    0 => {
+                        if !*owns_unrestricted {
+                            return Ok(None);
+                        }
+                        None
+                    }
+                    1 => {
+                        let entry = &self.live_affine_frontier.as_slice()[range.start];
+                        if !entry.path.is_empty() || entry.structural_type != *expected_type {
+                            return Ok(None);
+                        }
+                        Some(range.start)
+                    }
+                    2.. => return Ok(None),
+                };
+                if let Some(index) = remove_frontier_index {
+                    self.live_affine_frontier.remove_range(index..index + 1);
+                }
+                self.structural_values.remove(source);
+                match kind {
+                    FastDescriptorKind::ByteSequence => {
+                        self.byte_sequence_values.remove(source);
+                    }
+                    FastDescriptorKind::ElementView => {
+                        self.element_view_values.remove(source);
+                    }
+                }
+                self.aggregate_argument_backings.remove(source);
+                self.primitive_loan_values.remove(source);
+                self.mark_retired_storage_dirty_if_needed();
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastByteSequenceLength {
+                dst,
+                source,
+                expected_type,
+            } => {
+                let Some(selected) = self.structural_values.get(source) else {
+                    return Ok(None);
+                };
+                if selected.structural_type != *expected_type {
+                    return Ok(None);
+                }
+                let length = match self.byte_sequence_values.get(source) {
+                    Some(
+                        crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                            bytes,
+                        ),
+                    ) if bytes.matches_descriptor_home(selected) => bytes.len(),
+                    Some(
+                        crate::storage::byte_sequences::binding::ByteSequenceBinding::Representation(
+                            view,
+                        ),
+                    ) if view.matches_descriptor_home(selected) => view.len(),
+                    None
+                    | Some(
+                        crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(_)
+                        | crate::storage::byte_sequences::binding::ByteSequenceBinding::Representation(_)
+                        | crate::storage::byte_sequences::binding::ByteSequenceBinding::MutableArray { .. }
+                        | crate::storage::byte_sequences::binding::ByteSequenceBinding::MutableField { .. }
+                        | crate::storage::byte_sequences::binding::ByteSequenceBinding::MutableOwner { .. },
+                    ) => return Ok(None),
+                };
+                let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+                self.values.set_dense(
+                    *dst,
+                    TerminalScalarValue::Integer {
+                        scalar_type: u64_type,
+                        value: IntegerValue::Unsigned(length as u128),
+                    },
+                )?;
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastByteSequenceRead {
+                dst,
+                source,
+                expected_type,
+                index_slot,
+                length_slot,
+                result_int_type,
+                width,
+            } => {
+                let Some(selected) = self.structural_values.get(source) else {
+                    return Ok(None);
+                };
+                if selected.structural_type != *expected_type {
+                    return Ok(None);
+                }
+                let Some(crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                    bytes,
+                )) = self.byte_sequence_values.get(source)
+                else {
+                    return Ok(None);
+                };
+                if !bytes.matches_descriptor_home(selected) {
+                    return Ok(None);
+                }
+                let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+                let (
+                    Some(TerminalScalarValue::Integer {
+                        scalar_type: index_ty,
+                        value: IntegerValue::Unsigned(raw_index),
+                    }),
+                    Some(TerminalScalarValue::Integer {
+                        scalar_type: length_ty,
+                        value: IntegerValue::Unsigned(raw_length),
+                    }),
+                ) = (
+                    self.values.get_dense(*index_slot),
+                    self.values.get_dense(*length_slot),
+                )
+                else {
+                    return Ok(None);
+                };
+                if *index_ty != u64_type || *length_ty != u64_type {
+                    return Ok(None);
+                }
+                let slice = bytes.bytes();
+                let Ok(start) = usize::try_from(*raw_index) else {
+                    return Ok(None);
+                };
+                let width_usize = usize::from(*width);
+                if *raw_length != slice.len() as u128
+                    || start > slice.len()
+                    || width_usize > slice.len() - start
+                {
+                    return Ok(None);
+                }
+                let assembled: u64 = match *width {
+                    1 => u64::from(slice[start]),
+                    4 => u64::from(u32::from_le_bytes(
+                        slice[start..start + 4]
+                            .try_into()
+                            .expect("checked 4-byte window"),
+                    )),
+                    8 => u64::from_le_bytes(
+                        slice[start..start + 8]
+                            .try_into()
+                            .expect("checked 8-byte window"),
+                    ),
+                    _ => return Ok(None),
+                };
+                self.values.set_dense(
+                    *dst,
+                    TerminalScalarValue::Integer {
+                        scalar_type: *result_int_type,
+                        value: IntegerValue::Unsigned(u128::from(assembled)),
+                    },
+                )?;
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::FastElementViewLength {
+                dst,
+                source,
+                expected_type,
+            } => {
+                let Some(selected) = self.structural_values.get(source) else {
+                    return Ok(None);
+                };
+                if selected.structural_type != *expected_type {
+                    return Ok(None);
+                }
+                let Some(view) = self.element_view_values.get(source) else {
+                    return Ok(None);
+                };
+                if !view.matches_descriptor_home(selected) {
+                    return Ok(None);
+                }
+                let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+                self.values.set_dense(
+                    *dst,
+                    TerminalScalarValue::Integer {
+                        scalar_type: u64_type,
+                        value: IntegerValue::Unsigned(view.len() as u128),
+                    },
+                )?;
+                Ok(Some(OperationFlow::Advance))
             }
             CompiledOp::FastRecordFieldRead {
                 dst,
@@ -2306,11 +4503,14 @@ impl TerminalExecution<'_> {
                 array_len,
                 scalar_type,
             } => {
+                let is_u8 = scalar_type.as_integer().is_some_and(|int_ty| {
+                    int_ty.sign() == IntegerSign::Unsigned && int_ty.bits() == Some(8)
+                });
                 if !self.aggregate_argument_backings.is_empty()
                     || !self.reference_referents.is_empty()
                     || !self.package_owner_storage.is_empty()
-                    || !self.structural_byte_storage.is_empty()
-                    || !self.element_view_values.is_empty()
+                    || (is_u8 && !self.structural_byte_storage.is_empty())
+                    || self.element_view_values.contains_key(source)
                     || !self.original_storage_roots.is_empty()
                 {
                     return Ok(None);
@@ -2401,11 +4601,14 @@ impl TerminalExecution<'_> {
                 array_len,
                 scalar_type,
             } => {
+                let is_u8 = scalar_type.as_integer().is_some_and(|int_ty| {
+                    int_ty.sign() == IntegerSign::Unsigned && int_ty.bits() == Some(8)
+                });
                 if !self.aggregate_argument_backings.is_empty()
                     || !self.reference_referents.is_empty()
                     || !self.package_owner_storage.is_empty()
-                    || !self.structural_byte_storage.is_empty()
-                    || !self.element_view_values.is_empty()
+                    || (is_u8 && !self.structural_byte_storage.is_empty())
+                    || self.element_view_values.contains_key(destination)
                     || !self.original_storage_roots.is_empty()
                     || !self.component_lent_host_atoms.is_empty()
                     || !self.structural_host_atoms.is_empty()
@@ -2497,73 +4700,373 @@ impl TerminalExecution<'_> {
     /// retiring non-local borrowed structural parameters from non-dominating
     /// blocks).
     #[inline]
+    fn has_live_retire_place(&self, retire_places: &[PlaceId]) -> bool {
+        if retire_places.is_empty() {
+            return false;
+        }
+        if !self.scalar_array_values.is_empty() {
+            return true;
+        }
+        if self.structural_values.is_empty() {
+            return false;
+        }
+        let first_retire = retire_places[0];
+        let last_index = retire_places.len() - 1;
+        let last_retire = retire_places[last_index];
+        if self.structural_values.len() < retire_places.len() {
+            let first_raw = first_retire.get();
+            let is_contiguous = last_retire.get() - first_raw == last_index as u64;
+            for (&place, _) in self
+                .structural_values
+                .as_map()
+                .range(first_retire..=last_retire)
+            {
+                if is_contiguous || place == first_retire || place == last_retire {
+                    return true;
+                }
+                if last_index > 1 {
+                    let offset = (place.get() - first_raw) as usize;
+                    if (offset < last_index && retire_places[offset] == place)
+                        || retire_places[1..last_index].binary_search(&place).is_ok()
+                    {
+                        return true;
+                    }
+                }
+            }
+            false
+        } else {
+            retire_places
+                .iter()
+                .any(|place| self.structural_values.contains_key(place))
+        }
+    }
+
+    #[inline]
+    fn sorted_places_contains(sorted_places: &[PlaceId], target: PlaceId) -> bool {
+        let Some(&first) = sorted_places.first() else {
+            return false;
+        };
+        if target < first {
+            return false;
+        }
+        if target == first {
+            return true;
+        }
+        let last_index = sorted_places.len() - 1;
+        if last_index == 0 {
+            return false;
+        }
+        let last = sorted_places[last_index];
+        if target > last {
+            return false;
+        }
+        if target == last {
+            return true;
+        }
+        if last_index <= 1 {
+            return false;
+        }
+        let first_raw = first.get();
+        if last.get() - first_raw == last_index as u64 {
+            return true;
+        }
+        let offset = (target.get() - first_raw) as usize;
+        (offset < last_index && sorted_places[offset] == target)
+            || sorted_places[1..last_index].binary_search(&target).is_ok()
+    }
+
+    #[inline]
+    fn preflight_fast_cleanups(
+        &self,
+        actions: &[FastCleanupAction],
+        records_retired_homes: bool,
+    ) -> bool {
+        if actions.is_empty() {
+            return true;
+        }
+        if records_retired_homes
+            || self.may_have_descriptor_cells()
+            || !self.linear_homes.is_empty()
+            || !self.scalar_array_values.is_empty()
+            || self.account.is_some()
+        {
+            return false;
+        }
+        // Reject duplicate targets in one fast cleanup batch so each action
+        // validates independently without mutating live tables before charging.
+        if actions.len() > 1 {
+            for (index, left) in actions.iter().enumerate() {
+                let left_place = match left {
+                    FastCleanupAction::DiscardRoot(p) | FastCleanupAction::RetireHome(p) => *p,
+                };
+                for right in &actions[index + 1..] {
+                    let right_place = match right {
+                        FastCleanupAction::DiscardRoot(p) | FastCleanupAction::RetireHome(p) => *p,
+                    };
+                    if left_place == right_place {
+                        return false;
+                    }
+                }
+            }
+        }
+        for action in actions {
+            match action {
+                FastCleanupAction::DiscardRoot(place) => {
+                    if !self.structural_values.contains_key(place)
+                        || crate::engine::custody::place_is_claimed(&self.live_claims, *place)
+                    {
+                        return false;
+                    }
+                    let range = crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *place,
+                    );
+                    if range.len() != 1
+                        || !self.live_affine_frontier.as_slice()[range.start]
+                            .path
+                            .is_empty()
+                    {
+                        return false;
+                    }
+                }
+                FastCleanupAction::RetireHome(place) => {
+                    if !self.structural_values.contains_key(place)
+                        || !crate::engine::custody::frontier_place_range(
+                            &self.live_affine_frontier,
+                            *place,
+                        )
+                        .is_empty()
+                        || crate::engine::custody::place_is_claimed(&self.live_claims, *place)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    #[inline]
+    fn commit_fast_cleanups(&mut self, actions: &[FastCleanupAction]) {
+        if actions.is_empty() {
+            return;
+        }
+        let has_bytes = !self.byte_sequence_values.is_empty();
+        let has_views = !self.element_view_values.is_empty();
+        let has_backings = !self.aggregate_argument_backings.is_empty();
+        let has_loans = !self.primitive_loan_values.is_empty();
+        for action in actions {
+            match action {
+                FastCleanupAction::DiscardRoot(place) => {
+                    self.structural_values.remove(place);
+                    let range = crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *place,
+                    );
+                    if range.len() == 1 {
+                        self.live_affine_frontier.remove_range(range);
+                    }
+                    if has_bytes {
+                        self.byte_sequence_values.remove(place);
+                    }
+                    if has_views {
+                        self.element_view_values.remove(place);
+                    }
+                }
+                FastCleanupAction::RetireHome(place) => {
+                    self.structural_values.remove(place);
+                    if has_bytes {
+                        self.byte_sequence_values.remove(place);
+                    }
+                    if has_views {
+                        self.element_view_values.remove(place);
+                    }
+                    if has_backings {
+                        self.aggregate_argument_backings.remove(place);
+                    }
+                    if has_loans {
+                        self.primitive_loan_values.remove(place);
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
     pub(crate) fn try_execute_fast_edge(
         &mut self,
         edge: &FastEdge,
         terminator: &Terminator,
         meter: &mut dyn terminal_work::ExecutionMeter,
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
-        if self.account.is_some()
-            || !self.live_affine_frontier.is_empty()
-            || !self.live_claims.is_empty()
-        {
+        if !self.linear_homes.is_empty() {
             return Ok(None);
         }
-        if !edge.retire_places.is_empty()
-            && (!self.linear_homes.is_empty()
+        if !self.preflight_fast_cleanups(&edge.cleanup_actions, edge.records_retired_homes) {
+            return Ok(None);
+        }
+        // Check that neither `retire_places` nor `rebind_places` conflicts with
+        // live affine discards or live claims (unrelated affine locals in the
+        // frame stay untouched on the fast edge!).
+        if !self.live_affine_frontier.is_empty() {
+            if !edge.retire_places.is_empty()
+                && self.live_affine_frontier.iter().any(|entry| {
+                    Self::sorted_places_contains(&edge.retire_places, entry.place)
+                        && !edge.cleanup_actions.iter().any(|action| {
+                            matches!(action, FastCleanupAction::DiscardRoot(p) if *p == entry.place)
+                        })
+                        && !edge.rebind_places.iter().any(|&(arg_place, _, _, kind)| {
+                            kind.is_affine_owned() && arg_place == entry.place
+                        })
+                })
+            {
+                return Ok(None);
+            }
+            for &(arg_place, param_place, _, kind) in edge.rebind_places.iter() {
+                let param_is_retired_by_move = kind.is_affine_owned() && arg_place == param_place;
+                let param_is_cleaned = edge.cleanup_actions.iter().any(|action| {
+                    matches!(action, FastCleanupAction::DiscardRoot(p) if *p == param_place)
+                });
+                if !param_is_retired_by_move
+                    && !param_is_cleaned
+                    && !crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        param_place,
+                    )
+                    .is_empty()
+                {
+                    return Ok(None);
+                }
+                match kind {
+                    BorrowedParamKind::Plain
+                    | BorrowedParamKind::OwnedPlain { .. }
+                    | BorrowedParamKind::OwnedByteSequence { .. }
+                    | BorrowedParamKind::OwnedElementView { .. } => {}
+                    BorrowedParamKind::SharedByteSequence => {
+                        if !crate::engine::custody::frontier_place_range(
+                            &self.live_affine_frontier,
+                            arg_place,
+                        )
+                        .is_empty()
+                        {
+                            return Ok(None);
+                        }
+                    }
+                    BorrowedParamKind::SharedElementView => {
+                        let range = crate::engine::custody::frontier_place_range(
+                            &self.live_affine_frontier,
+                            arg_place,
+                        );
+                        if self.live_affine_frontier.as_slice()[range]
+                            .last()
+                            .is_some_and(|entry| !entry.path.is_empty())
+                        {
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+        }
+        if !self.live_claims.is_empty() {
+            if !edge.retire_places.is_empty()
+                && self.live_claims.values().any(|claim| {
+                    claim
+                        .place
+                        .is_some_and(|p| Self::sorted_places_contains(&edge.retire_places, p))
+                })
+            {
+                return Ok(None);
+            }
+            if edge.rebind_places.iter().any(|&(_, param_place, _, _)| {
+                crate::engine::custody::place_is_claimed(&self.live_claims, param_place)
+            }) {
+                return Ok(None);
+            }
+        }
+        let needs_retire = self.has_live_retire_place(&edge.retire_places);
+        if needs_retire
+            && (self.account.is_some()
+                || edge.retire_has_primitive_locals
                 || !self.access_view_occurrences.is_empty()
-                || !self.aggregate_argument_backings.is_empty()
                 || !self.scalar_array_values.is_empty()
-                || !self.byte_sequence_values.is_empty()
+                || !self.aggregate_argument_backings.is_empty()
                 || !self.primitive_loan_values.is_empty()
-                || !self.element_view_values.is_empty()
-                || !self.reference_referents.is_empty()
-                || !self.structural_byte_descriptors.is_empty()
-                || !self.structural_element_view_fields.is_empty())
+                || self.may_have_descriptor_cells())
         {
             return Ok(None);
         }
-        // Validate and stage any borrowed structural rebindings before retiring
-        // non-dominating block parameters (an argument place may itself be in
-        // `edge.retire_places`).
-        let mut single_rebind = None;
-        let mut inline_rebinds: [Option<(PlaceId, TerminalStructuralValue)>; 4] =
-            [const { None }; 4];
+        if !edge.rebind_places.is_empty()
+            && (self.may_have_descriptor_cells()
+                && edge
+                    .rebind_places
+                    .iter()
+                    .any(|&(arg_place, param_place, _, _)| {
+                        arg_place != param_place
+                            && self.structural_values.contains_key(&param_place)
+                    })
+                || (!self.scalar_array_values.is_empty()
+                    && edge.rebind_places.iter().any(|&(_, param_place, _, _)| {
+                        self.scalar_array_values.contains_key(&param_place)
+                    })))
+        {
+            return Ok(None);
+        }
+        let mut single_rebind: Option<(
+            PlaceId,
+            StructuralTypeId,
+            BorrowedParamKind,
+            FastBorrowedValue,
+        )> = None;
+        let mut inline_rebinds: [Option<(
+            PlaceId,
+            StructuralTypeId,
+            BorrowedParamKind,
+            FastBorrowedValue,
+        )>; 4] = [const { None }; 4];
         let mut inline_rebind_count = 0usize;
-        let mut multi_rebind = Vec::new();
+        let mut multi_rebind: Vec<(
+            PlaceId,
+            StructuralTypeId,
+            BorrowedParamKind,
+            FastBorrowedValue,
+        )> = Vec::new();
+        let has_cleanups = !edge.cleanup_actions.is_empty();
+        let has_affine_owned_move = edge
+            .rebind_places
+            .iter()
+            .any(|&(_, _, _, kind)| kind.is_affine_owned());
+        if has_affine_owned_move && self.account.is_some() {
+            return Ok(None);
+        }
         if edge.rebind_places.len() == 1 {
-            let (arg_place, param_place, expected_ty) = edge.rebind_places[0];
-            let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
+            let (arg_place, param_place, expected_ty, kind) = edge.rebind_places[0];
+            let Some(binding) = self.fast_borrowed_binding(arg_place, expected_ty, kind) else {
                 return Ok(None);
             };
-            if arg_place != param_place || !edge.retire_places.is_empty() {
-                single_rebind = Some((param_place, value.clone()));
+            if arg_place != param_place || needs_retire || has_cleanups {
+                single_rebind = Some((param_place, expected_ty, kind, binding));
             }
         } else if edge.rebind_places.len() <= 4 && !edge.rebind_places.is_empty() {
-            for (slot_out, &(arg_place, param_place, expected_ty)) in inline_rebinds
+            for (slot_out, &(arg_place, param_place, expected_ty, kind)) in inline_rebinds
                 [..edge.rebind_places.len()]
                 .iter_mut()
                 .zip(edge.rebind_places.iter())
             {
-                let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
+                let Some(binding) = self.fast_borrowed_binding(arg_place, expected_ty, kind) else {
                     return Ok(None);
                 };
-                *slot_out = Some((param_place, value.clone()));
+                *slot_out = Some((param_place, expected_ty, kind, binding));
             }
             inline_rebind_count = edge.rebind_places.len();
         } else if !edge.rebind_places.is_empty() {
             multi_rebind.reserve(edge.rebind_places.len());
-            for &(arg_place, param_place, expected_ty) in edge.rebind_places.iter() {
-                let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
+            for &(arg_place, param_place, expected_ty, kind) in edge.rebind_places.iter() {
+                let Some(binding) = self.fast_borrowed_binding(arg_place, expected_ty, kind) else {
                     return Ok(None);
                 };
-                multi_rebind.push((param_place, value.clone()));
+                multi_rebind.push((param_place, expected_ty, kind, binding));
             }
         }
-        // Read outgoing scalar arguments before overwriting parameters
-        // (simultaneous binding). When `!edge.has_self_rebind`, sequential writes
-        // cannot clobber any unread argument slot, so we skip staging buffers
-        // completely and elide identity self-copies (`arg_slot == param_slot`).
         if edge.arg_slots.is_empty() {
             if let Err(error) = meter.charge_successor(
                 self.program.identity.semantic(),
@@ -2665,48 +5168,121 @@ impl TerminalExecution<'_> {
                 self.values.set_dense(*param_slot, val)?;
             }
         }
-        if !edge.retire_places.is_empty() {
+        self.commit_fast_cleanups(&edge.cleanup_actions);
+        if has_affine_owned_move {
+            for &(arg_place, param_place, _, kind) in edge.rebind_places.iter() {
+                if kind.is_affine_owned()
+                    && (edge.rebind_places.len() > 1
+                        || arg_place != param_place
+                        || needs_retire
+                        || has_cleanups)
+                {
+                    self.structural_values.remove(&arg_place);
+                    let range = crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        arg_place,
+                    );
+                    if range.len() == 1 {
+                        self.live_affine_frontier.remove_range(range);
+                    }
+                    match kind {
+                        BorrowedParamKind::OwnedByteSequence { .. } => {
+                            self.byte_sequence_values.remove(&arg_place);
+                        }
+                        BorrowedParamKind::OwnedElementView { .. } => {
+                            self.element_view_values.remove(&arg_place);
+                        }
+                        BorrowedParamKind::Plain
+                        | BorrowedParamKind::SharedByteSequence
+                        | BorrowedParamKind::SharedElementView
+                        | BorrowedParamKind::OwnedPlain { .. } => {}
+                    }
+                }
+            }
+        }
+        if needs_retire {
+            let has_bytes = !self.byte_sequence_values.is_empty();
+            let has_views = !self.element_view_values.is_empty();
             if self.structural_values.len() < edge.retire_places.len() {
                 let last_index = edge.retire_places.len() - 1;
                 let first_retire = edge.retire_places[0];
                 let last_retire = edge.retire_places[last_index];
                 let first_raw = first_retire.get();
                 let is_contiguous = last_retire.get() - first_raw == last_index as u64;
-                self.structural_values.retain(|&place, _| {
+                let in_retire_set = |place: PlaceId| -> bool {
                     if place < first_retire || place > last_retire {
-                        return true;
+                        return false;
                     }
                     if is_contiguous || place == first_retire || place == last_retire {
-                        return false;
-                    }
-                    if last_index <= 1 {
                         return true;
                     }
-                    let offset = (place.get() - first_raw) as usize;
-                    if offset < last_index && edge.retire_places[offset] == place {
+                    if last_index <= 1 {
                         return false;
                     }
-                    edge.retire_places[1..last_index]
-                        .binary_search(&place)
-                        .is_err()
-                });
+                    let offset = (place.get() - first_raw) as usize;
+                    (offset < last_index && edge.retire_places[offset] == place)
+                        || edge.retire_places[1..last_index]
+                            .binary_search(&place)
+                            .is_ok()
+                };
+                self.structural_values
+                    .retain(|&place, _| !in_retire_set(place));
+                if has_bytes {
+                    self.byte_sequence_values
+                        .retain(|&place, _| !in_retire_set(place));
+                }
+                if has_views {
+                    self.element_view_values
+                        .retain(|&place, _| !in_retire_set(place));
+                }
             } else {
                 for &place in edge.retire_places.iter() {
-                    self.structural_values.remove(&place);
+                    if self.structural_values.remove(&place).is_some() {
+                        if has_bytes {
+                            self.byte_sequence_values.remove(&place);
+                        }
+                        if has_views {
+                            self.element_view_values.remove(&place);
+                        }
+                    }
                 }
             }
         }
-        if let Some((param_place, value)) = single_rebind {
-            self.structural_values.insert(param_place, value)?;
+        if let Some((param_place, param_ty, kind, binding)) = single_rebind {
+            self.install_fast_borrowed(param_place, binding)?;
+            if kind.is_affine_owned() {
+                self.live_affine_frontier
+                    .insert(terminal_psi::StructuralAffineDiscard {
+                        place: param_place,
+                        path: Vec::new(),
+                        structural_type: param_ty,
+                    });
+            }
         } else if inline_rebind_count > 0 {
             for slot_in in &mut inline_rebinds[..inline_rebind_count] {
-                if let Some((param_place, value)) = slot_in.take() {
-                    self.structural_values.insert(param_place, value)?;
+                if let Some((param_place, param_ty, kind, binding)) = slot_in.take() {
+                    self.install_fast_borrowed(param_place, binding)?;
+                    if kind.is_affine_owned() {
+                        self.live_affine_frontier
+                            .insert(terminal_psi::StructuralAffineDiscard {
+                                place: param_place,
+                                path: Vec::new(),
+                                structural_type: param_ty,
+                            });
+                    }
                 }
             }
         } else {
-            for (param_place, value) in multi_rebind {
-                self.structural_values.insert(param_place, value)?;
+            for (param_place, param_ty, kind, binding) in multi_rebind {
+                self.install_fast_borrowed(param_place, binding)?;
+                if kind.is_affine_owned() {
+                    self.live_affine_frontier
+                        .insert(terminal_psi::StructuralAffineDiscard {
+                            place: param_place,
+                            path: Vec::new(),
+                            structural_type: param_ty,
+                        });
+                }
             }
         }
         self.current = edge.target_id;
@@ -2719,45 +5295,53 @@ impl TerminalExecution<'_> {
     pub(crate) fn try_execute_fast_return(
         &mut self,
         returned: Option<(usize, ScalarType)>,
-        has_structural_locals: bool,
+        has_primitive_locals: bool,
+        cleanup_actions: &[FastCleanupAction],
         terminator: &Terminator,
         meter: &mut dyn terminal_work::ExecutionMeter,
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
         if self.account.is_some()
             || self.entry_results.is_some()
             || self.scalar_entry_checks.is_some()
-            || !self.live_affine_frontier.is_empty()
             || !self.live_claims.is_empty()
             || !self.linear_homes.is_empty()
             || self.call_stack.is_empty()
             || self.returning_owned_activation()
             || self.activation_storage.has_ledgers()
+            || has_primitive_locals
+            || !self.access_view_occurrences.is_empty()
+            || self.scalar_array_values.has_retired()
         {
             return Ok(None);
         }
-        if !self.structural_values.is_empty()
-            && (has_structural_locals
-                || !self.byte_sequence_values.is_empty()
-                || !self.element_view_values.is_empty()
-                || !self.scalar_array_values.is_empty()
-                || !self.primitive_loan_values.is_empty()
-                || !self.aggregate_argument_backings.is_empty()
-                || !self.access_view_occurrences.is_empty())
-        {
+        if !self.structural_values.is_empty() && self.may_have_descriptor_cells() {
             return Ok(None);
         }
-        // Peek caller to ensure it's a plain Scalar/Unit return with no loan completions.
+        if !self.preflight_fast_cleanups(cleanup_actions, false) {
+            return Ok(None);
+        }
+        // Every live affine discard in the callee must be settled by `cleanup_actions`.
+        let discard_root_count = cleanup_actions
+            .iter()
+            .filter(|action| matches!(action, FastCleanupAction::DiscardRoot(_)))
+            .count();
+        if self.live_affine_frontier.len() != discard_root_count {
+            return Ok(None);
+        }
         let Some(caller_ref) = self.call_stack.last() else {
             return Ok(None);
         };
         if !caller_ref.loan_completions.is_empty() {
             return Ok(None);
         }
-        let caller_dst = match (&caller_ref.result, returned) {
-            (SuspendedCallResult::Scalar(id), Some(_)) => Some(*id),
-            (SuspendedCallResult::Unit, None) => None,
-            _ => return Ok(None),
-        };
+        let caller_dst =
+            if let (SuspendedCallResult::Scalar(id), Some(_)) = (&caller_ref.result, returned) {
+                Some(*id)
+            } else if let (SuspendedCallResult::Unit, None) = (&caller_ref.result, returned) {
+                None
+            } else {
+                return Ok(None);
+            };
         let returned_val = match returned {
             Some((slot, expected_type)) => {
                 let Some(val) = self.values.get_dense(slot) else {
@@ -2782,6 +5366,160 @@ impl TerminalExecution<'_> {
         }
         if let (Some(dst_id), Some(val)) = (caller_dst, returned_val) {
             self.values.insert(dst_id, val)?;
+        }
+        Ok(Some(crate::engine::execution::TerminatorFlow::Continue))
+    }
+
+    /// Execute a fast-path plain structural return back to an ordinary caller frame.
+    #[inline]
+    pub(crate) fn try_execute_fast_return_structural(
+        &mut self,
+        source: PlaceId,
+        expected_type: StructuralTypeId,
+        multiplicity: StructuralMultiplicity,
+        has_primitive_locals: bool,
+        cleanup_actions: &[FastCleanupAction],
+        terminator: &Terminator,
+        meter: &mut dyn terminal_work::ExecutionMeter,
+    ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
+        if self.account.is_some()
+            || self.entry_results.is_some()
+            || self.scalar_entry_checks.is_some()
+            || !self.live_claims.is_empty()
+            || !self.linear_homes.is_empty()
+            || self.call_stack.is_empty()
+            || self.returning_owned_activation()
+            || self.activation_storage.has_ledgers()
+            || has_primitive_locals
+            || !self.access_view_occurrences.is_empty()
+            || self.scalar_array_values.has_retired()
+            || self.scalar_array_values.contains_key(&source)
+            || self.may_have_descriptor_cells()
+        {
+            return Ok(None);
+        }
+        if !self.preflight_fast_cleanups(cleanup_actions, false) {
+            return Ok(None);
+        }
+        let Some(value) = self.structural_values.get(&source) else {
+            return Ok(None);
+        };
+        if value.structural_type != expected_type
+            || !value.qualifications.is_empty()
+            || !value.projected_qualifications.is_empty()
+            || !value.path.is_empty()
+        {
+            return Ok(None);
+        }
+        let discard_root_count = cleanup_actions
+            .iter()
+            .filter(|action| matches!(action, FastCleanupAction::DiscardRoot(_)))
+            .count();
+        let source_range =
+            crate::engine::custody::frontier_place_range(&self.live_affine_frontier, source);
+        let expected_source_frontier = usize::from(multiplicity == StructuralMultiplicity::Affine);
+        if source_range.len() != expected_source_frontier
+            || self.live_affine_frontier.len() != discard_root_count + expected_source_frontier
+        {
+            return Ok(None);
+        }
+        if expected_source_frontier == 1 {
+            let entry = &self.live_affine_frontier.as_slice()[source_range.start];
+            if !entry.path.is_empty() || entry.structural_type != expected_type {
+                return Ok(None);
+            }
+        }
+        let byte_sequence = match self.byte_sequence_values.get(&source) {
+            None => None,
+            Some(
+                binding @ crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                    bytes,
+                ),
+            ) if bytes.matches_descriptor_home(value) => Some(binding.clone()),
+            Some(
+                crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(_)
+                | crate::storage::byte_sequences::binding::ByteSequenceBinding::Representation(_)
+                | crate::storage::byte_sequences::binding::ByteSequenceBinding::MutableArray {
+                    ..
+                }
+                | crate::storage::byte_sequences::binding::ByteSequenceBinding::MutableField {
+                    ..
+                }
+                | crate::storage::byte_sequences::binding::ByteSequenceBinding::MutableOwner {
+                    ..
+                },
+            ) => return Ok(None),
+        };
+        let element_view = match self.element_view_values.get(&source) {
+            None => None,
+            Some(view) if view.matches_descriptor_home(value) => Some(view.clone()),
+            Some(_) => return Ok(None),
+        };
+        let Some(caller_ref) = self.call_stack.last() else {
+            return Ok(None);
+        };
+        if !caller_ref.loan_completions.is_empty() {
+            return Ok(None);
+        }
+        let dest_place = match &caller_ref.result {
+            SuspendedCallResult::Structural {
+                result,
+                opened_owner: None,
+                claim_origin: crate::engine::execution::ResultClaimOrigin::CalleeReturn,
+                expected_reference_backings,
+                preserved_projected_qualifications,
+                profile_completion: None,
+            } if expected_reference_backings.all_items().is_empty()
+                && result.structural_type == expected_type
+                && result.multiplicity == multiplicity
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.claims.is_empty()
+                && preserved_projected_qualifications.is_empty()
+                && !caller_ref.structural_values.contains_key(&result.place)
+                && !caller_ref.scalar_array_values.contains_key(&result.place)
+                && !caller_ref.element_view_values.contains_key(&result.place)
+                && !caller_ref.byte_sequence_values.contains_key(&result.place)
+                && crate::engine::custody::frontier_place_range(
+                    &caller_ref.live_affine_frontier,
+                    result.place,
+                )
+                .is_empty() =>
+            {
+                result.place
+            }
+            SuspendedCallResult::Unit
+            | SuspendedCallResult::Scalar(_)
+            | SuspendedCallResult::Structural { .. }
+            | SuspendedCallResult::NoNormal { .. }
+            | SuspendedCallResult::ExternalCompletion { .. }
+            | SuspendedCallResult::OwnedCleanups { .. } => return Ok(None),
+        };
+        let returned_value = value.clone();
+        if let Err(error) = meter.charge_terminator(terminator) {
+            return crate::boundary::results::meter_status(error)
+                .map(crate::engine::execution::TerminatorFlow::Yield)
+                .map(Some);
+        }
+        let caller = self.call_stack.pop().expect("checked non-empty");
+        let _expected = self.restore_return_caller(caller);
+        if !self.retired_descriptor_homes.is_empty() || self.scalar_array_values.has_retired() {
+            self.retired_storage_dirty = true;
+        }
+        self.structural_values.insert(dest_place, returned_value)?;
+        if let Some(binding) = byte_sequence {
+            self.byte_sequence_values.insert(dest_place, binding)?;
+        }
+        if let Some(view) = element_view {
+            self.element_view_values.insert(dest_place, view)?;
+        }
+        if multiplicity == StructuralMultiplicity::Affine {
+            self.live_affine_frontier
+                .insert(terminal_psi::StructuralAffineDiscard {
+                    place: dest_place,
+                    path: Vec::new(),
+                    structural_type: expected_type,
+                });
         }
         Ok(Some(crate::engine::execution::TerminatorFlow::Continue))
     }
@@ -3084,7 +5822,8 @@ mod tests {
         });
         reject(|code| {
             code.blocks[0].terminator = CompiledTerminator::FastReturnUnit {
-                has_structural_locals: false,
+                has_primitive_locals: false,
+                cleanup_actions: Box::from([]),
             }
         });
 
@@ -3338,6 +6077,7 @@ mod tests {
             other @ CompiledTerminator::FastConditional { .. }
             | other @ CompiledTerminator::FastReturnScalar { .. }
             | other @ CompiledTerminator::FastReturnUnit { .. }
+            | other @ CompiledTerminator::FastReturnStructural { .. }
             | other @ CompiledTerminator::Generic => panic!("expected FastJump, got {other:?}"),
         }
         // Conditional true edge swaps (3, 4) <- (4, 3): requires self-rebind staging.
@@ -3354,6 +6094,7 @@ mod tests {
             other @ CompiledTerminator::FastJump(_)
             | other @ CompiledTerminator::FastReturnScalar { .. }
             | other @ CompiledTerminator::FastReturnUnit { .. }
+            | other @ CompiledTerminator::FastReturnStructural { .. }
             | other @ CompiledTerminator::Generic => {
                 panic!("expected FastConditional, got {other:?}")
             }
@@ -3501,6 +6242,7 @@ mod tests {
             other @ CompiledTerminator::FastJump(_)
             | other @ CompiledTerminator::FastConditional { .. }
             | other @ CompiledTerminator::FastReturnUnit { .. }
+            | other @ CompiledTerminator::FastReturnStructural { .. }
             | other @ CompiledTerminator::Generic => {
                 panic!("expected FastReturnScalar, got {other:?}")
             }
@@ -3838,5 +6580,455 @@ mod tests {
                     TerminalInterpretError::VerifiedOperationMalformed { .. }
                 )
         ));
+    }
+
+    #[test]
+    fn fast_scalar_record_lifecycle_and_structural_call_match_semantics() {
+        let mut module = (**empty_program().catalogs).clone();
+        let record_type_id = StructuralTypeId::new(1).unwrap();
+        let left_identity = terminal_psi::TerminalIdentityIndex(1);
+        let right_identity = terminal_psi::TerminalIdentityIndex(2);
+        let left_field = StructuralFieldId::new(1).unwrap();
+        let right_field = StructuralFieldId::new(2).unwrap();
+        module
+            .types
+            .structural_types
+            .push(terminal_psi::StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: record_type_id,
+                identity: Default::default(),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Affine,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![
+                        terminal_psi::StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: left_field,
+                            identity: left_identity,
+                            relevance: terminal_psi::BindingRelevance::Relevant,
+                            field_type: terminal_psi::StructuralFieldType::Scalar(
+                                ScalarType::Integer(u64_ty()),
+                            ),
+                            storage: None,
+                        },
+                        terminal_psi::StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: right_field,
+                            identity: right_identity,
+                            relevance: terminal_psi::BindingRelevance::Relevant,
+                            field_type: terminal_psi::StructuralFieldType::Scalar(
+                                ScalarType::Integer(u64_ty()),
+                            ),
+                            storage: None,
+                        },
+                    ],
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+
+        let make_struct_result = |place| {
+            OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
+                place,
+                structural_type: record_type_id,
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            }))
+        };
+        let make_affine_param = |place| terminal_psi::StructuralParameterDeclaration {
+            position: 0,
+            place,
+            structural_type: record_type_id,
+            multiplicity: StructuralMultiplicity::Affine,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+        };
+
+        // Helper machine (id=2): takes Owned Affine Pair and scalar delta, returns Pair(left+delta, right).
+        let helper_id = MachineId::new(2).unwrap();
+        let helper_entry = BlockId::new(1).unwrap();
+        let helper_param_place = PlaceId::new(1).unwrap();
+        let helper_out_place = PlaceId::new(2).unwrap();
+        let helper_delta = val_decl(1);
+        let helper_left = val_decl(2);
+        let helper_right = val_decl(3);
+        let helper_sum = val_decl(4);
+        let mut helper = module.machines[0].clone();
+        helper.id = helper_id;
+        helper.contract.parameters = vec![helper_delta];
+        helper.contract.structural_parameters = vec![make_affine_param(helper_param_place)];
+        helper.structural_places = vec![
+            terminal_psi::StructuralPlaceDeclaration {
+                id: helper_param_place,
+                kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
+            },
+            terminal_psi::StructuralPlaceDeclaration {
+                id: helper_out_place,
+                kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer: OperationId::new(4).unwrap(),
+                    structural_type: record_type_id,
+                },
+            },
+        ];
+        helper.entry = helper_entry;
+        helper.blocks = vec![Block {
+            id: helper_entry,
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![
+                Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(helper_left),
+                    OperationKind::PrimitiveScalarRead {
+                        source: helper_param_place,
+                        path: vec![StructuralPathSegment::Field(left_identity)],
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(2).unwrap(),
+                    OperationResult::Scalar(helper_right),
+                    OperationKind::PrimitiveScalarRead {
+                        source: helper_param_place,
+                        path: vec![StructuralPathSegment::Field(right_identity)],
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(3).unwrap(),
+                    OperationResult::Scalar(helper_sum),
+                    OperationKind::WrappingIntegerAdd {
+                        left: helper_left.id,
+                        right: helper_delta.id,
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(4).unwrap(),
+                    make_struct_result(helper_out_place),
+                    OperationKind::EstablishRecord {
+                        fields: vec![
+                            terminal_psi::RecordFieldInitializer {
+                                field: left_field,
+                                value: terminal_psi::RecordFieldValue::Scalar {
+                                    value: helper_sum.id,
+                                    range_obligation: None,
+                                },
+                            },
+                            terminal_psi::RecordFieldInitializer {
+                                field: right_field,
+                                value: terminal_psi::RecordFieldValue::Scalar {
+                                    value: helper_right.id,
+                                    range_obligation: None,
+                                },
+                            },
+                        ],
+                    },
+                ),
+            ],
+            terminator: Terminator::ReturnStructural {
+                edge: EdgeId::new(1).unwrap(),
+                source: helper_out_place,
+                returned_claims: Vec::new(),
+                cleanup_actions: vec![terminal_psi::TerminalAffineCleanupAction::DiscardRoot(
+                    helper_param_place,
+                )],
+            },
+            assembly_exit: None,
+        }];
+        helper.contract.result =
+            TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
+                place: PlaceId::new(99).unwrap(),
+                structural_type: record_type_id,
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                reference_sources: Vec::new(),
+            });
+        module.machines.push(helper);
+
+        // Entry machine (id=1): EstablishStructuralLocal -> EstablishRecord -> StoreStructuralField ->
+        // CallStructuralWithScalarArguments(bump_pair) -> Jump(Owned Affine block arg) -> Read & Return.
+        let main_b0 = BlockId::new(1).unwrap();
+        let main_b1 = BlockId::new(2).unwrap();
+        let p_local = PlaceId::new(1).unwrap();
+        let p_init = PlaceId::new(2).unwrap();
+        let p_called = PlaceId::new(3).unwrap();
+        let p_block_arg = PlaceId::new(4).unwrap();
+        let v_a = val_decl(1);
+        let v_b = val_decl(2);
+        let v_delta = val_decl(3);
+        let v_out_l = val_decl(4);
+        let v_out_r = val_decl(5);
+        let v_total = val_decl(6);
+
+        let main = &mut module.machines[0];
+        main.contract.result = TerminalMachineResult::Scalar(v_total);
+        main.structural_places = vec![
+            terminal_psi::StructuralPlaceDeclaration {
+                id: p_local,
+                kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer: OperationId::new(4).unwrap(),
+                    structural_type: record_type_id,
+                },
+            },
+            terminal_psi::StructuralPlaceDeclaration {
+                id: p_init,
+                kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer: OperationId::new(5).unwrap(),
+                    structural_type: record_type_id,
+                },
+            },
+            terminal_psi::StructuralPlaceDeclaration {
+                id: p_called,
+                kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer: OperationId::new(7).unwrap(),
+                    structural_type: record_type_id,
+                },
+            },
+            terminal_psi::StructuralPlaceDeclaration {
+                id: p_block_arg,
+                kind: semantic_vocabulary::StructuralPlaceKind::BlockParameter {
+                    block: main_b1,
+                    position: 0,
+                },
+            },
+        ];
+        main.blocks = vec![
+            Block {
+                id: main_b0,
+                parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: vec![
+                    Operation::unsuspended(
+                        OperationId::new(1).unwrap(),
+                        OperationResult::Scalar(v_a),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(10),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(2).unwrap(),
+                        OperationResult::Scalar(v_b),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(20),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(3).unwrap(),
+                        OperationResult::Scalar(v_delta),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(7),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(4).unwrap(),
+                        make_struct_result(p_local),
+                        OperationKind::EstablishStructuralLocal {},
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(5).unwrap(),
+                        make_struct_result(p_init),
+                        OperationKind::EstablishRecord {
+                            fields: vec![
+                                terminal_psi::RecordFieldInitializer {
+                                    field: left_field,
+                                    value: terminal_psi::RecordFieldValue::Scalar {
+                                        value: v_a.id,
+                                        range_obligation: None,
+                                    },
+                                },
+                                terminal_psi::RecordFieldInitializer {
+                                    field: right_field,
+                                    value: terminal_psi::RecordFieldValue::Scalar {
+                                        value: v_b.id,
+                                        range_obligation: None,
+                                    },
+                                },
+                            ],
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(6).unwrap(),
+                        OperationResult::Unit,
+                        OperationKind::StoreStructuralField {
+                            disposition:
+                                terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
+                            destination: p_local,
+                            path: Vec::new(),
+                            field: None,
+                            value: terminal_psi::StructuralArgument {
+                                place: p_init,
+                                path: Vec::new(),
+                                access: StructuralAccess::Owned,
+                            },
+                            streaming: false,
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(7).unwrap(),
+                        make_struct_result(p_called),
+                        OperationKind::CallStructuralWithScalarArguments {
+                            callee: helper_id,
+                            arguments: vec![v_delta.id],
+                            erased_arguments: Vec::new(),
+                            erased_proof_arguments: Vec::new(),
+                            structural_arguments: vec![terminal_psi::StructuralArgument {
+                                place: p_local,
+                                path: Vec::new(),
+                                access: StructuralAccess::Owned,
+                            }],
+                            claim_transfers: Vec::new(),
+                            requirement_obligations: Vec::new(),
+                            crash_continuations: Vec::new(),
+                            selected_evidence: Vec::new(),
+                        },
+                    ),
+                ],
+                terminator: Terminator::Jump {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: main_b1,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: vec![terminal_psi::StructuralArgument {
+                        place: p_called,
+                        path: Vec::new(),
+                        access: StructuralAccess::Owned,
+                    }],
+                    cleanup_actions: Vec::new(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: main_b1,
+                parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                structural_parameters: vec![make_affine_param(p_block_arg)],
+                operations: vec![
+                    Operation::unsuspended(
+                        OperationId::new(8).unwrap(),
+                        OperationResult::Scalar(v_out_l),
+                        OperationKind::PrimitiveScalarRead {
+                            source: p_block_arg,
+                            path: vec![StructuralPathSegment::Field(left_identity)],
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(9).unwrap(),
+                        OperationResult::Scalar(v_out_r),
+                        OperationKind::PrimitiveScalarRead {
+                            source: p_block_arg,
+                            path: vec![StructuralPathSegment::Field(right_identity)],
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(10).unwrap(),
+                        OperationResult::Scalar(v_total),
+                        OperationKind::WrappingIntegerAdd {
+                            left: v_out_l.id,
+                            right: v_out_r.id,
+                        },
+                    ),
+                ],
+                terminator: Terminator::Return {
+                    edge: EdgeId::new(2).unwrap(),
+                    value: v_total.id,
+                    cleanup_actions: vec![terminal_psi::TerminalAffineCleanupAction::DiscardRoot(
+                        p_block_arg,
+                    )],
+                },
+                assembly_exit: None,
+            },
+        ];
+
+        let program = Arc::new(AdmittedTerminalProgram::new(
+            terminal_codec::TerminalExecutionIdentity::portable(
+                terminal_codec::terminal_psi_identity(&module).unwrap(),
+            ),
+            Arc::new(crate::embedding::program::ProgramStorage::Fixture(module)),
+            None,
+            None,
+        ));
+        let compiled = CompiledProgram::compile(&program);
+        let main_compiled = compiled.machine(&program, 0).unwrap();
+        assert!(matches!(
+            main_compiled.blocks[0].ops[3],
+            CompiledOp::FastEstablishStructuralLocal {
+                is_affine: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            main_compiled.blocks[0].ops[4],
+            CompiledOp::FastEstablishScalarRecord {
+                is_affine: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            main_compiled.blocks[0].ops[5],
+            CompiledOp::FastStoreScalarRecord {
+                source_is_affine: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            main_compiled.blocks[0].ops[6],
+            CompiledOp::FastBorrowedCall {
+                dst: FastCallDestination::Structural(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            main_compiled.blocks[0].terminator,
+            CompiledTerminator::FastJump(_)
+        ));
+        assert!(matches!(
+            main_compiled.blocks[1].terminator,
+            CompiledTerminator::FastReturnScalar { .. }
+        ));
+        let helper_compiled = compiled.machine(&program, 1).unwrap();
+        assert!(matches!(
+            helper_compiled.blocks[0].terminator,
+            CompiledTerminator::FastReturnStructural { .. }
+        ));
+
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut meter = WorkMeter::with_budget(10_000);
+        let mut handler = RejectingHandler;
+        let status = execution.resume(&mut meter, &mut handler).unwrap();
+        assert_eq!(
+            status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                TerminalScalarValue::Integer {
+                    scalar_type: u64_ty(),
+                    value: IntegerValue::Unsigned(37),
+                }
+            ))
+        );
     }
 }

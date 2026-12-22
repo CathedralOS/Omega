@@ -813,6 +813,7 @@ impl TerminalExecution<'_> {
         for root in retired {
             self.queue_retired_descriptor_home(root);
         }
+        self.mark_retired_storage_dirty_if_needed();
         Ok(())
     }
 

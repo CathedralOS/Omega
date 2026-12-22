@@ -108,6 +108,7 @@ pub struct TerminalExecution<'artifact> {
         RuntimeRows<StructuralRuntimePlace, ByteSequenceBinding>,
     pub(crate) structural_byte_storage:
         RuntimeRows<StructuralRuntimePlace, StructuralByteArrayStorage>,
+    pub(crate) byte_storage_may_have_residents: bool,
     pub(crate) array_initialization: ArrayInitialization,
     pub(crate) structural_cases: RuntimeRows<StructuralRuntimePlace, StructuralCaseContents>,
     /// Concrete record storage installed at an authenticated package field.

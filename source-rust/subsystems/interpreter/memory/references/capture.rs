@@ -1744,9 +1744,7 @@ impl TerminalExecution<'_> {
             }
         }
         let origin = self.reference_referents.remove(&key);
-        if !self.retired_descriptor_homes.is_empty() {
-            self.retired_storage_dirty = true;
-        }
+        self.mark_retired_storage_dirty_if_needed();
         match frontier_update {
             FrontierUpdate::NoChange => {}
             FrontierUpdate::RemoveExact(entry) => {

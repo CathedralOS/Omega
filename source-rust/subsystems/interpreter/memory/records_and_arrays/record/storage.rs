@@ -1437,6 +1437,11 @@ impl ConstructorStorage {
                 .byte_owner_bytes_mut(&home)?
                 .replace_contents(bytes);
         }
+        if !execution.byte_storage_may_have_residents
+            && self.byte_arrays.values().any(|array| array.has_residents())
+        {
+            execution.byte_storage_may_have_residents = true;
+        }
         for_constructor_tables!(@fields @append self, execution);
         Ok(())
     }
@@ -1454,6 +1459,11 @@ impl ConstructorStorage {
         execution: &mut TerminalExecution<'_>,
     ) -> Result<(), TerminalInterpretError> {
         self.validate_publication(execution)?;
+        if !execution.byte_storage_may_have_residents
+            && self.byte_arrays.values().any(|array| array.has_residents())
+        {
+            execution.byte_storage_may_have_residents = true;
+        }
         for_constructor_tables!(@fields @append self, execution);
         Ok(())
     }

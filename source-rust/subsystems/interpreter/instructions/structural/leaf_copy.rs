@@ -476,9 +476,9 @@ impl TerminalExecution<'_> {
             self.element_view_values.validate_append(view_row)?;
         }
         self.structural_values.validate_append(&result_row)?;
-        // Byte-sequence copies already staged their reborrowed binding in
-        // `byte_row` above; only non-byte shapes carry subtree rows.
-        if result_kind != 2 {
+        // Byte-sequence and element-view copies already staged their
+        // descriptor binding above; neither carries subtree storage rows.
+        if result_kind != 2 && result_kind != 3 {
             self.transplant_subtree(&source_place, &StructuralRuntimePlace::from(&copied), false)?;
         }
         if let Some(mut byte_row) = byte_row {

@@ -843,7 +843,32 @@ impl RetainedStorage {
 }
 
 impl TerminalExecution<'_> {
+    #[inline]
+    pub(crate) fn may_have_descriptor_cells(&self) -> bool {
+        !self.reference_referents.is_empty()
+            || !self.structural_element_view_fields.is_empty()
+            || self.structural_primitive_storage.may_have_residents()
+            || self.structural_scalar_fields.may_have_residents()
+            || self.byte_storage_may_have_residents
+    }
+
+    #[inline]
+    pub(crate) fn mark_retired_storage_dirty_if_needed(&mut self) {
+        if !self.retired_descriptor_homes.is_empty()
+            || self.scalar_array_values.has_retired()
+            || self
+                .call_stack
+                .values()
+                .any(|frame| frame.scalar_array_values.has_retired())
+        {
+            self.retired_storage_dirty = true;
+        }
+    }
+
     fn descriptor_cells_exist(&self, root: &StructuralRuntimePlace) -> bool {
+        if !self.may_have_descriptor_cells() {
+            return false;
+        }
         (!self.reference_referents.is_empty()
             && super::cells(&self.reference_referents, root)
                 .next()
@@ -870,7 +895,8 @@ impl TerminalExecution<'_> {
                         crate::storage::scalar_storage::ScalarCell::Resident { .. }
                     )
                 }))
-            || (!self.structural_byte_storage.is_empty()
+            || (self.byte_storage_may_have_residents
+                && !self.structural_byte_storage.is_empty()
                 && super::cells(&self.structural_byte_storage, root)
                     .any(|(_, array)| array.has_residents()))
     }
@@ -1175,7 +1201,8 @@ impl TerminalExecution<'_> {
                         self.structural_scalar_fields.remove(&home);
                     }
                 }
-                if !self.structural_byte_storage.is_empty() {
+                if self.byte_storage_may_have_residents && !self.structural_byte_storage.is_empty()
+                {
                     for home in matching_keys(&self.structural_byte_storage, &root, |_, array| {
                         array.has_residents()
                     }) {

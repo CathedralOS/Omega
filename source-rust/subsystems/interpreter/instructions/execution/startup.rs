@@ -206,6 +206,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             entry_reference_backings: None,
             structural_byte_sequence_fields: RuntimeRows::new(account.as_ref()),
             structural_byte_storage: RuntimeRows::new(account.as_ref()),
+            byte_storage_may_have_residents: false,
             array_initialization: ArrayInitialization::new(account.as_ref()),
             structural_cases: RuntimeRows::new(account.as_ref()),
             package_owner_storage: RuntimeRows::new(account.as_ref()),
