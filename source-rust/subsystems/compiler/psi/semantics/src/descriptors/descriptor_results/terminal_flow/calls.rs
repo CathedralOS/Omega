@@ -128,10 +128,9 @@ impl FlowAdapter<'_> {
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
         let returns_reference = result.is_some_and(|result| {
-            terminal_psi::structural_type_contains_reference_by(
-                |id| self.zeroed_cases.types().find(id),
-                result.structural_type,
-            )
+            self.zeroed_cases
+                .types()
+                .contains_reference(result.structural_type)
         });
         let callee_body = self.callee_machine(callee);
         // A selected call reads its public requirement;

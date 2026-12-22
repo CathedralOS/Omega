@@ -455,3 +455,52 @@ fn typed_storage_status_shares_and_clears_on_mutation() {
     assert_eq!(cleared_shared.typed_storage_status(id(MIDDLE)), None);
     assert_eq!(cleared_shared.typed_storage_status(id(LEAF)), None);
 }
+
+#[test]
+fn empty_interface_body_status_shares_and_clears_on_mutation() {
+    let module = module();
+    let bundle = ModuleAnalyses::new(&module).unwrap();
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    let top = bundle.descriptor_closure(kind, [id(TOP)]).unwrap();
+    let analysis = bundle.analysis(kind, &top);
+    let shared = analysis
+        .dataflow
+        .shared
+        .expect("borrowed-storage analysis shares ModuleSummaries");
+    assert_eq!(shared.empty_interface_body_status(id(MIDDLE)), None);
+    shared.record_empty_interface_body_status(id(MIDDLE), true);
+    assert_eq!(shared.empty_interface_body_status(id(MIDDLE)), Some(true));
+    shared.record_empty_interface_body_status(id(LEAF), false);
+    assert_eq!(shared.empty_interface_body_status(id(LEAF)), Some(false));
+
+    // Unmutated rebind preserves recorded empty-interface body status.
+    let reusable = bundle.into_reusable();
+    let kept = ModuleAnalyses::from_reusable(&module, reusable, &[]).unwrap();
+    let kept_top = kept.descriptor_closure(kind, [id(TOP)]).unwrap();
+    let kept_shared = kept.analysis(kind, &kept_top).dataflow.shared.unwrap();
+    assert_eq!(
+        kept_shared.empty_interface_body_status(id(MIDDLE)),
+        Some(true)
+    );
+    assert_eq!(
+        kept_shared.empty_interface_body_status(id(LEAF)),
+        Some(false)
+    );
+
+    // Any mutated machine slot clears all empty-interface body status entries.
+    let leaf_slot = module
+        .machines
+        .iter()
+        .position(|machine| machine.id == id(LEAF))
+        .unwrap();
+    let cleared =
+        ModuleAnalyses::from_reusable(&module, kept.into_reusable(), &[leaf_slot]).unwrap();
+    let cleared_top = cleared.descriptor_closure(kind, [id(TOP)]).unwrap();
+    let cleared_shared = cleared
+        .analysis(kind, &cleared_top)
+        .dataflow
+        .shared
+        .unwrap();
+    assert_eq!(cleared_shared.empty_interface_body_status(id(MIDDLE)), None);
+    assert_eq!(cleared_shared.empty_interface_body_status(id(LEAF)), None);
+}

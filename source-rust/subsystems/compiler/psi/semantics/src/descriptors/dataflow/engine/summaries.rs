@@ -895,14 +895,7 @@ impl<'a> DescriptorDataflow<'a> {
                                                 | StructuralAccess::WriteOnlyBorrow,
                                             structural_type,
                                             ..
-                                        } if terminal_psi::structural_type_contains_reference_by(
-                                            |id| {
-                                                self.type_index
-                                                    .position(id)
-                                                    .map(|pos| self.type_index.get(pos))
-                                            },
-                                            structural_type,
-                                        )
+                                        } if self.type_index.contains_reference(structural_type)
                                     )
                                 })
                             });

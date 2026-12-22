@@ -134,8 +134,44 @@ impl DescriptorDataflow<'_> {
             }
         }
 
+        let shared = self.shared.filter(|_| {
+            self.slot_kind == DescriptorSlotKind::BorrowedStorage
+                && !self.follows_current_returns
+                && self.precomputed.is_none()
+        });
+        if let Some(shared) = shared
+            && let Some(clean) = shared.empty_interface_body_status(machine.id)
+        {
+            if !clean {
+                return None;
+            }
+            return Some(Summary {
+                result: ResultObservations::Observed {
+                    slots: None,
+                    contents: Vec::new(),
+                    unknown: Vec::new(),
+                },
+                result_cases: Default::default(),
+                effects: EffectObservations::Observed(Vec::new()),
+                invalidates_contents: false,
+                storage_frame: StorageFrame::default(),
+            });
+        }
+
         let mut callees = CalleeWorklist::new(machine.id);
-        self.check_empty_interface_body(machine, &mut callees)?;
+        let mut visited_bodies = Vec::new();
+        if self
+            .check_empty_interface_body(machine, &mut callees)
+            .is_none()
+        {
+            if let Some(shared) = shared {
+                shared.record_empty_interface_body_status(machine.id, false);
+            }
+            return None;
+        }
+        if shared.is_some() {
+            visited_bodies.push(machine.id);
+        }
         while let Some(identity) = callees.pop() {
             let known = self
                 .precomputed
@@ -146,13 +182,50 @@ impl DescriptorDataflow<'_> {
                     self.summaries
                         .get(&identity)
                         .and_then(|entry| entry.as_deref())
+                })
+                .or_else(|| {
+                    shared
+                        .and_then(|table| table.get(identity))
+                        .map(|published| published.summary.as_ref())
                 });
             if let Some(summary) = known {
                 if summary.invalidates_contents {
+                    if let Some(shared) = shared {
+                        shared.record_empty_interface_body_status(machine.id, false);
+                    }
+                    return None;
+                }
+            } else if let Some(shared) = shared
+                && let Some(clean) = shared.empty_interface_body_status(identity)
+            {
+                if !clean {
+                    shared.record_empty_interface_body_status(machine.id, false);
                     return None;
                 }
             } else {
-                self.check_empty_interface_body(self.machine(identity)?, &mut callees)?;
+                let Some(body) = self.machine(identity) else {
+                    if let Some(shared) = shared {
+                        shared.record_empty_interface_body_status(machine.id, false);
+                    }
+                    return None;
+                };
+                if self
+                    .check_empty_interface_body(body, &mut callees)
+                    .is_none()
+                {
+                    if let Some(shared) = shared {
+                        shared.record_empty_interface_body_status(machine.id, false);
+                    }
+                    return None;
+                }
+                if shared.is_some() {
+                    visited_bodies.push(identity);
+                }
+            }
+        }
+        if let Some(shared) = shared {
+            for visited in visited_bodies {
+                shared.record_empty_interface_body_status(visited, true);
             }
         }
         Some(Summary {
