@@ -5,7 +5,7 @@ use proof_evidence/signature_tables_test.omg as sttest;
 use term/structural_equality_test.omg as seqtest;
 use typing/inferred_types_test.omg as ittest;
 use term/remap_memo_and_intern_test.omg as rmitest;
-use dag_subst_cache_test.omg as dsctest;
+use proof_evidence/signature_prefixes_test.omg as prefixes;
 
 machine build(
     builder: @mutable BuildPlan
@@ -24,5 +24,5 @@ machine build(
     _ = builder.tests.group::<|seqtest|::StructuralEqualityTests::run>();
     _ = builder.tests.group::<|ittest|::InferredTypesTests::run>();
     _ = builder.tests.group::<|rmitest|::RemapMemoInternTests::run>();
-    _ = builder.tests.group::<|dsctest|::DagSubstCacheTests::run>();
+    _ = builder.tests.group::<|prefixes|::SignaturePrefixTests::run>();
 }

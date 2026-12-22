@@ -4,10 +4,7 @@ use typing/inferred_types.omg as it;
 
 public const RM_OK: u8 = 0u8;
 public const RM_ERR_FULL: u8 = 1u8;
-public const RM_ERR_DUMMY: u8 = 2u8;
 
-public const RM_DENSE_CAP: u64 = 64u64;
-public const RM_OVERFLOW_CAP: u64 = 32u64;
 // Substitution may lift its argument while traversing the same input
 // node. Binding depth alone does not distinguish the two queries.
 public data Scope [copy] {
@@ -45,13 +42,6 @@ public data RemapMemoHeader [copy] {
     overflow_len: u64;
 }
 
-public data RemapMemo {
-    stamp: u32;
-    slots: [RemapSlot; 64];
-    overflow_len: u64;
-    overflow: [RemapOverflowEntry; 32];
-}
-
 machine clear_remap_slots(
     slots: @mutable [RemapSlot],
     slot_index: u64
@@ -72,7 +62,7 @@ machine clear_remap_slots(
     }
 }
 
-public machine rm_init_slice(
+public machine rm_init(
     header: @mutable RemapMemoHeader,
     slots: @mutable [RemapSlot]
 ) {
@@ -81,18 +71,9 @@ public machine rm_init_slice(
     clear_remap_slots(slots, 0u64);
 }
 
-public machine rm_init(
-    memo: @mutable RemapMemo
-) {
-    mutable header: RemapMemoHeader = RemapMemoHeader { stamp: memo.stamp, overflow_len: memo.overflow_len };
-    rm_init_slice(@mutable header, @mutable memo.slots[..]);
-    memo.stamp = header.stamp;
-    memo.overflow_len = header.overflow_len;
-}
-
 // Mirrors `RemapScratch::begin` over caller-owned slices: O(1) query reset via
 // advancing `stamp`, clearing dense slots only when `stamp` wraps around `u32::MAX`.
-public machine rm_begin_slice(
+public machine rm_begin(
     header: @mutable RemapMemoHeader,
     slots: @mutable [RemapSlot]
 ) {
@@ -106,15 +87,6 @@ public machine rm_begin_slice(
             header.stamp = header.stamp + 1u32;
         }
     };
-}
-
-public machine rm_begin(
-    memo: @mutable RemapMemo
-) {
-    mutable header: RemapMemoHeader = RemapMemoHeader { stamp: memo.stamp, overflow_len: memo.overflow_len };
-    rm_begin_slice(@mutable header, @mutable memo.slots[..]);
-    memo.stamp = header.stamp;
-    memo.overflow_len = header.overflow_len;
 }
 
 machine overflow_lookup(
@@ -141,7 +113,7 @@ machine overflow_lookup(
     }
 }
 
-public machine rm_get_slice(
+public machine rm_get(
     header: RemapMemoHeader,
     slots: @[RemapSlot],
     overflow: @[RemapOverflowEntry],
@@ -169,30 +141,16 @@ public machine rm_get_slice(
     }
 }
 
-public machine rm_get(
-    memo: @RemapMemo,
-    term: |it|::GenHandle,
-    scope: Scope
-) -> RemapLookup {
-    let header: RemapMemoHeader = RemapMemoHeader { stamp: memo.stamp, overflow_len: memo.overflow_len };
-    rm_get_slice(header, @memo.slots[..], @memo.overflow[..], term, scope)
-}
-
-public machine rm_put_slice(
+public machine rm_put(
     header: @mutable RemapMemoHeader,
     slots: @mutable [RemapSlot],
     overflow: @mutable [RemapOverflowEntry],
     term: |it|::GenHandle,
     scope: Scope,
-    result: |it|::GenHandle,
-    dense_limit: u64
+    result: |it|::GenHandle
 ) -> u8 {
-    let eff_dense: u64 = match dense_limit <= slots.length {
-        true -> dense_limit,
-        _ -> slots.length
-    };
     let idx: u64 = term.index as u64;
-    match idx < eff_dense {
+    match idx < slots.length {
         true -> {
             let slot: RemapSlot = slots[idx];
             match slot.stamp != header.stamp {
@@ -268,18 +226,4 @@ public machine rm_put_slice(
             _ -> len
         }
     }
-}
-
-public machine rm_put(
-    memo: @mutable RemapMemo,
-    term: |it|::GenHandle,
-    scope: Scope,
-    result: |it|::GenHandle,
-    dense_limit: u64
-) -> u8 {
-    mutable header: RemapMemoHeader = RemapMemoHeader { stamp: memo.stamp, overflow_len: memo.overflow_len };
-    let status: u8 = rm_put_slice(@mutable header, @mutable memo.slots[..], @mutable memo.overflow[..], term, scope, result, dense_limit);
-    memo.stamp = header.stamp;
-    memo.overflow_len = header.overflow_len;
-    status
 }

@@ -1,0 +1,411 @@
+// Reuse verified declaration prefixes at complete inductive block boundaries.
+
+use term/levels.omg as lv;
+use term/terms_and_whnf.omg as tw;
+use proof_evidence/signature_and_proof_evidence.omg as spe;
+
+public data ProofPrefixCache [copy] {
+    checked_prefix_len: u64;
+    records_verified: u64;
+    decls_checked: u64;
+    decls_skipped: u64;
+}
+
+public const NO_TRIE_NODE: u32 = 4294967295u32;
+
+public data PrefixTrieNode [copy] {
+    declaration: |tw|::Declaration;
+    first_child: u32;
+    next_sibling: u32;
+    owner_signature: u32;
+    is_block_end: bool8;
+}
+
+public data PrefixTrieLookup [copy] {
+    found: bool8;
+    node_index: u32;
+    prefix_len: u64;
+    owner_signature: u32;
+}
+
+public data SignaturePrefixTrie [copy] {
+    root_first_child: u32;
+    node_len: u64;
+    signature_count: u32;
+}
+
+public machine prefix_trie_init(
+) -> SignaturePrefixTrie {
+    SignaturePrefixTrie {
+        root_first_child: NO_TRIE_NODE,
+        node_len: 0u64,
+        signature_count: 0u32
+    }
+}
+
+public machine signature_is_block_boundary_with_meta(
+    decls: @[|tw|::Declaration],
+    ind_meta: @[|spe|::InductiveBlockMeta],
+    index: u64
+) -> bool8
+    requires ind_meta.length == decls.length && index <= decls.length {
+    match index == 0u64 || index == decls.length {
+        true -> true,
+        false -> decls[index].kind == |tw|::DECL_ORDINARY || (decls[index].kind == |tw|::DECL_INDUCTIVE && ind_meta[index].mutual_index == 0u32)
+    }
+}
+
+public machine signature_is_block_boundary(
+    decls: @[|tw|::Declaration],
+    bound: u64,
+    index: u64
+) -> bool8
+    requires bound <= decls.length && index <= bound {
+    match index == 0u64 || index == bound {
+        true -> true,
+        false ->
+            decls[index].kind == |tw|::DECL_ORDINARY || (decls[index].kind == |tw|::DECL_INDUCTIVE && decls[index - 1u64].kind != |tw|::DECL_INDUCTIVE
+                && decls[index - 1u64].kind != |tw|::DECL_CONSTRUCTOR)
+    }
+}
+
+public machine signature_safe_common_prefix_len(
+    prev_decls: @[|tw|::Declaration],
+    prev_checked_len: u64,
+    next_decls: @[|tw|::Declaration]
+) -> u64
+    ensures result <= next_decls.length {
+    let prev_bound: u64 = match prev_checked_len <= prev_decls.length {
+        true -> prev_checked_len,
+        false -> prev_decls.length
+    };
+    let limit: u64 = match prev_bound <= next_decls.length {
+        true -> prev_bound,
+        false -> next_decls.length
+    };
+    scan_safe(prev_decls, prev_bound, next_decls, limit, 0u64, 0u64)
+
+    machine scan_safe(
+        prev_decls: @[|tw|::Declaration],
+        prev_bound: u64,
+        next_decls: @[|tw|::Declaration],
+        limit: u64,
+        decl_index: u64,
+        last_safe: u64
+    ) -> u64
+        requires prev_bound <= prev_decls.length && limit <= prev_bound && limit <= next_decls.length && decl_index <= limit && last_safe <= decl_index
+        ensures result <= limit
+        terminates by limit - decl_index {
+        transition decl_index < limit {
+            true ->
+                match declaration_eq(prev_decls[decl_index], next_decls[decl_index]) {
+                    true -> {
+                        let next_pos: u64 = decl_index + 1u64;
+                        let next_safe: u64 = match signature_is_block_boundary(prev_decls, prev_bound, next_pos) {
+                            true -> next_pos,
+                            false -> last_safe
+                        };
+                        scan_safe(prev_decls, prev_bound, next_decls, limit, next_pos, next_safe)
+                    },
+                    false -> last_safe
+                },
+            false -> last_safe
+        }
+    }
+}
+
+machine trie_find_child(
+    nodes: @[PrefixTrieNode],
+    node_len: u64,
+    first_child: u32,
+    decl: |tw|::Declaration
+) -> u32
+    requires node_len <= nodes.length {
+    scan_siblings(nodes, node_len, first_child, decl, node_len)
+
+    machine scan_siblings(
+        nodes: @[PrefixTrieNode],
+        node_len: u64,
+        child: u32,
+        decl: |tw|::Declaration,
+        budget: u64
+    ) -> u32
+        requires node_len <= nodes.length
+        terminates by budget {
+        transition budget == 0u64 || child == NO_TRIE_NODE {
+            true -> NO_TRIE_NODE,
+            false -> {
+                let idx: u64 = child as u64;
+                match idx >= node_len {
+                    true -> NO_TRIE_NODE,
+                    false -> {
+                        let n: PrefixTrieNode = nodes[idx];
+                        match declaration_eq(n.declaration, decl) {
+                            true -> child,
+                            false -> scan_siblings(nodes, node_len, n.next_sibling, decl, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Walks the flat signature prefix trie in O(prefix_len + divergence_fanout)
+// and returns the deepest atomic declaration block boundary (`is_block_end`),
+// mirroring Rust `#19023` `SignaturePrefixTable::find_longest_prefix`.
+public machine prefix_trie_find_longest(
+    trie: @SignaturePrefixTrie,
+    nodes: @[PrefixTrieNode],
+    decls: @[|tw|::Declaration]
+) -> PrefixTrieLookup
+    ensures result.prefix_len <= decls.length {
+    let empty_hit: PrefixTrieLookup = PrefixTrieLookup {
+        found: false,
+        node_index: NO_TRIE_NODE,
+        prefix_len: 0u64,
+        owner_signature: 0u32
+    };
+    match trie.node_len <= nodes.length {
+        false -> empty_hit,
+        true -> walk(nodes, trie.node_len, decls, trie.root_first_child, 0u64, empty_hit)
+    }
+
+    machine walk(
+        nodes: @[PrefixTrieNode],
+        node_len: u64,
+        decls: @[|tw|::Declaration],
+        first_child: u32,
+        depth: u64,
+        best: PrefixTrieLookup
+    ) -> PrefixTrieLookup
+        requires node_len <= nodes.length && depth <= decls.length && best.prefix_len <= depth
+        ensures result.prefix_len <= decls.length
+        terminates by decls.length - depth {
+        transition depth >= decls.length {
+            true -> best,
+            false -> {
+                let child: u32 = trie_find_child(nodes, node_len, first_child, decls[depth]);
+                match child == NO_TRIE_NODE {
+                    true -> best,
+                    false -> {
+                        let idx: u64 = child as u64;
+                        match idx >= node_len {
+                            true -> best,
+                            false -> {
+                                let n: PrefixTrieNode = nodes[idx];
+                                let next_best: PrefixTrieLookup = match n.is_block_end {
+                                    true -> PrefixTrieLookup {
+                                            found: true,
+                                            node_index: child,
+                                            prefix_len: depth + 1u64,
+                                            owner_signature: n.owner_signature
+                                        },
+                                    false -> best
+                                };
+                                walk(nodes, node_len, decls, n.first_child, depth + 1u64, next_best)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Inserts the checked tail `decls[start_index..]` into the flat signature
+// prefix trie, marking `is_block_end` only at atomic declaration boundaries
+// (mirrors Rust `#19023` `SignaturePrefixTable::insert_from`).
+public machine prefix_trie_insert_from(
+    trie: @mutable SignaturePrefixTrie,
+    nodes: @mutable [PrefixTrieNode],
+    decls: @[|tw|::Declaration],
+    ind_meta: @[|spe|::InductiveBlockMeta],
+    parent: u32,
+    start_index: u64
+) -> bool8 {
+    match trie.node_len > nodes.length || ind_meta.length != decls.length || start_index > decls.length {
+        true -> false,
+        false ->
+            match decls.length == 0u64 || start_index >= decls.length {
+                true -> true,
+                false -> {
+                    let sig_index: u32 = trie.signature_count;
+                    trie.signature_count = trie.signature_count +% 1u32;
+                    insert_loop(trie, nodes, decls, ind_meta, parent, start_index, sig_index)
+                }
+            }
+    }
+
+    machine insert_loop(
+        trie: @mutable SignaturePrefixTrie,
+        nodes: @mutable [PrefixTrieNode],
+        decls: @[|tw|::Declaration],
+        ind_meta: @[|spe|::InductiveBlockMeta],
+        parent: u32,
+        index: u64,
+        sig_index: u32
+    ) -> bool8
+        requires trie.node_len <= nodes.length && ind_meta.length == decls.length && index <= decls.length
+        terminates by decls.length - index {
+        transition index >= decls.length {
+            true -> true,
+            false -> {
+                let first_child: u32 = match parent == NO_TRIE_NODE {
+                    true -> trie.root_first_child,
+                    false -> {
+                        let p_idx: u64 = parent as u64;
+                        match p_idx < trie.node_len {
+                            true -> nodes[p_idx].first_child,
+                            false -> NO_TRIE_NODE
+                        }
+                    }
+                };
+                let existing: u32 = trie_find_child(nodes, trie.node_len, first_child, decls[index]);
+                match existing != NO_TRIE_NODE {
+                    true -> {
+                        let e_idx: u64 = existing as u64;
+                        match e_idx < nodes.length && index + 1u64 == decls.length {
+                            true -> {
+                                nodes[e_idx].is_block_end = true;
+                            },
+                            false -> {}
+                        };
+                        insert_loop(trie, nodes, decls, ind_meta, existing, index + 1u64, sig_index)
+                    },
+                    false -> {
+                        let new_idx: u64 = trie.node_len;
+                        match new_idx >= nodes.length || new_idx >= (NO_TRIE_NODE as u64) {
+                            true -> false,
+                            false -> {
+                                let new_id: u32 = new_idx as u32;
+                                let block_end: bool8 = signature_is_block_boundary_with_meta(decls, ind_meta, index + 1u64);
+                                nodes[new_idx] = PrefixTrieNode {
+                                    declaration: decls[index],
+                                    first_child: NO_TRIE_NODE,
+                                    next_sibling: first_child,
+                                    owner_signature: sig_index,
+                                    is_block_end: block_end
+                                };
+                                trie.node_len = new_idx + 1u64;
+                                match parent == NO_TRIE_NODE {
+                                    true -> {
+                                        trie.root_first_child = new_id;
+                                    },
+                                    false -> {
+                                        let p_idx: u64 = parent as u64;
+                                        match p_idx < nodes.length {
+                                            true -> {
+                                                nodes[p_idx].first_child = new_id;
+                                            },
+                                            false -> {}
+                                        };
+                                    }
+                                };
+                                insert_loop(trie, nodes, decls, ind_meta, new_id, index + 1u64, sig_index)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine proof_prefix_cache_init(
+) -> ProofPrefixCache {
+    ProofPrefixCache {
+        checked_prefix_len: 0u64,
+        records_verified: 0u64,
+        decls_checked: 0u64,
+        decls_skipped: 0u64
+    }
+}
+
+public machine declaration_eq(
+    left: |tw|::Declaration,
+    right: |tw|::Declaration
+) -> bool8 {
+    left.level_arity == right.level_arity && left.ty == right.ty && left.has_body == right.has_body && left.body == right.body && left.kind == right.kind
+}
+
+public machine signature_common_prefix_len(
+    prev_decls: @[|tw|::Declaration],
+    prev_checked_len: u64,
+    next_decls: @[|tw|::Declaration]
+) -> u64
+    ensures result <= next_decls.length {
+    let prev_bound: u64 = match prev_checked_len <= prev_decls.length {
+        true -> prev_checked_len,
+        false -> prev_decls.length
+    };
+    let limit: u64 = match prev_bound <= next_decls.length {
+        true -> prev_bound,
+        false -> next_decls.length
+    };
+    scan_prefix(prev_decls, next_decls, limit, 0u64)
+
+    machine scan_prefix(
+        prev_decls: @[|tw|::Declaration],
+        next_decls: @[|tw|::Declaration],
+        limit: u64,
+        decl_index: u64
+    ) -> u64
+        requires limit <= prev_decls.length && limit <= next_decls.length && decl_index <= limit
+        ensures result <= limit
+        terminates by limit - decl_index {
+        transition decl_index < limit {
+            true ->
+                match declaration_eq(prev_decls[decl_index], next_decls[decl_index]) {
+                    true -> scan_prefix(prev_decls, next_decls, limit, decl_index + 1u64),
+                    false -> decl_index
+                },
+            false -> decl_index
+        }
+    }
+}
+
+// Verifies a proof-evidence record while reusing the longest common verified
+// signature prefix from `prev_decls[0..cache.checked_prefix_len]`.
+public machine verify_proof_evidence_with_prefix_cache(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    prev_decls: @[|tw|::Declaration],
+    decls: @[|tw|::Declaration],
+    cache: @mutable ProofPrefixCache,
+    level_arity: u32,
+    ctx: @[u32],
+    term: u32,
+    expected: u32,
+    budget: |tw|::Budget
+) -> |spe|::ProofEvidenceVerificationResult
+    requires ctx.length <= 32u64 {
+    let skip_len: u64 = signature_safe_common_prefix_len(prev_decls, cache.checked_prefix_len, decls);
+    let result: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence_from_prefix(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        skip_len,
+        level_arity,
+        ctx,
+        term,
+        expected,
+        budget
+    );
+    match result.status == |spe|::PROOF_EVIDENCE_OK {
+        true -> {
+            cache.checked_prefix_len = decls.length;
+            cache.records_verified = cache.records_verified +% 1u64;
+            cache.decls_skipped = cache.decls_skipped +% skip_len;
+            cache.decls_checked = cache.decls_checked +% (decls.length - skip_len);
+        },
+        false -> {
+            cache.checked_prefix_len = skip_len;
+        }
+    };
+    result
+}
