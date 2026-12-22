@@ -1093,6 +1093,45 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
+                            } else if k <= 63
+                                && let (Some(mrow), Some(arow)) = (mat_row, sub_row)
+                                && !row_clobbers_beyond(mrow, &inst.clobbers)
+                                && !row_clobbers_beyond(arow, &inst.clobbers)
+                            {
+                                let mask = (1u64 << k) - 1;
+                                let mask_inst_id = next_instruction_id(&mut next_inst);
+                                let mask_vreg = alloc_scratch_vreg(
+                                    function,
+                                    &mut next_vreg,
+                                    mask_inst_id,
+                                    0,
+                                    gpr64_class,
+                                );
+                                let mut mask_prov = inst.provenance.clone();
+                                mask_prov.work.clear();
+                                new_insts.push(SelectedInstruction {
+                                    id: mask_inst_id,
+                                    kind: SelectedInstructionKind::MaterializeI64 {
+                                        value: IntegerValue::Unsigned(u128::from(mask)),
+                                    },
+                                    constraint: keys.materialize_i64,
+                                    operands: make_operands(mrow, &[mask_vreg]),
+                                    implicit_uses: mrow.implicit_uses.clone(),
+                                    implicit_defs: mrow.implicit_defs.clone(),
+                                    clobbers: mrow.clobbers.clone(),
+                                    provenance: mask_prov,
+                                });
+                                new_insts.push(SelectedInstruction {
+                                    id: inst.id,
+                                    kind: SelectedInstructionKind::BitwiseAndI64,
+                                    constraint: keys.subtract_i64,
+                                    operands: make_operands(arow, &[lhs, mask_vreg, dst]),
+                                    implicit_uses: arow.implicit_uses.clone(),
+                                    implicit_defs: arow.implicit_defs.clone(),
+                                    clobbers: arow.clobbers.clone(),
+                                    provenance: std::mem::take(&mut inst.provenance),
+                                });
+                                handled = true;
                             }
                         }
                         _ => {}

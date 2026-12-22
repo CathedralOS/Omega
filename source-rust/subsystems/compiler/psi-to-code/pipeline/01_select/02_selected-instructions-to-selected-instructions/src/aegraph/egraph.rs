@@ -253,6 +253,9 @@ pub(crate) enum ENode {
         true_val: EClassId,
         false_val: EClassId,
     },
+    /// Boolean materialization (`cset` on AArch64, `setcc + movzx` on x86-64) reading
+    /// the region's architectural condition flags: `if cond { 1 } else { 0 }`.
+    MaterializeBool(SelectI64Condition),
     /// Leaf 128-bit vector register defined outside the current pure DAG.
     ExternalVec(VirtualRegisterId),
     /// 128-bit all-zero vector (`PackedMaterializeZero`: `movi v, #0` / `pxor xmm, xmm`).
@@ -381,7 +384,8 @@ impl ENode {
             | Self::ExtractBits(..)
             | Self::Zext(..)
             | Self::Sext(..)
-            | Self::Select { .. } => RegFileClass::Gpr,
+            | Self::Select { .. }
+            | Self::MaterializeBool(_) => RegFileClass::Gpr,
             Self::ExternalVec(_)
             | Self::VecZero
             | Self::VecAddI16x8(..)
@@ -448,6 +452,7 @@ impl ENode {
             | Self::Zext(..)
             | Self::Sext(..)
             | Self::Select { .. }
+            | Self::MaterializeBool(_)
             | Self::VecXorU64x2(..) => Some(u64::MAX as i128),
             Self::VecNarrowI16x8ToU8x8Sat(_) | Self::VecSraNarrowI16x8ToU8x8Sat(..) => {
                 Some(u8::MAX as i128)
@@ -491,9 +496,11 @@ impl ENode {
     pub(crate) const fn children(&self) -> ([EClassId; 3], usize) {
         let z = EClassId(0);
         match *self {
-            Self::External(_) | Self::Const(_) | Self::ExternalVec(_) | Self::VecZero => {
-                ([z, z, z], 0)
-            }
+            Self::External(_)
+            | Self::Const(_)
+            | Self::MaterializeBool(_)
+            | Self::ExternalVec(_)
+            | Self::VecZero => ([z, z, z], 0),
             Self::MulImm(a, _)
             | Self::AddImm(a, _)
             | Self::SubImm(a, _)
@@ -635,6 +642,7 @@ impl ENode {
                 true_val: find(true_val),
                 false_val: find(false_val),
             },
+            Self::MaterializeBool(cond) => Self::MaterializeBool(cond),
             Self::ExternalVec(v) => Self::ExternalVec(v),
             Self::VecZero => Self::VecZero,
             Self::VecAddI16x8(a, b) => {
@@ -1042,6 +1050,10 @@ impl ENode {
                 mix(55);
                 mix(u64::from(a.0));
                 mix(u64::from(b.0));
+            }
+            Self::MaterializeBool(cond) => {
+                mix(57);
+                mix(cond as u64);
             }
         }
         h
@@ -1882,6 +1894,7 @@ impl AeGraph {
                     None
                 }
             }
+            ENode::MaterializeBool(_) => scalar(ValueRange::new(0, 1)),
             ENode::Add(a, b) => {
                 let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
                 let lo = ra.min.checked_add(rb.min)?;

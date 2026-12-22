@@ -142,6 +142,10 @@ impl KnownBits {
                     known_ones: get(a).known_ones & mask,
                 }
             }
+            ENode::MaterializeBool(_) => Self {
+                known_zeros: !1u64,
+                known_ones: 0,
+            },
             ENode::External(..)
             | ENode::Sub(..)
             | ENode::MulImm(..)

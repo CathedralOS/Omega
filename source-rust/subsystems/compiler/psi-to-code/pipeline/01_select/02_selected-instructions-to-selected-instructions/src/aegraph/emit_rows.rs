@@ -53,6 +53,21 @@ pub(super) struct VecEmitRows<'env> {
     pub(super) sat_sub_i16x8: Option<KeyRow<'env>>,
 }
 
+pub(super) const fn materialize_boolean_kind(
+    cond: selected_instructions::SelectI64Condition,
+) -> Option<SelectedInstructionKind> {
+    use selected_instructions::SelectI64Condition as C;
+    match cond {
+        C::Equal => Some(SelectedInstructionKind::MaterializeBooleanEqual),
+        C::NotEqual => Some(SelectedInstructionKind::MaterializeBooleanNotEqual),
+        C::U64LessThan => Some(SelectedInstructionKind::MaterializeBooleanU64LessThan),
+        C::I64LessThan => Some(SelectedInstructionKind::MaterializeBooleanI64LessThan),
+        C::U64LessOrEqual => Some(SelectedInstructionKind::MaterializeBooleanU64LessOrEqual),
+        C::I64LessOrEqual => Some(SelectedInstructionKind::MaterializeBooleanI64LessOrEqual),
+        C::U64GreaterOrEqual | C::I64GreaterOrEqual | C::U64GreaterThan | C::I64GreaterThan => None,
+    }
+}
+
 /// Resolved target constraint rows used when emitting extracted `ENode`s.
 pub(super) struct EmitRows<'env> {
     pub(super) arch: Architecture,
@@ -74,6 +89,7 @@ pub(super) struct EmitRows<'env> {
     pub(super) sub_imm_key: Option<KeyRow<'env>>,
     pub(super) madd_key: Option<KeyRow<'env>>,
     pub(super) select_key: Option<KeyRow<'env>>,
+    pub(super) materialize_boolean_key: Option<KeyRow<'env>>,
     pub(super) vec: VecEmitRows<'env>,
 }
 
@@ -123,6 +139,18 @@ impl<'env> EmitRows<'env> {
             .then(|| resolve_opt(keys.multiply_add_i64, 4))
             .flatten();
         let select_key = resolve_opt(keys.select_i64, 3);
+        let materialize_boolean_key = env
+            .constraint(keys.materialize_boolean)
+            .filter(|row| {
+                is_untied(row, 1)
+                    && row.operands[0].class == mat_row.operands[0].class
+                    && row.implicit_defs.is_empty()
+                    && row.clobbers.is_empty()
+                    && select_key.is_some_and(|(_, select_row)| {
+                        row.implicit_uses == select_row.implicit_uses
+                    })
+            })
+            .map(|row| (keys.materialize_boolean, row));
         let vec = VecEmitRows {
             zero: resolve_opt(keys.packed_materialize_zero, 1),
             copy_128: resolve_opt(keys.packed_copy_128_reg, 2),
@@ -183,6 +211,7 @@ impl<'env> EmitRows<'env> {
             sub_imm_key,
             madd_key,
             select_key,
+            materialize_boolean_key,
             vec,
         })
     }
@@ -215,6 +244,9 @@ impl<'env> EmitRows<'env> {
                 && self
                     .select_key
                     .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            has_materialize_boolean: self
+                .materialize_boolean_key
+                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
             has_shifted_alu: self.arch == Architecture::Aarch64 && add_safe,
             has_mul_imm: self
                 .mul_imm_key
@@ -368,6 +400,15 @@ impl<'env> EmitRows<'env> {
                 Some((_, r)) => r,
                 None => return false,
             },
+            ENode::MaterializeBool(cond) => {
+                if materialize_boolean_kind(cond).is_none() {
+                    return false;
+                }
+                match self.materialize_boolean_key {
+                    Some((_, r)) => r,
+                    None => return false,
+                }
+            }
             ENode::VecZero => match self.vec.zero {
                 Some((_, r)) => r,
                 None => return false,
@@ -770,6 +811,11 @@ impl<'env> EmitRows<'env> {
                     row,
                     &[resolve(true_val)?, resolve(false_val)?, dst],
                 )
+            }
+            ENode::MaterializeBool(cond) => {
+                let (key, row) = self.materialize_boolean_key?;
+                let kind = materialize_boolean_kind(cond)?;
+                make(kind, key, row, &[dst])
             }
             ENode::VecZero => {
                 let (key, row) = self.vec.zero?;

@@ -315,22 +315,46 @@ pub(super) fn fold_select_flag_reuse(
         return false;
     }
 
-    // Zero-allocation fast path: skip all setup when no multi-instruction block
-    // contains a scalar compare eligible for flag reuse or duplicate elision.
+    // Zero-allocation fast path: skip all setup when no block contains a scalar
+    // compare or select eligible for flag reuse, duplicate elision, or boolean
+    // select materialization.
     let has_candidate_compare = function.blocks.iter().any(|block| {
-        block.instructions.len() >= 2
-            && block.instructions.iter().any(|inst| {
-                matches!(
-                    inst.kind,
-                    SelectedInstructionKind::CompareI64
-                        | SelectedInstructionKind::CompareI64Zero
-                        | SelectedInstructionKind::CompareI64Immediate { .. }
-                )
-            })
+        block.instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::CompareI64
+                    | SelectedInstructionKind::CompareI64Zero
+                    | SelectedInstructionKind::CompareI64Immediate { .. }
+                    | SelectedInstructionKind::SelectI64 { .. }
+            )
+        })
     });
     if !has_candidate_compare {
         return false;
     }
+
+    let mat_bool_row = environment
+        .constraint(keys.materialize_boolean)
+        .filter(|row| {
+            row.operands.len() == 1
+                && row.operands[0].access == RegisterOperandAccess::Def
+                && row.operands[0].fixed_view.is_none()
+                && row.operands[0].tied_to.is_none()
+                && !row.operands[0].early_clobber
+                && row.implicit_uses == select_row.implicit_uses
+                && row.implicit_defs.is_empty()
+                && row.clobbers.is_empty()
+        });
+    let copy_row = environment.constraint(keys.copy_i64).filter(|row| {
+        row.operands.len() == 2
+            && row
+                .operands
+                .iter()
+                .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber)
+            && row.implicit_uses.is_empty()
+            && row.implicit_defs.is_empty()
+            && row.clobbers.is_empty()
+    });
 
     let mut mem_access_insts = StampSet::new();
     for access in &function.memory_accesses {
@@ -341,6 +365,27 @@ pub(super) fn fold_select_flag_reuse(
     let (has_settlements, settled_blocks) = super::cleanup::collect_settled_blocks(function);
     let (mut use_counts, is_multi_def) = count_function_vreg_uses_and_multi_def(function);
     let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, nzcv_units);
+    let mut global_const_01: StampMap<u8> = StampMap::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                && inst.operands.len() == 1
+                && inst.operands[0].access == RegisterOperandAccess::Def
+                && !is_multi_def_vreg(&is_multi_def, inst.operands[0].virtual_register)
+            {
+                match value {
+                    IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
+                        global_const_01.insert(inst.operands[0].virtual_register.0, 0);
+                    }
+                    IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
+                        global_const_01.insert(inst.operands[0].virtual_register.0, 1);
+                    }
+                    IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => {}
+                }
+            }
+        }
+    }
+    let mut rehomed_origins: Vec<(VirtualRegisterId, SelectedInstructionId, u16)> = Vec::new();
     let mut changed = false;
 
     // Reusable per-block O(1) scratch maps/buffers hoisted out of the block loop.
@@ -353,7 +398,7 @@ pub(super) fn fold_select_flag_reuse(
 
     for block in function.blocks.iter_mut() {
         let len = block.instructions.len();
-        if len < 2 || (has_settlements && settled_blocks.contains(block.id.0)) {
+        if len == 0 || (has_settlements && settled_blocks.contains(block.id.0)) {
             continue;
         }
         let term_inst = terminator_instruction(&block.terminator);
@@ -1080,42 +1125,126 @@ pub(super) fn fold_select_flag_reuse(
                             && inst.operands[2].access == RegisterOperandAccess::Def
                             && inst_reads_nzcv(inst, nzcv_units) =>
                     {
-                        let t = const_01.get(inst.operands[0].virtual_register.0).copied();
-                        let f = const_01.get(inst.operands[1].virtual_register.0).copied();
+                        let true_vreg = inst.operands[0].virtual_register;
+                        let false_vreg = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        match (t, f) {
-                            (Some(1), Some(0)) => {
-                                bool_producers.insert(dst.0, condition);
+                        let inst_id = inst.id;
+                        let t_class = inst.operands[0].class;
+                        let dst_class = inst.operands[2].class;
+                        let pure_flags = inst.implicit_defs.is_empty() && inst.clobbers.is_empty();
+                        if pure_flags
+                            && true_vreg == false_vreg
+                            && let Some(crow) = copy_row
+                            && t_class == crow.operands[0].class
+                            && dst_class == crow.operands[1].class
+                        {
+                            let inst_mut = &mut block.instructions[i];
+                            inst_mut.kind = SelectedInstructionKind::CopyI64;
+                            inst_mut.constraint = keys.copy_i64;
+                            inst_mut.operands =
+                                super::cleanup::make_operands(crow, &[true_vreg, dst]);
+                            inst_mut.implicit_uses = crow.implicit_uses.clone();
+                            inst_mut.implicit_defs = crow.implicit_defs.clone();
+                            inst_mut.clobbers = crow.clobbers.clone();
+                            dec_vreg_use(&mut use_counts, true_vreg);
+                            rehomed_origins.push((dst, inst_id, 1));
+                            block_changed = true;
+                        } else {
+                            let t = const_01
+                                .get(true_vreg.0)
+                                .or_else(|| global_const_01.get(true_vreg.0))
+                                .copied();
+                            let f = const_01
+                                .get(false_vreg.0)
+                                .or_else(|| global_const_01.get(false_vreg.0))
+                                .copied();
+                            let eff_cond = match (t, f) {
+                                (Some(1), Some(0)) => Some(condition),
+                                (Some(0), Some(1)) => Some(condition.invert()),
+                                _ => None,
+                            };
+                            if let Some(mut eff_cond) = eff_cond {
+                                if pure_flags
+                                    && let Some(mrow) = mat_bool_row
+                                    && dst_class == mrow.operands[0].class
+                                    && block.instructions[i].implicit_uses == mrow.implicit_uses
+                                {
+                                    let lowered_kind = if let Some(mat_kind) =
+                                        materialize_boolean_for_cond(eff_cond)
+                                    {
+                                        Some(mat_kind)
+                                    } else if let Some((cmp_idx, LiveCompare::Pair(..))) = live_cmp
+                                        && !delete[cmp_idx]
+                                        && let Some(swapped_kind) =
+                                            materialize_boolean_for_cond(eff_cond.swap_operands())
+                                    {
+                                        // Safe to swap `CompareI64(a, b)` -> `CompareI64(b, a)` iff
+                                        // this `SelectI64` is the sole flag reader of `cmp_idx`.
+                                        let mut other_reader = false;
+                                        let mut flags_overwritten = false;
+                                        for k in (cmp_idx + 1)..len {
+                                            if delete[k] || k == i {
+                                                continue;
+                                            }
+                                            let scan = &block.instructions[k];
+                                            if inst_reads_nzcv(scan, nzcv_units) {
+                                                other_reader = true;
+                                                break;
+                                            }
+                                            if inst_writes_nzcv(scan, nzcv_units) {
+                                                flags_overwritten = true;
+                                                break;
+                                            }
+                                        }
+                                        if !other_reader
+                                            && (flags_overwritten
+                                                || (!term_reads_nzcv && !succ_reads_nzcv))
+                                        {
+                                            swap_compare_pair_operands(
+                                                &mut block.instructions[cmp_idx],
+                                            );
+                                            bool_producers.clear();
+                                            live_negated_bool = None;
+                                            live_cmp =
+                                                extract_live_compare(&block.instructions[cmp_idx])
+                                                    .map(|c| (cmp_idx, c));
+                                            eff_cond = eff_cond.swap_operands();
+                                            Some(swapped_kind)
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(mat_kind) = lowered_kind {
+                                        let inst_mut = &mut block.instructions[i];
+                                        inst_mut.kind = mat_kind;
+                                        inst_mut.constraint = keys.materialize_boolean;
+                                        inst_mut.operands =
+                                            super::cleanup::make_operands(mrow, &[dst]);
+                                        inst_mut.implicit_uses = mrow.implicit_uses.clone();
+                                        inst_mut.implicit_defs = mrow.implicit_defs.clone();
+                                        inst_mut.clobbers = mrow.clobbers.clone();
+                                        dec_vreg_use(&mut use_counts, true_vreg);
+                                        dec_vreg_use(&mut use_counts, false_vreg);
+                                        rehomed_origins.push((dst, inst_id, 0));
+                                        block_changed = true;
+                                    }
+                                }
+                                bool_producers.insert(dst.0, eff_cond);
                                 if let Some((cmp_idx, cmp)) = live_cmp {
                                     record_saved(
                                         dst,
                                         SavedBoolCompare {
                                             cmp_idx,
                                             cmp,
-                                            cond: condition,
+                                            cond: eff_cond,
                                         },
                                         &mut saved_bool_compares,
                                         &mut saved_bool_keys,
                                     );
                                 }
                             }
-                            (Some(0), Some(1)) => {
-                                let inv = condition.invert();
-                                bool_producers.insert(dst.0, inv);
-                                if let Some((cmp_idx, cmp)) = live_cmp {
-                                    record_saved(
-                                        dst,
-                                        SavedBoolCompare {
-                                            cmp_idx,
-                                            cmp,
-                                            cond: inv,
-                                        },
-                                        &mut saved_bool_compares,
-                                        &mut saved_bool_keys,
-                                    );
-                                }
-                            }
-                            _ => {}
                         }
                     }
                     SelectedInstructionKind::CopyI64 | SelectedInstructionKind::ZeroExtendU8
@@ -1310,6 +1439,21 @@ pub(super) fn fold_select_flag_reuse(
                 keep
             });
             changed = true;
+        }
+    }
+
+    if !rehomed_origins.is_empty() {
+        for vreg in &mut function.virtual_registers {
+            if let VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand,
+            } = &mut vreg.origin
+                && let Some(&(_, _, new_operand)) = rehomed_origins
+                    .iter()
+                    .find(|&&(id, inst_id, _)| id == vreg.id && inst_id == *instruction)
+            {
+                *operand = new_operand;
+            }
         }
     }
 
@@ -1925,5 +2069,258 @@ mod tests {
             !fold_select_flag_reuse(&mut blocked_early_clobber, &env, &keys),
             "must not elide duplicate compare carrying an early_clobber operand"
         );
+    }
+
+    #[test]
+    fn select_boolean_lowers_to_materialize_boolean_and_swaps_greater_compare() {
+        for target in [NativeTarget::windows_x64(), NativeTarget::linux_arm64()] {
+            let env = baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            let cmp_row = env.constraint(keys.compare_i64).unwrap();
+            let cmp_imm_row = env.constraint(keys.compare_i64_immediate).unwrap();
+            let mat_row = env.constraint(keys.materialize_i64).unwrap();
+            let select_key = keys.select_i64.unwrap();
+            let select_row = env.constraint(select_key).unwrap();
+            let ret_row = env.constraint(keys.return_i64).unwrap();
+            let gpr = cmp_row.operands[0].class;
+
+            let build_select_fn = |cond: SelectI64Condition,
+                                   use_imm_cmp: bool,
+                                   true_const: Option<u64>,
+                                   false_const: Option<u64>| {
+                let mut instructions = Vec::new();
+                let t_vreg = if let Some(val) = true_const {
+                    instructions.push(SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(u128::from(val)),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: cleanup::make_operands(mat_row, &[VirtualRegisterId(2)]),
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    });
+                    VirtualRegisterId(2)
+                } else {
+                    VirtualRegisterId(0)
+                };
+                let f_vreg = if let Some(val) = false_const {
+                    instructions.push(SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(u128::from(val)),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: cleanup::make_operands(mat_row, &[VirtualRegisterId(3)]),
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    });
+                    VirtualRegisterId(3)
+                } else {
+                    VirtualRegisterId(0)
+                };
+                if use_imm_cmp {
+                    instructions.push(SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(5),
+                        },
+                        constraint: keys.compare_i64_immediate,
+                        operands: cleanup::make_operands(cmp_imm_row, &[VirtualRegisterId(0)]),
+                        implicit_uses: cmp_imm_row.implicit_uses.clone(),
+                        implicit_defs: cmp_imm_row.implicit_defs.clone(),
+                        clobbers: cmp_imm_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    });
+                } else {
+                    instructions.push(SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::CompareI64,
+                        constraint: keys.compare_i64,
+                        operands: cleanup::make_operands(
+                            cmp_row,
+                            &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                        ),
+                        implicit_uses: cmp_row.implicit_uses.clone(),
+                        implicit_defs: cmp_row.implicit_defs.clone(),
+                        clobbers: cmp_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    });
+                }
+                instructions.push(SelectedInstruction {
+                    id: SelectedInstructionId(4),
+                    kind: SelectedInstructionKind::SelectI64 { condition: cond },
+                    constraint: select_key,
+                    operands: cleanup::make_operands(
+                        select_row,
+                        &[t_vreg, f_vreg, VirtualRegisterId(4)],
+                    ),
+                    implicit_uses: select_row.implicit_uses.clone(),
+                    implicit_defs: select_row.implicit_defs.clone(),
+                    clobbers: select_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+                empty_function(
+                    vec![
+                        make_vreg(
+                            0,
+                            gpr,
+                            VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                        ),
+                        make_vreg(
+                            1,
+                            gpr,
+                            VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(2).unwrap(),
+                                parameter_index: 1,
+                            },
+                        ),
+                        make_vreg(
+                            2,
+                            gpr,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 0,
+                            },
+                        ),
+                        make_vreg(
+                            3,
+                            gpr,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 0,
+                            },
+                        ),
+                        make_vreg(
+                            4,
+                            gpr,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(4),
+                                operand: 2,
+                            },
+                        ),
+                    ],
+                    Vec::new(),
+                    Vec::new(),
+                    vec![SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions,
+                        terminator: SelectedTerminator::Return {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(5),
+                                kind: SelectedInstructionKind::ReturnScalar,
+                                constraint: keys.return_i64,
+                                operands: cleanup::make_operands(ret_row, &[VirtualRegisterId(4)]),
+                                implicit_uses: ret_row.implicit_uses.clone(),
+                                implicit_defs: ret_row.implicit_defs.clone(),
+                                clobbers: ret_row.clobbers.clone(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            psi_return_edge: EdgeId::new(1).unwrap(),
+                        },
+                    }]
+                    .into(),
+                )
+            };
+
+            // Positive 1: `SelectI64(U64LessOrEqual, 1, 0)` -> `MaterializeBooleanU64LessOrEqual`
+            // and dead `MaterializeI64(1)` / `MaterializeI64(0)` are removed.
+            let mut direct =
+                build_select_fn(SelectI64Condition::U64LessOrEqual, false, Some(1), Some(0));
+            assert!(fold_select_flag_reuse(&mut direct, &env, &keys));
+            assert_eq!(
+                direct.blocks[0]
+                    .instructions
+                    .iter()
+                    .map(|i| i.kind)
+                    .collect::<Vec<_>>(),
+                vec![
+                    SelectedInstructionKind::CompareI64,
+                    SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
+                ],
+                "{target:?}: SelectI64(U64LessOrEqual, 1, 0) must lower to CompareI64 + MaterializeBooleanU64LessOrEqual"
+            );
+            selected_instructions::verify_selected_function_invariants(&direct).unwrap();
+
+            // Positive 2: `SelectI64(U64GreaterThan, 0, 1)` -> inverted `MaterializeBooleanU64LessOrEqual`.
+            let mut inverted =
+                build_select_fn(SelectI64Condition::U64GreaterThan, false, Some(0), Some(1));
+            assert!(fold_select_flag_reuse(&mut inverted, &env, &keys));
+            assert_eq!(
+                inverted.blocks[0]
+                    .instructions
+                    .iter()
+                    .map(|i| i.kind)
+                    .collect::<Vec<_>>(),
+                vec![
+                    SelectedInstructionKind::CompareI64,
+                    SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
+                ],
+                "{target:?}: SelectI64(U64GreaterThan, 0, 1) must invert to MaterializeBooleanU64LessOrEqual"
+            );
+            selected_instructions::verify_selected_function_invariants(&inverted).unwrap();
+
+            // Positive 3: `CompareI64(a, b); SelectI64(U64GreaterThan, 1, 0)` swaps compare to
+            // `CompareI64(b, a)` + `MaterializeBooleanU64LessThan`.
+            let mut swapped =
+                build_select_fn(SelectI64Condition::U64GreaterThan, false, Some(1), Some(0));
+            assert!(fold_select_flag_reuse(&mut swapped, &env, &keys));
+            assert_eq!(
+                swapped.blocks[0]
+                    .instructions
+                    .iter()
+                    .map(|i| i.kind)
+                    .collect::<Vec<_>>(),
+                vec![
+                    SelectedInstructionKind::CompareI64,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                ],
+                "{target:?}: SelectI64(U64GreaterThan, 1, 0) must swap CompareI64 and emit MaterializeBooleanU64LessThan"
+            );
+            assert_eq!(
+                swapped.blocks[0].instructions[0].operands[0].virtual_register,
+                VirtualRegisterId(1)
+            );
+            assert_eq!(
+                swapped.blocks[0].instructions[0].operands[1].virtual_register,
+                VirtualRegisterId(0)
+            );
+            selected_instructions::verify_selected_function_invariants(&swapped).unwrap();
+
+            // Positive 4: `SelectI64(Equal, x, x)` -> `CopyI64(x)` and dead compare removed.
+            let mut same_arm = build_select_fn(SelectI64Condition::Equal, false, None, None);
+            assert!(fold_select_flag_reuse(&mut same_arm, &env, &keys));
+            assert_eq!(
+                same_arm.blocks[0]
+                    .instructions
+                    .iter()
+                    .map(|i| i.kind)
+                    .collect::<Vec<_>>(),
+                vec![SelectedInstructionKind::CopyI64],
+                "{target:?}: SelectI64(Equal, x, x) must fold to CopyI64"
+            );
+            selected_instructions::verify_selected_function_invariants(&same_arm).unwrap();
+
+            // Negative twin: `CompareI64Immediate(a, 5); SelectI64(U64GreaterThan, 1, 0)`
+            // cannot swap immediate compare operands and must fail closed as `SelectI64`.
+            let mut blocked_imm =
+                build_select_fn(SelectI64Condition::U64GreaterThan, true, Some(1), Some(0));
+            assert!(!fold_select_flag_reuse(&mut blocked_imm, &env, &keys));
+            assert_eq!(
+                blocked_imm.blocks[0].instructions.last().unwrap().kind,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::U64GreaterThan
+                },
+                "{target:?}: SelectI64(U64GreaterThan, 1, 0) after CompareI64Immediate must fail closed"
+            );
+        }
     }
 }
