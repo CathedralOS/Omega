@@ -6,15 +6,12 @@ use filesystem/watch_bindings.omg as directory_changes;
 use network/poll_bindings.omg as socket_poll;
 use random/bindings.omg as os_random;
 use input/bindings.omg as user_input;
-use {omega}/language/core/memory/backing.omg;
-use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/memory/unsafe.omg;
 use {omega}/language/core/process/process_exit.omg as process;
 use arguments/arguments.omg;
 use console/console.omg;
 use process_exit/process_exit.omg;
 use console/platforms/alpha_bootstrap/console.omg as alpha_console_impl;
-use virtual_memory/virtual_memory.omg;
 use arguments/platforms/darwin/bindings.omg as darwin_arguments;
 use console/platforms/darwin/bindings.omg as darwin_console;
 use console_process/platforms/darwin/bindings.omg as darwin_console_process;
@@ -163,8 +160,4 @@ machine configure_bootstrap(
 ) {
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, alpha_bootstrap);
     Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, alpha_bootstrap);
-    Build::select_provider::<|backing|::BackingAcquisition<|virtual_memory|::OsPageBackingRole, |region|::ActiveVirtual, |virtual_memory|::OsPageGrantHost, |virtual_memory|::PageGrantRequest, |virtual_memory|::OsPageUnit, i32>, |virtual_memory|::SystemBackingAcquisition>(
-        builder,
-        alpha_bootstrap
-    );
 }
