@@ -350,8 +350,9 @@ machine OmegaBlake3::update_slice(@mutable self, bytes: @[u8], start: i32, end: 
         }
     }
     machine word(index: i32) {
-        self.message[self.block_len >> 2] = bytes[index] | (bytes[index + 1] << 8) |
-            (bytes[index + 2] << 16) | (bytes[index + 3] << 24);
+        // Disjoint bytes add without carry. Only the high byte can set the sign bit.
+        self.message[self.block_len >> 2] = bytes[index] +% (bytes[index + 1] * 256) +%
+            (bytes[index + 2] * 65536) +% (bytes[index + 3] << 24);
         self.block_len = self.block_len + 4;
         transition true { true -> step(index + 4) }
     }
