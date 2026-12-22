@@ -251,7 +251,7 @@ machine fold(
                         false -> false,
                         true -> {
                             let landed: bool8 = work.landed[left - 1] || work.landed[right - 1];
-                            match combine(expression.operator, work.values[left - 1], work.values[right - 1], landed) {
+                            match combine(expression.operator, work.values[left - 1], work.values[right - 1], work.landed[left - 1], landed, work.width) {
                                 |tside|::IndexValue::Literal { value } if within_width(value, work.width) -> {
                                     work.landed[slot] = landed;
                                     work.values[slot] = value;
@@ -294,9 +294,21 @@ machine combine(
     operator: |exprs|::BinaryOperator,
     a: u64,
     b: u64,
-    landed: bool8
+    left_landed: bool8,
+    landed: bool8,
+    width: u32
 ) -> |tside|::IndexValue {
     transition {
+        // Only the left operand establishes a shift's carrier. Check the
+        // original count before shifting, including when the value is zero.
+        operator in |exprs|::BinaryOperator::ShiftLeft || operator in |exprs|::BinaryOperator::ShiftRight -> {
+            transition {
+                !left_landed || b >= (width as u64) || b >= 64 -> |tside|::IndexValue::Unknown,
+                operator in |exprs|::BinaryOperator::ShiftRight -> |tside|::IndexValue::Literal { value: a >> b },
+                a <= (18446744073709551615u64 >> b) -> |tside|::IndexValue::Literal { value: a << b },
+                _ -> |tside|::IndexValue::Unknown
+            }
+        },
         operator in |exprs|::BinaryOperator::Add && a <= 18446744073709551615u64 - b -> |tside|::IndexValue::Literal { value: a +| b },
         operator in |exprs|::BinaryOperator::Subtract && a >= b -> |tside|::IndexValue::Literal { value: a -| b },
         operator in |exprs|::BinaryOperator::Multiply && b == 0 -> |tside|::IndexValue::Literal { value: 0 },
