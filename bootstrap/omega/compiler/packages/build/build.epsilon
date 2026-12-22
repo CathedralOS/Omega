@@ -582,18 +582,41 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         }
     }
     machine issued_choice(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
-        transition (self.provider_path(source, handle, slot) == 1) && (self.provider_path(source, handle, provider) == 1) {
-            true -> pair(target, slot, provider)
+        transition self.provider_path(source, handle, provider) {
+            1 -> selected_service(target, slot, provider)
             _ -> 0
         }
     }
-    // A reached selection needs both declarations. Request both files
-    // before testing either lookup so one retry can supply the pair.
-    machine pair(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
-        let service_id: i32 = self.resolve_declaration(source, slot.start, slot.end, OmegaDeclarationKind::Service);
+    machine selected_service(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
+        transition slot.kind {
+            OmegaStaticMachineArgumentKind::Application{root} -> applied_choice(target, root, provider)
+            _ -> path_choice(target, slot, provider)
+        }
+    }
+    machine path_choice(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
+        transition self.provider_path(source, handle, slot) {
+            1 -> pair(target, slot.start, slot.end, -1, 0, provider)
+            _ -> 0
+        }
+    }
+    machine applied_choice(target: i32, root: i32, provider: OmegaStaticMachineArgumentSyntax) {
+        transition self.build_application(root) {
+            GroundBuildApplication::Named{start, end, arity} -> head(target, start, end, root, arity, provider)
+            GroundBuildApplication::Invalid -> 0
+        }
+    }
+    machine head(target: i32, start: i32, end: i32, root: i32, arity: i32, provider: OmegaStaticMachineArgumentSyntax) {
+        transition (call.argument_count == 2) && (self.span_equals(source, start, end, source[handle.start..handle.end]) == 0) {
+            true -> pair(target, start, end, root, arity, provider)
+            _ -> 0
+        }
+    }
+    // Request both files before testing either lookup so one retry can supply the pair.
+    machine pair(target: i32, start: i32, end: i32, root: i32, arity: i32, provider: OmegaStaticMachineArgumentSyntax) {
+        let service_id: i32 = self.resolve_declaration(source, start, end, OmegaDeclarationKind::Service);
         let implementation: i32 = self.resolve_declaration(source, provider.start, provider.end, OmegaDeclarationKind::Implementation);
         transition (service_id >= 0) && (implementation >= 0) &&
-            (self.implementation_service(source, self.parser.implementations[implementation]) == service_id) {
+            (self.provider_matches(source, service_id, root, arity, self.parser.implementations[implementation]) == 1) {
             true -> checked(target, service_id, implementation)
             _ -> 0
         }
@@ -1326,6 +1349,87 @@ machine OmegaScalarCompiler::provider_path(@mutable self, source: @[u8], handle:
         OmegaStaticMachineArgumentKind::Path{first, count} -> (count > 0) &&
             (self.parser.sources.equal_name(source, handle, self.parser.members[first]) == 0)
         _ -> 0
+    }
+}
+
+// A closed provider names its complete service in the implementation.
+// Walk the two application spines together, from the last argument back
+// to the declaration. A missing name on both sides is never a match.
+machine OmegaScalarCompiler::provider_matches(@mutable self, source: @[u8], service: i32, root: i32,
+    arity: i32, implementation: OmegaImplementationSyntax) -> i32 {
+    let declaration: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[service];
+    transition (implementation.static_parameter_count == 0) && (declaration.static_parameter_count == arity) {
+        true -> check(declaration.first_static_parameter)
+        _ -> 0
+    }
+    machine check(first: i32) {
+        transition arity {
+            0 -> self.implementation_service(source, implementation) == service
+            _ -> walk(first, arity, root, implementation.trait_type)
+        }
+    }
+    machine walk(first: i32, remaining: i32, slot: i32, actual: i32) {
+        let row: OmegaTypeReferenceSyntax = self.parser.type_references[actual];
+        transition row.kind {
+            OmegaTypeReferenceKind::Named -> (remaining == 0) &&
+                (self.resolve_declaration(source, row.payload0, row.payload1, OmegaDeclarationKind::Service) == service)
+            OmegaTypeReferenceKind::Applied -> operand(first, remaining, row, self.parser.type_references[slot])
+            _ -> 0
+        }
+    }
+    machine operand(first: i32, remaining: i32, row: OmegaTypeReferenceSyntax, slot: OmegaTypeReferenceSyntax) {
+        transition slot.kind {
+            OmegaTypeReferenceKind::Applied -> binder(first, remaining, row, slot, self.parser.static_parameters[first + remaining - 1])
+            _ -> 0
+        }
+    }
+    machine binder(first: i32, remaining: i32, row: OmegaTypeReferenceSyntax, slot: OmegaTypeReferenceSyntax, item: OmegaStaticParameterSyntax) {
+        transition item.kind {
+            OmegaStaticParameterKind::Type -> property(first, remaining, row, slot, item.property)
+            _ -> 0
+        }
+    }
+    machine property(first: i32, remaining: i32, row: OmegaTypeReferenceSyntax, slot: OmegaTypeReferenceSyntax, constraint: OmegaMultiplicitySyntax) {
+        transition constraint {
+            OmegaMultiplicitySyntax::Unspecified -> compare(first, remaining, row, slot)
+            _ -> 0
+        }
+    }
+    machine compare(first: i32, remaining: i32, row: OmegaTypeReferenceSyntax, slot: OmegaTypeReferenceSyntax) {
+        transition self.same_provider_type(source, self.parser.type_references[row.payload1], self.parser.type_references[slot.payload1]) {
+            1 -> walk(first, remaining - 1, slot.payload0, row.payload0)
+            _ -> 0
+        }
+    }
+}
+
+// Resolve each occurrence in its own file. For example, a selected
+// |memory|::Role can name the same data declaration as a local Role.
+machine OmegaScalarCompiler::same_provider_type(@mutable self, source: @[u8],
+    left: OmegaTypeReferenceSyntax, right: OmegaTypeReferenceSyntax) -> i32 {
+    transition left.kind {
+        OmegaTypeReferenceKind::Named -> named()
+        _ -> 0
+    }
+    machine named() {
+        transition right.kind {
+            OmegaTypeReferenceKind::Named -> scalar(self.scalar_name(source, left.payload0, left.payload1),
+                self.scalar_name(source, right.payload0, right.payload1))
+            _ -> 0
+        }
+    }
+    machine scalar(a: i32, b: i32) {
+        transition (a > 0) || (b > 0) {
+            true -> a == b
+            _ -> nominal(self.resolve_declaration(source, left.payload0, left.payload1, OmegaDeclarationKind::Data),
+                self.resolve_declaration(source, right.payload0, right.payload1, OmegaDeclarationKind::Data))
+        }
+    }
+    machine nominal(a: i32, b: i32) {
+        transition (a >= 0) && (a == b) {
+            true -> (self.parser.data_items[a].static_parameter_count == 0) && (self.parser.data_items[a].lifetime_count == 0)
+            _ -> 0
+        }
     }
 }
 
