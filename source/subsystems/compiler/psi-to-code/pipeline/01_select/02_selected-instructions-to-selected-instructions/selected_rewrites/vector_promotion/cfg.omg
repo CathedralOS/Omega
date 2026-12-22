@@ -1,0 +1,573 @@
+// Successor and predecessor spans index the two packed edge arrays.
+// Only blocks reachable from the entry receive dominator timestamps.
+public data Block [copy] {
+    first: u64;
+    end: u64;
+    pred_first: u64;
+    pred_end: u64;
+    in_call_cycle: bool8;
+    tin: u64;
+    tout: u64;
+}
+
+public data Analysis [copy] {
+    valid: bool8;
+    reachable: u64;
+}
+
+// One reusable row per block. The DFS parent and edge cursor replace a
+// recursive traversal. The component stack is separate from the DFS tree.
+public data Work [copy] {
+    parent: u64;
+    cursor: u64;
+    discovery: u64;
+    low: u64;
+    active: bool8;
+    self_edge: bool8;
+    previous: u64;
+    rank: u64;
+    idom: u64;
+    child: u64;
+    sibling: u64;
+}
+
+const NONE: u64 = 18446744073709551615u64;
+
+public machine dominates(
+    blocks: @[Block],
+    dominator: u64,
+    block: u64
+) -> bool8 {
+    dominator < blocks.length && block < blocks.length && blocks[dominator].tin != 0u64 && blocks[block].tin != 0u64 && blocks[dominator].tin <= blocks[block].tin
+        && blocks[block].tout <= blocks[dominator].tout
+}
+
+// Build one CFG. Tarjan visits the entry first and records its postorder
+// for dominance and live-in propagation. Other roots still participate in
+// call-cycle checks, even if unreachable from the entry.
+public machine analyze_cfg(
+    entry: u64,
+    offsets: @[u64],
+    targets: @[u64],
+    calls: @[bool8],
+    blocks: @mutable [Block],
+    incoming: @mutable [u64],
+    postorder: @mutable [u64],
+    work: @mutable [Work]
+) -> Analysis {
+    let n: u64 = calls.length;
+    let invalid: Analysis = Analysis { .. };
+    let result: Analysis = match {
+        n >= offsets.length || n != blocks.length || n != work.length || n > postorder.length -> invalid,
+        offsets[0u64] != 0u64 || offsets[n] != targets.length || targets.length > incoming.length -> invalid,
+        n == 0u64 -> Analysis { valid: true, .. },
+        entry >= n || n > NONE / 2u64 || n > NONE - targets.length -> invalid,
+        !reset(offsets, blocks, work, 0u64) || !count_edges(targets, blocks, 0u64) -> invalid,
+        _ -> {
+            match !prefix(blocks, work, 0u64, 0u64) || !scatter(@blocks[..], targets, incoming, work, 0u64, 0u64, n + targets.length) {
+                true -> invalid,
+                false -> {
+                    let budget: u64 = n + targets.length;
+                    let reachable: u64 = visit(blocks, targets, calls, postorder, work, entry, 0u64, budget);
+                    match {
+                        reachable == 0u64 || reachable > n -> invalid,
+                        !other_roots(blocks, targets, calls, postorder, work, 0u64, reachable, budget) -> invalid,
+                        !dominators(blocks, @incoming[..], @postorder[..], work, entry, reachable) -> invalid,
+                        _ -> Analysis { valid: true, reachable: reachable }
+                    }
+                }
+            }
+        }
+    };
+    transition result.valid {
+        true -> result,
+        false -> {
+            reject(blocks, 0u64);
+            invalid
+        }
+    }
+}
+
+// Refusal must not leave positive promotion evidence in reused rows.
+machine reject(
+    blocks: @mutable [Block],
+    i: u64
+)
+    requires i <=
+    blocks.length
+    terminates by
+    blocks.length - i {
+    transition i < blocks.length {
+        false -> {},
+        true -> {
+            blocks[i] = Block { in_call_cycle: true, .. };
+            reject(blocks, i + 1u64)
+        }
+    }
+}
+
+machine reset(
+    offsets: @[u64],
+    blocks: @mutable [Block],
+    work: @mutable [Work],
+    i: u64
+) -> bool8
+    requires
+    blocks.length < offsets.length && work.length ==
+    blocks.length && i <=
+    blocks.length
+    terminates by
+    blocks.length - i {
+    transition {
+        i == blocks.length -> true,
+        offsets[i] > offsets[i + 1u64] -> false,
+        _ -> {
+            blocks[i] = Block { first: offsets[i], end: offsets[i + 1u64], .. };
+            work[i] = Work { idom: NONE, child: NONE, sibling: NONE, .. };
+            reset(offsets, blocks, work, i + 1u64)
+        }
+    }
+}
+
+machine count_edges(
+    targets: @[u64],
+    blocks: @mutable [Block],
+    i: u64
+) -> bool8
+    requires i <= targets.length
+    terminates by targets.length - i {
+    transition {
+        i == targets.length -> true,
+        targets[i] >= blocks.length -> false,
+        _ -> {
+            let t: u64 = targets[i];
+            let count: u64 = blocks[t].pred_end;
+            transition count < NONE {
+                false -> false,
+                true -> {
+                    blocks[t].pred_end = count + 1u64;
+                    count_edges(targets, blocks, i + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine prefix(
+    blocks: @mutable [Block],
+    work: @mutable [Work],
+    i: u64,
+    total: u64
+) -> bool8
+    requires i <=
+    blocks.length && work.length ==
+    blocks.length
+    terminates by
+    blocks.length - i {
+    transition {
+        i >= blocks.length -> true,
+        total > NONE - blocks[i].pred_end -> false,
+        _ -> {
+            work[i].cursor = total;
+            let next: u64 = total + blocks[i].pred_end;
+            blocks[i].pred_first = total;
+            blocks[i].pred_end = next;
+            prefix(blocks, work, i + 1u64, next)
+        }
+    }
+}
+
+machine scatter(
+    blocks: @[Block],
+    targets: @[u64],
+    incoming: @mutable [u64],
+    work: @mutable [Work],
+    src: u64,
+    i: u64,
+    budget: u64
+) -> bool8
+    requires
+    blocks.length == work.length && src <=
+    blocks.length && i <= targets.length
+    terminates by budget {
+    transition {
+        i == targets.length -> true,
+        budget == 0u64 || src >= blocks.length -> false,
+        i >= blocks[src].end -> scatter(blocks, targets, incoming, work, src + 1u64, i, budget - 1u64),
+        _ -> {
+            let t: u64 = targets[i];
+            transition t < blocks.length {
+                false -> false,
+                true -> {
+                    let dest: u64 = work[t].cursor;
+                    transition dest < incoming.length {
+                        false -> false,
+                        true -> {
+                            incoming[dest] = src;
+                            work[t].cursor = dest + 1u64;
+                            scatter(blocks, targets, incoming, work, src, i + 1u64, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine discover(
+    blocks: @[Block],
+    work: @mutable [Work],
+    node: u64,
+    parent: u64,
+    previous: u64,
+    number: u64
+)
+    requires node <
+    blocks.length && node < work.length {
+    work[node].parent = parent;
+    work[node].previous = previous;
+    work[node].cursor = blocks[node].first;
+    work[node].discovery = number;
+    work[node].low = number;
+    work[node].active = true;
+}
+
+machine visit(
+    blocks: @mutable [Block],
+    targets: @[u64],
+    calls: @[bool8],
+    order: @mutable [u64],
+    work: @mutable [Work],
+    start: u64,
+    done: u64,
+    budget: u64
+) -> u64
+    requires done <
+    blocks.length && start <
+    blocks.length &&
+    blocks.length == work.length &&
+    blocks.length == calls.length &&
+    blocks.length <= order.length {
+    discover(@blocks[..], work, start, NONE, NONE, done + 1u64);
+    dfs(blocks, targets, calls, order, work, start, start, done + 1u64, done, budget)
+}
+
+machine other_roots(
+    blocks: @mutable [Block],
+    targets: @[u64],
+    calls: @[bool8],
+    order: @mutable [u64],
+    work: @mutable [Work],
+    i: u64,
+    done: u64,
+    budget: u64
+) -> bool8
+    requires i <=
+    blocks.length &&
+    blocks.length == work.length &&
+    blocks.length == calls.length &&
+    blocks.length <= order.length
+    terminates by
+    blocks.length - i {
+    transition {
+        done == blocks.length -> true,
+        i >= blocks.length || done > blocks.length -> false,
+        work[i].discovery != 0u64 -> other_roots(blocks, targets, calls, order, work, i + 1u64, done, budget),
+        _ -> {
+            let next: u64 = visit(blocks, targets, calls, order, work, i, done, budget);
+            other_roots(blocks, targets, calls, order, work, i + 1u64, next, budget)
+        }
+    }
+}
+
+// Each step consumes a successor or finishes a block.
+machine dfs(
+    blocks: @mutable [Block],
+    targets: @[u64],
+    calls: @[bool8],
+    order: @mutable [u64],
+    work: @mutable [Work],
+    node: u64,
+    top: u64,
+    discovered: u64,
+    done: u64,
+    remaining: u64
+) -> u64
+    requires
+    blocks.length == work.length &&
+    blocks.length == calls.length &&
+    blocks.length <= order.length
+    terminates by remaining {
+    transition {
+        node == NONE -> done,
+        remaining == 0u64 || node >= blocks.length || done >= order.length -> NONE,
+        _ -> {
+            let row: Work = work[node];
+            transition {
+                row.cursor >= blocks[node].end -> {
+                    order[done] = node;
+                    work[node].rank = done;
+                    let next: u64 = match row.low == row.discovery {
+                        true -> finish_component(blocks, calls, work, top, node),
+                        false -> top
+                    };
+                    match row.parent < work.length && row.low < work[row.parent].low {
+                        true -> {
+                            work[row.parent].low = row.low;
+                        },
+                        false -> {}
+                    };
+                    dfs(blocks, targets, calls, order, work, row.parent, next, discovered, done + 1u64, remaining - 1u64)
+                },
+                row.cursor >= targets.length -> NONE,
+                _ -> {
+                    let t: u64 = targets[row.cursor];
+                    work[node].cursor = row.cursor + 1u64;
+                    transition {
+                        t >= work.length || discovered == NONE -> NONE,
+                        work[t].discovery == 0u64 -> {
+                            discover(@blocks[..], work, t, node, top, discovered + 1u64);
+                            dfs(blocks, targets, calls, order, work, t, t, discovered + 1u64, done, remaining - 1u64)
+                        },
+                        _ -> {
+                            work[node].self_edge = row.self_edge || t == node;
+                            match work[t].active && work[t].discovery < row.low {
+                                true -> {
+                                    work[node].low = work[t].discovery;
+                                },
+                                false -> {}
+                            };
+                            dfs(blocks, targets, calls, order, work, node, top, discovered, done, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_component(
+    blocks: @mutable [Block],
+    calls: @[bool8],
+    work: @mutable [Work],
+    top: u64,
+    root: u64
+) -> u64
+    requires root < work.length &&
+    blocks.length == work.length && calls.length == work.length {
+    let after: u64 = work[root].previous;
+    let cycle: bool8 = top != root || work[root].self_edge;
+    let marked: bool8 = cycle && contains_call(calls, @work[..], top, after, work.length);
+    pop(blocks, work, top, after, marked, work.length);
+    after
+}
+
+machine contains_call(
+    calls: @[bool8],
+    work: @[Work],
+    node: u64,
+    after: u64,
+    remaining: u64
+) -> bool8
+    requires calls.length == work.length
+    terminates by remaining {
+    transition {
+        node == after || node >= work.length || remaining == 0u64 -> false,
+        calls[node] -> true,
+        _ -> contains_call(calls, work, work[node].previous, after, remaining - 1u64)
+    }
+}
+
+machine pop(
+    blocks: @mutable [Block],
+    work: @mutable [Work],
+    node: u64,
+    after: u64,
+    marked: bool8,
+    remaining: u64
+)
+    requires
+    blocks.length == work.length
+    terminates by remaining {
+    transition node != after && node < work.length && remaining > 0u64 {
+        true -> {
+            let previous: u64 = work[node].previous;
+            work[node].active = false;
+            blocks[node].in_call_cycle = marked;
+            pop(blocks, work, previous, after, marked, remaining - 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Cooper-Harvey-Kennedy in reverse postorder. In postorder a parent
+// has a greater rank than its descendants. Unreachable nodes keep NONE.
+machine dominators(
+    blocks: @mutable [Block],
+    incoming: @[u64],
+    order: @[u64],
+    work: @mutable [Work],
+    root: u64,
+    count: u64
+) -> bool8
+    requires root < work.length && work.length ==
+    blocks.length && count > 0u64 && count <= order.length && count <= NONE / 2u64 {
+    work[root].idom = root;
+    transition {
+        !converge(@blocks[..], incoming, order, work, count - 1u64, count) -> false,
+        !link_children(order, work, count - 1u64) -> false,
+        _ -> tour(blocks, work, root, 1u64, count * 2u64)
+    }
+}
+
+machine converge(
+    blocks: @[Block],
+    incoming: @[u64],
+    order: @[u64],
+    work: @mutable [Work],
+    size: u64,
+    remaining: u64
+) -> bool8
+    requires size <= order.length &&
+    blocks.length == work.length
+    terminates by remaining {
+    transition {
+        remaining == 0u64 -> false,
+        !update(blocks, incoming, order, work, size, false) -> true,
+        _ -> converge(blocks, incoming, order, work, size, remaining - 1u64)
+    }
+}
+
+machine update(
+    blocks: @[Block],
+    incoming: @[u64],
+    order: @[u64],
+    work: @mutable [Work],
+    n: u64,
+    changed: bool8
+) -> bool8
+    requires n <= order.length &&
+    blocks.length == work.length
+    terminates by n {
+    transition n > 0u64 {
+        false -> changed,
+        true -> {
+            let node: u64 = order[n - 1u64];
+            transition node < blocks.length {
+                false -> true,
+                true -> {
+                    let row: Block = blocks[node];
+                    let parent: u64 = match row.pred_first <= incoming.length {
+                        true -> meet(incoming, @work[..], row.pred_first, row.pred_end, NONE),
+                        false -> NONE
+                    };
+                    let differs: bool8 = work[node].idom != parent;
+                    work[node].idom = parent;
+                    update(blocks, incoming, order, work, n - 1u64, changed || differs)
+                }
+            }
+        }
+    }
+}
+
+machine meet(
+    incoming: @[u64],
+    work: @[Work],
+    i: u64,
+    end: u64,
+    parent: u64
+) -> u64
+    requires i <= incoming.length
+    terminates by incoming.length - i {
+    transition {
+        i >= end || i >= incoming.length -> parent,
+        _ -> {
+            let p: u64 = incoming[i];
+            let next: u64 = match {
+                p >= work.length || work[p].idom == NONE -> parent,
+                parent == NONE -> p,
+                _ -> intersect(work, p, parent, work.length)
+            };
+            meet(incoming, work, i + 1u64, end, next)
+        }
+    }
+}
+
+machine intersect(
+    work: @[Work],
+    a: u64,
+    b: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        a == b -> a,
+        a >= work.length || b >= work.length || remaining == 0u64 -> NONE,
+        work[a].rank < work[b].rank -> intersect(work, work[a].idom, b, remaining - 1u64),
+        _ -> intersect(work, a, work[b].idom, remaining - 1u64)
+    }
+}
+
+machine link_children(
+    order: @[u64],
+    work: @mutable [Work],
+    n: u64
+) -> bool8
+    requires n <= order.length
+    terminates by n {
+    transition n > 0u64 {
+        false -> true,
+        true -> {
+            let node: u64 = order[n - 1u64];
+            transition {
+                node >= work.length -> false,
+                _ -> {
+                    let parent: u64 = work[node].idom;
+                    transition parent < work.length {
+                        false -> false,
+                        true -> {
+                            work[node].sibling = work[parent].child;
+                            work[parent].child = node;
+                            link_children(order, work, n - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Emit Euler intervals without another edge arena. The first child and
+// next sibling links are consumed as the traversal returns to each parent.
+machine tour(
+    blocks: @mutable [Block],
+    work: @mutable [Work],
+    node: u64,
+    time: u64,
+    remaining: u64
+) -> bool8
+    requires work.length ==
+    blocks.length
+    terminates by remaining {
+    transition {
+        node >= blocks.length || remaining == 0u64 || time == NONE -> false,
+        blocks[node].tin == 0u64 -> {
+            blocks[node].tin = time;
+            let child: u64 = work[node].child;
+            let next: u64 = match child == NONE {
+                true -> node,
+                false -> child
+            };
+            tour(blocks, work, next, time + 1u64, remaining - 1u64)
+        },
+        _ -> {
+            blocks[node].tout = time;
+            let row: Work = work[node];
+            transition {
+                node == row.idom -> remaining == 1u64,
+                row.sibling != NONE -> tour(blocks, work, row.sibling, time + 1u64, remaining - 1u64),
+                _ -> tour(blocks, work, row.idom, time + 1u64, remaining - 1u64)
+            }
+        }
+    }
+}

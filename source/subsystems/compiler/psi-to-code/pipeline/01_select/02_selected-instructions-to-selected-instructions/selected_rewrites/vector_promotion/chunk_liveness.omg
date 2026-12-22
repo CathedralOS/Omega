@@ -1,0 +1,243 @@
+use cfg.omg;
+const NONE: u64 = 18446744073709551615u64;
+
+// Packed slot chunks occupy as many words per block as the selected
+// function needs. The transfer of one word is independent of the rest.
+public data ChunkWord [copy] {
+    used: u64;
+    killed: u64;
+    edge_reads: u64;
+    live: u64;
+}
+
+public data Pending [copy] {
+    queued: bool8;
+    next: u64;
+}
+
+// Check products before computing offsets and work bounds. The guarded
+// modular operations below are exact, including for a partial last word.
+public machine compute_chunk_liveness(
+    analysis: |cfg|::Analysis,
+    blocks: @[|cfg|::Block],
+    targets: @[u64],
+    incoming: @[u64],
+    postorder: @[u64],
+    stride: u64,
+    chunks: @mutable [ChunkWord],
+    pending: @mutable [Pending]
+) -> bool8 {
+    let n: u64 = blocks.length;
+    let ok: bool8 = match {
+        !analysis.valid || analysis.reachable > n || analysis.reachable > postorder.length || n != pending.length -> false,
+        n == 0u64 || stride == 0u64 -> chunks.length == 0u64,
+        n > NONE / stride || chunks.length != n *% stride -> false,
+        targets.length >(NONE - n) / 64u64 -> false,
+        _ -> {
+            fill(chunks, 0u64, 0u64);
+            columns(blocks, targets, incoming, postorder, analysis.reachable, stride, chunks, pending, 0u64, n +% (targets.length *% 64u64))
+        }
+    };
+    transition ok {
+        true -> true,
+        false -> {
+            fill(chunks, NONE, 0u64);
+            false
+        }
+    }
+}
+
+machine fill(
+    chunks: @mutable [ChunkWord],
+    value: u64,
+    i: u64
+)
+    requires i <= chunks.length
+    terminates by chunks.length - i {
+    transition i < chunks.length {
+        true -> {
+            chunks[i].live = value;
+            fill(chunks, value, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Each bit can become live once per block. Every newly set bit can
+// requeue each predecessor at most once, giving V + 64 E pops per word.
+machine columns(
+    blocks: @[|cfg|::Block],
+    targets: @[u64],
+    incoming: @[u64],
+    order: @[u64],
+    count: u64,
+    stride: u64,
+    chunks: @mutable [ChunkWord],
+    pending: @mutable [Pending],
+    word: u64,
+    budget: u64
+) -> bool8
+    requires word <= stride && count <= order.length && pending.length ==
+    blocks.length
+    terminates by stride - word {
+    transition word < stride {
+        false -> true,
+        true -> {
+            reset_queue(pending, 0u64);
+            let first: u64 = seed(pending, order, count, NONE);
+            transition {
+                count != 0u64 && first == NONE -> false,
+                !drain(blocks, targets, incoming, stride, word, chunks, pending, first, budget) -> false,
+                _ -> columns(blocks, targets, incoming, order, count, stride, chunks, pending, word + 1u64, budget)
+            }
+        }
+    }
+}
+
+machine reset_queue(
+    pending: @mutable [Pending],
+    i: u64
+)
+    requires i <= pending.length
+    terminates by pending.length - i {
+    transition i < pending.length {
+        false -> {},
+        true -> {
+            pending[i].queued = false;
+            reset_queue(pending, i + 1u64)
+        }
+    }
+}
+
+machine seed(
+    pending: @mutable [Pending],
+    order: @[u64],
+    n: u64,
+    head: u64
+) -> u64
+    requires n <= order.length
+    terminates by n {
+    transition n > 0u64 {
+        false -> head,
+        true -> {
+            let node: u64 = order[n - 1u64];
+            transition {
+                node >= pending.length || pending[node].queued -> NONE,
+                _ -> {
+                    pending[node] = Pending { queued: true, next: head };
+                    seed(pending, order, n - 1u64, node)
+                }
+            }
+        }
+    }
+}
+
+machine index(
+    node: u64,
+    stride: u64,
+    word: u64
+) -> u64 {
+    match stride != 0u64 && node <= (NONE - word) / stride {
+        true -> (node *% stride) +% word,
+        false -> NONE
+    }
+}
+
+data Reads [copy] {
+    valid: bool8;
+    bits: u64;
+}
+
+machine read_successors(
+    targets: @[u64],
+    stride: u64,
+    word: u64,
+    chunks: @[ChunkWord],
+    i: u64,
+    end: u64,
+    bits: u64
+) -> Reads
+    requires i <= end && end <= targets.length
+    terminates by end - i {
+    transition i < end {
+        false -> Reads { valid: true, bits: bits },
+        true -> {
+            let slot: u64 = index(targets[i], stride, word);
+            transition slot < chunks.length {
+                false -> Reads { .. },
+                true -> read_successors(targets, stride, word, chunks, i + 1u64, end, bits | chunks[slot].live)
+            }
+        }
+    }
+}
+
+machine enqueue(
+    blocks: @[|cfg|::Block],
+    incoming: @[u64],
+    pending: @mutable [Pending],
+    head: u64,
+    i: u64,
+    end: u64
+) -> u64
+    requires
+    blocks.length == pending.length && i <= end && end <= incoming.length
+    terminates by end - i {
+    transition i < end {
+        false -> head,
+        true -> {
+            let p: u64 = incoming[i];
+            transition {
+                p >= blocks.length -> blocks.length,
+                blocks[p].tin == 0u64 || pending[p].queued -> enqueue(blocks, incoming, pending, head, i + 1u64, end),
+                _ -> {
+                    pending[p] = Pending { queued: true, next: head };
+                    enqueue(blocks, incoming, pending, p, i + 1u64, end)
+                }
+            }
+        }
+    }
+}
+
+machine drain(
+    blocks: @[|cfg|::Block],
+    targets: @[u64],
+    incoming: @[u64],
+    stride: u64,
+    word: u64,
+    chunks: @mutable [ChunkWord],
+    pending: @mutable [Pending],
+    head: u64,
+    remaining: u64
+) -> bool8
+    requires
+    blocks.length == pending.length
+    terminates by remaining {
+    transition {
+        head == NONE -> true,
+        head >= blocks.length || remaining == 0u64 -> false,
+        _ -> {
+            let node: |cfg|::Block = blocks[head];
+            let slot: u64 = index(head, stride, word);
+            let rest: u64 = pending[head].next;
+            pending[head].queued = false;
+            transition {
+                slot >= chunks.length || node.first > node.end || node.end > targets.length -> false,
+                node.pred_first > node.pred_end || node.pred_end > incoming.length -> false,
+                _ -> {
+                    let row: ChunkWord = chunks[slot];
+                    let output: Reads = read_successors(targets, stride, word, @chunks[..], node.first, node.end, row.edge_reads);
+                    let bits: u64 = row.used | (output.bits & ~row.killed);
+                    transition {
+                        !output.valid -> false,
+                        bits == row.live -> drain(blocks, targets, incoming, stride, word, chunks, pending, rest, remaining - 1u64),
+                        _ -> {
+                            chunks[slot].live = bits;
+                            let next: u64 = enqueue(blocks, incoming, pending, rest, node.pred_first, node.pred_end);
+                            drain(blocks, targets, incoming, stride, word, chunks, pending, next, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
