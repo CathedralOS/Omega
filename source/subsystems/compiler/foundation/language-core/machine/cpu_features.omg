@@ -40,7 +40,31 @@ public const X86_FEATURE_AVX512_VNNI: u8 = 18u8;
 public const X86_FEATURE_BMI2: u8 = 19u8;
 public const X86_FEATURE_BMI1: u8 = 20u8;
 
-public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = |feature_tags|::X86_FEATURE_TAGS;
+// Source feature cases index this table. Psi, target masks and
+// deployment identities use its one-based values.
+public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = [
+    3u8,
+    4u8,
+    5u8,
+    6u8,
+    7u8,
+    1u8, // Avx
+    8u8, // Avx2
+    2u8, // Fma3
+    9u8,
+    10u8,
+    11u8,
+    12u8,
+    13u8,
+    14u8,
+    15u8,
+    16u8,
+    17u8,
+    18u8,
+    19u8,
+    20u8,
+    21u8
+];
 
 // --- Aarch64TargetFeature (exact `Aarch64TargetFeature::ALL` order, 0..=4) --
 
@@ -254,29 +278,27 @@ public machine x86_tag_bit(
     }
 }
 
-// Only the first eight cases differ from declaration order.
-const X86_LEGACY_ORDINALS: [u8; 8] = [
-    X86_FEATURE_AVX,
-    X86_FEATURE_FMA3,
-    X86_FEATURE_SSE2,
-    X86_FEATURE_SSE3,
-    X86_FEATURE_SSSE3,
-    X86_FEATURE_SSE4_1,
-    X86_FEATURE_SSE4_2,
-    X86_FEATURE_AVX2
-];
-
 public machine x86_feature_from_tag(
     tag: u8
 ) -> CpuFeatureCodeResult
     reaches none {
-    transition {
-        tag == 0u8 || tag >(X86_FEATURE_COUNT as u8) -> CpuFeatureCodeResult { .. },
-        tag > 8u8 -> CpuFeatureCodeResult { found: true, feature: tag - 1u8 },
-        _ -> CpuFeatureCodeResult {
-                found: true,
-                feature: X86_LEGACY_ORDINALS[(tag as u64) - 1u64]
-            }
+    transition |feature_tags|::is_valid(CPU_ARCH_X86_64, tag) {
+        false -> CpuFeatureCodeResult { .. },
+        true -> find(tag, 0)
+    }
+
+    machine find(
+        tag: u8,
+        ordinal: u64
+    ) -> CpuFeatureCodeResult
+        requires ordinal <= X86_FEATURE_COUNT
+        reaches none
+        terminates by X86_FEATURE_COUNT - ordinal {
+        transition {
+            ordinal == X86_FEATURE_COUNT -> CpuFeatureCodeResult { .. },
+            X86_FEATURE_TAGS[ordinal] == tag -> CpuFeatureCodeResult { found: true, feature: ordinal as u8 },
+            _ -> find(tag, ordinal + 1)
+        }
     }
 }
 
