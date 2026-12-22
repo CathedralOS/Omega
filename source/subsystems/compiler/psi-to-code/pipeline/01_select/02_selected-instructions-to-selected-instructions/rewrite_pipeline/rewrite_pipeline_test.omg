@@ -296,6 +296,37 @@ public machine test_csel_preserves_right_operand_under_dce_and_skips_flag_depend
     require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_CSEL);
 }
 
+machine rewrite_direct_load(
+    bufs: @mutable RewriteTestBufs,
+    reg_class: u8,
+    width: u8,
+    offset: u32
+) -> u32 {
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        register_class: reg_class,
+        destination_vreg: 3u64,
+        source_left_vreg: 0u64,
+        memory_offset: offset,
+        memory_width_bytes: width,
+        memory_direct_offset_required: true,
+        ..
+    };
+    |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup())
+}
+
+public machine test_direct_load_uses_vector_unscaled_displacement_only_for_vector_memory(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    require_ok(rewrite_direct_load(bufs, |selected_ir|::SEL_REG_CLASS_VEC128, 16u8, 12u32) == |selected_ir|::REWRITE_OK);
+    require_ok(rewrite_direct_load(bufs, |selected_ir|::SEL_REG_CLASS_GPR64, 8u8, 12u32) == |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET);
+    require_ok(rewrite_direct_load(bufs, |selected_ir|::SEL_REG_CLASS_VEC128, 16u8, 260u32) == |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET);
+    require_ok(rewrite_direct_load(bufs, |selected_ir|::SEL_REG_CLASS_VEC128, 16u8, 272u32) == |selected_ir|::REWRITE_OK);
+}
+
 public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
     bufs: @mutable RewriteTestBufs
 )

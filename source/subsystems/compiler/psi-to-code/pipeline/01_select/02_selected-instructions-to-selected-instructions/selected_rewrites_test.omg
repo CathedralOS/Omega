@@ -17,7 +17,6 @@ use {cleanup}/cleanup.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as encoded;
-use {external_coalescing}/external_coalescing.omg as coalescing;
 use {flag_ccmp_addr_cse}/flag_reuse_and_ccmp.omg as flag_ccmp;
 use {if_convert}/arm_lowering_and_branch_extract.omg as if_convert;
 use {licm_and_slot_analysis}/licm.omg as dominators;
@@ -35,7 +34,6 @@ use {rewrite_selected_pipeline}/rewrite_pipeline.omg as pipeline;
 use {scalar_float_promotion}/block_params_and_dead_pruning.omg as floats;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as immediates;
 use {selected_address_cse}/large_offset_split.omg as address_cse;
-use {selected_address_fold_and_state}/address_fold.omg;
 use {selected_aegraph_bridge}/analysis/algebra_values.omg as algebra;
 use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as ab_kb;
 use {selected_aegraph_bridge}/analysis/region_partition.omg as ab_rp;
@@ -72,7 +70,6 @@ use {selected_structural_and_progress}/structural_and_progress_entrypoints.omg a
 use {slot_analysis}/slot_analysis.omg as slots;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength;
 use {vec256_promotion}/splat_and_block_params.omg as vec256;
-use {vector_promotion}/vector_promotion.omg as vectors;
 use {vector_promotion}/instruction.omg as vp_vz;
 
 public trait SelectedRewritesTests {
@@ -443,12 +440,10 @@ public machine test_address_and_condition_queries()
     let dom_bits: [u64; 2] = [1u64, 3u64];
     let sorted_u32: [u32; 3] = [10u32, 20u32, 30u32];
 
-    require_ok(|address_fold|::admitted_offset(16u32, 8u32, 1u8));
-    require_ok(|address_mode|::offset_admitted(1u8, 16u32, 8u32, true));
+    require_ok(|address_mode|::offset_admitted(1u8, 16u32, 8u32, |address_mode|::OffsetUse::Vector));
     require_ok(|cleanup_passes|::ranges_overlap_u32(0u32, 8u32, 4u32, 8u32));
     require_ok(|promotion|::is_specializable_inline_codec(8u64));
     require_ok(!|promotion|::is_specializable_inline_codec(3u64));
-    require_ok(|vectors|::external_offset_supported(1u32, 64u64));
     require_ok(|ccmp|::cond_invert(0u8) == 1u8);
     require_ok(|flags|::cond_invert(0u8) == 1u8);
     require_ok(|flag_ccmp|::aarch64_nzcv_true(0u8) == 4u8);
@@ -475,7 +470,6 @@ machine test_rewrite_predicates()
     require_ok(|booleans|::declared_bool_consumer(4u8));
     require_ok(!|copies|::declared_call_consumer(0u8));
     require_ok(|encoded|::const_bottom().state == |encoded|::LATTICE_BOTTOM);
-    require_ok(|coalescing|::packed_mem_offset_supported(false, 0u32, 16u32));
     require_ok(check_ifc_empty_origin());
     require_ok(|licm|::min_u64(4u64, 8u64) == 4u64);
     require_ok(!|bit_pack|::no_bsl_match().matched);
@@ -934,8 +928,7 @@ public machine test_selected_rewrites_cases()
     test_structural_progress_and_call_inlining();
     test_range_progress_and_hazards();
     test_vector_promotion();
-    require_ok(|address_fold|::admitted_offset(8u32, 8u32, 0u8));
-    require_ok(|address_mode|::offset_admitted(0u8, 8u32, 8u32, true));
+    require_ok(|address_mode|::offset_admitted(0u8, 8u32, 8u32, |address_mode|::OffsetUse::Vector));
     let empty_blocks: [|pm|::BlockMeasureSpan; 0] = [];
     let empty_insts: [|pm|::InstMeasureRow; 0] = [];
     let empty_ops: [|pm|::InstOperandRow; 0] = [];

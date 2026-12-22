@@ -8,7 +8,6 @@
 // - `cleanup.omg`: vreg liveness/use-count core and unified package entrypoints.
 
 use {cleanup_passes}/cleanup_passes.omg as cp;
-use {external_coalescing}/external_coalescing.omg as ec;
 use {licm_and_slot_analysis}/licm.omg as lsa_licm;
 
 // 1:1 Omega port of the core cleanup, symbolic byte-slice matching, interval
@@ -850,14 +849,6 @@ public machine cleanup_eval_select_condition(
     rhs: u64
 ) -> bool8 {
     |cp|::eval_select_condition(cond, lhs, rhs)
-}
-
-public machine external_coalescing_offset_supported(
-    is_arm64: bool8,
-    byte_offset: u32,
-    width: u32
-) -> bool8 {
-    |ec|::packed_mem_offset_supported(is_arm64, byte_offset, width)
 }
 
 public machine licm_hoist_headroom(

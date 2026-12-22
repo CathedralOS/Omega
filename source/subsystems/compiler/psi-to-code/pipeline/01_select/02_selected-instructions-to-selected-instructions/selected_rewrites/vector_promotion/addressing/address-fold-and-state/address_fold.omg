@@ -1,5 +1,6 @@
 // 1:1 port of address_and_load_rewrites/address_fold/{address_fold.rs, admission.rs}.
 
+use {address_mode_fold}/address_mode_fold.omg as mode;
 public const AF_OK: u8 = 0u8;
 public const AF_ERR_SOURCE_MISMATCH: u8 = 1u8;
 public const AF_ERR_UNSUPPORTED_INSTRUCTION: u8 = 2u8;
@@ -9,11 +10,6 @@ public const AF_ERR_UNSUPPORTED_OFFSET: u8 = 5u8;
 public const AF_ERR_CONSTRAINT_MISMATCH: u8 = 6u8;
 public const AF_ERR_WORK_BUDGET_EXCEEDED: u8 = 7u8;
 public const AF_ERR_IDENTITY_OVERFLOW: u8 = 8u8;
-
-public const ARCH_AARCH64: u8 = 0u8;
-public const ARCH_X86_64: u8 = 1u8;
-public const ARCH_WASM32: u8 = 2u8;
-public const ARCH_WASM64: u8 = 3u8;
 
 public const ACCESS_USE: u8 = 0u8;
 public const ACCESS_DEF: u8 = 1u8;
@@ -102,30 +98,6 @@ public machine consumer_shape(
             }
         },
         _ -> ConsumerShape { valid: false, scale: 0u32, second_access: 0u8 }
-    }
-}
-
-// Fast division-free offset check for power-of-two AArch64 scales (1, 2, 4, 8, 16, 32).
-public machine admitted_offset(
-    combined: u32,
-    scale: u32,
-    arch: u8
-) -> bool8 {
-    transition arch {
-        0u8 -> {
-            transition scale == 0u32 || scale > 32u32 || (scale & (scale - 1u32)) != 0u32 {
-                true -> false,
-                _ -> {
-                    let mask: u32 = scale - 1u32;
-                    let limit: u32 = 4095u32 * scale;
-                    (combined & mask) == 0u32 && combined <= limit
-                }
-            }
-        },
-        1u8 -> {
-            combined <= 2147483647u32
-        },
-        _ -> false
     }
 }
 
@@ -368,7 +340,7 @@ machine admit_address_fold_producer(
                                         true -> af_err(AF_ERR_UNSUPPORTED_OFFSET),
                                         _ -> {
                                             let combined: u32 = cons.byte_offset + prod.byte_offset;
-                                            transition !admitted_offset(combined, scale, arch) {
+                                            transition !|mode|::offset_admitted(arch, combined, scale, |mode|::OffsetUse::Scaled) {
                                                 true -> af_err(AF_ERR_UNSUPPORTED_OFFSET),
                                                 _ -> {
                                                     let n: u64 = insts.length;
