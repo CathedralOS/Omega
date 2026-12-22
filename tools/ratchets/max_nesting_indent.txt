@@ -649,7 +649,6 @@
 64 source/subsystems/compiler/psi-to-code/targets/wasm/emit.omg
 76 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/cfg/cfg_stackifier.omg
 52 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/cfg/graph.omg
-52 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/function_and_coroutine/lower_function_and_coroutine.omg
 64 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/functions/coroutine_helpers.omg
 56 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/functions/entry_wrapper.omg
 52 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/functions/function_projections.omg

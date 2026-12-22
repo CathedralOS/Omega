@@ -25,7 +25,7 @@ machine require_true(
     }
 }
 
-public machine test_function_signature_indirect_table_and_coroutine_layout()
+public machine test_function_signature_and_coroutine_layout()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
     crashes? Trap {
     let sret_sig: |lower_mod|::FunctionSignatureSummary = |lower_mod|::plan_function_meta_signature(
@@ -52,13 +52,6 @@ public machine test_function_signature_indirect_table_and_coroutine_layout()
     let bad_sig: |lower_mod|::FunctionSignatureSummary = |lower_mod|::plan_function_meta_signature(1u64, 0u64, 99u64, false, 8u64, 4u64);
     require_true(!bad_sig.ok);
 
-    mutable table: |lower_mod|::IndirectTableRegistry;
-    table.entry_count = 0u64;
-    require_true(|lower_mod|::register_indirect_table_target(@mutable table, 10u64, 3u64) == 1u64);
-    require_true(|lower_mod|::register_indirect_table_target(@mutable table, 10u64, 3u64) == 1u64);
-    require_true(|lower_mod|::register_indirect_table_target(@mutable table, 20u64, 7u64) == 2u64);
-    require_true(table.entry_count == 2u64);
-
     // Coroutine header (96) + 2 scalars (16) + struct(12 -> 16) = 128; structural sret(20 -> 24) => reply at 152
     let struct_sizes: [u64; 1] = [12u64];
     let coro_layout: |lower_mod|::CoroutineArgResultLayout = |lower_mod|::plan_coroutine_arg_result_layout(
@@ -82,7 +75,7 @@ public machine test_function_signature_indirect_table_and_coroutine_layout()
     require_true(!bad_coro_sz.ok);
 }
 
-public machine test_atomic_geometry_and_worker_toposort()
+public machine test_atomic_geometry()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
     crashes? Trap {
     let i16_geom: |lower_mod|::AtomicScalarGeometry = |lower_mod|::compute_atomic_scalar_geometry(|lower_mod|::SCALAR_INT, 16u64, true);
@@ -99,209 +92,129 @@ public machine test_atomic_geometry_and_worker_toposort()
     require_true(|lower_mod|::decide_atomic_result_adapt(false, false, true, false) == |lower_mod|::ATOMIC_ADAPT_EXTEND_I32_U);
     require_true(|lower_mod|::decide_atomic_result_adapt(true, false, false, true) == |lower_mod|::ATOMIC_ADAPT_TRUNC_U64_TO_I32);
     require_true(|lower_mod|::decide_atomic_result_adapt(true, false, true, false) == |lower_mod|::ATOMIC_ADAPT_NONE);
-
-    // Outer worker 1 depends on middle worker 2, which depends on inner worker 3
-    let workers: [|lower_mod|::WorkerDepNode; 3] = [
-        |lower_mod|::WorkerDepNode {
-            worker_id: 1u64,
-            dep_count: 1u64,
-            dep_ids: [2u64, 0u64, 0u64, 0u64]
-        },
-        |lower_mod|::WorkerDepNode {
-            worker_id: 2u64,
-            dep_count: 1u64,
-            dep_ids: [3u64, 0u64, 0u64, 0u64]
-        },
-        |lower_mod|::WorkerDepNode {
-            worker_id: 3u64,
-            dep_count: 0u64,
-            dep_ids: [0u64, 0u64, 0u64, 0u64]
-        }
-    ];
-    mutable order: |lower_mod|::WorkerTopoOrder;
-    |lower_mod|::toposort_worker_machines(workers[0u64..3u64], @mutable order);
-    require_true(order.ok && order.ordered_count == 3u64);
-    require_true(order.ordered_ids[0u64] == 3u64 && order.ordered_ids[1u64] == 2u64 && order.ordered_ids[2u64] == 1u64);
-
-    // Negative twins: worker cycle and > 4 deps fail closed.
-    let cyclic_workers: [|lower_mod|::WorkerDepNode; 2] = [
-        |lower_mod|::WorkerDepNode {
-            worker_id: 1u64,
-            dep_count: 1u64,
-            dep_ids: [2u64, 0u64, 0u64, 0u64]
-        },
-        |lower_mod|::WorkerDepNode {
-            worker_id: 2u64,
-            dep_count: 1u64,
-            dep_ids: [1u64, 0u64, 0u64, 0u64]
-        }
-    ];
-    |lower_mod|::toposort_worker_machines(cyclic_workers[0u64..2u64], @mutable order);
-    require_true(!order.ok && order.ordered_count == 0u64);
-
-    let bad_dep_worker: [|lower_mod|::WorkerDepNode; 1] = [|lower_mod|::WorkerDepNode { worker_id: 1u64, dep_count: 5u64, dep_ids: [0u64, 0u64, 0u64, 0u64] }];
-    |lower_mod|::toposort_worker_machines(bad_dep_worker[0u64..1u64], @mutable order);
-    require_true(!order.ok && order.ordered_count == 0u64);
 }
 
-machine register_24_targets(
-    m_ids: @mutable [u64],
-    f_idxs: @mutable [u64],
-    cnt: @mutable u64,
-    idx: u64
-)
-    crashes? Trap
-    requires m_ids.length == 24u64 && f_idxs.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
-        false -> {},
-        true -> {
-            let slot: u64 = |lower_mod|::register_indirect_table_target_slices(m_ids, f_idxs, cnt, 100u64 + idx, 500u64 + idx);
-            require_true(slot == idx + 1u64);
-            register_24_targets(m_ids, f_idxs, cnt, idx + 1u64)
-        }
-    }
-}
-
-machine fill_chain_workers(
-    rows: @mutable [|lower_mod|::WorkerDepCsrRow],
-    deps: @mutable [u64],
-    idx: u64
-)
-    requires rows.length == 24u64 && deps.length == 24u64 && idx >= 6u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
-        false -> {},
-        true -> {
-            match idx < 23u64 {
-                true -> {
-                    deps[idx] = 1000u64 + idx + 1u64;
-                    rows[idx] = |lower_mod|::WorkerDepCsrRow { worker_id: 1000u64 + idx, dep_start: idx, dep_count: 1u64 };
-                },
-                false -> {
-                    rows[idx] = |lower_mod|::WorkerDepCsrRow { worker_id: 1000u64 + idx, dep_start: 0u64, dep_count: 0u64 };
-                }
-            };
-            fill_chain_workers(rows, deps, idx + 1u64)
-        }
-    }
-}
-
-machine find_pos_in_order(
-    ordered: @[u64],
-    count: u64,
-    target: u64,
-    idx: u64
-) -> u64
-    requires count <= ordered.length && idx <= count
-    ensures result <= count
-    terminates by count - idx {
-    transition idx < count {
-        false -> count,
-        true ->
-            match ordered[idx] == target {
-                true -> idx,
-                false -> find_pos_in_order(ordered, count, target, idx + 1u64)
-            }
-    }
-}
-
-public machine test_unbounded_indirect_table_and_worker_toposort_csr()
+public machine test_indirect_targets_keep_the_first_slot()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
     crashes? Trap {
-    // 1. Register 24 indirect call table targets (> legacy MAX_TABLE_SLOTS = 16).
-    mutable m_ids: [u64; 24];
-    mutable f_idxs: [u64; 24];
-    mutable cnt: u64 = 0u64;
-    register_24_targets(@mutable m_ids[..], @mutable f_idxs[..], @mutable cnt, 0u64);
-    require_true(cnt == 24u64);
-    // Duplicate lookup beyond slot 16 returns existing 1-based slot without growing count.
-    require_true(|lower_mod|::register_indirect_table_target_slices(@mutable m_ids[..], @mutable f_idxs[..], @mutable cnt, 120u64, 999u64) == 21u64);
-    require_true(cnt == 24u64);
-    // Negative twin: 25th distinct entry fails closed returning 0.
-    require_true(|lower_mod|::register_indirect_table_target_slices(@mutable m_ids[..], @mutable f_idxs[..], @mutable cnt, 999u64, 888u64) == 0u64);
-    require_true(cnt == 24u64);
+    mutable entries: [|lower_mod|::IndirectTarget; 24];
+    mutable count: u64 = 0u64;
+    fill(@mutable entries[..], @mutable count, 0u64);
+    require_true(count == 24u64);
+    let duplicate: |lower_mod|::IndirectTarget = |lower_mod|::IndirectTarget { machine_id: 120u64, function_index: 999u64 };
+    let extra: |lower_mod|::IndirectTarget = |lower_mod|::IndirectTarget { machine_id: 999u64, function_index: 888u64 };
+    require_true(|lower_mod|::register_indirect_table_target(@mutable entries[..], @mutable count, duplicate) == 21u64);
+    require_true(entries[20u64].function_index == 520u64 && count == 24u64);
+    require_true(|lower_mod|::register_indirect_table_target(@mutable entries[..], @mutable count, extra) == 0u64);
+    require_true(|lower_mod|::register_indirect_table_target(@mutable entries[..23u64], @mutable count, duplicate) == 0u64);
+    require_true(count == 24u64);
 
-    // 2. 24-node CSR worker DAG (> MAX_WORKER_NODES = 16) with 6-dep fan-in on root worker 1000 (> legacy 4-dep cap):
-    //    worker 1000 -> {1001, 1002, 1003, 1004, 1005, 1006}
-    //    workers 1001..1005 -> leaf
-    //    worker 1006 -> 1007 -> ... -> 1023
-    mutable rows: [|lower_mod|::WorkerDepCsrRow; 24];
-    mutable deps: [u64; 24];
-    deps[0u64] = 1001u64;
-    deps[1u64] = 1002u64;
-    deps[2u64] = 1003u64;
-    deps[3u64] = 1004u64;
-    deps[4u64] = 1005u64;
-    deps[5u64] = 1006u64;
-    rows[0u64] = |lower_mod|::WorkerDepCsrRow { worker_id: 1000u64, dep_start: 0u64, dep_count: 6u64 };
-    rows[1u64] = |lower_mod|::WorkerDepCsrRow { worker_id: 1001u64, dep_start: 0u64, dep_count: 0u64 };
-    rows[2u64] = |lower_mod|::WorkerDepCsrRow { worker_id: 1002u64, dep_start: 0u64, dep_count: 0u64 };
-    rows[3u64] = |lower_mod|::WorkerDepCsrRow { worker_id: 1003u64, dep_start: 0u64, dep_count: 0u64 };
-    rows[4u64] = |lower_mod|::WorkerDepCsrRow { worker_id: 1004u64, dep_start: 0u64, dep_count: 0u64 };
-    rows[5u64] = |lower_mod|::WorkerDepCsrRow { worker_id: 1005u64, dep_start: 0u64, dep_count: 0u64 };
-    fill_chain_workers(@mutable rows[..], @mutable deps[..], 6u64);
+    machine fill(
+        entries: @mutable [|lower_mod|::IndirectTarget],
+        count: @mutable u64,
+        index: u64
+    )
+        crashes? Trap
+        requires index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
+            false -> {},
+            true -> {
+                let target: |lower_mod|::IndirectTarget = |lower_mod|::IndirectTarget { machine_id: 100u64 + index, function_index: 500u64 + index };
+                require_true(|lower_mod|::register_indirect_table_target(entries, count, target) == index + 1u64);
+                fill(entries, count, index + 1u64)
+            }
+        }
+    }
+}
 
-    mutable state_buf: [u8; 24];
-    // Pre-dirty state_buf to prove toposort_worker_machines_csr resets caller scratch.
-    state_buf[0u64] = 2u8;
-    state_buf[23u64] = 1u8;
-    mutable stack_buf: [|lower_mod|::WorkerVisitFrame; 96];
-    mutable ordered: [u64; 24];
+public machine test_worker_postorder_uses_one_frame_per_worker()
+    satisfies BackendWasmLowerFunctionAndCoroutineTests::run
+    crashes? Trap {
+    // The first worker reaches six others. The first edge starts a chain
+    // reaching every worker, so the other five edges revisit finished nodes.
+    mutable workers: [|lower_mod|::Worker; 24];
+    mutable targets: [u64; 29];
+    workers[0] = |lower_mod|::Worker { worker_id: 0u64, dependency_end: 6u64 };
+    targets[0] = 1u64;
+    targets[1] = 2u64;
+    targets[2] = 3u64;
+    targets[3] = 4u64;
+    targets[4] = 5u64;
+    targets[5] = 6u64;
+    chain(@mutable workers[..], @mutable targets[..], 1u64);
+    workers[23] = |lower_mod|::Worker { worker_id: 230u64, dependency_end: 28u64 };
+    mutable seen: [bool8; 24];
+    mutable stack: [|lower_mod|::WorkerVisit; 24];
+    mutable order: [u64; 24];
+    seen[0] = true;
+    seen[23] = true;
+    require_true(|lower_mod|::order_workers(@workers[..], @targets[..28u64], @mutable seen[..], @mutable stack[..], @mutable order[..]));
+    check_chain(@order[..], 0u64);
+    // Back edge to an active node. The emitter already assigned its step index.
+    targets[28] = 18u64;
+    workers[23].dependency_end = 29u64;
+    require_true(|lower_mod|::order_workers(@workers[..], @targets[..], @mutable seen[..], @mutable stack[..], @mutable order[..]));
+    check_chain(@order[..], 0u64);
 
-    let out: |lower_mod|::WorkerTopoOutcome = |lower_mod|::toposort_worker_machines_csr(
-        @rows[..],
-        @deps[..],
-        @mutable state_buf[..],
-        @mutable stack_buf[..],
-        @mutable ordered[..]
-    );
-    require_true(out.ok && out.ordered_count == 24u64);
-    let pos_root: u64 = find_pos_in_order(@ordered[..], 24u64, 1000u64, 0u64);
-    let pos_mid: u64 = find_pos_in_order(@ordered[..], 24u64, 1006u64, 0u64);
-    let pos_leaf: u64 = find_pos_in_order(@ordered[..], 24u64, 1023u64, 0u64);
-    require_true(pos_leaf < pos_mid && pos_mid < pos_root && pos_root == 23u64);
+    machine chain(
+        workers: @mutable [|lower_mod|::Worker],
+        targets: @mutable [u64],
+        index: u64
+    )
+        requires workers.length == 24u64 && targets.length == 29u64 && index <= 23u64
+        terminates by 23u64 - index {
+        transition index < 23u64 {
+            false -> {},
+            true -> {
+                targets[index + 5u64] = index + 1u64;
+                workers[index] = |lower_mod|::Worker { worker_id: index * 10u64, dependency_end: index + 6u64 };
+                chain(workers, targets, index + 1u64)
+            }
+        }
+    }
 
-    // Negative twin 1: cycle past legacy cap (worker 1023 -> 1018) fails closed.
-    deps[23u64] = 1018u64;
-    rows[23u64] = |lower_mod|::WorkerDepCsrRow { worker_id: 1023u64, dep_start: 23u64, dep_count: 1u64 };
-    let cyc_out: |lower_mod|::WorkerTopoOutcome = |lower_mod|::toposort_worker_machines_csr(
-        @rows[..],
-        @deps[..],
-        @mutable state_buf[..],
-        @mutable stack_buf[..],
-        @mutable ordered[..]
-    );
-    require_true(!cyc_out.ok && cyc_out.ordered_count == 0u64);
+    machine check_chain(
+        order: @[u64],
+        index: u64
+    )
+        crashes? Trap
+        requires order.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
+            false -> {},
+            true -> {
+                require_true(order[index] == (23u64 - index) * 10u64);
+                check_chain(order, index + 1u64)
+            }
+        }
+    }
+}
 
-    // Negative twin 2: out-of-bounds CSR span fails closed.
-    rows[23u64] = |lower_mod|::WorkerDepCsrRow { worker_id: 1023u64, dep_start: 22u64, dep_count: 5u64 };
-    let oob_out: |lower_mod|::WorkerTopoOutcome = |lower_mod|::toposort_worker_machines_csr(
-        @rows[..],
-        @deps[..],
-        @mutable state_buf[..],
-        @mutable stack_buf[..],
-        @mutable ordered[..]
-    );
-    require_true(!oob_out.ok && oob_out.ordered_count == 0u64);
-    rows[23u64] = |lower_mod|::WorkerDepCsrRow { worker_id: 1023u64, dep_start: 0u64, dep_count: 0u64 };
-
-    // Negative twin 3: undersized stack_buf or out_ordered_ids fails closed.
-    let small_stack_out: |lower_mod|::WorkerTopoOutcome = |lower_mod|::toposort_worker_machines_csr(
-        @rows[..],
-        @deps[..],
-        @mutable state_buf[..],
-        @mutable stack_buf[0u64..8u64],
-        @mutable ordered[..]
-    );
-    require_true(!small_stack_out.ok && small_stack_out.ordered_count == 0u64);
-
-    let small_out_buf: |lower_mod|::WorkerTopoOutcome = |lower_mod|::toposort_worker_machines_csr(
-        @rows[..],
-        @deps[..],
-        @mutable state_buf[..],
-        @mutable stack_buf[..],
-        @mutable ordered[0u64..20u64]
-    );
-    require_true(!small_out_buf.ok && small_out_buf.ordered_count == 0u64);
+public machine test_worker_roots_and_input_bounds()
+    satisfies BackendWasmLowerFunctionAndCoroutineTests::run
+    crashes? Trap {
+    mutable workers: [|lower_mod|::Worker; 3];
+    workers[0] = |lower_mod|::Worker { worker_id: 5u64, dependency_end: 1u64 };
+    workers[1] = |lower_mod|::Worker { worker_id: 9u64, dependency_end: 2u64 };
+    workers[2] = |lower_mod|::Worker { worker_id: 80u64, dependency_end: 2u64 };
+    mutable targets: [u64; 2] = [2u64, 2u64];
+    mutable seen: [bool8; 3];
+    mutable stack: [|lower_mod|::WorkerVisit; 3];
+    mutable order: [u64; 3];
+    require_true(|lower_mod|::order_workers(@workers[..0u64], @targets[..0u64], @mutable seen[..0u64], @mutable stack[..0u64], @mutable order[..0u64]));
+    require_true(|lower_mod|::order_workers(@workers[..], @targets[..], @mutable seen[..], @mutable stack[..], @mutable order[..]));
+    require_true(order[0] == 80u64 && order[1] == 5u64 && order[2] == 9u64);
+    require_true(!|lower_mod|::order_workers(@workers[..], @targets[..], @mutable seen[..2u64], @mutable stack[..], @mutable order[..]));
+    require_true(!|lower_mod|::order_workers(@workers[..], @targets[..], @mutable seen[..], @mutable stack[..2u64], @mutable order[..]));
+    require_true(!|lower_mod|::order_workers(@workers[..], @targets[..], @mutable seen[..], @mutable stack[..], @mutable order[..2u64]));
+    require_true(!|lower_mod|::order_workers(@workers[..], @targets[..1u64], @mutable seen[..], @mutable stack[..], @mutable order[..]));
+    workers[2].dependency_end = 1u64;
+    require_true(!|lower_mod|::order_workers(@workers[..], @targets[..], @mutable seen[..], @mutable stack[..], @mutable order[..]));
+    workers[2].dependency_end = 2u64;
+    workers[2].worker_id = 9u64;
+    require_true(!|lower_mod|::order_workers(@workers[..], @targets[..], @mutable seen[..], @mutable stack[..], @mutable order[..]));
+    workers[2].worker_id = 80u64;
+    targets[0] = 3u64;
+    require_true(!|lower_mod|::order_workers(@workers[..], @targets[..], @mutable seen[..], @mutable stack[..], @mutable order[..]));
 }
