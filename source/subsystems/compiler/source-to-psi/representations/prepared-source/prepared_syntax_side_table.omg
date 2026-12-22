@@ -298,6 +298,13 @@ public data BodyDemand [copy] {
     case Prepared;
 }
 
+// Tracks the upper bound of dense symbol rows exposed to the previous
+// preparation pass. `Unknown` fails closed to a full-capacity clear.
+public data PreparedExtent [copy] {
+    case Unknown;
+    case Rows(count: u64);
+}
+
 public data PreparedSyntaxSideTable {
     // Plans have module lifetime. Loading a different syntax page must
     // not replace the targets selected for earlier declarations.
@@ -346,6 +353,7 @@ public data PreparedSyntaxSideTable {
     spec_hashes: [u64; MAX_SPECS];
     metrics: PreparedMetrics;
     initialized: bool8;
+    exposed_symbols: PreparedExtent;
     // A finished batch stores its expression facts in pages and leaves both
     // columns empty. False means the columns can hold facts at any index.
     expressions_empty: bool8;
@@ -638,6 +646,103 @@ machine clear_open_call_last(
     prepared.open_call_last = zero_value::<[u32; MAX_PREPARED_SYMS]>();
 }
 
+machine clear_all_symbol_columns(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    clear_bodies(prepared);
+    clear_sym_const(prepared);
+    clear_sym_field_offset(prepared);
+    clear_sym_field_count(prepared);
+    clear_const_eval_state(prepared);
+    clear_sym_param_count(prepared);
+    clear_runtime_formals(prepared);
+    clear_sym_generic_param_count(prepared);
+    clear_forwarded_callback(prepared);
+    clear_sym_enclosing_generic_param_count(prepared);
+    clear_sym_lifetime_param_count(prepared);
+    clear_sym_flags(prepared);
+}
+
+machine clear_prepared_symbol_prefix(
+    prepared: @mutable PreparedSyntaxSideTable,
+    symbol_index: u64,
+    symbol_limit: u64
+)
+    requires symbol_limit <= MAX_PREPARED_SYMS && symbol_index <= symbol_limit
+    terminates by symbol_limit - symbol_index {
+    transition symbol_index < symbol_limit {
+        false -> {},
+        true -> {
+            prepared.bodies[symbol_index] = BodyDemand::Unselected;
+            prepared.sym_const[symbol_index] = const_none();
+            prepared.sym_field_offset[symbol_index] = 0u32;
+            prepared.sym_field_count[symbol_index] = 0u32;
+            prepared.const_eval_state[symbol_index] = CONST_STATE_UNVISITED;
+            prepared.sym_param_count[symbol_index] = 0u32;
+            prepared.runtime_formals[symbol_index] = 0u32;
+            prepared.sym_generic_param_count[symbol_index] = 0u32;
+            prepared.forwarded_callback[symbol_index] = 0u32;
+            prepared.sym_enclosing_generic_param_count[symbol_index] = 0u32;
+            prepared.sym_lifetime_param_count[symbol_index] = 0u32;
+            prepared.sym_flags[symbol_index] = SYM_FLAG_NONE;
+            clear_prepared_symbol_prefix(prepared, symbol_index + 1u64, symbol_limit)
+        }
+    }
+}
+
+machine clear_spec_hash_prefix(
+    prepared: @mutable PreparedSyntaxSideTable,
+    spec_index: u64,
+    spec_limit: u64
+)
+    requires spec_limit <= MAX_SPECS && spec_index <= spec_limit
+    terminates by spec_limit - spec_index {
+    transition spec_index < spec_limit {
+        false -> {},
+        true -> {
+            prepared.spec_hashes[spec_index] = 0u64;
+            clear_spec_hash_prefix(prepared, spec_index + 1u64, spec_limit)
+        }
+    }
+}
+
+machine clamp_prepared_u64(
+    value: u64,
+    ceiling: u64
+) -> u64
+    ensures result <= ceiling {
+    match value <= ceiling {
+        true -> value,
+        false -> ceiling
+    }
+}
+
+machine prepared_extent_is_known(
+    extent: PreparedExtent
+) -> bool8 {
+    match extent {
+        PreparedExtent::Unknown -> false,
+        PreparedExtent::Rows { .. } -> true
+    }
+}
+
+public machine expose_prepared_symbol_count(
+    prepared: @mutable PreparedSyntaxSideTable,
+    symbol_count: u64
+) {
+    let clamped_count: u64 = clamp_prepared_u64(symbol_count, MAX_PREPARED_SYMS);
+    match prepared.exposed_symbols {
+        PreparedExtent::Unknown -> {},
+        PreparedExtent::Rows { count } ->
+            match clamped_count > count {
+                true -> {
+                    prepared.exposed_symbols = PreparedExtent::Rows { count: clamped_count };
+                },
+                false -> {}
+            }
+    };
+}
+
 // Both expression columns are empty on return.
 public machine clear_expression_columns(
     prepared: @mutable PreparedSyntaxSideTable
@@ -647,30 +752,55 @@ public machine clear_expression_columns(
     prepared.expressions_empty = true;
 }
 
-public machine init_prepared_side_table(
-    prepared: @mutable PreparedSyntaxSideTable
+machine init_prepared_side_table_with_extent(
+    prepared: @mutable PreparedSyntaxSideTable,
+    next_extent: PreparedExtent
 ) {
+    let was_initialized: bool8 = prepared.initialized;
+    let previous_symbols: PreparedExtent = prepared.exposed_symbols;
+    let previous_expressions_empty: bool8 = prepared.expressions_empty;
+    let previous_spec_count: u64 = prepared.specs.count as u64;
+    let reused: bool8 = was_initialized || prepared_extent_is_known(previous_symbols) || prepared.specs.count != 0u32 || prepared.open_count != 0u32
+        || prepared.closed_count != 0u32 || prepared.array_element_count != 0u64 || prepared.pending_bodies != 0u64 || prepared.prepared_bodies != 0u64;
+    prepared.initialized = true;
     prepared.expressions_empty = false;
-    match prepared.initialized {
+    prepared.exposed_symbols = match next_extent {
+        PreparedExtent::Unknown -> PreparedExtent::Unknown,
+        PreparedExtent::Rows { count } -> PreparedExtent::Rows { count: clamp_prepared_u64(count, MAX_PREPARED_SYMS) }
+    };
+    match reused {
+        false -> {},
         true -> {
-            clear_bodies(prepared);
-            clear_sym_const(prepared);
-            clear_expr_const(prepared);
-            clear_sym_field_offset(prepared);
-            clear_sym_field_count(prepared);
-            clear_calls(prepared);
-            clear_const_eval_state(prepared);
-            clear_sym_param_count(prepared);
-            clear_runtime_formals(prepared);
-            clear_sym_generic_param_count(prepared);
-            clear_forwarded_callback(prepared);
-            clear_sym_enclosing_generic_param_count(prepared);
-            clear_sym_lifetime_param_count(prepared);
-            clear_sym_flags(prepared);
-            clear_spec_hashes(prepared);
-        },
-        false -> {
-            prepared.initialized = true;
+            match was_initialized {
+                false -> {
+                    clear_all_symbol_columns(prepared);
+                    clear_expr_const(prepared);
+                    clear_calls(prepared);
+                    clear_spec_hashes(prepared);
+                },
+                true -> {
+                    match previous_symbols {
+                        PreparedExtent::Unknown -> {
+                            clear_all_symbol_columns(prepared);
+                            clear_spec_hashes(prepared);
+                        },
+                        PreparedExtent::Rows { count } -> {
+                            match count < MAX_PREPARED_SYMS {
+                                true -> clear_prepared_symbol_prefix(prepared, 0u64, count),
+                                false -> clear_all_symbol_columns(prepared)
+                            };
+                            clear_spec_hash_prefix(prepared, 0u64, clamp_prepared_u64(previous_spec_count, MAX_SPECS));
+                        }
+                    };
+                    match previous_expressions_empty {
+                        true -> {},
+                        false -> {
+                            clear_expr_const(prepared);
+                            clear_calls(prepared);
+                        }
+                    };
+                }
+            };
         }
     };
     |record_layouts|::reset(@mutable prepared.record_plans);
@@ -690,6 +820,19 @@ public machine init_prepared_side_table(
     prepared.specs.indexed_count = 0u32;
     prepared.refusal = PrepareRefusal { .. };
     prepared.metrics = PreparedMetrics { .. };
+}
+
+public machine init_prepared_side_table_for_symbols(
+    prepared: @mutable PreparedSyntaxSideTable,
+    symbol_count: u64
+) {
+    init_prepared_side_table_with_extent(prepared, PreparedExtent::Rows { count: symbol_count });
+}
+
+public machine init_prepared_side_table(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    init_prepared_side_table_with_extent(prepared, PreparedExtent::Unknown);
 }
 
 machine mix_spec_u64(

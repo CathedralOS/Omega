@@ -127,6 +127,13 @@ public machine init_prepared_side_table(
     |pside|::init_prepared_side_table(prepared);
 }
 
+public machine init_prepared_side_table_for_symbols(
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    symbol_count: u64
+) {
+    |pside|::init_prepared_side_table_for_symbols(prepared, symbol_count);
+}
+
 machine is_synthetic_build_prelude_machine(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
