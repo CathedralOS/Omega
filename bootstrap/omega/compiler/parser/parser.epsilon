@@ -10803,8 +10803,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.punctuation {
             OmegaPunctuationKind::LeftParen -> begin_call_arguments()
             OmegaPunctuationKind::ColonColon -> after_double_colon(216)
-            OmegaPunctuationKind::LeftBrace -> applied_member_struct_literal()
-            _ -> incomplete_root()
+            _ -> applied_member_struct_literal()
         }
     }
     machine applied_member_operands() {
@@ -11724,8 +11723,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.struct_literal_pending_head = -1;
         self.struct_literal_pending_tail = -1;
         self.struct_literal_start = self.struct_literal_pending_start;
-        self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(55) }
+        // An applied unit case ends at the name. Its following delimiter
+        // belongs to the enclosing expression.
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftBrace -> next_struct_literal_field()
+            _ -> retain_struct_literal(0, self.members[self.struct_literal_first_type_member].end)
+        }
     }
 
     machine struct_literal_field_or_end_token() {
@@ -11759,7 +11762,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine struct_literal_field_or_end_punctuation() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::RightBrace -> retain_struct_literal(0)
+            OmegaPunctuationKind::RightBrace -> retain_struct_literal(0, self.scan.token_end)
             OmegaPunctuationKind::DotDot -> scan_after_omission(120)
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedStructLiteralFieldOrEnd,
@@ -11783,7 +11786,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine struct_literal_omission_punctuation(allow_comma: i32) {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::RightBrace -> retain_struct_literal(1)
+            OmegaPunctuationKind::RightBrace -> retain_struct_literal(1, self.scan.token_end)
             OmegaPunctuationKind::Comma -> struct_literal_omission_comma(allow_comma)
             _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStructLiteralFieldEnd, self.scan.token_start, self.scan.token_end)
         }
@@ -11873,7 +11876,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.pending_struct_field_count = pending + 1;
         transition self.scan.punctuation {
             OmegaPunctuationKind::Comma -> next_struct_literal_field()
-            OmegaPunctuationKind::RightBrace -> retain_struct_literal(0)
+            OmegaPunctuationKind::RightBrace -> retain_struct_literal(0, self.scan.token_end)
             _ -> internal_failure()
         }
     }
@@ -11883,7 +11886,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(55) }
     }
 
-    machine retain_struct_literal(has_omission: i32) {
+    machine retain_struct_literal(has_omission: i32, end: i32) {
+        self.expression_end = end;
         transition (self.expression_count < self.body_row_limit) &&
             (self.struct_literal_count < 16384) {
             true -> retain_struct_literal_bounded(has_omission)
@@ -11923,10 +11927,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             self.struct_literal_field_count - self.struct_literal_first_field;
         self.struct_literals[self.struct_literal_count].start =
             self.struct_literal_start;
-        self.struct_literals[self.struct_literal_count].end = self.scan.token_end;
+        self.struct_literals[self.struct_literal_count].end = self.expression_end;
         self.expression_result = self.expression_count;
         self.expression_result_start = self.struct_literal_start;
-        self.expression_end = self.scan.token_end;
         self.write_payload_node(OmegaExpressionKind::StructLiteral, self.struct_literal_count);
         self.struct_literal_count = self.struct_literal_count + 1;
         self.expression_count = self.expression_count + 1;
@@ -11957,7 +11960,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.struct_literal_pending_tail = frame.pending_tail;
         self.struct_field_name_start = frame.field_name_start;
         self.struct_field_name_end = frame.field_name_end;
-        self.cursor = self.scan.next_cursor;
+        self.cursor = self.expression_end;
         transition true { true -> scan_semantic(54) }
     }
 
@@ -18386,13 +18389,10 @@ machine OmegaParser::move_prefix(@mutable self, source: @[u8]) -> i32 {
     machine operand(look: OmegaLexScan) {
         transition look.token_kind {
             OmegaTokenKind::Identifier -> 1
-            OmegaTokenKind::Keyword -> keyword(look)
+            OmegaTokenKind::Keyword -> 1
             OmegaTokenKind::Punctuation -> punctuation(look)
             _ -> 0
         }
-    }
-    machine keyword(look: OmegaLexScan) {
-        transition look.keyword { OmegaKeywordKind::SelfValue -> 1 _ -> 0 }
     }
     machine punctuation(look: OmegaLexScan) {
         transition look.punctuation { OmegaPunctuationKind::Dollar -> 1 _ -> 0 }

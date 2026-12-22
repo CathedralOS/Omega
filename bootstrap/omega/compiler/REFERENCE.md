@@ -1825,6 +1825,11 @@ assigning it or creating an owned instance.
 The [multiplicity controls](../../../tests/fixtures/bootstrap/compiler_cases/data_multiplicity)
 exercise a copyable record, both linear shapes and conflicting properties.
 
+The parser retains `Result::<T>::Empty` as an applied literal with zero
+fields. Its span ends at `Empty`, leaving the separator to its enclosing
+expression. The `move` prefix accepts a contextual name such as `library`
+wherever an ordinary name can start its operand.
+
 In `Supply::<Role>::profile::<Handler>(storage)`, the receiver is the
 applied type `Supply<Role>`. The call selects `profile` and owns the single
 machine argument `Handler`. Both statement calls and value calls retain the

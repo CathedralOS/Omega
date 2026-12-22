@@ -465,6 +465,7 @@ machine Main::main(@mutable self) {
     assert self.parser.call_expressions[1].machine_argument_count == 1;
     self.check_static_path(self.parser.static_machine_arguments[2], 1);
     self.check_record_binding_rows("machine split() { let Pair { left as low, right as _, .. } = move whole; }");
+    self.check_record_binding_rows("machine split() { let Pair { left as low, right as _, .. } = move /* loan */ library; }");
     self.check_nominal_multiplicity("data Receipt [linear,] requires self.value > 0 { value: u32; } data Maybe [linear] {case None;case Some(value:u8);} data Again [copy,] {}");
     self.check_binder_properties("data Bundle<A [copy], B [linear,], C> [copy] {} machine hold<T [linear]>() {}");
     self.parser.parse_view("data Box<T [copy,linear]> {}");
@@ -3690,6 +3691,20 @@ machine Main::check_specialized_struct_literals(@mutable self) {
     self.check_specialized_struct_literal(source, 0, "Ok", 1);
     self.check_specialized_struct_literal(source, 1, "Outer", 1);
     self.check_specialized_struct_literal(source, 2, "Bounds", 2);
+
+    let cases: @[u8] = "machine f<T>() { let x: R<T> = wrap(R::<T>::Empty /*a*/, Pair { item: R::<T>::None }); R::<T>::End }";
+    self.parser.parse_view(cases);
+    self.check_complete();
+    assert self.parser.struct_literal_count == 4;
+    self.check_specialized_struct_literal(cases, 0, "Empty", 0);
+    self.check_specialized_struct_literal(cases, 1, "None", 0);
+    self.check_specialized_struct_literal(cases, 3, "End", 0);
+    let empty: OmegaStructLiteralSyntax = self.parser.struct_literals[0];
+    self.check_span_bounds(cases, empty.start, empty.end, "R::<T>::Empty");
+    self.parser.parse_view("machine f<T>() { R::<T>:: }");
+    self.check_refused();
+    self.parser.parse_view("machine f<T>() { wrap(R::<T>::Empty R::<T>::Bad) }");
+    self.check_refused();
 
     self.parser.parse_view("machine p() { Pair { a: 1 } }");
     self.check_complete();
