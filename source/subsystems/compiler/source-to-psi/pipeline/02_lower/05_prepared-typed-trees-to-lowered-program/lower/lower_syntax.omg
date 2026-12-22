@@ -15,6 +15,7 @@ use read/coverage/match_rows.omg as rows;
 use read/proofs/parameter_bounds.omg;
 use read/storage/record_storage.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 // Stage 05 translation cliff: lowers frozen `SyntaxTreeTables` + Stage 02/03/04
 // additive side-tables into flat SSA/CFG `LoweredProgram` IR.
 //
@@ -1684,6 +1685,46 @@ machine atomic_call_receiver(
     }
 }
 
+// Use the selected specialization, including substitutions inside closed
+// callers. A boundary application can have the same number as a machine.
+machine installed_target(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |pside|::CallTarget
+) -> |sealed|::SealedIntrinsicResult {
+    transition target {
+        |pside|::CallTarget::Machine { spec } if spec != 0 && spec <= prepared.specs.count && (spec as u64) <= prepared.specs.template_sym.length ->
+            |rside|::installed_intrinsic(resolved, prepared.specs.template_sym[(spec as u64) - 1]),
+        _ -> |sealed|::SealedIntrinsicResult { .. }
+    }
+}
+
+machine emit_observation(
+    tables: @|trees|::SyntaxTreeTables,
+    arguments: |rel|::PageHandleSpan,
+    val_map: @ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram,
+    block_id: u32,
+    op: u8,
+    expr_ty: u32,
+    detail: u32,
+    span_start: u64,
+    span_end: u64
+) -> u32 {
+    let at: u64 = arguments.start.arena_index as u64;
+    let subject: u32 = match arguments.count == 1 && at > 0 && at <= tables.expressions.expression_handles.length {
+        true -> get_expr_val(val_map, tables.expressions.expression_handles[at - 1]),
+        false -> |lpir|::VALUE_NONE
+    };
+    transition subject == |lpir|::VALUE_NONE {
+        true -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
+            |lpir|::VALUE_NONE
+        },
+        false -> |lpir|::append_inst(program, block_id, op, expr_ty, subject, detail, 0)
+    }
+}
+
 // Preparation owns query recognition. This stage substitutes the selected
 // type operand just like any other static type in this specialization.
 machine emit_layout_query(
@@ -3078,7 +3119,21 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::Call { value } -> {
                                     let target: |pside|::CallTarget = selected_target(prepared, val_map.owner_spec, slot);
+                                    let installed: |sealed|::SealedIntrinsicResult = installed_target(resolved, prepared, target);
                                     match target {
+                                        |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_BYTE_OBSERVATION ->
+                                            emit_observation(
+                                                tables,
+                                                value.arguments,
+                                                val_map,
+                                                program,
+                                                block_id,
+                                                |lpir|::OP_BYTE_PREDICATE,
+                                                expr_ty,
+                                                installed.intrinsic.aux as u32,
+                                                span_start,
+                                                span_end
+                                            ),
                                         |pside|::CallTarget::Layout { type_argument, alignment } ->
                                             emit_layout_query(typed, type_argument, alignment, expr_ty, val_map, block_id, span_start, span_end, program),
                                         |pside|::CallTarget::StorageLocation { address_query } -> {
@@ -3086,18 +3141,7 @@ machine finish_lower_expr(
                                                 true -> |lpir|::OP_STORAGE_ADDRESS,
                                                 false -> |lpir|::OP_STORAGE_ALIGNMENT
                                             };
-                                            let at: u64 = value.arguments.start.arena_index as u64;
-                                            let subject: u32 = match value.arguments.count == 1 && at > 0 && at <= tables.expressions.expression_handles.length {
-                                                true -> get_expr_val(val_map, tables.expressions.expression_handles[at - 1]),
-                                                false -> |lpir|::VALUE_NONE
-                                            };
-                                            match subject == |lpir|::VALUE_NONE {
-                                                true -> {
-                                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
-                                                    |lpir|::VALUE_NONE
-                                                },
-                                                false -> |lpir|::append_inst(program, block_id, op, expr_ty, subject, 0, 0)
-                                            }
+                                            emit_observation(tables, value.arguments, val_map, program, block_id, op, expr_ty, 0, span_start, span_end)
                                         },
                                         |pside|::CallTarget::Selection { request } ->
                                             emit_selection(tables, typed, prepared, block_id, request, expr_ty, val_map, program),

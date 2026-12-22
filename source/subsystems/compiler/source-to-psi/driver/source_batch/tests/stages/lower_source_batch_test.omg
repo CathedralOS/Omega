@@ -1579,6 +1579,57 @@ machine lower_byte_domain(
     check(|envelope|::load_application_entry(@pair.bindings[0], @pair.output[0], @pair.facts[0], work));
 }
 
+public machine test_installed_byte_observations_read_shared_slices()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; machine test(bytes: @[u8]) -> bool8 { let a: bool8 = |obs|::valid_utf8(bytes); let b: bool8 = |obs|::no_nul(bytes); let c: bool8 = |obs|::ascii_only(bytes); let d: bool8 = |obs|::non_empty(bytes); a && b && c && d }language/core/collections/byte_observation.omg// Compiler primitives for reading raw bytes and scalar values from slices.\n// Recognized by their exact path in this core module; returned values copy\n// the observed bytes and grant no ownership of the source slice.\npublic machine valid_utf8<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine no_nul<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine ascii_only<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine non_empty<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\n// Checked unaligned little-endian 32-bit and 64-bit word loads and stores over\n// byte slices. Lowered to single native word memory instructions (`ldr`/`str`\n// on AArch64, `mov` on x86-64) with identical little-endian Psi semantics.\npublic machine load_u32_le<'input>(\n    bytes: @'input [u8],\n    offset: u64\n) -> u32\n    requires embed(offset) + 4 <= embed(bytes.length)\n    reaches none;\n\npublic machine load_u64_le<'input>(\n    bytes: @'input [u8],\n    offset: u64\n) -> u64\n    requires embed(offset) + 8 <= embed(bytes.length)\n    reaches none;\n\npublic machine store_u32_le<'input>(\n    bytes: @'input mutable [u8],\n    offset: u64,\n    value: u32\n)\n    requires embed(offset) + 4 <= embed(bytes.length)\n    reaches none;\n\npublic machine store_u64_le<'input>(\n    bytes: @'input mutable [u8],\n    offset: u64,\n    value: u64\n)\n    requires embed(offset) + 8 <= embed(bytes.length)\n    reaches none;\n";
+    let entry: @[u8] = @bytes[..282];
+    let files: [|custody|::SourceFile; 2] = [
+        file(0, 0, entry.length),
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(1),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: entry.length, len: 46 },
+            source: |custody|::TextSpan { start: 328, len: 1475 },
+            ..
+        }
+    ];
+    mutable pair: PreparedPair;
+    mutable program: |ir|::LoweredProgram;
+    prepare_files(bytes, entry, @files[..], @mutable pair);
+    check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    let result: u32 = |types|::find_boolean(@pair.typed.pool, 8);
+    check(result != |types|::TYPE_NONE && observations(@program, result, 0, 0) == 4);
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @mutable checked);
+    check(|checking|::is_admitted(@checked));
+
+    machine observations(
+        program: @|ir|::LoweredProgram,
+        result: u32,
+        at: u64,
+        found: u32
+    ) -> u32
+        crashes? Trap
+        terminates by ((program.inst_count as u64) -| at) {
+        transition {
+            at >= (program.inst_count as u64) -> found,
+            at >= program.insts.length -> 0,
+            _ -> {
+                let inst: |ir|::LoweredInst = program.insts[at];
+                check(inst.op != |ir|::OP_CALL);
+                transition inst.op == |ir|::OP_BYTE_PREDICATE {
+                    true -> {
+                        check(inst.arg_a > 0 && (inst.arg_a as u64) <= at && inst.arg_b == found && inst.type_id == result);
+                        observations(program, result, at + 1, found +| 1)
+                    },
+                    false -> observations(program, result, at + 1, found)
+                }
+            }
+        }
+    }
+}
+
 public machine test_decoded_bytes_from_distinct_pages()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
