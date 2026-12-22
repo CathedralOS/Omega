@@ -531,7 +531,7 @@ machine read_row(
             transition {
                 status != |codec|::CODEC_OK -> status,
                 row.header.shape.declares_requires -> {
-                    let tail: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(reader, bytes, scratch);
+                    let tail: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(reader, bytes);
                     row.clause_count = tail.clause_count;
                     row.end = tail.end;
                     tail.status

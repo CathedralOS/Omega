@@ -5,7 +5,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {wire}/record_views.omg as views;
-use codecs/proofs/proposition_table.omg as propositions;
+use {psi_declaration_encoding}/terms/proposition_table.omg as propositions;
 
 public machine read(
     reader: @mutable |wire|::WireReader,

@@ -16,7 +16,7 @@ use terms/quotients.omg as de_qt;
 use declarations/invocations.omg as de_inv;
 use declarations/results_dispatch.omg as de_rd;
 use declarations/structural_requirements.omg as de_sr;
-use terms/comparison_terms.omg as de_ct;
+use terms/proposition_table.omg as propositions;
 use terms/integer_term_leaves.omg as de_itl;
 use terms/integer_types.omg as de_it;
 
@@ -345,12 +345,11 @@ public machine test_declaration_reader_refusals_and_capacity_slices()
     mutable r_sf_bad: |w|::WireReader = |w|::reader_new();
     require_true(|de_sf|::decode_ieee_float_format(@mutable r_sf_bad, @empty[..]).status == |err|::CODEC_ERR_INVALID_TAG);
 
-    // 4. declarations/structural_requirements + terms/comparison_terms
-    mutable scratch: [|de_sf|::CanonicalStructuralSegment; 4];
+    // 4. declarations/structural_requirements + terms/proposition_table
     mutable r_sr: |w|::WireReader = |w|::reader_new();
-    require_true(|de_sr|::decode_proposition(@mutable r_sr, @empty[..], @mutable scratch[..]) != |err|::CODEC_OK);
+    require_true(|de_sr|::decode_structural_requirements(@mutable r_sr, @empty[..]).status != |err|::CODEC_OK);
     mutable r_ct: |w|::WireReader = |w|::reader_new();
-    require_true(|de_ct|::decode_scalar_term(@mutable r_ct, @empty[..], @mutable scratch[..]) != |err|::CODEC_OK);
+    require_true(|propositions|::decode_scalar_term(@mutable r_ct, @empty[..]) != |err|::CODEC_OK);
 
     // 5. terms/content_projections + terms/quotients
     mutable cp_tbl: |de_cp|::CapacityTableWire;

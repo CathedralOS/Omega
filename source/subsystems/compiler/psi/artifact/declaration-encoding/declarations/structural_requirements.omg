@@ -4,8 +4,7 @@
 
 use error.omg as err;
 use wire.omg as w;
-use terms/terms_table_and_fields.omg as table;
-use terms/comparison_terms.omg as terms;
+use terms/proposition_table.omg as propositions;
 use declarations/structural_fields.omg as sf;
 use declarations/places.omg;
 use terms/integer_term_leaves.omg as leaf;
@@ -138,8 +137,7 @@ public data ReadRequirements [copy] {
 
 public machine decode_structural_requirements(
     reader: @mutable |w|::WireReader,
-    bytes: @[u8],
-    scratch: @mutable [|sf|::CanonicalStructuralSegment]
+    bytes: @[u8]
 ) -> ReadRequirements {
     let start: u64 = reader.offset;
     let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1);
@@ -148,7 +146,7 @@ public machine decode_structural_requirements(
         true ->
             match count.value == 0 {
                 true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                false -> clauses(reader, bytes, scratch, count.value)
+                false -> clauses(reader, bytes, count.value)
             }
     };
     match status == |err|::CODEC_OK {
@@ -165,136 +163,17 @@ public machine decode_structural_requirements(
 machine clauses(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
-    scratch: @mutable [|sf|::CanonicalStructuralSegment],
     remaining: u64
 ) -> u8
     terminates by remaining {
     match remaining == 0 {
         true -> |err|::CODEC_OK,
         false -> {
-            let status: u8 = decode_proposition(reader, bytes, scratch);
+            let status: u8 = |propositions|::read(reader, bytes).status;
             match status == |err|::CODEC_OK {
                 false -> status,
-                true -> clauses(reader, bytes, scratch, remaining - 1)
+                true -> clauses(reader, bytes, remaining - 1)
             }
         }
-    }
-}
-
-// A domain predicate carries one proposition directly, without a list count.
-public machine decode_proposition(
-    reader: @mutable |w|::WireReader,
-    bytes: @[u8],
-    scratch: @mutable [|sf|::CanonicalStructuralSegment]
-) -> u8 {
-    let begin: |table|::TermTableBeginResult = |table|::term_table_begin(reader, bytes, 1);
-    match begin.status == |err|::CODEC_OK {
-        false -> begin.status,
-        true -> {
-            mutable stack: |table|::TermTableStack = begin.stack;
-            rows(reader, bytes, scratch, @mutable stack, begin.stack.row_count)
-        }
-    }
-}
-
-// Each table must reduce to exactly one root. Child handles name the
-// unconsumed rows at the top of this clause's own stack, in wire order.
-machine rows(
-    reader: @mutable |w|::WireReader,
-    bytes: @[u8],
-    scratch: @mutable [|sf|::CanonicalStructuralSegment],
-    stack: @mutable |table|::TermTableStack,
-    remaining: u32
-) -> u8
-    terminates by remaining {
-    match remaining == 0 {
-        true -> |table|::term_table_finish_single_root(stack),
-        false -> {
-            let tag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-            let body: u8 = match tag.status == |err|::CODEC_OK {
-                false -> tag.status,
-                true -> read_row(reader, bytes, scratch, stack, tag.value)
-            };
-            match body != |err|::CODEC_OK {
-                true -> body,
-                false -> {
-                    let pushed: u8 = |table|::term_table_push_row(stack);
-                    match pushed != |err|::CODEC_OK {
-                        true -> pushed,
-                        false -> rows(reader, bytes, scratch, stack, remaining - 1)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Tags and field order follow terms/proposition.rs. Each scalar operand
-// carries its own term table. Unsupported operand families fail closed.
-machine read_row(
-    reader: @mutable |w|::WireReader,
-    bytes: @[u8],
-    scratch: @mutable [|sf|::CanonicalStructuralSegment],
-    stack: @mutable |table|::TermTableStack,
-    tag: u8
-) -> u8 {
-    transition {
-        tag == 1 || tag == 2 -> |err|::CODEC_OK,
-        tag == 3 -> |w|::read_id(reader, bytes).status,
-        tag >= 4 && tag <= 6 -> |terms|::decode_operands(reader, bytes, scratch, |terms|::OperandKind::Scalar),
-        tag == 7 || tag == 10 -> {
-            let members: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4);
-            match members.status == |err|::CODEC_OK {
-                false -> members.status,
-                true -> |table|::term_table_take_n(stack, reader, bytes, members.value)
-            }
-        },
-        tag == 8 -> |table|::term_table_take_n(stack, reader, bytes, 2),
-        tag == 11 || tag == 17 -> {
-            let kind: |w|::ReadU8Result = |sf|::decode_ieee_float_comparison_kind(reader, bytes);
-            transition {
-                kind.status != |err|::CODEC_OK -> kind.status,
-                _ -> {
-                    let format: |w|::ReadU8Result = |sf|::decode_ieee_float_format(reader, bytes);
-                    let operands: |terms|::OperandKind = match tag == 11 {
-                        true -> |terms|::OperandKind::FloatField,
-                        false -> |terms|::OperandKind::Scalar
-                    };
-                    transition {
-                        format.status != |err|::CODEC_OK -> format.status,
-                        _ -> |terms|::decode_operands(reader, bytes, scratch, operands)
-                    }
-                }
-            }
-        },
-        tag == 13 -> {
-            let root: |w|::ReadU64Result = |w|::read_id(reader, bytes);
-            match root.status == |err|::CODEC_OK {
-                false -> root.status,
-                true -> {
-                    let path: |w|::ReadU64Result = |sf|::decode_canonical_structural_path(reader, bytes, scratch);
-                    match path.status == |err|::CODEC_OK {
-                        false -> path.status,
-                        true -> |w|::read_id(reader, bytes).status
-                    }
-                }
-            }
-        },
-        tag >= 14 && tag <= 16 -> |terms|::decode_operands(reader, bytes, scratch, |terms|::OperandKind::IntegerMath),
-        tag == 24 || tag == 26 || tag == 27 -> |table|::term_table_take_n(stack, reader, bytes, 1),
-        tag == 25 -> {
-            let carrier: |w|::ReadU64Result = |w|::read_id(reader, bytes);
-            match carrier.status == |err|::CODEC_OK {
-                false -> carrier.status,
-                true -> {
-                    let binder: |w|::ReadU64Result = |w|::read_id(reader, bytes);
-                    match binder.status == |err|::CODEC_OK {
-                        false -> binder.status,
-                        true -> |table|::term_table_take_n(stack, reader, bytes, 1)
-                    }
-                }
-            }
-        },
-        _ -> |err|::CODEC_ERR_INVALID_TAG
     }
 }

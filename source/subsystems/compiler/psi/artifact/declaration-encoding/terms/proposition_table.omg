@@ -1,12 +1,12 @@
 // Canonical postorder proposition tables and embedded terms. The root
 // span lets a proof rule compare children without materializing a second AST.
-use {psi_declaration_encoding}/wire.omg;
-use {psi_declaration_encoding}/cpu_feature.omg;
-use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/declarations/places.omg;
-use {psi_declaration_encoding}/terms/integer_values.omg as integers;
-use {psi_declaration_encoding}/declarations/structural_fields.omg as canonical;
-use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
+use wire.omg;
+use cpu_feature.omg;
+use error.omg as codec;
+use declarations/places.omg;
+use terms/integer_values.omg as integers;
+use declarations/structural_fields.omg as canonical;
+use terms/terms_table_and_fields.omg as term_table;
 use {wire}/record_views.omg as views;
 
 const MAX_U64: u64 = 18446744073709551615u64;
@@ -143,32 +143,26 @@ machine decode_canonical_path_segments(
     }
 }
 
-machine decode_canonical_structural_path_stream(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match count_result.status != |codec|::CODEC_OK {
-        true -> count_result.status,
-        false -> decode_canonical_path_segments(reader, bytes, count_result.value)
-    }
-}
-
+// IEEE comparison operands must project a field. Scalar projections and
+// structural case subjects may name the root itself.
 public machine decode_canonical_structural_field_stream(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    require_field: bool8
 ) -> u8 {
-    let root_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match root_result.status != |codec|::CODEC_OK {
-        true -> root_result.status,
-        false -> decode_canonical_structural_path_stream(reader, bytes)
+    let root: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    transition root.status == |codec|::CODEC_OK {
+        false -> root.status,
+        true -> {
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+            transition {
+                count.status != |codec|::CODEC_OK -> count.status,
+                require_field && count.value == 0 -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                _ -> decode_canonical_path_segments(reader, bytes, count.value)
+            }
+        }
     }
 }
-
-// =========================================================================
-// Full postorder ScalarTerm, IntegerMathTerm, ContentTerm, Proposition,
-// and ProofEvidence decoders (`declaration-encoding/src/terms/*`, `proof_evidence.rs`)
-// =========================================================================
 
 machine decode_wide_integer_words(
     reader: @mutable |wire|::WireReader,
@@ -272,10 +266,9 @@ machine decode_scalar_term_row(
                         true -> {
                             mutable literal: |integers|::IntegerValue;
                             let status: u8 = |integers|::read_value(reader, bytes, @mutable literal);
-                            transition {
-                                status != |codec|::CODEC_OK -> status,
-                                !|integers|::admits(integer_type.value, literal) -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
-                                _ -> |codec|::CODEC_OK
+                            match status == |codec|::CODEC_OK && (!|integers|::admits(integer_type.value, literal)) {
+                                true -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                                false -> status
                             }
                         }
                     }
@@ -331,10 +324,10 @@ machine decode_scalar_term_row(
                 },
                 row_tag == 34u8 || row_tag == 42u8 -> {
                     result.tag = |places|::SCALAR_BOOLEAN;
-                    decode_canonical_structural_field_stream(reader, bytes)
+                    decode_canonical_structural_field_stream(reader, bytes, false)
                 },
                 row_tag == 35u8 || row_tag == 36u8 || row_tag == 43u8 -> {
-                    let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes);
+                    let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
                     match field_status != |codec|::CODEC_OK {
                         true -> field_status,
                         false -> record_integer(result, |places|::decode_integer_type_wire(reader, bytes))
@@ -350,7 +343,7 @@ machine decode_scalar_term_row(
                     }
                 },
                 row_tag == 38u8 || row_tag == 44u8 -> {
-                    let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes);
+                    let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
                     match field_status != |codec|::CODEC_OK {
                         true -> field_status,
                         false -> |canonical|::decode_ieee_float_format(reader, bytes).status
@@ -362,7 +355,7 @@ machine decode_scalar_term_row(
                         predicate_result.status != |codec|::CODEC_OK -> predicate_result.status,
                         predicate_result.value != 1u8 && predicate_result.value != 2u8 && predicate_result.value != 4u8 && predicate_result.value != 8u8 ->
                             |codec|::CODEC_ERR_INVALID_TAG,
-                        _ -> decode_canonical_structural_field_stream(reader, bytes)
+                        _ -> decode_canonical_structural_field_stream(reader, bytes, false)
                     }
                 },
                 row_tag == 40u8 -> {
@@ -408,10 +401,9 @@ machine decode_scalar_term_row(
                                         word_count_result.value == 0u64 && negative_result.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                                         _ -> {
                                             let words_result: |wire|::ReadU64Result = decode_wide_integer_words(reader, bytes, word_count_result.value, 0u64);
-                                            transition {
-                                                words_result.status != |codec|::CODEC_OK -> words_result.status,
-                                                word_count_result.value > 0u64 && words_result.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                                _ -> |codec|::CODEC_OK
+                                            match words_result.status == |codec|::CODEC_OK && (word_count_result.value > 0u64 && words_result.value == 0u64) {
+                                                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                false -> words_result.status
                                             }
                                         }
                                     }
@@ -502,10 +494,9 @@ machine decode_integer_math_literal(
                 true -> low_result.status,
                 false -> {
                     let high_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    transition {
-                        high_result.status != |codec|::CODEC_OK -> high_result.status,
-                        sign_result.value == 1u8 && low_result.value == 0u64 && high_result.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
-                        _ -> |codec|::CODEC_OK
+                    match high_result.status == |codec|::CODEC_OK && (sign_result.value == 1u8 && low_result.value == 0u64 && high_result.value == 0u64) {
+                        true -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                        false -> high_result.status
                     }
                 }
             }
@@ -721,10 +712,9 @@ machine decode_float_application_operation(
                 sign_result.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> {
                     let width_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    transition {
-                        width_result.status != |codec|::CODEC_OK -> width_result.status,
-                        width_result.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        _ -> |codec|::CODEC_OK
+                    match width_result.status == |codec|::CODEC_OK && (width_result.value == 0u64) {
+                        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        false -> width_result.status
                     }
                 }
             }
@@ -813,7 +803,7 @@ machine decode_identity_clause_operand(
     let operand_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         operand_tag.status != |codec|::CODEC_OK -> operand_tag.status,
-        operand_tag.value == 0u8 -> decode_canonical_structural_field_stream(reader, bytes),
+        operand_tag.value == 0u8 -> decode_canonical_structural_field_stream(reader, bytes, false),
         operand_tag.value == 1u8 -> decode_scalar_term(reader, bytes),
         operand_tag.value == 4u8 -> decode_float_meaning_value(reader, bytes),
         operand_tag.value == 5u8 -> {
@@ -875,11 +865,9 @@ machine decode_declaration_identity(
                         true -> left_result.status,
                         false -> {
                             let right_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                            transition {
-                                right_result.status != |codec|::CODEC_OK -> right_result.status,
-                                (left_result.value as u64) >= count_result.value || (right_result.value as u64) >= count_result.value ->
-                                    |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
-                                _ -> |codec|::CODEC_OK
+                            match right_result.status == |codec|::CODEC_OK && ((left_result.value as u64) >= count_result.value || (right_result.value as u64) >= count_result.value) {
+                                true -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                                false -> right_result.status
                             }
                         }
                     }
@@ -959,10 +947,10 @@ public machine decode_proposition_row(
                             match format_result.status != |codec|::CODEC_OK {
                                 true -> format_result.status,
                                 false -> {
-                                    let left_status: u8 = decode_canonical_structural_field_stream(reader, bytes);
+                                    let left_status: u8 = decode_canonical_structural_field_stream(reader, bytes, true);
                                     match left_status != |codec|::CODEC_OK {
                                         true -> left_status,
-                                        false -> decode_canonical_structural_field_stream(reader, bytes)
+                                        false -> decode_canonical_structural_field_stream(reader, bytes, true)
                                     }
                                 }
                             }
@@ -970,7 +958,7 @@ public machine decode_proposition_row(
                     }
                 },
                 row_tag == CASE_MEMBERSHIP -> {
-                    let subject_status: u8 = decode_canonical_structural_field_stream(reader, bytes);
+                    let subject_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
                     match subject_status != |codec|::CODEC_OK {
                         true -> subject_status,
                         false -> |wire|::read_id(reader, bytes).status

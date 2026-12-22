@@ -26,7 +26,6 @@ use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_requirements.omg as requirements;
-use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/terms/integer_types.omg;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
@@ -622,8 +621,7 @@ machine framed_requirements(
     bytes: @[u8]
 ) -> bool8 {
     mutable reader: |decl_wire|::WireReader = |decl_wire|::reader_new();
-    mutable scratch: [|paths|::CanonicalStructuralSegment; 256];
-    let list: |requirements|::ReadRequirements = |requirements|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch[..]);
+    let list: |requirements|::ReadRequirements = |requirements|::decode_structural_requirements(@mutable reader, bytes);
     list.status == |decl_err|::CODEC_OK && list.end == bytes.length
 }
 

@@ -2,7 +2,7 @@ use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/machines/structural_cases.omg as cases;
-use codecs/proofs/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/layout/native_record_places.omg as local_records;

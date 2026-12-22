@@ -13,7 +13,7 @@
 use codecs/proofs/crash_routes.omg as routes;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
-use codecs/proofs/proposition_table.omg as propositions;
+use {psi_declaration_encoding}/terms/proposition_table.omg as propositions;
 use {psi_callable_encoding}/machine_declarations.omg as declarations;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/declarations/access_permissions.omg as permissions;

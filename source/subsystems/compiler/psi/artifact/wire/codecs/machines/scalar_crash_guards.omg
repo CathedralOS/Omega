@@ -3,7 +3,7 @@ use codecs/machines/edge_predicates.omg as guarantees;
 use codecs/machines/scalar_requirements.omg as conditions;
 use codecs/machines/scalar_crash_routes.omg as crash_routes;
 use codecs/machines/structural_cases.omg as cases;
-use codecs/proofs/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/layout/native_record_places.omg as local_records;
 use {wire}/cursor.omg;
