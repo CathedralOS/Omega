@@ -149,6 +149,7 @@ machine emit(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
+    values: @mutable |stage05|::ExprValueMap,
     program: @mutable |lpir|::LoweredProgram,
     index: u64
 )
@@ -291,14 +292,14 @@ machine emit(
                 (Pass::Machines, |parser|::Root::Trait { declaration }) -> {
                     let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
                     match !declaration.is_boundary && owner != |rside|::SYMBOL_NONE {
-                        true -> lower_defaults(source, decoded, roots, resolved, typed, prepared, declaration.machines, owner, program, 0),
+                        true -> lower_defaults(source, decoded, roots, resolved, typed, prepared, declaration.machines, owner, values, program, 0),
                         false -> {}
                     }
                 },
                 (Pass::Machines, |parser|::Root::Conformance { declaration }) -> {
                     let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONFORMANCE);
                     match owner != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
-                        true -> lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, program, 0),
+                        true -> lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, values, program, 0),
                         false -> {}
                     };
                 },
@@ -332,6 +333,7 @@ machine emit(
                                 @roots.clauses,
                                 declaration,
                                 symbol,
+                                values,
                                 program
                             );
                             let req_sym: u32 = satisfied_requirement_symbol(source, roots, resolved, declaration.satisfies_clause);
@@ -349,7 +351,7 @@ machine emit(
                 },
                 _ -> {}
             };
-            emit(pass, source, decoded, roots, symbols, resolved, typed, prepared, program, index + 1)
+            emit(pass, source, decoded, roots, symbols, resolved, typed, prepared, values, program, index + 1)
         }
     }
 
@@ -575,6 +577,7 @@ machine emit(
         prepared: @|pside|::PreparedSyntaxSideTable,
         signatures: |rel|::PageHandleSpan,
         owner: u32,
+        values: @mutable |stage05|::ExprValueMap,
         program: @mutable |lpir|::LoweredProgram,
         offset: u32
     )
@@ -593,7 +596,8 @@ machine emit(
                     declaration.bodyless || |rside|::body_deferred(resolved, member) || !|pside|::body_prepared(resolved, prepared, member) -> {},
                     member == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     _ ->
-                        |stage05|::lower_machine(
+                        |stage05|::lower_machine_with_core(
+                            |stage05|::CoreRankings { .. },
                             decoded,
                             @roots.tables,
                             resolved,
@@ -603,10 +607,11 @@ machine emit(
                             @roots.clauses,
                             declaration,
                             member,
+                            values,
                             program
                         )
                 };
-                lower_defaults(source, decoded, roots, resolved, typed, prepared, signatures, owner, program, offset + 1)
+                lower_defaults(source, decoded, roots, resolved, typed, prepared, signatures, owner, values, program, offset + 1)
             }
         }
     }
@@ -620,6 +625,7 @@ machine emit(
         prepared: @|pside|::PreparedSyntaxSideTable,
         declaration: |machine_decl|::ConformanceItem,
         owner: u32,
+        values: @mutable |stage05|::ExprValueMap,
         program: @mutable |lpir|::LoweredProgram,
         offset: u32
     )
@@ -652,7 +658,8 @@ machine emit(
                                         |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member_symbol),
                                     _ -> {
                                         let before: u32 = program.machine_count;
-                                        |stage05|::lower_machine(
+                                        |stage05|::lower_machine_with_core(
+                                            |stage05|::CoreRankings { .. },
                                             decoded,
                                             @roots.tables,
                                             resolved,
@@ -662,6 +669,7 @@ machine emit(
                                             @roots.clauses,
                                             member_decl,
                                             member_symbol,
+                                            values,
                                             program
                                         );
                                         let mem_slot: u64 = (member_symbol as u64) -| 1u64;
@@ -689,7 +697,7 @@ machine emit(
                             },
                             _ -> {}
                         };
-                        lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, program, offset + 1)
+                        lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, values, program, offset + 1)
                     }
                 }
             }
@@ -730,14 +738,38 @@ public machine lower_policy(
 ) -> bool8
     requires 3 <= facts.length {
     |stage05|::begin_prepared_program(resolved, typed, @body.facts, @mutable body.program);
-    let layouts: ModuleResult = lower_records(vocabulary, records, record_types, @facts[2], resolved, typed, @mutable body.facts, @mutable body.program);
+    mutable values: |stage05|::ExprValueMap;
+    let layouts: ModuleResult = lower_records(
+        vocabulary,
+        records,
+        record_types,
+        @facts[2],
+        resolved,
+        typed,
+        @mutable body.facts,
+        @mutable values,
+        @mutable body.program
+    );
     let first: ModuleResult = match layouts in ModuleResult::Complete {
-        true -> visit(Pass::Machines, source, parsed, entry, provider, @facts[0], resolved, typed, @mutable body.facts, @mutable body.program),
+        true -> visit(Pass::Machines, source, parsed, entry, provider, @facts[0], resolved, typed, @mutable body.facts, @mutable values, @mutable body.program),
         false -> layouts
     };
     let result: ModuleResult = match first in ModuleResult::Complete {
         false -> first,
-        true -> visit(Pass::Machines, helper_source, helpers, imported, types, @facts[1], resolved, typed, @mutable body.facts, @mutable body.program)
+        true ->
+            visit(
+                Pass::Machines,
+                helper_source,
+                helpers,
+                imported,
+                types,
+                @facts[1],
+                resolved,
+                typed,
+                @mutable body.facts,
+                @mutable values,
+                @mutable body.program
+            )
     };
     |typing|::load_binding(entry, resolved);
     |typing|::load_page(provider, typed);
@@ -843,12 +875,37 @@ public machine lower_prepared_file(
 ) {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     let direct: [u32; 0] = [];
+    mutable values: |stage05|::ExprValueMap;
     let used: u64 = parsed.tokens.decoded_byte_len;
     transition parsed.roots.count <= parsed.roots.items.length && used <= parsed.tokens.decoded_bytes.length {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
-            emit(Pass::Records, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0);
-            emit(Pass::Machines, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0);
+            emit(
+                Pass::Records,
+                source,
+                @parsed.tokens.decoded_bytes[..used],
+                @parsed.roots,
+                @direct[..],
+                resolved,
+                typed,
+                prepared,
+                @mutable values,
+                program,
+                0
+            );
+            emit(
+                Pass::Machines,
+                source,
+                @parsed.tokens.decoded_bytes[..used],
+                @parsed.roots,
+                @direct[..],
+                resolved,
+                typed,
+                prepared,
+                @mutable values,
+                program,
+                0
+            );
             |stage05|::finish_lowered_program(resolved, typed, program)
         }
     }
@@ -866,11 +923,24 @@ public machine lower_file_records(
 ) {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     let direct: [u32; 0] = [];
+    mutable values: |stage05|::ExprValueMap;
     let used: u64 = parsed.tokens.decoded_byte_len;
     transition parsed.roots.count <= parsed.roots.items.length && used <= parsed.tokens.decoded_bytes.length {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
-            emit(Pass::Records, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0);
+            emit(
+                Pass::Records,
+                source,
+                @parsed.tokens.decoded_bytes[..used],
+                @parsed.roots,
+                @direct[..],
+                resolved,
+                typed,
+                prepared,
+                @mutable values,
+                program,
+                0
+            );
             match program.record_candidate_count > 0 && |lpir|::is_ok(program) {
                 true -> |record_storage|::close_records(typed, program),
                 false -> {}
@@ -888,6 +958,7 @@ public machine lower_single_machine(
     prepared: @|pside|::PreparedSyntaxSideTable,
     declaration: |machine_decl|::Machine,
     symbol: u32,
+    values: @mutable |stage05|::ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) {
     let used: u64 = parsed.tokens.decoded_byte_len;
@@ -897,7 +968,8 @@ public machine lower_single_machine(
             match !|pside|::body_prepared(resolved, prepared, symbol) {
                 true -> {},
                 false ->
-                    |stage05|::lower_machine(
+                    |stage05|::lower_machine_with_core(
+                        |stage05|::CoreRankings { .. },
                         @parsed.tokens.decoded_bytes[..used],
                         @parsed.roots.tables,
                         resolved,
@@ -907,6 +979,7 @@ public machine lower_single_machine(
                         @parsed.roots.clauses,
                         declaration,
                         symbol,
+                        values,
                         program
                     )
             }
@@ -944,6 +1017,7 @@ machine visit(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    values: @mutable |stage05|::ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) -> ModuleResult {
     let id: u64 = binding.source_id;
@@ -958,12 +1032,14 @@ machine visit(
         binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: id },
         resolved.has_file_selection && scope == |rside|::SYMBOL_NONE -> ModuleResult::Complete,
+        types.expr_count < count -> ModuleResult::InvalidPage { source_id: id },
         _ -> {
             |typing|::load_binding(binding, resolved);
-            |typing|::load_page(types, typed);
+            |typing|::load_expressions(types, typed, count);
             |prepare|::load_expressions(facts, prepared, count);
-            emit(pass, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
+            emit(pass, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, values, program, 0);
             |prepare|::clear_expressions(@mutable prepared.expr_const[..], @mutable prepared.calls[..], 0, count);
+            |typing|::clear_expressions(typed, count);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
@@ -995,12 +1071,14 @@ public machine lower_with_entry(
             mutable prior: |typing|::TypedPage;
             mutable prior_facts: |prepare|::PreparedPage;
             |typing|::save_page(typed, @mutable prior);
+            |typing|::clear_typed_page(typed);
             |prepare|::save_page(prepared, @mutable prior_facts);
             prepared.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
             prepared.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
             mutable scratch: |syntax|::ParsedText;
             mutable scratch_types: |typing|::TypedPage;
             mutable scratch_facts: |prepare|::PreparedPage;
+            mutable values: |stage05|::ExprValueMap;
             let records: ModuleResult = run_pass(
                 Pass::Records,
                 source,
@@ -1014,6 +1092,7 @@ public machine lower_with_entry(
                 resolved,
                 typed,
                 prepared,
+                @mutable values,
                 program,
                 @mutable scratch,
                 @mutable scratch_types,
@@ -1035,6 +1114,7 @@ public machine lower_with_entry(
                         resolved,
                         typed,
                         prepared,
+                        @mutable values,
                         program,
                         @mutable scratch,
                         @mutable scratch_types,
@@ -1083,16 +1163,17 @@ machine run_pass(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    values: @mutable |stage05|::ExprValueMap,
     program: @mutable |lpir|::LoweredProgram,
     restored: @mutable |syntax|::ParsedText,
     scratch_types: @mutable |typing|::TypedPage,
     scratch_facts: @mutable |prepare|::PreparedPage
 ) -> ModuleResult
     requires pages.length > 0 && facts.length > 0 {
-    let first: ModuleResult = visit(pass, source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
+    let first: ModuleResult = visit(pass, source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, values, program);
     transition first in ModuleResult::Complete {
         false -> first,
-        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, restored, scratch_types, scratch_facts, 0, 0)
+        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, scratch_types, scratch_facts, 0, 0)
     }
 
     machine walk(
@@ -1105,6 +1186,7 @@ machine run_pass(
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        values: @mutable |stage05|::ExprValueMap,
         program: @mutable |lpir|::LoweredProgram,
         restored: @mutable |syntax|::ParsedText,
         types: @mutable |typing|::TypedPage,
@@ -1136,7 +1218,7 @@ machine run_pass(
                                 page
                             ) {
                             false -> ModuleResult::InvalidPage { source_id: id },
-                            true -> visit(pass, @bytes[start..end], restored, @bindings[index], types, page, resolved, typed, prepared, program)
+                            true -> visit(pass, @bytes[start..end], restored, @bindings[index], types, page, resolved, typed, prepared, values, program)
                         };
                         transition {
                             offset > 18446744073709551615u64 - count -> ModuleResult::Capacity,
@@ -1152,6 +1234,7 @@ machine run_pass(
                                     resolved,
                                     typed,
                                     prepared,
+                                    values,
                                     program,
                                     restored,
                                     types,
@@ -1177,6 +1260,7 @@ machine lower_records(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    values: @mutable |stage05|::ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) -> ModuleResult {
     let id: u64 = binding.source_id;
@@ -1192,7 +1276,7 @@ machine lower_records(
             |typing|::load_page(types, typed);
             |prepare|::load_page(facts, prepared);
             let empty: [u8; 0] = [];
-            emit(Pass::Records, @empty[..], @empty[..], roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
+            emit(Pass::Records, @empty[..], @empty[..], roots, @binding.root_syms[..], resolved, typed, prepared, values, program, 0);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }

@@ -27,11 +27,12 @@ public data PendingConstant [copy] {
 }
 
 // A closed data application may occur only in storage, for example as an
-// array element. Index the declarations once, after every page has supplied
-// its fields. Substitution may introduce further stored applications such
-// as DllImport<N, M, V> inside ForeignBinding<N, M, V>. Follow new
-// applications only for concrete integer arguments. Expanding recursive
-// type arguments still stop at the original boundary.
+// array element. Run after every page has supplied its fields, and read each
+// owner's members through the symbol table's child links. Substitution may
+// introduce further stored applications such as DllImport<N, M, V> inside
+// ForeignBinding<N, M, V>. Follow new applications only for concrete integer
+// arguments. Expanding recursive type arguments still stop at the original
+// boundary.
 public machine complete_stored_fields(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -42,55 +43,14 @@ public machine complete_stored_fields(
         !|tside|::is_ok(typed) -> {},
         count > |rside|::MAX_SYMBOLS || limit > |tside|::MAX_TYPES -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         _ -> {
-            mutable heads: [u32; |rside|::MAX_SYMBOLS] = zero_value::<[u32; |rside|::MAX_SYMBOLS]>();
-            mutable next: [u32; |rside|::MAX_SYMBOLS] = zero_value::<[u32; |rside|::MAX_SYMBOLS]>();
             mutable closure: |tside|::StoredArgumentClosure;
-            index_fields(resolved, typed, @mutable heads[..], @mutable next[..], count);
-            apply(resolved, typed, @heads[..], @next[..], @mutable closure, 0, limit)
-        }
-    }
-
-    machine index_fields(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        heads: @mutable [u32],
-        next: @mutable [u32],
-        remaining: u64
-    )
-        requires remaining <= |rside|::MAX_SYMBOLS && remaining <= next.length && heads.length <= |rside|::MAX_SYMBOLS
-        terminates by remaining {
-        transition remaining > 0 {
-            false -> {},
-            true -> {
-                let slot: u64 = remaining - 1;
-                let parent: u64 = resolved.symbol_parent[slot] as u64;
-                let parent_slot: u64 = parent -| 1;
-                match resolved.symbol_kind[slot] == |rside|::KIND_FIELD && parent > 0 && parent_slot < |rside|::MAX_SYMBOLS {
-                    true -> {
-                        let owner: u64 = match resolved.symbol_kind[parent_slot] == |rside|::KIND_VARIANT {
-                            true -> typed.variant_owner[parent_slot] as u64,
-                            false -> parent
-                        };
-                        match owner > 0 && owner <= heads.length && typed.data_parameters[owner - 1].arguments > 0 {
-                            true -> {
-                                next[slot] = heads[owner - 1];
-                                heads[owner - 1] = remaining as u32;
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                index_fields(resolved, typed, heads, next, remaining - 1)
-            }
+            apply(resolved, typed, @mutable closure, 0, limit)
         }
     }
 
     machine apply(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        heads: @[u32],
-        next: @[u32],
         closure: @mutable |tside|::StoredArgumentClosure,
         slot: u64,
         limit: u64
@@ -101,15 +61,23 @@ public machine complete_stored_fields(
             false -> {},
             true -> {
                 let receiver: u32 = (slot + 1) as u32;
-                let owner: u64 = typed.pool.data_a[slot] as u64;
+                let owner: u32 = typed.pool.data_a[slot];
                 let eligible: bool8 = slot < limit || (typed.pool.kind[slot] == |tside|::TY_KIND_GENERIC_INSTANCE && typed.pool.data_c[slot] > 0
                     && constant_arguments(@typed.pool, typed.pool.data_b[slot] as u64, typed.pool.data_c[slot] as u64));
-                match eligible && owner > 0 && owner <= heads.length && heads[owner - 1] > 0 && |tside|::valid_data_application(typed, receiver)
-                        && |tside|::closed_stored_application(resolved, @typed.pool, receiver, closure) {
-                    true -> fields(resolved, typed, next, receiver, heads[owner - 1], next.length),
+                match eligible && owner > 0 && owner <= resolved.symbol_count && (owner as u64) <= |tside|::MAX_TYPED_SYMBOLS && typed.data_parameters[(owner - 1) as u64].arguments > 0
+                        && |tside|::valid_data_application(typed, receiver) && |tside|::closed_stored_application(resolved, @typed.pool, receiver, closure) {
+                    true ->
+                        members(
+                            resolved,
+                            typed,
+                            receiver,
+                            owner,
+                            |rside|::next_child_symbol(resolved, owner, |rside|::SYMBOL_NONE),
+                            resolved.symbol_count as u64
+                        ),
                     false -> {}
                 };
-                apply(resolved, typed, heads, next, closure, slot + 1, limit)
+                apply(resolved, typed, closure, slot + 1, limit)
             }
         }
     }
@@ -130,22 +98,67 @@ public machine complete_stored_fields(
         }
     }
 
-    machine fields(
+    // A case's fields follow it in declaration order, before the next member.
+    machine members(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        next: @[u32],
         receiver: u32,
-        field: u32,
+        owner: u32,
+        member: u32,
         remaining: u64
     )
         terminates by remaining {
-        let index: u64 = field as u64;
+        let slot: u64 = (member as u64) -| 1;
         transition {
-            field == 0 || !|tside|::is_ok(typed) -> {},
-            remaining == 0 || index > next.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, receiver),
+            member == |rside|::SYMBOL_NONE || !|tside|::is_ok(typed) -> {},
+            remaining == 0 || slot >= |rside|::MAX_SYMBOLS || slot >= |tside|::MAX_TYPED_SYMBOLS ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, member, receiver),
             _ -> {
-                _ = |records|::field_type(resolved, typed, receiver, field);
-                fields(resolved, typed, next, receiver, next[index - 1], remaining - 1)
+                // Generic parameters and nested declarations store nothing here.
+                match resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                    true -> {
+                        _ = |records|::field_type(resolved, typed, receiver, member);
+                    },
+                    false -> {}
+                };
+                match resolved.symbol_kind[slot] == |rside|::KIND_VARIANT && typed.variant_owner[slot] == owner {
+                    true ->
+                        payload(
+                            resolved,
+                            typed,
+                            receiver,
+                            member,
+                            |rside|::next_child_symbol(resolved, member, |rside|::SYMBOL_NONE),
+                            resolved.symbol_count as u64
+                        ),
+                    false -> {}
+                };
+                members(resolved, typed, receiver, owner, |rside|::next_child_symbol(resolved, owner, member), remaining - 1)
+            }
+        }
+    }
+
+    machine payload(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        receiver: u32,
+        variant: u32,
+        member: u32,
+        remaining: u64
+    )
+        terminates by remaining {
+        let slot: u64 = (member as u64) -| 1;
+        transition {
+            member == |rside|::SYMBOL_NONE || !|tside|::is_ok(typed) -> {},
+            remaining == 0 || slot >= |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, member, receiver),
+            _ -> {
+                match resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                    true -> {
+                        _ = |records|::field_type(resolved, typed, receiver, member);
+                    },
+                    false -> {}
+                };
+                payload(resolved, typed, receiver, variant, |rside|::next_child_symbol(resolved, variant, member), remaining - 1)
             }
         }
     }

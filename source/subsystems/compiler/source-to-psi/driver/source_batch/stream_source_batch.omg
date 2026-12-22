@@ -69,6 +69,7 @@ public data StreamingScratchArena {
     resolved: |rside|::ResolvedSyntaxSideTable;
     typed: |tside|::TypedSyntaxSideTable;
     prepared: |pside|::PreparedSyntaxSideTable;
+    lowering: |stage05|::ExprValueMap;
 }
 
 public data StreamResult [copy] {
@@ -332,6 +333,7 @@ public machine stream_compile_file(
                                                                     @scratch.prepared,
                                                                     declaration,
                                                                     sym,
+                                                                    @mutable scratch.lowering,
                                                                     program
                                                                 );
                                                                 transition |lpir|::is_ok(program) {

@@ -5766,6 +5766,167 @@ public trait InductiveFieldTests {
         crashes? Trap;
 }
 
+public machine test_value_map_hides_rows_from_earlier_machines()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap {
+    mutable values: |lowerer|::ExprValueMap;
+    let first: |rel|::PageHandle = make_handle(0);
+    let second: |rel|::PageHandle = make_handle(1);
+    |lowerer|::begin_instance(@mutable values, 4);
+    |lowerer|::set_expression_value(@mutable values, 0, 11);
+    |lowerer|::set_expression_value(@mutable values, 1, 12);
+    require_ok(|lowerer|::get_expr_val(@values, first) == 11 && |lowerer|::get_expr_val(@values, second) == 12);
+    values.calls_open_callable = true;
+    values.fact_result = 13;
+    require_ok(|lowerer|::push_predicate_binding(@mutable values, 7, 14));
+
+    |lowerer|::begin_instance(@mutable values, 5);
+    require_ok(values.owner_spec == 5 && !values.calls_open_callable && values.fact_result == |lpir|::VALUE_NONE);
+    require_ok(|lowerer|::get_expr_val(@values, first) == |lpir|::VALUE_NONE && |lowerer|::get_expr_val(@values, second) == |lpir|::VALUE_NONE);
+    require_ok(|lowerer|::predicate_value(@values, 7) == |lpir|::VALUE_NONE);
+    require_ok(!|lowerer|::pop_predicate_binding(@mutable values, 7));
+    |lowerer|::set_expression_value(@mutable values, 1, 21);
+    require_ok(|lowerer|::get_expr_val(@values, first) == |lpir|::VALUE_NONE && |lowerer|::get_expr_val(@values, second) == 21);
+
+    // A wrapped epoch must not revive rows stamped by its first use.
+    values.values[0] = |lowerer|::ExpressionValue { epoch: 1, value: 31 };
+    values.epoch = 4294967295;
+    |lowerer|::begin_instance(@mutable values, 6);
+    require_ok(values.epoch == 1);
+    require_ok(|lowerer|::get_expr_val(@values, first) == |lpir|::VALUE_NONE && |lowerer|::get_expr_val(@values, second) == |lpir|::VALUE_NONE);
+}
+
+public machine test_predicate_bindings_restore_shadowed_values()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap {
+    mutable values: |lowerer|::ExprValueMap;
+    |lowerer|::begin_instance(@mutable values, 1);
+    require_ok(|lowerer|::push_predicate_binding(@mutable values, 7, 11));
+    require_ok(|lowerer|::push_predicate_binding(@mutable values, 8, 12));
+    require_ok(|lowerer|::push_predicate_binding(@mutable values, 7, 13));
+    require_ok(|lowerer|::predicate_value(@values, 7) == 13 && |lowerer|::predicate_value(@values, 8) == 12);
+    // Returning out of order leaves every binding in place.
+    require_ok(!|lowerer|::pop_predicate_binding(@mutable values, 8) && !|lowerer|::pop_predicate_binding(@mutable values, 0));
+    require_ok(|lowerer|::predicate_value(@values, 7) == 13);
+    require_ok(|lowerer|::pop_predicate_binding(@mutable values, 7));
+    require_ok(|lowerer|::predicate_value(@values, 7) == 11 && |lowerer|::predicate_value(@values, 8) == 12);
+    require_ok(|lowerer|::pop_predicate_binding(@mutable values, 8));
+    require_ok(|lowerer|::predicate_value(@values, 8) == |lpir|::VALUE_NONE && |lowerer|::predicate_value(@values, 7) == 11);
+    require_ok(|lowerer|::pop_predicate_binding(@mutable values, 7));
+    require_ok(|lowerer|::predicate_value(@values, 7) == |lpir|::VALUE_NONE && |lowerer|::predicate_value(@values, 0) == |lpir|::VALUE_NONE);
+    values.binding_count = |lowerer|::WORKLIST_CAP;
+    require_ok(!|lowerer|::push_predicate_binding(@mutable values, 9, 14));
+}
+
+machine declare_symbol(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    parent: u32,
+    kind: u8,
+    name: @[u8],
+    index: u32
+) -> u32 {
+    let name_id: u32 = |rside|::intern_name(@mutable resolved.names, name);
+    |rside|::insert_symbol_raw(resolved, kind, parent, name_id, true, index, 0, 0)
+}
+
+public machine test_inductive_searches_do_not_share_answers()
+    satisfies InductiveFieldTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let leaf: u32 = declare_symbol(@mutable resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_DATA, "Leaf", 0);
+    let count: u32 = declare_symbol(@mutable resolved, leaf, |rside|::KIND_FIELD, "count", 0);
+    let branch: u32 = declare_symbol(@mutable resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_DATA, "Branch", 1);
+    let left: u32 = declare_symbol(@mutable resolved, branch, |rside|::KIND_FIELD, "left", 0);
+    let right: u32 = declare_symbol(@mutable resolved, branch, |rside|::KIND_FIELD, "right", 1);
+    let chain: u32 = declare_symbol(@mutable resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_DATA, "Chain", 2);
+    let item: u32 = declare_symbol(@mutable resolved, chain, |rside|::KIND_FIELD, "item", 0);
+    let rest: u32 = declare_symbol(@mutable resolved, chain, |rside|::KIND_FIELD, "rest", 1);
+    let leaf_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, leaf, 0, 0);
+    let branch_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, branch, 0, 0);
+    let chain_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, chain, 0, 0);
+    set_sym_type(@mutable typed, count, |tside|::TYPE_U64);
+    set_sym_type(@mutable typed, left, leaf_type);
+    set_sym_type(@mutable typed, right, leaf_type);
+    set_sym_type(@mutable typed, item, branch_type);
+    set_sym_type(@mutable typed, rest, chain_type);
+
+    // Two fields share Leaf without forming a cycle.
+    require_ok(!|lowerer|::is_recursive_inductive_type(@resolved, @typed, branch_type));
+    require_ok(|lowerer|::is_recursive_inductive_type(@resolved, @typed, chain_type));
+    // The recursive search stopped with live edges. None may affect this one.
+    require_ok(!|lowerer|::is_recursive_inductive_type(@resolved, @typed, branch_type));
+    require_ok(!|lowerer|::is_recursive_inductive_type(@resolved, @typed, leaf_type));
+
+    // Streaming can give the same symbols new types. The answer follows them.
+    set_sym_type(@mutable typed, right, chain_type);
+    require_ok(|lowerer|::is_recursive_inductive_type(@resolved, @typed, branch_type));
+    set_sym_type(@mutable typed, right, leaf_type);
+    require_ok(!|lowerer|::is_recursive_inductive_type(@resolved, @typed, branch_type));
+}
+
+public machine test_inductive_search_outgrows_its_small_table()
+    satisfies InductiveFieldTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let early: u32 = declare_symbol(@mutable resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_DATA, "Early", 0);
+    let wide: u32 = declare_symbol(@mutable resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_DATA, "Wide", 1);
+    declare_variants(@mutable resolved, wide, 0, |lowerer|::INDUCTIVE_SEARCH_ROWS - 2);
+    let late: u32 = declare_symbol(@mutable resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_DATA, "Late", 2);
+    // Early and Late start at the same row of the small table.
+    require_ok((late as u64) == (early as u64) + |lowerer|::INDUCTIVE_SEARCH_ROWS);
+    let back: u32 = declare_symbol(@mutable resolved, late, |rside|::KIND_FIELD, "back", 0);
+    let outer: u32 = declare_symbol(@mutable resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_DATA, "Outer", 3);
+    let first: u32 = declare_symbol(@mutable resolved, outer, |rside|::KIND_FIELD, "first", 0);
+    let second: u32 = declare_symbol(@mutable resolved, outer, |rside|::KIND_FIELD, "second", 1);
+    let third: u32 = declare_symbol(@mutable resolved, outer, |rside|::KIND_FIELD, "third", 2);
+    // Together with the earlier cases, these need more rows than the small table has.
+    declare_variants(@mutable resolved, wide, (|lowerer|::INDUCTIVE_SEARCH_ROWS - 2) as u32, 8);
+    let last: u32 = declare_symbol(@mutable resolved, wide, |rside|::KIND_VARIANT, "Last", 0);
+    let link: u32 = declare_symbol(@mutable resolved, last, |rside|::KIND_FIELD, "link", 0);
+    require_ok(|rside|::is_ok(@resolved));
+    let early_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, early, 0, 0);
+    let late_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, late, 0, 0);
+    let outer_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, outer, 0, 0);
+    let wide_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, wide, 0, 0);
+    set_sym_type(@mutable typed, first, early_type);
+    set_sym_type(@mutable typed, second, late_type);
+    set_sym_type(@mutable typed, third, early_type);
+    set_sym_type(@mutable typed, back, |tside|::TYPE_U64);
+    set_sym_type(@mutable typed, link, |tside|::TYPE_U64);
+
+    // A completed Early must not hide Late.
+    require_ok(!|lowerer|::is_recursive_inductive_type(@resolved, @typed, outer_type));
+    set_sym_type(@mutable typed, back, outer_type);
+    require_ok(|lowerer|::is_recursive_inductive_type(@resolved, @typed, outer_type));
+
+    // Only the last case can close this cycle, after the small table is full.
+    require_ok(!|lowerer|::is_recursive_inductive_type(@resolved, @typed, wide_type));
+    set_sym_type(@mutable typed, link, wide_type);
+    require_ok(|lowerer|::is_recursive_inductive_type(@resolved, @typed, wide_type));
+
+    machine declare_variants(
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        parent: u32,
+        index: u32,
+        remaining: u64
+    )
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> {},
+            true -> {
+                _ = declare_symbol(resolved, parent, |rside|::KIND_VARIANT, "Case", index);
+                declare_variants(resolved, parent, index +| 1u32, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine test_inductive_fields_and_proof_only_boundaries()
     satisfies InductiveFieldTests::run
     crashes? Trap {

@@ -91,6 +91,99 @@ public machine test_typed_page_reuse_across_blocks()
     check(page.expr_count == 0 && page.expr_types[0] == 0);
 }
 
+public machine test_typed_table_reuse_clears_declaration_policies()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    // The first call receives a zero table and only marks it for reuse.
+    |types|::init_typed_side_table(@mutable typed);
+    check(typed.initialized);
+    check_empty(@typed, 0);
+    check_empty(@typed, |types|::MAX_TYPED_SYMBOLS - 1);
+    dirty(@mutable typed, 0);
+    dirty(@mutable typed, |types|::MAX_TYPED_SYMBOLS - 1);
+    |types|::init_typed_side_table(@mutable typed);
+    check_empty(@typed, 0);
+    check_empty(@typed, |types|::MAX_TYPED_SYMBOLS - 1);
+
+    machine dirty(
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        slot: u64
+    )
+        requires slot < |types|::MAX_TYPED_SYMBOLS {
+        typed.policy_operators[slot].owner = 1;
+        typed.policy_operators[slot].right_owner = 2;
+        typed.policy_operators[slot].spelling = 3;
+        typed.policy_operators[slot].left = true;
+        typed.policy_operators[slot].right = true;
+        typed.result_lifetime_deps[slot].has_binder = true;
+        typed.result_lifetime_deps[slot].param_mask = 4;
+        typed.numeric_policy_modules[slot] = true;
+    }
+
+    machine check_empty(
+        typed: @|types|::TypedSyntaxSideTable,
+        slot: u64
+    )
+        crashes? Trap
+        requires slot < |types|::MAX_TYPED_SYMBOLS {
+        check(typed.policy_operators[slot].owner == 0 && typed.policy_operators[slot].right_owner == 0 && typed.policy_operators[slot].spelling == 0);
+        check(!typed.policy_operators[slot].left && !typed.policy_operators[slot].right);
+        check(!typed.result_lifetime_deps[slot].has_binder && typed.result_lifetime_deps[slot].param_mask == 0 && !typed.numeric_policy_modules[slot]);
+    }
+}
+
+public machine test_typed_work_rows_are_empty_between_files()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable page: |type_batch|::TypedPage;
+    typed.expr_types[0] = 2;
+    typed.expr_types[1] = 3;
+    typed.member_fields[1] = 4;
+    typed.selection_ids[1] = 5;
+    typed.call_targets[1] = 6;
+    typed.inferred_calls[1] = 7;
+    typed.default_trait_applications[1] = 8;
+    typed.membership_domains[1] = 9;
+    typed.expr_meaning_kinds[1] = 10;
+    typed.expr_result_routes[1] = 11;
+    typed.static_types[0] = 12;
+    |type_batch|::publish_expressions(@mutable typed, @mutable page, 2);
+    check(page.expr_types[0] == 2 && page.expr_types[1] == 3 && page.static_types[0] == 12);
+    check(page.member_fields[1] == 4);
+    check(page.selection_ids[1] == 5);
+    check(page.call_targets[1] == 6);
+    check(page.inferred_calls[1] == 7);
+    check(page.default_trait_applications[1] == 8);
+    check(page.membership_domains[1] == 9);
+    check(page.expr_meaning_kinds[1] == 10);
+    check(page.expr_result_routes[1] == 11);
+    check_empty(@typed, 0);
+    check_empty(@typed, 1);
+    // A one-row file reads its own prefix and nothing after it.
+    |type_batch|::load_expressions(@page, @mutable typed, 1);
+    check(typed.expr_types[0] == 2 && typed.static_types[0] == 12);
+    check_empty(@typed, 1);
+    |type_batch|::clear_expressions(@mutable typed, 1);
+    check_empty(@typed, 0);
+    |type_batch|::load_expressions(@page, @mutable typed, 2);
+    check(typed.expr_types[1] == 3 && typed.member_fields[1] == 4 && typed.selection_ids[1] == 5);
+    check(typed.call_targets[1] == 6 && typed.inferred_calls[1] == 7 && typed.default_trait_applications[1] == 8);
+    check(typed.membership_domains[1] == 9 && typed.expr_meaning_kinds[1] == 10 && typed.expr_result_routes[1] == 11);
+
+    machine check_empty(
+        typed: @|types|::TypedSyntaxSideTable,
+        slot: u64
+    )
+        crashes? Trap
+        requires slot < |types|::MAX_EXPR_TYPES {
+        check(typed.expr_types[slot] == 0 && typed.member_fields[slot] == 0 && typed.selection_ids[slot] == 0);
+        check(typed.call_targets[slot] == 0 && typed.inferred_calls[slot] == 0 && typed.default_trait_applications[slot] == 0);
+        check(typed.membership_domains[slot] == 0 && typed.expr_meaning_kinds[slot] == 0 && typed.expr_result_routes[slot] == 0);
+    }
+}
+
 public machine test_type_shared_aliases_and_independent_roots()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
@@ -2074,6 +2167,78 @@ public machine test_constant_widths_reach_unread_nested_case_fields()
         let inner: u32 = |types|::applied_field_type(typed, outer, payload);
         let array: u32 = |types|::applied_field_type(typed, inner, symbol);
         check(|types|::accepts_byte_literal(@typed.pool, array, width) && |types|::type_kind(@typed.pool, array) == |types|::TY_KIND_ARRAY);
+    }
+}
+
+public machine test_stored_members_do_not_depend_on_the_child_index()
+    satisfies StoredApplicationTests::run
+    crashes? Trap {
+    // Unused has the same layout but no application, so it adds no rows.
+    let source: @[u8] = "data Uses { pair: [Pair<4>; 2]; choice: [Choice<5>; 2]; } data Pair<const N: u64> { first: [u8; N]; second: [u16; N]; } data Choice<const N: u64> { case Empty; case One(left: [u8; N], right: [u16; N]); case Two(last: [u32; N]); } data Unused<const N: u64> { only: [u8; N]; }";
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved) && |side|::child_list_ready(@resolved));
+    |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let type_count: u32 = typed.pool.count;
+    check_members(@resolved, @typed);
+
+    // Rebuild the same rows through the parent column alone.
+    resolved.indexed_symbol_count = 0;
+    check(!|side|::child_list_ready(@resolved));
+    |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed) && typed.pool.count == type_count);
+    check_members(@resolved, @typed);
+
+    machine check_members(
+        resolved: @|side|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable
+    )
+        crashes? Trap {
+        // Field and case indices count across the page, so find them by name.
+        let uses: u32 = |side|::find_child_by_decl_and_kind(resolved, |side|::ROOT_SYMBOL, 0, |side|::KIND_DATA);
+        let pair: u32 = |side|::find_child_by_decl_and_kind(resolved, |side|::ROOT_SYMBOL, 1, |side|::KIND_DATA);
+        let choice: u32 = |side|::find_child_by_decl_and_kind(resolved, |side|::ROOT_SYMBOL, 2, |side|::KIND_DATA);
+        let one: u32 = |side|::find_child_by_name_and_kind(resolved, choice, |side|::lookup_name_id(@resolved.names, "One"), |side|::KIND_VARIANT);
+        let two: u32 = |side|::find_child_by_name_and_kind(resolved, choice, |side|::lookup_name_id(@resolved.names, "Two"), |side|::KIND_VARIANT);
+        let pair_type: u32 = element(resolved, typed, uses, 0);
+        let choice_type: u32 = element(resolved, typed, uses, 1);
+        check(typed.field_application_count == 5);
+        check_element(resolved, typed, pair_type, pair, "first", |types|::TYPE_U8);
+        check_element(resolved, typed, pair_type, pair, "second", |types|::TYPE_U16);
+        check_element(resolved, typed, choice_type, one, "left", |types|::TYPE_U8);
+        check_element(resolved, typed, choice_type, one, "right", |types|::TYPE_U16);
+        check_element(resolved, typed, choice_type, two, "last", |types|::TYPE_U32);
+    }
+
+    machine element(
+        resolved: @|side|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        owner: u32,
+        index: u32
+    ) -> u32
+        crashes? Trap {
+        let field: u32 = |side|::find_child_by_decl_and_kind(resolved, owner, index, |side|::KIND_FIELD);
+        check(field > 0 && (field as u64) <= typed.sym_types.length);
+        |types|::type_data_a(@typed.pool, typed.sym_types[(field - 1) as u64])
+    }
+
+    machine check_element(
+        resolved: @|side|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        receiver: u32,
+        owner: u32,
+        name: @[u8],
+        expected: u32
+    )
+        crashes? Trap {
+        let field: u32 = |side|::find_child_by_name_and_kind(resolved, owner, |side|::lookup_name_id(@resolved.names, name), |side|::KIND_FIELD);
+        let applied: u32 = |types|::applied_field_type(typed, receiver, field);
+        check(field != 0 && applied != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, applied) == |types|::TY_KIND_ARRAY);
+        check(|types|::type_data_a(@typed.pool, applied) == expected);
     }
 }
 

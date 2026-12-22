@@ -888,11 +888,13 @@ machine visit(
     let id: u64 = binding.source_id;
     let count: u64 = roots.tables.expressions.count;
     let fresh: bool8 = declares(phase) || phase in Pass::Records;
+    let skipped: bool8 = resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE;
     transition {
         count > |pside|::MAX_PREPARED_EXPRS -> ModuleResult::Capacity,
         !fresh && page.expr_count != count -> ModuleResult::InvalidPage { source_id: id },
         roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
             ModuleResult::InvalidPage { source_id: id },
+        !skipped && types.expr_count < count -> ModuleResult::InvalidPage { source_id: id },
         _ -> {
             match fresh {
                 true -> {
@@ -903,7 +905,7 @@ machine visit(
                 },
                 false -> {}
             };
-            transition resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE {
+            transition skipped {
                 true -> {
                     match fresh {
                         true -> publish_expressions(prepared, page, count),
@@ -913,7 +915,7 @@ machine visit(
                 },
                 false -> {
                     |typing|::load_binding(binding, resolved);
-                    |typing|::load_page(types, typed);
+                    |typing|::load_expressions(types, typed, count);
                     match fresh {
                         true -> {},
                         false -> load_expressions(page, prepared, count)
@@ -924,6 +926,7 @@ machine visit(
                     };
                     prepare_page(roots, resolved, typed, @binding.root_syms[..], phase, prepared, progress);
                     publish_expressions(prepared, page, count);
+                    |typing|::clear_expressions(typed, count);
                     transition |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
                         false -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal }
@@ -995,6 +998,8 @@ public machine prepare_forwarding_call(
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
             |stage04_prepare|::init_prepared_side_table(prepared);
+            // The caller's typed rows can extend past any of these pages.
+            |typing|::clear_typed_page(typed);
             let empty: [|adapter_requests|::Request; 0] = [];
             mutable coverage: |adapter_requests|::Coverage;
             mutable progress: |stage04_prepare|::ConstPassOutcome;
@@ -1115,6 +1120,7 @@ public machine prepare_with_adapters(
             mutable scratch_types: |typing|::TypedPage;
             mutable scratch_page: PreparedPage;
             |typing|::save_page(typed, @mutable prior);
+            |typing|::clear_typed_page(typed);
             mutable coverage: |adapter_requests|::Coverage = |adapter_requests|::Coverage { remaining: requests.length };
             mutable progress: |stage04_prepare|::ConstPassOutcome;
             let declarations: ModuleResult = walk(

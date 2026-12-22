@@ -331,7 +331,16 @@ public data BuildTargetBinding [copy] {
     variant_symbol: u32;
 }
 
+// Rows at or after the extent are empty in the three expression columns.
+// Unknown makes the next page load clear them in full. It comes first so a
+// zero or newly initialized table never claims an extent it has not proved.
+public data ExpressionExtent [copy] {
+    case Unknown;
+    case Rows(count: u64);
+}
+
 public data ResolvedSyntaxSideTable {
+    expression_extent: ExpressionExtent;
     // Page-local occurrences share a dense module arena. Only the active
     // page uses the full parser limit during resolution.
     occurrence_count: u64;
@@ -1111,6 +1120,34 @@ public machine next_sibling_symbol(
     transition symbol > 0u32 && slot < MAX_SYMBOLS && symbol_index_fresh(resolved) {
         true -> resolved.parent_child_next[slot],
         false -> SYMBOL_NONE
+    }
+}
+
+// Children come in declaration order. Zero starts at the first one. Tables
+// built without the child index are scanned from the previous child.
+public machine next_child_symbol(
+    resolved: @ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    previous: u32
+) -> u32 {
+    transition {
+        parent_symbol == SYMBOL_NONE -> SYMBOL_NONE,
+        !symbol_index_fresh(resolved) -> scan(resolved, parent_symbol, previous as u64),
+        previous == SYMBOL_NONE -> first_child_symbol(resolved, parent_symbol),
+        _ -> next_sibling_symbol(resolved, previous)
+    }
+
+    machine scan(
+        resolved: @ResolvedSyntaxSideTable,
+        parent_symbol: u32,
+        slot: u64
+    ) -> u32
+        terminates by 18446744073709551615 - slot {
+        transition {
+            slot >= MAX_SYMBOLS || slot >= (resolved.symbol_count as u64) -> SYMBOL_NONE,
+            resolved.symbol_parent[slot] == parent_symbol -> (slot + 1) as u32,
+            _ -> scan(resolved, parent_symbol, slot + 1)
+        }
     }
 }
 
@@ -2258,6 +2295,7 @@ public machine init_side_table(
     resolved.type_syms = zero_value::<[u32; MAX_TYPE_SYMS]>();
     resolved.local_syms = zero_value::<[u32; MAX_LOCAL_SYMS]>();
     resolved.occurrence_count = 0;
+    resolved.expression_extent = ExpressionExtent::Unknown;
     resolved.result_owner = zero_value::<[u32; MAX_EXPR_SYMS]>();
     resolved.expr_syms = zero_value::<[u32; MAX_EXPR_SYMS]>();
     resolved.call_routes = zero_value::<[CallRoute; MAX_EXPR_SYMS]>();
@@ -2273,6 +2311,65 @@ public machine init_side_table(
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Wrapping");
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Saturating");
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Trapping");
+}
+
+// Record the rows a page may write before it writes them. The extent only
+// grows here, so an early refusal cannot hide a row from the next clear.
+public machine cover_expressions(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    expressions: u64
+) {
+    resolved.expression_extent = match resolved.expression_extent {
+        ExpressionExtent::Unknown -> ExpressionExtent::Unknown,
+        ExpressionExtent::Rows { count } ->
+            match {
+                expressions > MAX_EXPR_SYMS -> ExpressionExtent::Unknown,
+                expressions > count -> ExpressionExtent::Rows { count: expressions },
+                _ -> ExpressionExtent::Rows { count: count }
+            }
+    };
+}
+
+// Empty every row used by the previous page. All three columns are empty on
+// return, whichever extent was recorded.
+public machine clear_expressions(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    match resolved.expression_extent {
+        ExpressionExtent::Unknown -> clear_columns(resolved),
+        ExpressionExtent::Rows { count } ->
+            match count <= MAX_EXPR_SYMS {
+                true -> clear_rows(resolved, count),
+                false -> clear_columns(resolved)
+            }
+    };
+    resolved.expression_extent = ExpressionExtent::Rows { count: 0 };
+
+    machine clear_columns(
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        resolved.result_owner = zero_value::<[u32; MAX_EXPR_SYMS]>();
+        resolved.expr_syms = zero_value::<[u32; MAX_EXPR_SYMS]>();
+        resolved.call_routes = zero_value::<[CallRoute; MAX_EXPR_SYMS]>();
+    }
+
+    machine clear_rows(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        count: u64
+    )
+        requires count <= MAX_EXPR_SYMS
+        terminates by count {
+        transition count != 0 {
+            true -> {
+                let slot: u64 = count - 1;
+                resolved.result_owner[slot] = SYMBOL_NONE;
+                resolved.expr_syms[slot] = SYMBOL_NONE;
+                resolved.call_routes[slot] = CallRoute { kind: CALL_ORDINARY, operation: 0 };
+                clear_rows(resolved, slot)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine without_checked_termination(

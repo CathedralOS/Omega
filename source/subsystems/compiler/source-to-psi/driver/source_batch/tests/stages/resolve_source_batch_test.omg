@@ -8,6 +8,7 @@ use {symbol_table}/source_selection.omg as sources;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/type_source_batch.omg as type_batch;
 
 public trait ResolveSourceBatchTests {
     machine run()
@@ -350,6 +351,99 @@ public machine test_measure_symbols_are_private_and_subjects_stay_local()
     file.roots.tables.expressions.handle_count = 0;
     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_page_loads_leave_no_bindings_from_the_previous_file()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap {
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable large: |resolve_batch|::ResolvedPage;
+    mutable small: |resolve_batch|::ResolvedPage;
+    let empty: |resolve_batch|::ResolvedPage = |resolve_batch|::ResolvedPage { .. };
+    let last: u64 = |side|::MAX_EXPR_SYMS - 1;
+    |side|::init_side_table(@mutable symbols);
+    // Resolution writes a new table directly, so its extent is unknown.
+    bind(@mutable symbols, last, 9);
+    |resolve_batch|::load_binding(@empty, @mutable symbols);
+    check_empty(@symbols, last);
+    check(symbols.expression_extent in |side|::ExpressionExtent::Rows);
+
+    bind(@mutable symbols, 0, 1);
+    bind(@mutable symbols, 1, 2);
+    bind(@mutable symbols, 2, 3);
+    |resolve_batch|::save_binding(@mutable symbols, @mutable large, 3);
+    |resolve_batch|::load_binding(@empty, @mutable symbols);
+    check_empty(@symbols, 0);
+    check_empty(@symbols, 1);
+    check_empty(@symbols, 2);
+    bind(@mutable symbols, 0, 4);
+    |resolve_batch|::save_binding(@mutable symbols, @mutable small, 1);
+
+    |resolve_batch|::load_binding(@large, @mutable symbols);
+    check_bound(@symbols, 0, 1);
+    check_bound(@symbols, 1, 2);
+    check_bound(@symbols, 2, 3);
+    |resolve_batch|::load_binding(@small, @mutable symbols);
+    check_bound(@symbols, 0, 4);
+    check_empty(@symbols, 1);
+    check_empty(@symbols, 2);
+
+    // A page that stops before saving still has its rows cleared.
+    |side|::cover_expressions(@mutable symbols, 3);
+    bind(@mutable symbols, 2, 5);
+    |resolve_batch|::load_binding(@small, @mutable symbols);
+    check_bound(@symbols, 0, 4);
+    check_empty(@symbols, 2);
+
+    // A restored snapshot can use any row, including the last one.
+    bind(@mutable symbols, last, 6);
+    let saved: |type_batch|::ActiveBinding = |type_batch|::current_binding(@symbols);
+    |type_batch|::restore_binding(@saved, @mutable symbols);
+    check_bound(@symbols, last, 6);
+    |resolve_batch|::load_binding(@small, @mutable symbols);
+    check_bound(@symbols, 0, 4);
+    check_empty(@symbols, last);
+
+    // An invalid range is refused without exposing the previous page.
+    |resolve_batch|::load_binding(@large, @mutable symbols);
+    small.occurrence_start = |side|::RETAINED_EXPRESSIONS;
+    |resolve_batch|::load_binding(@small, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+    check_empty(@symbols, 0);
+    check_empty(@symbols, 1);
+    check_empty(@symbols, 2);
+
+    machine bind(
+        symbols: @mutable |side|::ResolvedSyntaxSideTable,
+        slot: u64,
+        symbol: u32
+    )
+        requires slot < |side|::MAX_EXPR_SYMS {
+        symbols.expr_syms[slot] = symbol;
+        symbols.result_owner[slot] = symbol;
+        symbols.call_routes[slot] = |side|::CallRoute { kind: |side|::CALL_PUBLIC_ONLY, operation: 7 };
+    }
+
+    machine check_bound(
+        symbols: @|side|::ResolvedSyntaxSideTable,
+        slot: u64,
+        symbol: u32
+    )
+        crashes? Trap
+        requires slot < |side|::MAX_EXPR_SYMS {
+        check(symbols.expr_syms[slot] == symbol && symbols.result_owner[slot] == symbol);
+        check(symbols.call_routes[slot].kind == |side|::CALL_PUBLIC_ONLY && symbols.call_routes[slot].operation == 7);
+    }
+
+    machine check_empty(
+        symbols: @|side|::ResolvedSyntaxSideTable,
+        slot: u64
+    )
+        crashes? Trap
+        requires slot < |side|::MAX_EXPR_SYMS {
+        check(symbols.expr_syms[slot] == 0 && symbols.result_owner[slot] == 0);
+        check(symbols.call_routes[slot].kind == |side|::CALL_ORDINARY && symbols.call_routes[slot].operation == 0);
+    }
 }
 
 public machine test_measure_components_and_signature_across_pages()

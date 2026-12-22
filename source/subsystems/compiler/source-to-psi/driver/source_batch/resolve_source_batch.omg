@@ -935,9 +935,10 @@ public machine load_binding(
     resolved.static_syms = binding.static_syms;
     resolved.type_syms = binding.type_syms;
     resolved.local_syms = binding.local_syms;
-    resolved.result_owner = zero_value::<[u32; |rside|::MAX_EXPR_SYMS]>();
-    resolved.expr_syms = zero_value::<[u32; |rside|::MAX_EXPR_SYMS]>();
-    resolved.call_routes = zero_value::<[|rside|::CallRoute; |rside|::MAX_EXPR_SYMS]>();
+    // Clear the whole previous page, not only its tail. A refused restore
+    // then leaves empty rows instead of the previous file's symbols.
+    |rside|::clear_expressions(resolved);
+    |rside|::cover_expressions(resolved, binding.occurrence_count);
     restore_occurrences(binding, resolved, 0);
     resolved.scalar_guarantee_owner = binding.scalar_guarantee_owner;
     resolved.fact_syms = binding.fact_syms;
@@ -951,6 +952,7 @@ public machine save_binding(
     binding.static_syms = resolved.static_syms;
     binding.type_syms = resolved.type_syms;
     binding.local_syms = resolved.local_syms;
+    |rside|::cover_expressions(resolved, expressions);
     let start: u64 = resolved.occurrence_count;
     match start <= resolved.occurrence_symbols.length && expressions <= resolved.occurrence_symbols.length - start && expressions <= resolved.expr_syms.length {
         false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0, 0, 0, 0),
@@ -1055,6 +1057,7 @@ machine visit_page(
         },
         _ -> {
             resolved.active_module = binding.module_scope;
+            |rside|::cover_expressions(resolved, roots.tables.expressions.count);
             resolve_roots(
                 source,
                 roots,
@@ -1827,6 +1830,7 @@ public machine complete_deferred_bodies(
                         match bindings[index].module_scope != |rside|::SYMBOL_NONE {
                             true -> {
                                 load_binding(@bindings[index], resolved);
+                                |rside|::cover_expressions(resolved, restored.roots.tables.expressions.count);
                                 resume(@bytes[start..end], @restored.roots, @bindings[index].root_syms[..], resolved, 0);
                                 replace_occurrences(@mutable bindings[index], resolved, restored.roots.tables.expressions.count);
                                 resolved.active_module = |rside|::ROOT_SYMBOL;

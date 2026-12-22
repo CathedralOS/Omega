@@ -1132,6 +1132,48 @@ public machine test_structured_call_operands()
     }
 }
 
+public machine test_omitted_fields_ignore_earlier_literals()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    // The second literal omits a field that the first one supplies.
+    check(|envelope|::parse_through_check_text(
+        "data Pair { first: u64; second: u64; } machine full() -> Pair { Pair { first: 3, second: 7 } } machine partial() -> Pair { Pair { second: 9, .. } }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.machine_count == 2);
+    check_pairs(@work.lowered);
+    check(|envelope|::parse_through_check_text(
+        "data Pair { first: u64; second: u64; } machine partial() -> Pair { let earlier: Pair = Pair { first: 3, second: 7 }; Pair { second: 9, .. } }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.machine_count == 1);
+    check_pairs(@work.lowered);
+
+    machine check_pairs(
+        program: @|ir|::LoweredProgram
+    )
+        crashes? Trap {
+        check(program.arg_count >= 4);
+        check_constant(program, program.args[0], 3);
+        check_constant(program, program.args[1], 7);
+        check_constant(program, program.args[2], 0);
+        check_constant(program, program.args[3], 9);
+        check(program.args[2] != program.args[0]);
+    }
+
+    machine check_constant(
+        program: @|ir|::LoweredProgram,
+        value: u32,
+        expected: u64
+    )
+        crashes? Trap {
+        check(value > 0 && value <= program.inst_count && (value as u64) <= program.insts.length);
+        let instruction: |ir|::LoweredInst = program.insts[(value - 1) as u64];
+        check(instruction.op == |ir|::OP_CONST_UINT && instruction.imm_u64 == expected);
+    }
+}
+
 public machine test_structured_operand_identity_across_pages()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
