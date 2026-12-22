@@ -1,3 +1,5 @@
+use proof_evidence/abstraction_test.omg as abstraction_tests;
+use proof_evidence/batch_test.omg as batch_tests;
 use typing/integer_signatures_test.omg as integer_tests;
 use typing/inductive_blocks_test.omg as block_tests;
 use {omega}/build/dependency.omg;
@@ -28,5 +30,7 @@ machine build(
     _ = builder.tests.group::<|seqtest|::StructuralEqualityTests::run>();
     _ = builder.tests.group::<|ittest|::InferredTypesTests::run>();
     _ = builder.tests.group::<|rmitest|::RemapMemoInternTests::run>();
+    _ = builder.tests.group::<|abstraction_tests|::AbstractionTests::run>();
+    _ = builder.tests.group::<|batch_tests|::BatchTests::run>();
     _ = builder.tests.group::<|prefixes|::SignaturePrefixTests::run>();
 }
