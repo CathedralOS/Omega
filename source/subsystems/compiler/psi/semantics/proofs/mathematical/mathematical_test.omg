@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use typing/delta_congruence.omg as delta;
 use proof_evidence/signature_prefixes.omg as prefixes;
 use {psi_mathematical_term_arena}/levels.omg as lv;
@@ -722,7 +723,7 @@ public machine test_inductive_head_match_and_iota_reduction()
         }
     );
     len = list_v2.next_len;
-    let idx_counts_0: [u32; 1] = [0u32];
+    let idx_counts_0: [|rules|::Member; 1] = [|rules|::Member { indices: |rules|::Span { start: 0, end: 0 },.. }];
     mutable out_idx: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable head_args: [u32; 2];
     mutable visited: [bool8; 64];
@@ -778,7 +779,7 @@ public machine test_inductive_head_match_and_iota_reduction()
         }
     );
     len = bad_indexed.next_len;
-    let idx_counts_1: [u32; 1] = [1u32];
+    let idx_counts_1: [|rules|::Member; 1] = [|rules|::Member { indices: |rules|::Span { start: 0, end: 1 },.. }];
     let bad_head: |ind|::HeadCheckResult = |ind|::check_inductive_head(
         @mutable arena[..],
         @mutable len,
@@ -2557,6 +2558,13 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     mutable applications: [|delta|::Application; 96];
     mutable visits: [|seq_eq|::PairVisit; 96];
     mutable signature_frames: [|tc|::JudgmentFrame; 32];
+    mutable block_members: [|rules|::Member; 0];
+    mutable block_constructors: [|rules|::Constructor; 0];
+    mutable block_storage: [u32; 0];
+    mutable block_recursive: [|rules|::RecursiveField; 0];
+    mutable block_args: [u32; 0];
+    mutable block_seen: [bool8; 0];
+    mutable block_pending: [u32; 0];
     let sig_ok: |evidence|::SignatureCheckResult = |evidence|::check_signature(
         @mutable terms[..],
         tlen,
@@ -2565,6 +2573,13 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @good_decls[..],
         0,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable signature_ctx[..],
         @mutable signature_frames[..],
         @mutable applications[..],
@@ -2576,8 +2591,6 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable normal_params[..]
     );
     require_true(sig_ok.status == |evidence|::PROOF_EVIDENCE_OK);
-    tlen = sig_ok.next_term_len;
-    llen = sig_ok.next_level_len;
 
     // Invalid signature: decl 1 has body `z0` (Two) when ty is `Pi(Two, Two)` -> attributes failed_decl == 1.
     let bad_decls: [|tw|::Declaration; 2] = [
@@ -2604,6 +2617,13 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @bad_decls[..],
         0,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable signature_ctx[..],
         @mutable signature_frames[..],
         @mutable applications[..],
@@ -2615,8 +2635,6 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable normal_params[..]
     );
     require_true(sig_bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && sig_bad.failed_decl == 1u64);
-    tlen = sig_bad.next_term_len;
-    llen = sig_bad.next_level_len;
 
     // Stray constructor outside an inductive block fails with PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE.
     let stray_decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DeclarationKind::Constructor { slot: |tw|::Constructor { inductive: 0, constructor_index: 0 } } }];
@@ -2628,6 +2646,13 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @stray_decls[..],
         0,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable signature_ctx[..],
         @mutable signature_frames[..],
         @mutable applications[..],
@@ -2655,6 +2680,13 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         r_v0.handle,
         r_two.handle,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable signature_ctx[..],
         @mutable signature_frames[..],
         @mutable applications[..],
@@ -2682,6 +2714,13 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         r_z0.handle,
         r_pi_tt.handle,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable signature_ctx[..],
         @mutable signature_frames[..],
         @mutable applications[..],
@@ -2709,6 +2748,13 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         r_z0.handle,
         r_z0.handle,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable signature_ctx[..],
         @mutable signature_frames[..],
         @mutable applications[..],
@@ -2737,6 +2783,13 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         r_v0.handle,
         r_two.handle,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable signature_ctx[..],
         @mutable signature_frames[..],
         @mutable applications[..],
@@ -5389,7 +5442,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     require_true(!unw_fail.ok && unw_fail.arg_count == 0u64);
 
     // Check the full spine of 40 parameters and 40 indices.
-    let idx_counts: [u32; 1] = [40u32];
+    let idx_counts: [|rules|::Member; 1] = [|rules|::Member { indices: |rules|::Span { start: 0, end: 40 },.. }];
     mutable out_indices: [u32; 40] = zero_value::<[u32; 40]>();
     mutable head_levels: [|lv|::LevelNode; 0];
     mutable head_level_len: u32 = 0;
@@ -6260,6 +6313,13 @@ public machine test_check_signature_through_universe_alias()
     mutable work: [|tw|::RemapFrame; 24];
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable params: [|lv|::NormalParameter; 64];
+    mutable block_members: [|rules|::Member; 0];
+    mutable block_constructors: [|rules|::Constructor; 0];
+    mutable block_storage: [u32; 0];
+    mutable block_recursive: [|rules|::RecursiveField; 0];
+    mutable block_args: [u32; 0];
+    mutable block_seen: [bool8; 0];
+    mutable block_pending: [u32; 0];
     let good: |evidence|::SignatureCheckResult = |evidence|::check_signature(
         @mutable terms[..],
         4,
@@ -6268,6 +6328,13 @@ public machine test_check_signature_through_universe_alias()
         @decls[..],
         0,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable ctx[..],
         @mutable frames[..],
         @mutable applications[..],
@@ -6288,6 +6355,13 @@ public machine test_check_signature_through_universe_alias()
         @decls[..],
         0,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable ctx[..],
         @mutable frames[..],
         @mutable applications[..],
@@ -6343,7 +6417,7 @@ public machine test_head_instantiation_and_uniform_parameters()
         mutable len: u32 = 7;
         mutable level_len: u32 = 4;
         let decls: [|tw|::Declaration; 0] = [];
-        let counts: [u32; 2] = [0, 0];
+        let counts: [|rules|::Member; 2] = [|rules|::Member { .. }, |rules|::Member { .. }];
         mutable indices: [u32; 0];
         mutable args: [u32; 1];
         mutable seen: [bool8; 12];

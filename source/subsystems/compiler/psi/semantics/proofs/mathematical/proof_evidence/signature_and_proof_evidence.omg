@@ -1,3 +1,5 @@
+use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
+use typing/inductive_blocks.omg as blocks;
 // Mathematical-kernel signature checking (`check_signature`), proof evidence
 // verification (`verify_mathematical_proof_evidence`), minimal type-signature
 // prefix trimming (`proof_evidence_type_signature_prefix`), and set-quotient
@@ -15,7 +17,7 @@ use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use typing/typing_and_conversion.omg as tc;
 
 public const PROOF_EVIDENCE_OK: u8 = 0u8;
-public const PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE: u8 = 20u8;
+public const PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE: u8 = |blocks|::INVALID_BLOCK;
 
 // Canonical set-quotient scheme declaration indices (mirrors `quotient/quotient.rs`).
 public const QUOTIENT_IS_SET: u32 = 0u32;
@@ -42,8 +44,6 @@ public const QUOTIENT_LIFT_BETA: u32 = 19u32;
 public data SignatureCheckResult [copy] {
     status: u8;
     failed_decl: u64;
-    next_term_len: u32;
-    next_level_len: u32;
     budget: |tw|::Budget;
 }
 
@@ -87,6 +87,13 @@ public machine check_signature(
     decls: @[|tw|::Declaration],
     start_pos: u64,
     budget: |tw|::Budget,
+    block_members: @mutable [|rules|::Member],
+    block_constructors: @mutable [|rules|::Constructor],
+    block_storage: @mutable [u32],
+    block_recursive: @mutable [|rules|::RecursiveField],
+    block_args: @mutable [u32],
+    block_seen: @mutable [bool8],
+    block_pending: @mutable [u32],
     scratch_ctx: @mutable [u32],
     scratch_frames: @mutable [|tc|::JudgmentFrame],
     applications: @mutable [|delta|::Application],
@@ -106,6 +113,13 @@ public machine check_signature(
         decls,
         start_pos,
         budget,
+        block_members,
+        block_constructors,
+        block_storage,
+        block_recursive,
+        block_args,
+        block_seen,
+        block_pending,
         scratch_ctx,
         scratch_frames,
         applications,
@@ -125,6 +139,13 @@ public machine check_signature(
         decls: @[|tw|::Declaration],
         pos: u64,
         budget: |tw|::Budget,
+        block_members: @mutable [|rules|::Member],
+        block_constructors: @mutable [|rules|::Constructor],
+        block_storage: @mutable [u32],
+        block_recursive: @mutable [|rules|::RecursiveField],
+        block_args: @mutable [u32],
+        block_seen: @mutable [bool8],
+        block_pending: @mutable [u32],
         scratch_ctx: @mutable [u32],
         scratch_frames: @mutable [|tc|::JudgmentFrame],
         applications: @mutable [|delta|::Application],
@@ -140,16 +161,41 @@ public machine check_signature(
         transition pos < decls.length {
             true -> {
                 let d: |tw|::Declaration = decls[pos];
-                match d.kind in |tw|::DeclarationKind::Ordinary {
-                    false ->
+                mutable next: u64 = pos + 1;
+                let step: SignatureCheckResult = match d.kind in |tw|::DeclarationKind::Ordinary {
+                    false -> {
+                        mutable state: |blocks|::State = |blocks|::State { term_len: term_len, level_len: level_len, budget: budget, .. };
+                        let status: u8 = |blocks|::check(
+                            @mutable state,
+                            terms,
+                            levels,
+                            decls,
+                            pos,
+                            block_members,
+                            block_constructors,
+                            block_storage,
+                            block_recursive,
+                            block_args,
+                            block_seen,
+                            block_pending,
+                            scratch_ctx,
+                            scratch_frames,
+                            applications,
+                            visits,
+                            remap_slots,
+                            remap_frames,
+                            remap_steps,
+                            level_visits,
+                            normal_params
+                        );
+                        next = state.group.end;
                         SignatureCheckResult {
-                            status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE,
-                            failed_decl: pos,
-                            next_term_len: term_len,
-                            next_level_len: level_len,
-                            budget: budget
-                        },
-                    _ -> {
+                            status: status,
+                            failed_decl: state.declaration,
+                            budget: state.budget
+                        }
+                    },
+                    true -> {
                         let empty_ctx: [u32; 0] = [];
                         mutable sort_len: u32 = level_len;
                         let sr: |tc|::SortCheckResult = |tc|::infer_sort(
@@ -172,99 +218,76 @@ public machine check_signature(
                             level_visits,
                             normal_params
                         );
-                        match sr.status != |tc|::TYPE_OK {
-                            true ->
-                                SignatureCheckResult {
-                                    status: sr.status,
-                                    failed_decl: pos,
-                                    next_term_len: sr.next_term_len,
-                                    next_level_len: sort_len,
-                                    budget: sr.budget
-                                },
-                            _ ->
-                                match d.has_body {
-                                    false ->
-                                        walk(
-                                            terms,
-                                            sr.next_term_len,
-                                            levels,
-                                            sort_len,
-                                            decls,
-                                            pos + 1u64,
-                                            sr.budget,
-                                            scratch_ctx,
-                                            scratch_frames,
-                                            applications,
-                                            visits,
-                                            remap_slots,
-                                            remap_frames,
-                                            remap_steps,
-                                            level_visits,
-                                            normal_params
-                                        ),
-                                    _ -> {
-                                        let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
-                                            terms,
-                                            sr.next_term_len,
-                                            levels,
-                                            sort_len,
-                                            @decls[0..pos],
-                                            @empty_ctx[..],
-                                            d.level_arity,
-                                            |tc|::Judgment::Check { term: d.body, expected: d.ty },
-                                            sr.budget,
-                                            scratch_ctx,
-                                            scratch_frames,
-                                            applications,
-                                            visits,
-                                            remap_slots,
-                                            remap_frames,
-                                            remap_steps,
-                                            level_visits,
-                                            normal_params
-                                        );
-                                        match chk.status != |tc|::TYPE_OK {
-                                            true ->
-                                                SignatureCheckResult {
-                                                    status: chk.status,
-                                                    failed_decl: pos,
-                                                    next_term_len: chk.next_term_len,
-                                                    next_level_len: chk.next_level_len,
-                                                    budget: chk.budget
-                                                },
-                                            _ ->
-                                                walk(
-                                                    terms,
-                                                    chk.next_term_len,
-                                                    levels,
-                                                    chk.next_level_len,
-                                                    decls,
-                                                    pos + 1u64,
-                                                    chk.budget,
-                                                    scratch_ctx,
-                                                    scratch_frames,
-                                                    applications,
-                                                    visits,
-                                                    remap_slots,
-                                                    remap_frames,
-                                                    remap_steps,
-                                                    level_visits,
-                                                    normal_params
-                                                )
-                                        }
-                                    }
-                                }
+
+                        match sr.status != |tc|::TYPE_OK || !d.has_body {
+                            true -> SignatureCheckResult { status: sr.status, failed_decl: pos, budget: sr.budget },
+                            false -> {
+                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
+                                    terms,
+                                    term_len,
+                                    levels,
+                                    level_len,
+                                    @decls[0..pos],
+                                    @empty_ctx[..],
+                                    d.level_arity,
+                                    |tc|::Judgment::Check { term: d.body, expected: d.ty },
+                                    sr.budget,
+                                    scratch_ctx,
+                                    scratch_frames,
+                                    applications,
+                                    visits,
+                                    remap_slots,
+                                    remap_frames,
+                                    remap_steps,
+                                    level_visits,
+                                    normal_params
+                                );
+
+                                SignatureCheckResult { status: chk.status, failed_decl: pos, budget: chk.budget }
+                            }
                         }
                     }
+                };
+                // Signature checking publishes no terms. Reuse the suffix for each
+                // declaration, so no later declaration can refer to generated scratch.
+                let end: u64 = next;
+                transition {
+                    step.status != PROOF_EVIDENCE_OK -> step,
+                    end <= pos || end > decls.length ->
+                        SignatureCheckResult {
+                            status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE,
+                            failed_decl: pos,
+                            budget: step.budget
+                        },
+                    _ ->
+                        walk(
+                            terms,
+                            term_len,
+                            levels,
+                            level_len,
+                            decls,
+                            end,
+                            step.budget,
+                            block_members,
+                            block_constructors,
+                            block_storage,
+                            block_recursive,
+                            block_args,
+                            block_seen,
+                            block_pending,
+                            scratch_ctx,
+                            scratch_frames,
+                            applications,
+                            visits,
+                            remap_slots,
+                            remap_frames,
+                            remap_steps,
+                            level_visits,
+                            normal_params
+                        )
                 }
             },
-            _ -> SignatureCheckResult {
-                    status: PROOF_EVIDENCE_OK,
-                    failed_decl: 0u64,
-                    next_term_len: term_len,
-                    next_level_len: level_len,
-                    budget: budget
-                }
+            false -> SignatureCheckResult { status: PROOF_EVIDENCE_OK, failed_decl: 0, budget: budget }
         }
     }
 }
@@ -284,6 +307,13 @@ public machine verify_mathematical_proof_evidence(
     term: u32,
     expected: u32,
     budget: |tw|::Budget,
+    block_members: @mutable [|rules|::Member],
+    block_constructors: @mutable [|rules|::Constructor],
+    block_storage: @mutable [u32],
+    block_recursive: @mutable [|rules|::RecursiveField],
+    block_args: @mutable [u32],
+    block_seen: @mutable [bool8],
+    block_pending: @mutable [u32],
     scratch_ctx: @mutable [u32],
     scratch_frames: @mutable [|tc|::JudgmentFrame],
     applications: @mutable [|delta|::Application],
@@ -303,6 +333,13 @@ public machine verify_mathematical_proof_evidence(
         decls,
         hit.prefix_len,
         budget,
+        block_members,
+        block_constructors,
+        block_storage,
+        block_recursive,
+        block_args,
+        block_seen,
+        block_pending,
         scratch_ctx,
         scratch_frames,
         applications,
@@ -319,16 +356,16 @@ public machine verify_mathematical_proof_evidence(
                 status: sig.status,
                 failed_stage: STAGE_SIGNATURE,
                 failed_index: sig.failed_decl,
-                next_term_len: sig.next_term_len,
-                next_level_len: sig.next_level_len,
+                next_term_len: term_len,
+                next_level_len: level_len,
                 budget: sig.budget
             },
         _ ->
             check_ctx(
                 terms,
-                sig.next_term_len,
+                term_len,
                 levels,
-                sig.next_level_len,
+                level_len,
                 decls,
                 level_arity,
                 ctx,

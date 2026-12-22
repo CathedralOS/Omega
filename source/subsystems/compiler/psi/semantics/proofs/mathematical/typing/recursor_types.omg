@@ -1,0 +1,392 @@
+// Derive the canonical dependent eliminator for a checked mutual block.
+// The shared binders are [parameters, motives, minors]; each tail then
+// binds the selected member's indices and its major premise.
+use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/levels.omg as lv;
+use {psi_mathematical_term_arena}/builder.omg as build;
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+
+public data Layout [copy] {
+    base: u32;
+    params: u32;
+    members: u32;
+    levels: |lv|::Arguments;
+    motive_sort: u32;
+}
+
+machine fail(
+    arena: @mutable |shape|::State,
+    status: u8
+) -> u32 {
+    match arena.status == |tw|::KERNEL_OK {
+        true -> {
+            arena.status = status;
+        },
+        false -> {}
+    };
+    |lv|::U32_MAX
+}
+
+machine variable(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    index: u64
+) -> u32 {
+    match index >(|lv|::U32_MAX as u64) {
+        true -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
+        false -> |build|::variable(arena, terms, index as u32)
+    }
+}
+
+// Apply a consecutive group of binders in telescope order.
+machine variables(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    root: u32,
+    count: u64,
+    after: u64
+) -> u32
+    terminates by count {
+    transition {
+        count == 0 || arena.status != |tw|::KERNEL_OK -> root,
+        _ -> {
+            let arg: u32 = variable(arena, terms, after +| (count - 1));
+            let next: u32 = |build|::apply(arena, terms, root, arg);
+            variables(arena, terms, next, count - 1, after)
+        }
+    }
+}
+
+// The head of a major premise or a constructor in a minor conclusion.
+machine instance(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    layout: Layout,
+    offset: u64,
+    between: u64,
+    locals: u64,
+    after: u64
+) -> u32 {
+    let declaration: u64 = (layout.base as u64) +| offset;
+    transition {
+        declaration >= (|lv|::U32_MAX as u64) -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
+        _ -> {
+            let root: u32 = |build|::constant_with_levels(arena, terms, declaration as u32, layout.levels);
+            let applied: u32 = variables(arena, terms, root, layout.params as u64, after +| locals +| between);
+            variables(arena, terms, applied, locals, after)
+        }
+    }
+}
+
+// A field's context is [params, earlier fields, local binders]. Insert
+// motives and earlier minors after params, then the intervening fields
+// and hypotheses immediately before the local binders.
+data Insertion [copy] {
+    extra: u64;
+    earlier: u64;
+    gap: u64;
+}
+
+machine shift(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    root: u32,
+    cutoff: u64,
+    amount: u64
+) -> u32 {
+    let len: u64 = arena.term_count;
+    transition {
+        arena.status != |tw|::KERNEL_OK || amount == 0 -> root,
+        len >(|lv|::U32_MAX as u64) || cutoff >(|lv|::U32_MAX as u64) || amount >(|lv|::U32_MAX as u64) -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
+        _ -> {
+            let mapped: |tw|::TermOpResult = |tw|::remap_term(
+                @|tw|::NO_SUMMARIES[..],
+                terms,
+                len as u32,
+                root,
+                cutoff as u32,
+                |tw|::Remapping::Shift { amount: amount as u32 },
+                slots,
+                work,
+                steps
+            );
+            arena.status = mapped.status;
+            arena.term_count = mapped.next_len as u64;
+            mapped.handle
+        }
+    }
+}
+
+machine lift(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    root: u32,
+    local: u64,
+    insertion: Insertion
+) -> u32 {
+    let outer: u32 = shift(arena, terms, slots, work, steps, root, local +| insertion.earlier, insertion.extra);
+    shift(arena, terms, slots, work, steps, outer, local, insertion.gap)
+}
+
+machine bind(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    domains: @[u32],
+    insertion: Insertion,
+    body: u32
+) -> u32
+    terminates by domains.length {
+    transition {
+        domains.length == 0 || arena.status != |tw|::KERNEL_OK -> body,
+        _ -> {
+            let i: u64 = domains.length - 1;
+            let domain: u32 = lift(arena, terms, slots, work, steps, domains[i], i, insertion);
+            let next: u32 = |build|::pi(arena, terms, domain, body);
+            bind(arena, terms, slots, work, steps, @domains[..i], insertion, next)
+        }
+    }
+}
+
+machine apply_indices(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    indices: @[u32],
+    insertion: Insertion,
+    local: u64,
+    root: u32,
+    i: u64
+) -> u32
+    requires i <= indices.length
+    terminates by indices.length - i {
+    transition {
+        i == indices.length || arena.status != |tw|::KERNEL_OK -> root,
+        _ -> {
+            let arg: u32 = lift(arena, terms, slots, work, steps, indices[i], local, insertion);
+            let next: u32 = |build|::apply(arena, terms, root, arg);
+            apply_indices(arena, terms, slots, work, steps, indices, insertion, local, next, i + 1)
+        }
+    }
+}
+
+// Place the target motive under the subsequent motives and local binders.
+machine motive(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    layout: Layout,
+    target: u32,
+    after: u64
+) -> u32 {
+    transition target < layout.members {
+        true -> variable(arena, terms, after +| ((layout.members - 1 - target) as u64)),
+        false -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE)
+    }
+}
+
+data Minor [copy] {
+    layout: Layout;
+    number: u64;
+    fields: u64;
+}
+
+machine hypotheses(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    minor: Minor,
+    storage: @[u32],
+    recursive: @[|rules|::RecursiveField],
+    body: u32,
+    count: u64
+) -> u32
+    requires count <= recursive.length
+    terminates by count {
+    transition {
+        count == 0 || arena.status != |tw|::KERNEL_OK -> body,
+        _ -> {
+            let q: u64 = count - 1;
+            let field: |rules|::RecursiveField = recursive[q];
+            let j: u64 = field.field as u64;
+            let a: u64 = field.arguments.start;
+            let b: u64 = field.arguments.end;
+            let lo: u64 = field.indices.start;
+            let hi: u64 = field.indices.end;
+            let nf: u64 = minor.fields;
+            transition {
+                j >= nf || a > b || b > storage.length || lo > hi || hi > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+                _ -> {
+                    let r: u64 = b - a;
+                    let gap: u64 = (nf - j) +| q;
+                    let insertion: Insertion = Insertion {
+                        extra: (minor.layout.members as u64) +| minor.number,
+                        earlier: j,
+                        gap: gap
+                    };
+                    let p: u32 = motive(arena, terms, minor.layout, field.member, r +| q +| nf +| minor.number);
+                    let indexed: u32 = apply_indices(arena, terms, slots, work, steps, @storage[lo..hi], insertion, r, p, 0);
+                    let f: u32 = variable(arena, terms, r +| q +| (nf - 1 - j));
+                    let applied: u32 = variables(arena, terms, f, r, 0);
+                    let result: u32 = |build|::apply(arena, terms, indexed, applied);
+                    let domain: u32 = bind(arena, terms, slots, work, steps, @storage[a..b], insertion, result);
+                    let next: u32 = |build|::pi(arena, terms, domain, body);
+                    hypotheses(arena, terms, slots, work, steps, minor, storage, recursive, next, q)
+                }
+            }
+        }
+    }
+}
+
+machine minors(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    layout: Layout,
+    constructors: @[|rules|::Constructor],
+    recursive: @[|rules|::RecursiveField],
+    storage: @[u32],
+    body: u32,
+    count: u64
+) -> u32
+    requires count <= constructors.length
+    terminates by count {
+    transition {
+        count == 0 || arena.status != |tw|::KERNEL_OK -> body,
+        _ -> {
+            let c: u64 = count - 1;
+            let ctor: |rules|::Constructor = constructors[c];
+            let a: u64 = ctor.fields.start;
+            let b: u64 = ctor.fields.end;
+            let lo: u64 = ctor.output.start;
+            let hi: u64 = ctor.output.end;
+            let start: u64 = ctor.recursive.start;
+            let end: u64 = ctor.recursive.end;
+            transition {
+                a > b || b > storage.length || lo > hi || hi > storage.length || start > end || end > recursive.length ->
+                    fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+                _ -> {
+                    let nf: u64 = b - a;
+                    let nr: u64 = end - start;
+                    let extra: u64 = (layout.members as u64) +| c;
+                    let p: u32 = motive(arena, terms, layout, ctor.member, nr +| nf +| c);
+                    let insertion: Insertion = Insertion { extra: extra, earlier: nf, gap: nr };
+                    let indexed: u32 = apply_indices(arena, terms, slots, work, steps, @storage[lo..hi], insertion, 0, p, 0);
+                    let applied: u32 = instance(arena, terms, layout, extra, extra, nf, nr);
+                    let result: u32 = |build|::apply(arena, terms, indexed, applied);
+                    let minor: Minor = Minor { layout: layout, number: c, fields: nf };
+                    let ihs: u32 = hypotheses(arena, terms, slots, work, steps, minor, storage, @recursive[start..end], result, nr);
+                    let domain: u32 = bind(arena, terms, slots, work, steps, @storage[a..b], Insertion { extra: extra,.. }, ihs);
+                    let next: u32 = |build|::pi(arena, terms, domain, body);
+                    minors(arena, terms, slots, work, steps, layout, constructors, recursive, storage, next, c)
+                }
+            }
+        }
+    }
+}
+
+// A motive domain and the final major premise share the same relative
+// telescope. Only their surrounding context and result differ.
+machine major(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    layout: Layout,
+    member: u64,
+    indices: @[u32],
+    between: u64,
+    result: u32
+) -> u32 {
+    let domain: u32 = instance(arena, terms, layout, member, between, indices.length, 0);
+    let tail: u32 = |build|::pi(arena, terms, domain, result);
+    bind(arena, terms, slots, work, steps, indices, Insertion { extra: between,.. }, tail)
+}
+
+machine motives(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    layout: Layout,
+    members: @[|rules|::Member],
+    storage: @[u32],
+    body: u32,
+    count: u64
+) -> u32
+    requires count <= members.length
+    terminates by count {
+    transition {
+        count == 0 || arena.status != |tw|::KERNEL_OK -> body,
+        _ -> {
+            let m: u64 = count - 1;
+            let a: u64 = members[m].indices.start;
+            let b: u64 = members[m].indices.end;
+            transition {
+                a > b || b > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+                _ -> {
+                    let domain: u32 = major(arena, terms, slots, work, steps, layout, m, @storage[a..b], m, layout.motive_sort);
+                    let next: u32 = |build|::pi(arena, terms, domain, body);
+                    motives(arena, terms, slots, work, steps, layout, members, storage, next, m)
+                }
+            }
+        }
+    }
+}
+
+public machine derive(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    layout: Layout,
+    members: @[|rules|::Member],
+    constructors: @[|rules|::Constructor],
+    recursive: @[|rules|::RecursiveField],
+    storage: @[u32],
+    target: u32
+) -> u32 {
+    let m: u64 = target as u64;
+    let np: u64 = layout.params as u64;
+    let nm: u64 = layout.members as u64;
+    let nc: u64 = constructors.length;
+    transition {
+        m >= nm || nm > members.length || m >= members.length || np > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+        _ -> {
+            let a: u64 = members[m].indices.start;
+            let b: u64 = members[m].indices.end;
+            transition {
+                a > b || b > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+                _ -> {
+                    let ni: u64 = b - a;
+                    let p: u32 = motive(arena, terms, layout, target, 1 +| ni +| nc);
+                    let indexed: u32 = variables(arena, terms, p, ni, 1);
+                    let subject: u32 = variable(arena, terms, 0);
+                    let result: u32 = |build|::apply(arena, terms, indexed, subject);
+                    let tail: u32 = major(arena, terms, slots, work, steps, layout, m, @storage[a..b], nm +| nc, result);
+                    let cases: u32 = minors(arena, terms, slots, work, steps, layout, constructors, recursive, storage, tail, nc);
+                    let rest: u32 = motives(arena, terms, slots, work, steps, layout, members, storage, cases, nm);
+                    bind(arena, terms, slots, work, steps, @storage[..np], Insertion { .. }, rest)
+                }
+            }
+        }
+    }
+}

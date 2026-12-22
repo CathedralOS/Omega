@@ -1,0 +1,383 @@
+use proof_evidence/signature_and_proof_evidence.omg as spe;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as ints;
+use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
+use typing/inductive_blocks.omg as blocks;
+use {psi_mathematical_term_arena}/declaration_groups.omg as groups;
+use {psi_mathematical_term_arena}/levels.omg as lv;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/structural_equality.omg as seq_eq;
+use typing/typing_and_conversion.omg as tc;
+use typing/delta_congruence.omg as delta;
+
+public trait InductiveBlockTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    value: bool8
+)
+    crashes? Trap {
+    transition value {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_mutual_family_parameters()
+    satisfies InductiveBlockTests::run
+    crashes? Trap {
+    // The first type former is behind an alias. The other has an
+    // additional index. They share a single parameter of type Two.
+    mutable levels: [|lv|::LevelNode; 64];
+    levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 0, .. };
+    levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 1, .. };
+    mutable terms: [|tw|::TermNode; 64];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 0, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 1, c1: 0, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 1, c1: 2, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
+    terms[5] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0, c1: 0, .. };
+    terms[6] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 1, .. };
+    mutable rows: [|tw|::Declaration; 5];
+    rows[0] = |tw|::Declaration {
+        ty: 6,
+        has_body: true,
+        body: 2,
+        kind: |tw|::DeclarationKind::Ordinary,
+        ..
+    };
+    rows[1] = |tw|::Declaration {
+        ty: 4,
+        kind: |tw|::DeclarationKind::Inductive {
+            block: |tw|::Inductive { num_mutual: 2, num_params: 1, mutual_index: 0, .. }
+        },
+        ..
+    };
+    rows[2] = |tw|::Declaration {
+        ty: 3,
+        kind: |tw|::DeclarationKind::Inductive {
+            block: |tw|::Inductive { num_mutual: 2, num_params: 1, mutual_index: 1, .. }
+        },
+        ..
+    };
+    rows[3] = |tw|::Declaration {
+        ty: 0,
+        level_arity: 1,
+        kind: |tw|::DeclarationKind::Recursor { inductive: 1 },
+        ..
+    };
+    rows[4] = |tw|::Declaration {
+        ty: 0,
+        level_arity: 1,
+        kind: |tw|::DeclarationKind::Recursor { inductive: 2 },
+        ..
+    };
+    mutable members: [|rules|::Member; 2];
+    mutable storage: [u32; 3];
+    let group: |groups|::Group = |groups|::containing(@rows[..], 1);
+    require_true(group.valid);
+    let good: u8 = check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]);
+    require_true(good == |tc|::TYPE_OK && members[0].indices.start == members[0].indices.end);
+    require_true(members[1].indices.start == 2 && members[1].indices.end == 3 && storage[2] == 1);
+    let short: u8 = check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..2]);
+    require_true(short == |tc|::TYPE_ERR_STACK_OVERFLOW);
+    rows[2].ty = 5;
+    require_true(check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]) == |blocks|::PARAMETER_MISMATCH);
+    rows[2].ty = 0;
+    require_true(check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]) == |blocks|::INVALID_BLOCK);
+
+    machine check(
+        terms: @mutable [|tw|::TermNode],
+        levels: @mutable [|lv|::LevelNode],
+        rows: @[|tw|::Declaration],
+        group: |groups|::Group,
+        members: @mutable [|rules|::Member],
+        storage: @mutable [u32]
+    ) -> u8 {
+        mutable state: |blocks|::State = |blocks|::State { term_len: 7, level_len: 2, budget: |tw|::budget_default(), .. };
+        mutable ctx: [u32; 8];
+        mutable frames: [|tc|::JudgmentFrame; 32];
+        mutable applications: [|delta|::Application; 64];
+        mutable visits: [|seq_eq|::PairVisit; 64];
+        mutable slots: [|rm|::RemapSlot; 64];
+        mutable work: [|tw|::RemapFrame; 32];
+        mutable level_visits: [|lv|::LevelVisit; 64];
+        mutable params: [|lv|::NormalParameter; 64];
+        mutable constructors: [|rules|::Constructor; 0];
+        mutable recursive: [|rules|::RecursiveField; 0];
+        mutable args: [u32; 8];
+        mutable seen: [bool8; 64];
+        mutable pending: [u32; 64];
+        |blocks|::analyze(
+            @mutable state,
+            terms,
+            levels,
+            rows,
+            group.first,
+            members,
+            @mutable constructors[..],
+            storage,
+            @mutable recursive[..],
+            @mutable args[..],
+            @mutable seen[..],
+            @mutable pending[..],
+            @mutable ctx[..],
+            @mutable frames[..],
+            @mutable applications[..],
+            @mutable visits[..],
+            @mutable slots[..],
+            @mutable work[..],
+            512,
+            @mutable level_visits[..],
+            @mutable params[..]
+        )
+    }
+}
+
+public machine test_constructor_positivity_and_universe_bounds()
+    satisfies InductiveBlockTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 96];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 0, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 1, c1: 2, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 3, c1: 2, .. };
+    mutable recursive: [|rules|::RecursiveField; 1];
+    // I : Type 0, C : (Two -> I) -> I.
+    require_true(parse(@mutable terms[..], @mutable recursive[..]) == |tc|::TYPE_OK);
+    require_true(recursive[0].member == 0 && recursive[0].field == 0);
+    require_true(recursive[0].arguments.start == 1 && recursive[0].arguments.end == 2);
+    require_true(parse(@mutable terms[..], @mutable recursive[..0]) == |tc|::TYPE_ERR_STACK_OVERFLOW);
+    // Direct recursion has no argument binders.
+    terms[4].c0 = 2;
+    require_true(parse(@mutable terms[..], @mutable recursive[..]) == |tc|::TYPE_OK);
+    require_true(recursive[0].arguments.start == recursive[0].arguments.end);
+    // C : (I -> Two) -> I.
+    terms[4].c0 = 3;
+    terms[3].c0 = 2;
+    terms[3].c1 = 1;
+    require_true(parse(@mutable terms[..], @mutable recursive[..]) == |blocks|::NOT_POSITIVE);
+    terms[4].c0 = 0;
+    require_true(parse(@mutable terms[..], @mutable recursive[..]) == |blocks|::UNIVERSE_VIOLATION);
+    terms[4].c0 = 1;
+    terms[4].c1 = 1;
+    require_true(parse(@mutable terms[..], @mutable recursive[..]) == |blocks|::INVALID_RETURN);
+
+    machine parse(
+        terms: @mutable [|tw|::TermNode],
+        recursive: @mutable [|rules|::RecursiveField]
+    ) -> u8 {
+        mutable levels: [|lv|::LevelNode; 96];
+        levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 0, .. };
+        let rows: [|tw|::Declaration; 3] = [
+            |tw|::Declaration {
+                ty: 0,
+                kind: |tw|::DeclarationKind::Inductive {
+                    block: |tw|::Inductive { num_mutual: 1, num_constructors: 1, .. }
+                },
+                ..
+            },
+            |tw|::Declaration {
+                ty: 4,
+                kind: |tw|::DeclarationKind::Constructor {
+                    slot: |tw|::Constructor { inductive: 0, constructor_index: 0 }
+                },
+                ..
+            },
+            |tw|::Declaration {
+                ty: 0,
+                level_arity: 1,
+                kind: |tw|::DeclarationKind::Recursor { inductive: 0 },
+                ..
+            }
+        ];
+        mutable members: [|rules|::Member; 1];
+        mutable constructors: [|rules|::Constructor; 1];
+        mutable storage: [u32; 8];
+        mutable state: |blocks|::State = |blocks|::State { term_len: 5, level_len: 1, budget: |tw|::budget_default(), .. };
+        mutable ctx: [u32; 8];
+        mutable frames: [|tc|::JudgmentFrame; 32];
+        mutable applications: [|delta|::Application; 64];
+        mutable visits: [|seq_eq|::PairVisit; 64];
+        mutable slots: [|rm|::RemapSlot; 64];
+        mutable work: [|tw|::RemapFrame; 32];
+        mutable level_visits: [|lv|::LevelVisit; 96];
+        mutable params: [|lv|::NormalParameter; 96];
+        mutable args: [u32; 8];
+        mutable seen: [bool8; 96];
+        mutable pending: [u32; 96];
+        |blocks|::analyze(
+            @mutable state,
+            terms,
+            @mutable levels[..],
+            @rows[..],
+            0,
+            @mutable members[..],
+            @mutable constructors[..],
+            @mutable storage[..],
+            recursive,
+            @mutable args[..],
+            @mutable seen[..],
+            @mutable pending[..],
+            @mutable ctx[..],
+            @mutable frames[..],
+            @mutable applications[..],
+            @mutable visits[..],
+            @mutable slots[..],
+            @mutable work[..],
+            512,
+            @mutable level_visits[..],
+            @mutable params[..]
+        )
+    }
+}
+
+public machine test_integer_recursor_types()
+    satisfies InductiveBlockTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 16384];
+    mutable decls: [|tw|::Declaration; 64];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|ints|::ensure_integer_core(@mutable arena, @mutable terms[..], @mutable slots[..], @mutable work[..], @mutable decls[..], @mutable theory));
+    let n: u64 = arena.term_count;
+    transition n <= 16384 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let len: u32 = n as u32;
+            let recursor: u64 = theory.core.nat_rec as u64;
+            require_true(check(@mutable terms[..], len, @decls[..8], 0).status == |tc|::TYPE_OK);
+            require_true(check(@mutable terms[..], len, @decls[..8], 4).status == |tc|::TYPE_OK);
+            require_true(check(@mutable terms[..], len, @decls[..8], 1).status == |blocks|::INVALID_BLOCK);
+            transition recursor < 8 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    decls[recursor].ty = decls[0].ty;
+                    let bad: |spe|::SignatureCheckResult = check(@mutable terms[..], len, @decls[..8], 0);
+                    require_true(bad.status == |blocks|::INVALID_BLOCK && bad.failed_decl == recursor);
+                }
+            }
+        }
+    }
+
+    machine check(
+        terms: @mutable [|tw|::TermNode],
+        len: u32,
+        decls: @[|tw|::Declaration],
+        base: u64
+    ) -> |spe|::SignatureCheckResult
+        requires base <= decls.length {
+        mutable levels: [|lv|::LevelNode; 128];
+        let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+        levels[0] = initial[0];
+        levels[1] = initial[1];
+        levels[2] = initial[2];
+        mutable members: [|rules|::Member; 1];
+        mutable constructors: [|rules|::Constructor; 2];
+        mutable recursive: [|rules|::RecursiveField; 2];
+        mutable storage: [u32; 32];
+        mutable ctx: [u32; 16];
+        mutable frames: [|tc|::JudgmentFrame; 64];
+        mutable applications: [|delta|::Application; 128];
+        mutable visits: [|seq_eq|::PairVisit; 256];
+        mutable slots: [|rm|::RemapSlot; 128];
+        mutable work: [|tw|::RemapFrame; 128];
+        mutable level_visits: [|lv|::LevelVisit; 128];
+        mutable params: [|lv|::NormalParameter; 128];
+        mutable args: [u32; 32];
+        mutable seen: [bool8; 16384];
+        mutable pending: [u32; 128];
+        |spe|::check_signature(
+            terms,
+            len,
+            @mutable levels[..],
+            3,
+            decls,
+            base,
+            |tw|::budget_default(),
+            @mutable members[..],
+            @mutable constructors[..],
+            @mutable storage[..],
+            @mutable recursive[..],
+            @mutable args[..],
+            @mutable seen[..],
+            @mutable pending[..],
+            @mutable ctx[..],
+            @mutable frames[..],
+            @mutable applications[..],
+            @mutable visits[..],
+            @mutable slots[..],
+            @mutable work[..],
+            4096,
+            @mutable level_visits[..],
+            @mutable params[..]
+        )
+    }
+}
+
+public machine test_recursor_comparison_rejects_references_into_scratch()
+    satisfies InductiveBlockTests::run
+    crashes? Trap {
+    mutable visits: [|seq_eq|::PairVisit; 8];
+    mutable level_visits: [|lv|::LevelVisit; 8];
+    mutable params: [|lv|::NormalParameter; 8];
+    let levels: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    let terms: [|tw|::TermNode; 3] = [
+        |tw|::TermNode { tag: |tw|::TERM_PI, c0: 1, c1: 2, .. },
+        |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 0, .. },
+        |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 2, .. }
+    ];
+    require_true(|seq_eq|::structurally_equal(
+        @terms[..],
+        3,
+        @levels[..],
+        3,
+        0,
+        0,
+        |seq_eq|::Comparison::Derived { input_terms: 3, input_levels: 3 },
+        @mutable visits[..],
+        32,
+        @mutable level_visits[..],
+        @mutable params[..]
+    ));
+    require_true(!|seq_eq|::structurally_equal(
+        @terms[..],
+        3,
+        @levels[..],
+        3,
+        0,
+        0,
+        |seq_eq|::Comparison::Derived { input_terms: 2, input_levels: 3 },
+        @mutable visits[..],
+        32,
+        @mutable level_visits[..],
+        @mutable params[..]
+    ));
+    require_true(!|seq_eq|::structurally_equal(
+        @terms[..],
+        3,
+        @levels[..],
+        3,
+        0,
+        0,
+        |seq_eq|::Comparison::Derived { input_terms: 3, input_levels: 2 },
+        @mutable visits[..],
+        32,
+        @mutable level_visits[..],
+        @mutable params[..]
+    ));
+}

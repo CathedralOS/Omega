@@ -1,0 +1,24 @@
+// Ranges of checked domains and arguments in a signature. Ends are exclusive.
+public data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data Member [copy] {
+    indices: Span;
+    level: u32;
+}
+
+public data Constructor [copy] {
+    member: u32;
+    fields: Span;
+    recursive: Span;
+    output: Span;
+}
+
+public data RecursiveField [copy] {
+    field: u32;
+    member: u32;
+    arguments: Span;
+    indices: Span;
+}

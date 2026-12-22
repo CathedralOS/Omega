@@ -19,12 +19,21 @@ public machine type_at(
     |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_SORT, payload: |levels|::SORT_TYPE as u32, c0: level,.. })
 }
 
+public machine constant_with_levels(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    decl_index: u32,
+    args: |levels|::Arguments
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: decl_index, c0: args.first, c1: args.count,.. })
+}
+
 public machine constant(
     arena: @mutable |shape|::State,
     terms: @mutable [|tw|::TermNode],
     decl_index: u32
 ) -> u32 {
-    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: decl_index,.. })
+    constant_with_levels(arena, terms, decl_index, |levels|::Arguments { .. })
 }
 
 public machine constant_at(
@@ -33,7 +42,7 @@ public machine constant_at(
     decl_index: u32,
     level_value: u32
 ) -> u32 {
-    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: decl_index, c0: level_value, c1: 1u32,.. })
+    constant_with_levels(arena, terms, decl_index, |levels|::Arguments { first: level_value, count: 1 })
 }
 
 public machine pi(
