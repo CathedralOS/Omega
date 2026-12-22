@@ -488,7 +488,7 @@ fn produce_inner(
             "AbstractOperations",
             "AdmittedRealization",
         ),
-        || admit_realization(artifact, input, proposal, &execution, &admission),
+        || admit_realization(retained, artifact, input, proposal, &execution, &admission),
         |result| {
             let input = abstract_ops.unwrap_or(0);
             match result {
@@ -585,19 +585,28 @@ pub(crate) struct AdmittedRealization<'request> {
 }
 
 fn admit_realization<'execution>(
+    retained: &RetainedTerminalArtifact,
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     input: provider_realization::abstract_lowering::VerifiedNativeArtifactInput,
     proposal: &TerminalNativeRealizationProposal,
     execution: &PreparedNativeExecution,
     admission: &provider_realization::abstract_lowering::NativeAdmissionRequest<'_, 'execution>,
 ) -> Result<AdmittedRealization<'execution>, Vec<Diagnostic>> {
+    let rebound_analyses = retained.take_shared_analyses().and_then(|carried| {
+        terminal_semantics::ModuleAnalyses::from_reusable(artifact.semantic_module(), carried, &[])
+            .ok()
+    });
     let admitted = provider_realization::abstract_lowering::lower(
-        provider_realization::abstract_lowering::NativeRealizationAdmission {
+        provider_realization::abstract_lowering::NativeRealizationAdmissionWithAnalyses {
             input,
             artifact,
             request: admission,
+            shared_analyses: rebound_analyses.as_ref(),
         },
     )?;
+    if let Some(analyses) = rebound_analyses {
+        retained.store_shared_analyses(analyses.into_reusable());
+    }
     let AdmittedNativeRealization {
         input, providers, ..
     } = &admitted;

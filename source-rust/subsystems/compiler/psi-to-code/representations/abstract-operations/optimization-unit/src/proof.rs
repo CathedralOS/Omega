@@ -429,21 +429,43 @@ pub fn attach_verified_module_context(
     unit.structural_domains = module.types.structural_domains.clone().into();
     unit.services = module.interfaces.services.clone().into();
     unit.root_service_reach = module.interfaces.root_service_reach.clone();
-    for function in &mut unit.functions.rows {
+    let mut lanes_by_machine: Vec<(MachineId, usize)> = module
+        .proofs
+        .evidence_contract_lanes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, lane)| match lane.owner {
+            terminal_psi::EvidenceCallableOwner::Machine(machine) => Some((machine, index)),
+            terminal_psi::EvidenceCallableOwner::Runtime(_) => None,
+        })
+        .collect();
+    if lanes_by_machine.len() > 1 && !lanes_by_machine.is_sorted_by_key(|&(machine, _)| machine) {
+        lanes_by_machine.sort_by_key(|&(machine, _)| machine);
+    }
+    let attach_function = |function: &mut super::PsiOptimizationFunction| -> Result<(), MachineId> {
         let source = module.machine(function.machine).ok_or(function.machine)?;
         function.structural_places = source.structural_places.clone();
         function.content_entry_claims = source.content_entry_claims.clone();
         function.verified_contract = Some(source.contract.clone());
-        function.evidence_contract_lanes = module
-            .proofs
-            .evidence_contract_lanes
+        let start = lanes_by_machine.partition_point(|&(machine, _)| machine < function.machine);
+        let end = lanes_by_machine.partition_point(|&(machine, _)| machine <= function.machine);
+        function.evidence_contract_lanes = lanes_by_machine[start..end]
             .iter()
-            .filter(|lane| {
-                lane.owner == terminal_psi::EvidenceCallableOwner::Machine(function.machine)
-            })
-            .cloned()
+            .map(|&(_, index)| module.proofs.evidence_contract_lanes[index].clone())
             .collect();
         function.declared_service_reach = source.declared_service_reach.clone().unwrap_or_default();
+        Ok(())
+    };
+    if worker_budget::current_workers() > 1 && unit.functions.rows.len() >= 2 {
+        use worker_budget::prelude::*;
+        unit.functions
+            .rows
+            .par_iter_mut()
+            .try_for_each(attach_function)?;
+    } else {
+        for function in &mut unit.functions.rows {
+            attach_function(function)?;
+        }
     }
     unit.identity = super::recompute_psi_optimization_unit_identity(unit);
     Ok(())

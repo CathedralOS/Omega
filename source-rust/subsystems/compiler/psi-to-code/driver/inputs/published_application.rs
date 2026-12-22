@@ -268,9 +268,9 @@ fn source_demand(
     Vec<Diagnostic>,
 > {
     let artifact = authorization.shared_artifact();
-    let demand = match supply {
+    let (demand, reusable_analyses) = match supply {
         SourceProviderInput::Deployment(publication) => {
-            publication.receive(artifact, profile.target_name())?
+            (publication.receive(artifact, profile.target_name())?, None)
         }
         SourceProviderInput::Program(native_bindings) => close_program_demand(
             artifact,
@@ -293,7 +293,8 @@ fn source_demand(
         demand,
         permissions,
         bindings,
-    )?;
+    )?
+    .with_shared_analyses(reusable_analyses);
     Ok((issued, packages))
 }
 
@@ -303,7 +304,13 @@ fn close_program_demand(
     engine: ExecutionEngine,
     cohort_extra_roots: &[semantic_vocabulary::MachineId],
     native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
-) -> Result<provider_demand::SourceProviderDemand, Vec<Diagnostic>> {
+) -> Result<
+    (
+        provider_demand::SourceProviderDemand,
+        Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+    ),
+    Vec<Diagnostic>,
+> {
     let module = artifact.semantic_module();
     let target_name = profile.target_name();
     let mut roots = OrderedUniqueMachines::with_capacity(1);
@@ -390,16 +397,17 @@ fn close_program_demand(
         requested_boundaries.dedup();
     }
     let numeric_support = profile.numeric_source_capabilities();
-    let closed = psi_provider_selections::logical_reach::ProviderReach::with_identity(
+    let provider_reach = psi_provider_selections::logical_reach::ProviderReach::with_identity(
         module,
         artifact.view().identity(),
-    )
-    .close_roots_with_numeric_support(
+    );
+    let closed = provider_reach.close_roots_with_numeric_support(
         target_name,
         &roots,
         &requested_boundaries,
         Some(&numeric_support),
     )?;
+    let reusable_analyses = provider_reach.into_reusable_analyses();
     let requirements = closed.requirements();
     let mut labels = Vec::with_capacity(requirements.len());
     for id in requirements {
@@ -409,12 +417,15 @@ fn close_program_demand(
             labels.push((*id, text.to_owned()));
         }
     }
-    Ok(provider_demand::SourceProviderDemand::Target {
-        closed,
-        labels,
-        bindings: native_bindings.into_iter().map(Ok).collect(),
-        review: None,
-    })
+    Ok((
+        provider_demand::SourceProviderDemand::Target {
+            closed,
+            labels,
+            bindings: native_bindings.into_iter().map(Ok).collect(),
+            review: None,
+        },
+        reusable_analyses,
+    ))
 }
 
 pub fn prepare_saved_program(

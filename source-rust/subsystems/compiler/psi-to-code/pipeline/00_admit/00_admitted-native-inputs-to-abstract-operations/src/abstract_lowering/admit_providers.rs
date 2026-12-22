@@ -7,7 +7,7 @@ use diagnostics::Diagnostic;
 use provider_admission::{
     AdmittedNativeProviders, NativeProviderSettlement, PreparedSourceEvaluatedBindings,
     ProviderAdmissionRequest, TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy,
-    admit_native_providers, prepare_source_evaluated_bindings, realization_error,
+    admit_native_providers_with_analyses, prepare_source_evaluated_bindings, realization_error,
 };
 use semantic_vocabulary::BoundaryMachineId;
 use target_bound_program::PreparedNativeExecution;
@@ -175,6 +175,15 @@ pub fn admit_prepared_native_realization<'execution>(
     input: VerifiedNativeArtifactInput,
     artifact: &CanonicalTerminalArtifact,
     request: &NativeAdmissionRequest<'_, 'execution>,
+) -> Result<AdmittedNativeRealization<'execution>, Vec<Diagnostic>> {
+    admit_prepared_native_realization_with_analyses(input, artifact, request, None)
+}
+
+pub fn admit_prepared_native_realization_with_analyses<'execution>(
+    input: VerifiedNativeArtifactInput,
+    artifact: &CanonicalTerminalArtifact,
+    request: &NativeAdmissionRequest<'_, 'execution>,
+    shared_analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
 ) -> Result<AdmittedNativeRealization<'execution>, Vec<Diagnostic>> {
     input
         .context()
@@ -369,8 +378,12 @@ pub fn admit_prepared_native_realization<'execution>(
             .terminal_authority_permission_policy,
         x86_scalar_fma_provider: request.providers.x86_scalar_fma_provider,
     };
-    let mut providers =
-        admit_native_providers(&input.admission_source(), artifact, &scoped_providers)?;
+    let mut providers = admit_native_providers_with_analyses(
+        &input.admission_source(),
+        artifact,
+        &scoped_providers,
+        shared_analyses,
+    )?;
     let behavior_exclusion_receipt = input.optimization_input().verify_behavior_exclusions(
         artifact,
         request.behavior_exclusions,

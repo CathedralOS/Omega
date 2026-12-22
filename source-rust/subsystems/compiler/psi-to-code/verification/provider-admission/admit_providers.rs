@@ -182,6 +182,31 @@ pub fn admit_native_providers<'request>(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     request: &ProviderAdmissionRequest<'_, 'request>,
 ) -> Result<AdmittedNativeProviders<'request>, Vec<Diagnostic>> {
+    admit_native_providers_with_analyses(input, artifact, request, None)
+}
+
+pub fn admit_native_providers_with_analyses<'request>(
+    input: &AdmissionSource,
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    request: &ProviderAdmissionRequest<'_, 'request>,
+    shared_analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
+) -> Result<AdmittedNativeProviders<'request>, Vec<Diagnostic>> {
+    if let Some(shared) =
+        shared_analyses.filter(|shared| std::ptr::eq(shared.module(), input.module()))
+    {
+        admit_native_providers_inner(input, artifact, request, Some(shared))
+    } else {
+        let owned = terminal_semantics::ModuleAnalyses::new(input.module()).ok();
+        admit_native_providers_inner(input, artifact, request, owned.as_ref())
+    }
+}
+
+fn admit_native_providers_inner<'request>(
+    input: &AdmissionSource,
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    request: &ProviderAdmissionRequest<'_, 'request>,
+    analyses_ref: Option<&terminal_semantics::ModuleAnalyses<'_>>,
+) -> Result<AdmittedNativeProviders<'request>, Vec<Diagnostic>> {
     if let Some(context) = request.program_provider_context {
         context
             .require(
@@ -197,7 +222,6 @@ pub fn admit_native_providers<'request>(
     // plan was lowered from, so the analyses of `input`'s module serve both.
     // When they cannot be built, each graph is built alone and refuses as
     // it did before.
-    let analyses = terminal_semantics::ModuleAnalyses::new(input.module()).ok();
     let entry_custody = callback_entries::PreparedEntries::new(input, request)
         .map_err(|reason| realization_error("callback entry admission", reason))?;
     let installation = admit_checked_provider_installation(input, artifact, request)?;
@@ -205,7 +229,7 @@ pub fn admit_native_providers<'request>(
     let installed_interrupts = static_interrupts::admit(
         &reached_operations,
         input,
-        analyses.as_ref(),
+        analyses_ref,
         artifact,
         request,
         installation.as_ref().map(|row| row.terminal_selection()),
@@ -227,13 +251,8 @@ pub fn admit_native_providers<'request>(
         )?,
         crate::ExecutionEngine::Psi => (Vec::new(), Vec::new()),
     };
-    let graph = AuthorityGraph::new(
-        input,
-        analyses.as_ref(),
-        request.profile,
-        &installed_interrupts,
-    )
-    .map_err(|error| realization_error("provider supply", error))?;
+    let graph = AuthorityGraph::new(input, analyses_ref, request.profile, &installed_interrupts)
+        .map_err(|error| realization_error("provider supply", error))?;
     let root_edges = graph
         .reachable_authority_edges(input.plan().entry)
         .map_err(|error| realization_error("provider supply", error))?;

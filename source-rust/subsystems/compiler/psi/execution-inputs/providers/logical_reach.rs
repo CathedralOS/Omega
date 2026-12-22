@@ -307,6 +307,18 @@ impl<'m> ProviderReach<'m> {
             .get_or_init(|| terminal_semantics::synchronous_calls::call_analyses(self.module))
             .as_ref()
     }
+
+    /// Detach the populated `ModuleAnalyses` into a lifetime-free reusable
+    /// bundle so downstream native stages over the same immutable artifact can
+    /// rebind it without rebuilding callable values or structural type indices.
+    pub fn into_reusable_analyses(
+        self,
+    ) -> Option<terminal_semantics::module_analyses::ReusableModuleAnalyses> {
+        self.analyses
+            .into_inner()
+            .and_then(Result::ok)
+            .map(ModuleAnalyses::into_reusable)
+    }
 }
 
 pub fn close_providers(

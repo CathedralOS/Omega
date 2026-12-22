@@ -479,27 +479,23 @@ pub(super) fn catalog(
             preserved_boundaries.insert(boundary.id, boundary);
         }
     }
+    let scoped_functions = if !has_access_views && borrow_at_machines.is_empty() {
+        crate::native_calls::reachable_descriptor_functions(
+            unit,
+            plan,
+            calls,
+            observations_needed
+                .iter()
+                .copied()
+                .chain(candidates.iter().map(|function| function.machine)),
+        )
+    } else {
+        None
+    };
     use optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_with_boundary_preservation;
-    let Some(graph) = optimized_reference_catalog_graph_with_boundary_preservation(
-        unit.functions.iter(),
-        boundaries,
-        types.catalog,
-        callables,
-        |function, node| {
-            if let AbstractOperation::BoundaryCall {
-                psi_operation,
-                boundary,
-                ..
-            } = &node.operation
-                && let Some(callee) =
-                    calls.checked_body(function.machine, *psi_operation, *boundary)
-            {
-                return crate::checked_call(&node.operation, functions.get(&callee)?)
-                    .map(Cow::Owned);
-            }
-            Some(Cow::Borrowed(&node.operation))
-        },
-        |function, node| {
+    let preserves_boundary =
+        |function: &optimization_unit::PsiOptimizationFunction,
+         node: &optimization_unit::OptimizationNode| {
             let AbstractOperation::BoundaryCall {
                 psi_operation,
                 boundary,
@@ -529,13 +525,102 @@ pub(super) fn catalog(
                     .iter()
                     .zip(&declaration.structural_parameters)
                     .all(|(actual, formal)| actual.access == formal.access)
-        },
-    ) else {
+        };
+    let Some(graph) = (match scoped_functions.as_deref() {
+        Some(subset) => optimized_reference_catalog_graph_with_boundary_preservation(
+            subset.iter().copied(),
+            boundaries,
+            types.catalog,
+            callables,
+            |function, node| {
+                if let AbstractOperation::BoundaryCall {
+                    psi_operation,
+                    boundary,
+                    ..
+                } = &node.operation
+                    && let Some(callee) =
+                        calls.checked_body(function.machine, *psi_operation, *boundary)
+                {
+                    return crate::checked_call(&node.operation, functions.get(&callee)?)
+                        .map(Cow::Owned);
+                }
+                Some(Cow::Borrowed(&node.operation))
+            },
+            preserves_boundary,
+        ),
+        None => optimized_reference_catalog_graph_with_boundary_preservation(
+            unit.functions.iter(),
+            boundaries,
+            types.catalog,
+            callables,
+            |function, node| {
+                if let AbstractOperation::BoundaryCall {
+                    psi_operation,
+                    boundary,
+                    ..
+                } = &node.operation
+                    && let Some(callee) =
+                        calls.checked_body(function.machine, *psi_operation, *boundary)
+                {
+                    return crate::checked_call(&node.operation, functions.get(&callee)?)
+                        .map(Cow::Owned);
+                }
+                Some(Cow::Borrowed(&node.operation))
+            },
+            preserves_boundary,
+        ),
+    }) else {
         if trace_check_sites {
             eprintln!("CHECKSITE stored-reference-catalog phase=graph result=unresolved");
         }
         return std::sync::Arc::new(effects);
     };
+    if !has_access_views && scoped_functions.is_some() {
+        for function in unit.functions.iter() {
+            effects.access_results.insert(function.machine, None);
+        }
+    }
+    let workers = worker_budget::current_workers();
+    if workers > 1
+        && borrow_at_machines.is_empty()
+        && !has_access_views
+        && candidates.is_empty()
+        && observations_needed.len() >= 4
+    {
+        use worker_budget::prelude::*;
+        let mut target_machines: Vec<MachineId> = graph
+            .iter()
+            .filter(|machine| observations_needed.contains(&machine.id))
+            .map(|machine| machine.id)
+            .collect();
+        target_machines.sort_unstable();
+        let chunk_size = target_machines.len().div_ceil(workers).max(1);
+        let computed: Vec<
+            Vec<(
+                MachineId,
+                terminal_semantics::descriptor_results::DescriptorSourceObservations,
+            )>,
+        > = target_machines
+            .par_chunks(chunk_size)
+            .map(|chunk| {
+                let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, &graph);
+                chunk
+                    .iter()
+                    .map(|&machine_id| (machine_id, analysis.source_observations(machine_id)))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for (machine_id, observation) in computed.into_iter().flatten() {
+            effects.observations.insert(machine_id, observation);
+        }
+        if scoped_functions.is_none() {
+            for machine in &graph {
+                effects.access_results.insert(machine.id, None);
+            }
+        }
+        optimization_unit_semantics::descriptor_results::release_reference_graph(graph);
+        return std::sync::Arc::new(effects);
+    }
     let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, &graph);
     for machine in &graph {
         if borrow_at_machines.contains(&machine.id)

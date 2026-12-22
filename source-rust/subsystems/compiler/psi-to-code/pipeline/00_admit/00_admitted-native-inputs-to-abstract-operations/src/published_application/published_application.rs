@@ -34,7 +34,7 @@ use provider_admission::TerminalAuthorityPermissionPolicy;
 use provider_correspondence::CompilerIntrinsicPlanProvenance;
 use std::sync::Arc;
 
-struct PublishedApplicationInputs<'a, Publisher> {
+struct PublishedApplicationInputs<'a, 'module, 'analyses, Publisher> {
     execution: &'a PublishedSelection<Publisher, SelectedExecution>, // Selected providers, target profile, and optional folded artifact.
     package_permissions: Option<&'a declaration_scope::ProductDeclarationScope>, // Optional package-level declaration permissions for calling policies.
     application: target::NativeApplicationMetadata, // Target output metadata (executable vs. foreign shared library).
@@ -42,12 +42,12 @@ struct PublishedApplicationInputs<'a, Publisher> {
     behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion], // Published behavior exclusions forwarded to native admission.
     x86_features: target::X86FeatureSet, // Admitted x86 CPU feature set for code generation.
     x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>, // Optional x86 scalar FMA provider for constant/native alignment.
-    shared_analyses: Option<&'a CallAnalysesAccess<'a, 'a>>, // Lazily computed call analyses shared across selection and entry planning.
+    shared_analyses: Option<&'analyses CallAnalysesAccess<'module, 'analyses>>, // Lazily computed call analyses shared across selection and entry planning.
     cohort_extra_roots: &'a [semantic_vocabulary::MachineId], // Additional test-cohort entry machines retained alongside the main root.
 }
 
 fn prepare_published_application<Publisher>(
-    mut inputs: PublishedApplicationInputs<'_, Publisher>,
+    mut inputs: PublishedApplicationInputs<'_, '_, '_, Publisher>,
 ) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
     let refuse = |reason: String| {
         vec![
@@ -736,36 +736,73 @@ pub(crate) fn bind_published_application<Publisher>(
     };
     let package_permissions = origins.inputs().package_permissions.clone();
     let original_artifact = Arc::clone(authorization.shared_artifact());
-    let shared_analyses_slot = std::sync::OnceLock::new();
-    let shared_analyses =
-        CallAnalysesAccess::deferred(original_artifact.semantic_module(), &shared_analyses_slot);
-    let mut execution = match select_published_providers_with_analyses(
-        authorization,
-        demand,
-        components,
-        Some(&shared_analyses),
-    ) {
-        Ok(execution) => execution,
-        Err(crate::TargetPreparationError::IncompleteSupply(row)) => {
-            row.validate_declared_row(&settings)?;
-            return Err(crate::TargetPreparationError::IncompleteSupply(row));
+    let carried_analyses = demand.take_shared_analyses();
+    let (result, reusable_analyses) = {
+        let shared_analyses_slot = std::sync::OnceLock::new();
+        if let Some(carried) = carried_analyses {
+            let rebound = terminal_semantics::ModuleAnalyses::from_reusable(
+                original_artifact.semantic_module(),
+                carried,
+                &[],
+            )
+            .map_err(|error| error.to_string());
+            let _ = shared_analyses_slot.set(rebound);
         }
-        Err(error) => return Err(error),
+        let result = {
+            let shared_analyses = CallAnalysesAccess::deferred(
+                original_artifact.semantic_module(),
+                &shared_analyses_slot,
+            );
+            let mut execution = match select_published_providers_with_analyses(
+                authorization,
+                demand,
+                components,
+                Some(&shared_analyses),
+            ) {
+                Ok(execution) => execution,
+                Err(crate::TargetPreparationError::IncompleteSupply(row)) => {
+                    row.validate_declared_row(&settings)?;
+                    return Err(crate::TargetPreparationError::IncompleteSupply(row));
+                }
+                Err(error) => return Err(error),
+            };
+            let artifact = Arc::clone(execution.published_authorization().shared_artifact());
+            execution
+                .bind_folded_entry(&artifact, artifact.published_evidence().map(Arc::as_ref))
+                .map_err(refuse)?;
+            let result: Result<
+                (RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy),
+                crate::TargetPreparationError,
+            > = prepare_published_application(PublishedApplicationInputs {
+                execution: &execution,
+                package_permissions: package_permissions.as_ref(),
+                application: settings.application,
+                optimizations: settings.optimizations,
+                behavior_exclusions,
+                x86_features: settings.x86_features,
+                x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
+                shared_analyses: Some(&shared_analyses),
+                cohort_extra_roots,
+            })
+            .map_err(Into::into);
+            result
+        };
+        let reusable_analyses = shared_analyses_slot
+            .into_inner()
+            .and_then(Result::ok)
+            .map(terminal_semantics::ModuleAnalyses::into_reusable);
+        (result, reusable_analyses)
     };
-    let artifact = Arc::clone(execution.published_authorization().shared_artifact());
-    execution
-        .bind_folded_entry(&artifact, artifact.published_evidence().map(Arc::as_ref))
-        .map_err(refuse)?;
-    prepare_published_application(PublishedApplicationInputs {
-        execution: &execution,
-        package_permissions: package_permissions.as_ref(),
-        application: settings.application,
-        optimizations: settings.optimizations,
-        behavior_exclusions,
-        x86_features: settings.x86_features,
-        x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
-        shared_analyses: Some(&shared_analyses),
-        cohort_extra_roots,
-    })
-    .map_err(Into::into)
+    if let Some(reusable) = reusable_analyses {
+        if let Ok((terminal, _)) = &result
+            && Arc::ptr_eq(terminal.shared_artifact(), &original_artifact)
+        {
+            terminal.store_shared_analyses(reusable);
+        } else {
+            let _ = std::thread::Builder::new()
+                .name("omega-drop-analyses".into())
+                .spawn(move || drop(reusable));
+        }
+    }
+    result
 }

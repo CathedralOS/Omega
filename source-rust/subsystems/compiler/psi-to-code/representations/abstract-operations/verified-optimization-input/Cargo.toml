@@ -36,3 +36,4 @@ target-vocabulary = { path = "../../target-operations/target-vocabulary" }
 terminal-codec = { path = "../../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../../psi" }
 terminal-semantics = { path = "../../../../psi/semantics" }
+worker-budget = { path = "../../../../foundation/worker-budget" }
