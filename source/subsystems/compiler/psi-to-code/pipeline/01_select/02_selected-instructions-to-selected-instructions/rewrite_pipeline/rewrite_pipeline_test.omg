@@ -35,6 +35,14 @@ machine all_opt_selections(
     |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
 }
 
+// Inspect the selected instruction forms before unused flag writers disappear.
+machine scalar_cleanup(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_SCALAR_CLEANUP)
+    }
+}
+
 machine require_ok(
     condition: bool8
 )
@@ -794,7 +802,7 @@ public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
         ..
     };
 
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // The saturating sum and both comparisons write the condition codes.
     require_ok(bufs.selected_program.published_flag_units == 3);
@@ -808,6 +816,10 @@ public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
     require_ok(bufs.selected_program.instructions[4u64].opcode == |selected_ir|::SEL_OP_CMP_RI && bufs.selected_program.instructions[4u64].immediate_value == 10u64);
     require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_CMP_ZERO);
     require_ok(bufs.selected_program.instructions[6u64].opcode == |selected_ir|::SEL_OP_SUB_RI && bufs.selected_program.instructions[6u64].immediate_value == 1u64);
+    // With dead compare removal also enabled, only the saturating writer survives.
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 5 && bufs.selected_program.published_flag_units == 1);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
 }
 
 public machine test_copy_propagation_chains_and_source_overwrite_invalidation(
@@ -1207,6 +1219,101 @@ public machine test_jump_threading_signed_shr_fold_and_absorbing_identities(
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_JUMP && bufs.selected_program.terminators[0u64].taken_target_block == 3u64);
 }
 
+public machine test_compare_liveness_after_branch_folding(
+    bufs: @mutable RewriteTestBufs
+)
+    crashes? Trap {
+    // The folded edge goes through a cycle to a consumer of the same flags.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    single_function(@mutable bufs.selected_program, 10, 3);
+    bufs.selected_program.instruction_count = 4;
+    bufs.selected_program.blocks[0] = |selected_ir|::SelectedBlockEntry { block_id: 10, instructions_len: 3, .. };
+    bufs.selected_program.blocks[1] = |selected_ir|::SelectedBlockEntry { block_id: 20, instructions_start: 3, .. };
+    bufs.selected_program.blocks[2] = |selected_ir|::SelectedBlockEntry { block_id: 30, instructions_start: 3, instructions_len: 1, .. };
+    bufs.selected_program.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 1,
+        immediate_value: 42,
+        ..
+    };
+    bufs.selected_program.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+        register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+        source_left_vreg: 1,
+        writes_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[2] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+        source_left_vreg: 1,
+        immediate_value: 42,
+        writes_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[3] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_vreg: 3,
+        reads_flags: true,
+        ..
+    };
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: 3,
+        taken_target_block: 20,
+        fallthrough_target_block: 10,
+        ..
+    };
+    bufs.selected_program.terminators[1] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 2,
+        branch_condition_kind: 2,
+        taken_target_block: 20,
+        fallthrough_target_block: 30,
+        ..
+    };
+    bufs.selected_program.terminators[2] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3,
+        ..
+    };
+
+    let branch: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD)
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, branch) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_JUMP && bufs.selected_program.terminators[0].taken_target_block == 20);
+    require_ok(bufs.selected_program.instruction_count == 4 && bufs.selected_program.published_flag_units == 2);
+
+    // Only the overwritten compare can go. The live compare reaches the consumer through the loop.
+    let dead: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_DEAD_COMPARE_REMOVAL)
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, dead) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 3 && bufs.selected_program.published_flag_units == 1);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_CMP_RI && bufs.selected_program.instructions[2].reads_flags);
+
+    // With the consumer gone the final compare dies too. Scalar cleanup remains disabled.
+    bufs.selected_program.blocks[2].instructions_len = 0;
+    bufs.selected_program.terminators[2] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, dead) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 1 && bufs.selected_program.published_flag_units == 0);
+    require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_MOV_IMM64);
+
+    // The selected compare rule only admits the three scalar CMP forms.
+    bufs.selected_program.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_TEST_RI,
+        source_left_vreg: 1,
+        immediate_value: 1,
+        writes_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+        ..
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, dead) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 1 && bufs.selected_program.published_flag_units == 1);
+    require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_TEST_RI);
+}
+
 public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
     bufs: @mutable RewriteTestBufs
 )
@@ -1231,13 +1338,15 @@ public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
     };
     bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        writes_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
         source_left_vreg: 1u64,
         source_right_vreg: 2u64,
         ..
     };
     bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        reads_flags: true,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 3u64,
         auxiliary_kind: 1u8, // SETL (signed <)
@@ -1254,10 +1363,11 @@ public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
     require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, booleans) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.blocks[0].instructions_len == 4 && bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_CMP_RR);
     require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[3].immediate_value == 1);
+    require_ok(!bufs.selected_program.instructions[3].reads_flags);
     let mat_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(mat_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
-    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
-    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[2u64].immediate_value == 1u64);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
+    require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0].immediate_value == 1u64);
 
     // 2. Constant CMP_RI(42, 42) + SEL_TERM_FUSED_CMP_BRANCH(EQ, taken=1, fallthrough=2)
     //    folds directly to SEL_TERM_JUMP(1) and removes the dead CMP + dead constants (0 instructions left!).
@@ -3029,7 +3139,7 @@ public machine test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero(
         condition_vreg: 2u64,
         ..
     };
-    let status_mul_cmp: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    let status_mul_cmp: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
     require_ok(status_mul_cmp == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RI && bufs.selected_program.instructions[0u64].shift_amount == 4u8);
@@ -3492,7 +3602,7 @@ public machine test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_no
         condition_vreg: 4u64,
         ..
     };
-    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
     require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[0u64].immediate_value == 4096u64);
@@ -3532,7 +3642,7 @@ public machine test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_no
         condition_vreg: 2u64,
         ..
     };
-    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_XOR_RI && bufs.selected_program.instructions[0u64].immediate_value == 18446744073709551615u64);
@@ -7272,6 +7382,7 @@ public machine test_rewrite_pipeline_cases(
     run_rewrite_subtest::<test_preserves_saturating_mul_without_strength_reduction>();
     run_rewrite_subtest::<test_local_value_numbering_cse_commutative_and_invalidation>();
     run_rewrite_subtest::<test_jump_threading_signed_shr_fold_and_absorbing_identities>();
+    run_rewrite_subtest::<test_compare_liveness_after_branch_folding>();
     run_rewrite_subtest::<test_folds_constant_cmp_mat_bool_and_fused_cmp_branch>();
     run_rewrite_subtest::<test_reassociates_imm_chains_and_cancels_inverse_pairs>();
     run_rewrite_subtest::<test_prunes_unreachable_blocks_and_threads_multifunc_block_ids>();
