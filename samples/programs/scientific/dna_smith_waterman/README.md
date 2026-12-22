@@ -4,7 +4,7 @@ This sample finds matching regions even when two reads have different flanks
 or an insertion. Run it from the repository root with the release tools.
 
 ```sh
-target/release/xtask sample-gate --filter samples/programs/scientific/dna_smith_waterman --no-cache
+./target/release/xtask sample-gate --filter samples/programs/scientific/dna_smith_waterman --no-cache
 ```
 
 - `packing.omg` packs up to 32 uppercase bases into a 64-bit word. A, C, G

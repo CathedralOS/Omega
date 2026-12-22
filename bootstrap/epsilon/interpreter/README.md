@@ -151,7 +151,7 @@ byte length, SHA-256 hash, and relative path. Declaration order is explicit,
 never taken from directory listing; forward references share the same
 translation unit.
 
-`mbx xtask source-closure` verifies each row, checks ASCII-only bytes and
+`./target/release/xtask source-closure` verifies each row, checks ASCII-only bytes and
 non-symlink paths, checks there are no unlisted files, and concatenates the
 bytes without separators. It never parses or compiles Delta. Callers read
 `OMEGA_PATH_EPSILON_EVALUATOR_SOURCES` from the shared registry instead of

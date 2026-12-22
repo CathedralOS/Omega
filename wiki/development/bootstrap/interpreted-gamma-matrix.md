@@ -70,11 +70,11 @@ bytes, SHA-256 `e848666217551587fdb2ddbd4a346d73dda5f79fbe7f1cc5563e87d3975ab29b
 Run the final replays against the retained artifacts.
 
 ```sh
-target/debug/xtask gamma-invoke --evaluator "$interpreted/reference" \
+target/release/xtask gamma-invoke --evaluator "$interpreted/reference" \
   --source "$compiled/subject.gamma" --input "$compiled/stdin.bin" \
   --output /tmp/gamma-stdin.eeout --timeout 90
 od -An -tx1 /tmp/gamma-stdin.eeout
-target/debug/xtask gamma-invoke --evaluator "$interpreted/reference" \
+target/release/xtask gamma-invoke --evaluator "$interpreted/reference" \
   --source "$interpreted/gamma-to-native.gamma" --input "$compiled/subject.gamma" \
   --output /tmp/gamma-stdin.elf --timeout 1500
 chmod 700 /tmp/gamma-stdin.elf

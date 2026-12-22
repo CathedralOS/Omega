@@ -40,12 +40,12 @@ jobs:
           release_dir="$RUNNER_TEMP/omega-release"
           mkdir -p "$release_dir"
           curl -fsSL -o "$release_dir/omega.tar.gz" \
-            "https://github.com/CathedralOS/Omega/releases/download/v0.1.0-alpha.7/omega-0.1.0-alpha.7-x86_64-unknown-linux-gnu.tar.gz"
+            "https://github.com/CathedralOS/Omega/releases/download/v0.1.0-alpha.8/omega-0.1.0-alpha.8-x86_64-unknown-linux-gnu.tar.gz"
           printf '%s  %s\n' \
-            "a2cbdb23bb50cc13baf9693f80bbe7cfc89dfdff26960dc48541f40050858f93" \
+            "f52c3b4e070b66ba72a7e63f2650ede63f59f8e4557ce711fe68d85e7fd86e35" \
             "$release_dir/omega.tar.gz" | sha256sum -c -
           tar -xzf "$release_dir/omega.tar.gz" -C "$release_dir"
-          omega_bin="$release_dir/omega-0.1.0-alpha.7-x86_64-unknown-linux-gnu/bin/omega"
+          omega_bin="$release_dir/omega-0.1.0-alpha.8-x86_64-unknown-linux-gnu/bin/omega"
           "$omega_bin" build \
             --build-dir "$RUNNER_TEMP/construct-tests" \
             tests/bootstrap/independent/construct/tests_cli/build.omg

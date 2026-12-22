@@ -62,7 +62,7 @@ an unknown report remains a successful advisory query.
 ## LAN VM advisory reports
 
 Advisory cross-revision complexity reports run on the LAN VMs via
-`mbx xtask vm complexity` (under `~/omega-agent/bin/vm-heavy`) or directly
+`./target/release/xtask vm complexity` (under `~/omega-agent/bin/vm-heavy`) or directly
 via the pure-Omega [complexity runner](../../../../tools/complexity/README.md)
 (`tools/complexity/build.omg`) with `omega run`. Required `admission` CI runs
 independently on GitHub without compiling Rust or requiring self-hosted GitHub

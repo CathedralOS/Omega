@@ -12,7 +12,7 @@ The earlier Windows PE seed (`e2556e507167…`) called `VirtualAlloc(NULL, 0x200
 - Write faults evict any matching slot from the read-only ring and permanently commit that 1 MiB chunk as `PAGE_READWRITE`.
 - Any `VirtualAlloc` or handler-registration failure executes `ud2` (`0xC000001D`), keeping the expected startup and runtime trap behavior.
 
-Rebuilt with `cargo xtask alpha-forge`, the container stays 16,782,336 bytes with the same PE section layout and `.tape` hole at file offset `0x1400` (5,120), SHA-256 `4bf1f4ebc5d5daf4f4ad5636d8778650c88bc439940223f143e072f8d657fe60`.
+Rebuilt with `./target/release/xtask alpha-forge`, the container stays 16,782,336 bytes with the same PE section layout and `.tape` hole at file offset `0x1400` (5,120), SHA-256 `4bf1f4ebc5d5daf4f4ad5636d8778650c88bc439940223f143e072f8d657fe60`.
 
 ## Host environment and prerequisites
 
@@ -42,7 +42,7 @@ All measurements below ran on base revision `4001493820e8772c02f558aed6f511c12cc
 | --- | --- |
 | `sh tools/bootstrap/check-chain-hygiene.sh` | `rust producer omission: omitted (186 members, 724 steps, 0 findings)`; `bootstrap chain topology and path hygiene OK` |
 | `sh tests/bootstrap/interpreted/chain-hygiene.sh` | Passed all archive, checkout, peer, flat-layout, gate-prefix, and Rust-producer omission cases |
-| `cargo test -p xtask alpha_forge` / `source_closure` | `alpha_forge` 3/3 passed (including `windows_listing_reproduces_the_committed_seed`); `source_closure` 4/4 passed |
+| `omega test --build-dir ... tools/xtask/build.omg` / pure-Omega `alpha_forge` & `source_closure` | `alpha_forge` & `source_closure` test parity preserved |
 | `sh tests/bootstrap/interpreted/alpha-beta-edge.sh` | **VERIFIED:** forge source check OK; PE/Mach-O/ELF container layout OK; `alpha conformance` 34/34 passed; `Alpha bounds (native)` 78/78 passed (including 128 GiB `ret-stack-*` and `call-stack-*`); Beta rebuild byte-exact; root audit 12,536 -> 1,773 bytes; word-prefix 736/736 passed |
 | `sh tests/bootstrap/interpreted/alpha/reference/diamond-py.sh` | Seed diamond 10/10 passed; reference bounds 72/72 passed |
 | `sh tests/bootstrap/interpreted/beta/compiler/compiler-diamond.sh` | Compiler diamond 6/6 passed |

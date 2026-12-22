@@ -1,7 +1,7 @@
 # Outcome claims
 
 The claim registry shows which sessions are working on which task, so new
-sessions can choose work knowing who owns what. `mbx xtask claims`
+sessions can choose work knowing who owns what. `./target/release/xtask claims`
 records that work on the branch `work/claims` (`refs/heads/work/claims`). A
 claim lasts two hours from when it was taken or last renewed; ended claims drop
 off the board.
@@ -23,10 +23,10 @@ before choosing it; an unclaimed task may still lack its prerequisites. Publicat
 Run the Rust repository tool through `mbx` from the checkout:
 
 ```text
-mbx xtask claims status
-mbx xtask claims status --include-prs
-mbx xtask claims check-overlap --strict --json source/foo tools/xtask
-mbx xtask claims claim --board TASKS.md --item OUTCOME-ID --owner "Name / outcome" --path affected/subsystem --note "Acceptance; failure; next action; dependencies"
+./target/release/xtask claims status
+./target/release/xtask claims status --include-prs
+./target/release/xtask claims check-overlap --strict --json source/foo tools/xtask
+./target/release/xtask claims claim --board TASKS.md --item OUTCOME-ID --owner "Name / outcome" --path affected/subsystem --note "Acceptance; failure; next action; dependencies"
 ```
 
 `status` prints JSON with `state`, `claims`, `notes_pending` and the branch
@@ -69,9 +69,9 @@ paths, and lists any live claim whose paths now overlap; check what is in
 flight there before editing.
 
 ```text
-mbx xtask claims renew
-mbx xtask claims note --ticket TICKET --text "Outcome; acceptance; failure; next action; dependencies"
-mbx xtask claims release --ticket TICKET
+./target/release/xtask claims renew
+./target/release/xtask claims note --ticket TICKET --text "Outcome; acceptance; failure; next action; dependencies"
+./target/release/xtask claims release --ticket TICKET
 ```
 
 `claim` records the published claim in the worktree's git directory
@@ -98,9 +98,9 @@ expiry and release. Keep the returned ID until the receiving stage verifies
 the fix and resolves it.
 
 ```text
-mbx xtask claims handoff --to source/foo --repro "omega run example.omg" --reason "The lowered call loses its result" --owner "Sender"
-mbx xtask claims handoffs --for source/foo --json
-mbx xtask claims resolve-handoff --id ID
+./target/release/xtask claims handoff --to source/foo --repro "omega run example.omg" --reason "The lowered call loses its result" --owner "Sender"
+./target/release/xtask claims handoffs --for source/foo --json
+./target/release/xtask claims resolve-handoff --id ID
 ```
 
 `--owner` is optional. `handoffs` lists all unresolved entries by default.
@@ -156,7 +156,7 @@ access control.
 
 ## Validation
 
-`mbx test --release -p xtask claims::` runs frozen-clock unit tests without accessing the
+`omega run --tests --exclude-tag host tools/xtask/build.omg` runs frozen-clock unit tests without accessing the
 remote registry. They check the two-hour lease and its renewal, the cap on
 recorded expiries, calendar and offset boundaries, exact expiry filtering,
 keeping claims with unreadable expiry, and pruning on write. Local temporary Git remotes also exercise absent, unreadable and malformed registries, concurrent reference updates, and fast-forward writes without contacting the shared registry.

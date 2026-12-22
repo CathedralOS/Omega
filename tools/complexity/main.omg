@@ -18,7 +18,7 @@
 // report. Untrusted child stdout/stderr is never interpolated into Markdown —
 // only allowlisted verdict labels and parsed decimal maxima reach the table.
 // Replaces the retired self-hosted GitHub runner workflow; runs locally via
-// `omega run` or on LAN VMs via `mbx xtask vm` under `~/omega-agent/bin/vm-heavy`
+// `omega run` or on LAN VMs via `./target/release/xtask vm` under `~/omega-agent/bin/vm-heavy`
 // (see `tools/complexity/README.md`).
 
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;

@@ -332,7 +332,7 @@
           const covCount = items.filter((i) => i.status === "covered").length;
           const sampleCount = items.filter((i) => i.sample && i.sample.startsWith("samples/")).length;
           const testCount = items.filter((i) => i.sample && !i.sample.startsWith("samples/")).length;
-          subtitleEl.innerHTML = "Minimum 24-pair orthogonal covering set audited against <code>mbx xtask sample-gate</code> (native + Psi agreement) and Rust integration suites.";
+          subtitleEl.innerHTML = "Minimum 24-pair orthogonal covering set audited against <code>./target/release/xtask sample-gate</code> (native + Psi agreement) and Rust integration suites.";
           countsEl.textContent = `${covCount} / ${items.length} covered (${sampleCount} in samples/spec/, ${testCount} in Rust integration tests) · 0 compiler gaps`;
           const trs = items
             .map((item) => {
@@ -414,7 +414,7 @@
         suiteEl.innerHTML = `
           <div class="notice-box" style="margin-bottom:1rem">
             <strong>No host sample-gate report is packed in this snapshot yet.</strong>
-            Run <code>mbx xtask sample-gate --out build/gate.json</code> and <code>mbx xtask status-pack</code> to populate per-category outcomes without cherry-picking.
+            Run <code>./target/release/xtask sample-gate --out build/gate.json</code> and <code>./target/release/xtask status-pack</code> to populate per-category outcomes without cherry-picking.
             Below is the live repository inventory at <code>${esc(shortSha)}</code>.
           </div>
           <div class="table-wrap">
@@ -537,7 +537,7 @@
   }
 
   document.getElementById("copyReproBtn").onclick = () => {
-    const cmd = "mbx xtask sample-gate --out build/gate.json";
+    const cmd = "./target/release/xtask sample-gate --out build/gate.json";
     navigator.clipboard?.writeText(cmd);
     const lbl = document.getElementById("copyReproLabel");
     lbl.textContent = "Copied";

@@ -50,7 +50,7 @@ omega build tests/bootstrap/independent/construct/tests_cli/build.omg
 The compiler foundations, source, compiler, interpreter and package manager
 subsystems stay within the
 [self-host Omega subset](../bootstrap/omega/SUBSET.md), enforced by
-`mbx xtask check-rules`. Bundled libraries under `library/` belong to full
+`./target/release/xtask check-rules`. Bundled libraries under `library/` belong to full
 Omega and are not restricted to that subset.
 
 | Directory | Responsibility |

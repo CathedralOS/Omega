@@ -81,18 +81,18 @@ mbx build --release -p omega < /dev/null
 mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run < /dev/null
 
 # 1. Cost: suite/v1 (--mode build --runs 3)
-mbx xtask bench suite --runs 3 < /dev/null
+./target/release/xtask bench suite --runs 3 < /dev/null
 
 # 2. Payoff: runtime/v1 (--runs 5, with Rust lexer comparator)
 RUST_LEXER=$(find target/release -name 'lexing_lexer_timing-*' -perm -111 -type f | head -n 1)
-mbx xtask bench runtime --runs 5 --rust-lexer "$RUST_LEXER" < /dev/null
+./target/release/xtask bench runtime --runs 5 --rust-lexer "$RUST_LEXER" < /dev/null
 
 # 3. Collect into wiki/benchmarks/data/ and validate
-mbx xtask bench collect \
+./target/release/xtask bench collect \
   --data-file wiki/benchmarks/data/macos_arm64--apple-m4-pro-14c-48g.json \
   --compile-tsv build/bench-out/suite_build.tsv \
   --runtime-tsv build/bench-out/runtime.tsv \
   --rust-lexer "$RUST_LEXER" \
   --build-wall-s 56.9 < /dev/null
-mbx xtask bench validate < /dev/null
+./target/release/xtask bench validate < /dev/null
 ```

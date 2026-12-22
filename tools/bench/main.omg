@@ -21,7 +21,7 @@
 // sandbox paths (`/tools/omega`, `/tools/rust_lexer`, `/kernels/*`, `/out`,
 // `workloads/*`, `corpus/*`). It intentionally does not compile `omega` or the
 // runtime kernels, manage host CPU budgets, or touch git; the outer caller
-// (`omega run` or `mbx xtask bench`) builds binaries and binds directory/program
+// (`omega run` or `./target/release/xtask bench`) builds binaries and binds directory/program
 // grants before invoking us.
 // Provenance: built by `tools/bench/build.omg`; copy-paste CLI invocations and
 // mount flags live in `tools/bench/README.md`.

@@ -52,7 +52,7 @@ The image driver plans reachable private callables and emits callback thunks. Ru
 | Independent checks of provider, installation or emitted object evidence | [verification/](verification/) |
 | Implementations held for reference or migration | [Native compiler archive](https://github.com/CathedralOS/Omega/tree/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/source-rust/subsystems/compiler/psi-to-native) |
 
-ELF, Mach-O and PE writer tests use fixed encoded inputs with known instruction bytes, relocations, register effects and stack use. The Cargo boundary check records which production packages can read each stage. [Writer fixtures](pipeline/03_emit/04_bound-framed-machine-to-image/image/src/test_support.rs) · [Stage dependency check](../../../../tools/xtask/src/boundary/native_stages.rs)
+ELF, Mach-O and PE writer tests use fixed encoded inputs with known instruction bytes, relocations, register effects and stack use. The boundary check records which production packages can read each stage. [Writer fixtures](pipeline/03_emit/04_bound-framed-machine-to-image/image/src/test_support.rs) · [Stage dependency check](../../../../tools/xtask/boundary/native_stages.omg)
 
 ### Running native pipeline tests
 

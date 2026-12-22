@@ -1,6 +1,6 @@
 # Exact optimization rules
 
-Run `mbx xtask check-boundary` to compare this table with the Rust selection
+Run `./target/release/xtask check-boundary` to compare this table with the Rust selection
 vocabulary and the Omega catalog. Qualification saves the same comparison in
 `optimization-inventory.json`. It checks selection metadata only. It gives no
 credit for execution, semantic preservation, or optimality.

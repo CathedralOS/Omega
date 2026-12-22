@@ -156,5 +156,5 @@ sees agents repeat a mistake on the way to finishing the compiler
    `/advance` and `coordinator-review`.
 3. **Prefer an automatic admission check:** When a program can detect a
    recurring mistake reliably (such as a new file under the retired
-   `tests/omega/`), enforce it in `tools/xtask/src/rules.rs` as well as in
+   `tests/omega/`), enforce it in `tools/xtask/rules/` as well as in
    `AGENTS.md`.

@@ -367,7 +367,7 @@ restore() (
   fi
   if [ ! -e "$dir" ]; then
     # The pool's first slot does not exist yet. Create it at the commit the
-    # build came from, where the build is reused whole; `cargo xtask worktree
+    # build came from, where the build is reused whole; `./target/release/xtask worktree
     # acquire` keeps it there. A clone too shallow to hold that commit gets
     # its own HEAD, and the first build recompiles what differs.
     local base=HEAD
@@ -444,7 +444,7 @@ session_start() {
   commit=$(manifest_value "$stamp" commit)
   if [ "$(git -C "$worker" rev-parse HEAD 2>/dev/null)" = "$commit" ]; then
     echo "warm build: .agents/worktree/worker-1 is at the published commit ${commit:0:12};" \
-      "\`cargo xtask worktree acquire\` hands it out there, built. Keep that commit as the" \
+      "\`./target/release/xtask worktree acquire\` hands it out there, built. Keep that commit as the" \
       "base of the work: moving to a newer main recompiles what changed, often all of it."
   else
     echo "warm build: .agents/worktree/worker-1 is not at the published commit ${commit:0:12}," \

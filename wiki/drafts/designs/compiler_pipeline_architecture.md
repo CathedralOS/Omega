@@ -49,7 +49,7 @@ The pipeline uses a **uniform two-level directory layout** across both
 
 The Omega port keeps the phase, stage number and directory name of every
 Rust stage. The boundary checker reads both layouts from the same stage
-list in `tools/xtask/src/boundary/linear_pipeline.rs`. An optional pass
+list in `tools/xtask/boundary/linear_pipeline.omg`. An optional pass
 inside a stage keeps its own bypass without adding a stage number.
 
 
@@ -371,7 +371,7 @@ architecture rather than evolving as separate designs:
    handle types (`FileId`, `DeclId`, `ExprId`, `StmtId`, `TypeSyntaxId`,
    `SymbolId`, `TypeId`, `SpecId`) in `source/subsystems/compiler/foundation/`
    and enforce the `NN_x-to-y` / `NN_x-to-x` stage DAG in
-   `mbx xtask check-boundary`.
+   `./target/release/xtask check-boundary`.
 2. **Pin the differential oracle and `--stats`:** Align `LoweredPsi`,
    `PublishedPsi`, `--dump-*`, `--no-opt`, and `--stats` (per-stage time, MB/s,
    allocated/peak bytes, node/spec/op counts, minor page faults) so every

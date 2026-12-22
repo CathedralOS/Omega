@@ -12,7 +12,7 @@ refreshing measurements on this machine; Git history keeps earlier revisions.
 - **Build profile:** `mbx build --release -p omega` (built outside timed runs)
 - **Release `omega` SHA-256:** `45803063ff779a50c85c17ff0d3222588c00b1823b827126daccc3ec9e73a6f1` (`161,438,008` bytes)
 - **Rust `Psi 00` lexer comparator SHA-256:** `3196977aff0ced54eeddd6012d6c2434cea0aca5a0f102518e797a770fb8b5ac` (`lexing_lexer_timing`, `3,196,856` bytes)
-- **Conditions:** `suite/v1` and `runtime/v1` ran sequentially via `mbx xtask bench` with no concurrent repo builds; host is a developer laptop (not an isolated lab). Raw TSVs and binaries stay in ignored `build/bench-out/`.
+- **Conditions:** `suite/v1` and `runtime/v1` ran sequentially via `./target/release/xtask bench` with no concurrent repo builds; host is a developer laptop (not an isolated lab). Raw TSVs and binaries stay in ignored `build/bench-out/`.
 
 ---
 
@@ -85,19 +85,19 @@ mbx build --release -p omega < /dev/null
 mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run < /dev/null
 
 # 1. Cost: suite/v1 (--mode build --runs 3)
-mbx xtask bench suite --mode build --runs 3 < /dev/null
+./target/release/xtask bench suite --mode build --runs 3 < /dev/null
 
 # 2. Payoff: runtime/v1 (--runs 5, with Rust lexer comparator)
 RUST_LEXER=$(find -L target/release -name 'lexing_lexer_timing-*' -perm -111 -type f | head -n 1)
-mbx xtask bench runtime --runs 5 --rust-lexer "$RUST_LEXER" < /dev/null
+./target/release/xtask bench runtime --runs 5 --rust-lexer "$RUST_LEXER" < /dev/null
 
 # 3. Collect into wiki/benchmarks/data/ and validate
-mbx xtask bench collect \
+./target/release/xtask bench collect \
   --data-file wiki/benchmarks/data/linux_x86_64--intel-i7-11800h-8c-32g.json \
   --compile-tsv build/bench-out/suite_build.tsv \
   --runtime-tsv build/bench-out/runtime.tsv \
   --rust-lexer "$RUST_LEXER" \
   --build-wall-s 302.4 \
   --revision eb46ad17eeb < /dev/null
-mbx xtask bench validate < /dev/null
+./target/release/xtask bench validate < /dev/null
 ```

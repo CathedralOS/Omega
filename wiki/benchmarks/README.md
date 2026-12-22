@@ -30,5 +30,5 @@ GitHub Pages dashboard above.
 
 Each hardware profile keeps its own JSON file and isolated `history[]` array (`wiki/benchmarks/data/<target>--<hardware-id>.json`) so runs from different machines never mix in one trendline.
 
-1. Run `suite/v1` (`--mode build --runs 3`) and `runtime/v1` (`--runs 3`) via [tools/bench/README.md](../../tools/bench/README.md), or drive a dedicated LAN target VM end to end with `mbx xtask vm bench-refresh --host <host> --data-file wiki/benchmarks/data/<target>--<hardware-id>.json`.
+1. Run `suite/v1` (`--mode build --runs 3`) and `runtime/v1` (`--runs 3`) via [tools/bench/README.md](../../tools/bench/README.md), or drive a dedicated LAN target VM end to end with `./target/release/xtask vm bench-refresh --host <host> --data-file wiki/benchmarks/data/<target>--<hardware-id>.json`.
 2. Update `wiki/benchmarks/data/<target>--<hardware-id>.json` (appending a point to its `history`) and register new hardware profiles under that target in `wiki/benchmarks/data/index.json`. Pushing the updated JSON to `main` publishes automatically via `.github/workflows/pages.yml`.

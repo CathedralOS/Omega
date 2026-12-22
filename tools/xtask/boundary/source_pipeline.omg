@@ -1,0 +1,3173 @@
+// Enforces the two-level `pipeline/<NN_phase>/<NN_stage>/` directory layout,
+// Rust-aligned bucket allowlists, stage DAG isolation, and retired monolith /
+// cloned-AST bans for the Omega-written compiler.
+
+use byte_buffers.omg;
+use dependencies.omg;
+use runtime.omg;
+use source_graph.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine typed_trees_root(
+) -> @[u8]
+    reaches none {
+    "source/subsystems/compiler/source-to-psi/representations/typed-trees"
+}
+
+public machine source_to_psi_root(
+) -> @[u8]
+    reaches none {
+    "source/subsystems/compiler/source-to-psi"
+}
+
+public machine psi_to_native_root(
+) -> @[u8]
+    reaches none {
+    "source/subsystems/compiler/psi-to-code"
+}
+
+machine source_to_psi_envelope(
+) -> @[u8]
+    reaches none {
+    "source_to_psi_envelope.omg"
+}
+
+machine psi_to_code_envelope(
+) -> @[u8]
+    reaches none {
+    "psi_to_code_envelope.omg"
+}
+
+const PSI_STAGE_COUNT: u64 = 8u64;
+const NATIVE_STAGE_COUNT: u64 = 5u64;
+
+machine psi_stage_phase(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "00_ingest",
+        1u64 -> "00_ingest",
+        2u64 -> "00_ingest",
+        3u64 -> "01_analyze",
+        4u64 -> "01_analyze",
+        5u64 -> "02_lower",
+        6u64 -> "03_check",
+        7u64 -> "03_check",
+        _ -> ""
+    }
+}
+
+machine psi_stage_name(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "00_source-files-to-tokens",
+        1u64 -> "01_tokens-to-syntax-trees",
+        2u64 -> "02_syntax-trees-to-symbol-resolved-trees",
+        3u64 -> "03_symbol-resolved-trees-to-typed-trees",
+        4u64 -> "04_typed-trees-to-prepared-typed-trees",
+        5u64 -> "05_prepared-typed-trees-to-lowered-program",
+        6u64 -> "06_lowered-program-to-checked-program",
+        7u64 -> "07_checked-program-to-psi",
+        _ -> ""
+    }
+}
+
+machine native_stage_phase(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "00_admit",
+        1u64 -> "01_select",
+        2u64 -> "01_select",
+        3u64 -> "02_allocate",
+        4u64 -> "03_emit",
+        _ -> ""
+    }
+}
+
+machine native_stage_name(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "00_admitted-native-inputs-to-abstract-operations",
+        1u64 -> "01_abstract-operations-to-selected-instructions",
+        2u64 -> "02_selected-instructions-to-selected-instructions",
+        3u64 -> "03_selected-instructions-to-bound-framed-machine",
+        4u64 -> "04_bound-framed-machine-to-image",
+        _ -> ""
+    }
+}
+
+machine half_root(
+    half_index: u64
+) -> @[u8]
+    reaches none {
+    transition half_index {
+        0u64 -> source_to_psi_root(),
+        1u64 -> psi_to_native_root(),
+        _ -> ""
+    }
+}
+
+machine half_package_name(
+    half_index: u64
+) -> @[u8]
+    reaches none {
+    transition half_index {
+        0u64 -> "compiler_source_to_psi",
+        1u64 -> "compiler_psi_to_code",
+        _ -> ""
+    }
+}
+
+machine half_envelope(
+    half_index: u64
+) -> @[u8]
+    reaches none {
+    transition half_index {
+        0u64 -> source_to_psi_envelope(),
+        1u64 -> psi_to_code_envelope(),
+        _ -> ""
+    }
+}
+
+machine half_stage_count(
+    half_index: u64
+) -> u64
+    reaches none {
+    transition half_index {
+        0u64 -> PSI_STAGE_COUNT,
+        1u64 -> NATIVE_STAGE_COUNT,
+        _ -> 0u64
+    }
+}
+
+machine half_stage_phase(
+    half_index: u64,
+    stage_index: u64
+) -> @[u8]
+    reaches none {
+    transition half_index {
+        0u64 -> psi_stage_phase(stage_index),
+        1u64 -> native_stage_phase(stage_index),
+        _ -> ""
+    }
+}
+
+machine half_stage_name(
+    half_index: u64,
+    stage_index: u64
+) -> @[u8]
+    reaches none {
+    transition half_index {
+        0u64 -> psi_stage_name(stage_index),
+        1u64 -> native_stage_name(stage_index),
+        _ -> ""
+    }
+}
+
+machine half_allows_subdirectory(
+    half_index: u64,
+    name: @[u8]
+) -> bool8
+    reaches none {
+    transition half_index {
+        0u64 ->
+            |byte_buffers|::slice_equal(name, "compile_time_invocations") || |byte_buffers|::slice_equal(name, "source-syntax") || |byte_buffers|::slice_equal(
+                name,
+                "driver"
+            ) || |byte_buffers|::slice_equal(name, "pipeline") || |byte_buffers|::slice_equal(name, "representations"),
+        1u64 ->
+            |byte_buffers|::slice_equal(name, "driver") || |byte_buffers|::slice_equal(name, "pipeline") || |byte_buffers|::slice_equal(name, "representations")
+                || |byte_buffers|::slice_equal(name, "targets") || |byte_buffers|::slice_equal(name, "verification"),
+        _ -> false
+    }
+}
+
+machine half_allowed_subdirectories_csv(
+    half_index: u64
+) -> @[u8]
+    reaches none {
+    transition half_index {
+        0u64 -> "compile_time_invocations, source-syntax, driver, pipeline, representations",
+        1u64 -> "driver, pipeline, representations, targets, verification",
+        _ -> ""
+    }
+}
+
+machine is_legacy_monolith(
+    name: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffers|::slice_equal(name, "check.omg") || |byte_buffers|::slice_equal(name, "emit.omg") || |byte_buffers|::slice_equal(name, "emit_arm64.omg")
+        || |byte_buffers|::slice_equal(name, "index.omg") || |byte_buffers|::slice_equal(name, "lower.omg") || |byte_buffers|::slice_equal(name, "mono.omg")
+        || |byte_buffers|::slice_equal(name, "psi_opt.omg")
+}
+
+machine is_typed_tree_package(
+    package_relative: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffers|::slice_equal(package_relative, "definitions/boundary_and_numeric_declarations") || |byte_buffers|::slice_equal(
+        package_relative,
+        "expressions/native_locators_and_expression_spans"
+    ) || |byte_buffers|::slice_equal(package_relative, "expressions/operands/static_operand_binding") || |byte_buffers|::slice_equal(
+        package_relative,
+        "expressions/operators/primitive_operators_and_visibility"
+    ) || |byte_buffers|::slice_equal(package_relative, "selection/selection_and_scoped_occurrences") || |byte_buffers|::slice_equal(
+        package_relative,
+        "storage/region_scopes_and_projection"
+    ) || |byte_buffers|::slice_equal(package_relative, "type_records/type_system_indices")
+}
+
+machine is_under_subdirectory(
+    resolved: @[u8],
+    root: @[u8],
+    subdir: @[u8]
+) -> bool8
+    reaches none {
+    match |byte_buffers|::starts_with(resolved, root) && root.length <= 4611686018427387903u64 && subdir.length <= 4611686018427387903u64 {
+        false -> false,
+        true -> {
+            let needed_length: u64 = root.length + 1u64 + subdir.length;
+            resolved.length >= needed_length && resolved[root.length] == 47u8 && |byte_buffers|::slice_equal(
+                @resolved[(root.length + 1u64)..needed_length],
+                subdir
+            ) && (resolved.length == needed_length || resolved[needed_length] == 47u8)
+        }
+    }
+}
+
+machine strip_half_prefix_span(
+    path: @[u8],
+    root: @[u8]
+) -> |runtime|::TextSpan
+    reaches none
+    ensures result.offset <= path.length && result.length <= path.length - result.offset {
+    transition |byte_buffers|::starts_with(path, root) && path.length > root.length && path[root.length] == 47u8 {
+        true -> |runtime|::TextSpan {
+                offset: root.length + 1u64,
+                length: path.length - (root.length + 1u64)
+            },
+        false -> |runtime|::TextSpan { offset: 0u64, length: 0u64 }
+    }
+}
+
+machine stage_index_of(
+    relative_path: @[u8],
+    half_index: u64
+) -> i64
+    reaches none {
+    let root: @[u8] = half_root(half_index);
+    transition is_under_subdirectory(relative_path, root, "pipeline") {
+        false -> -1i64,
+        true -> {
+            let prefix_length: u64 = root.length +| 10u64;
+            match relative_path.length > prefix_length {
+                false -> -1i64,
+                true -> {
+                    let after_pipe: @[u8] = @relative_path[prefix_length..relative_path.length];
+                    match |byte_buffers|::find_byte_from(after_pipe, 47u8, 0u64) {
+                        |byte_buffers|::FindOutcome::NotFound -> -1i64,
+                        |byte_buffers|::FindOutcome::Found { index as phase_end } ->
+                            match phase_end < after_pipe.length && phase_end < 9223372036854775807u64 {
+                                false -> -1i64,
+                                true -> {
+                                    let phase: @[u8] = @after_pipe[0..phase_end];
+                                    let after_phase_start: u64 = phase_end + 1u64;
+                                    match after_phase_start <= after_pipe.length {
+                                        false -> -1i64,
+                                        true -> {
+                                            let after_phase: @[u8] = @after_pipe[after_phase_start..after_pipe.length];
+                                            let stage_end: u64 = match |byte_buffers|::find_byte_from(after_phase, 47u8, 0u64) {
+                                                |byte_buffers|::FindOutcome::NotFound -> after_phase.length,
+                                                |byte_buffers|::FindOutcome::Found { index as slash_index } ->
+                                                    match slash_index <= after_phase.length {
+                                                        true -> slash_index,
+                                                        false -> after_phase.length
+                                                    }
+                                            };
+                                            let stage: @[u8] = @after_phase[0..stage_end];
+                                            find_stage(half_index, phase, stage, 0u64, half_stage_count(half_index))
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_stage(
+        half_index: u64,
+        phase: @[u8],
+        stage: @[u8],
+        cursor: u64,
+        remaining: u64
+    ) -> i64
+        reaches none
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> -1i64,
+            true ->
+                match |byte_buffers|::slice_equal(half_stage_phase(half_index, cursor), phase) && |byte_buffers|::slice_equal(
+                        half_stage_name(half_index, cursor),
+                        stage
+                    ) && cursor <= 9223372036854775807u64 {
+                    true -> cursor as i64,
+                    false -> find_stage(half_index, phase, stage, cursor +| 1u64, remaining - 1u64)
+                }
+        }
+    }
+}
+
+public machine forbidden_stage_edge(
+    file: @[u8],
+    dependency: @[u8]
+) -> bool8
+    reaches none {
+    check_half(0u64, file, dependency) || check_half(1u64, file, dependency)
+
+    machine check_half(
+        half_index: u64,
+        file: @[u8],
+        dependency: @[u8]
+    ) -> bool8
+        reaches none {
+        let target: i64 = stage_index_of(dependency, half_index);
+        transition target >= 0i64 {
+            false -> false,
+            true -> {
+                let owner: i64 = stage_index_of(file, half_index);
+                let root: @[u8] = half_root(half_index);
+                (owner >= 0i64 && owner != target) || is_under_subdirectory(file, root, "representations") || (is_under_subdirectory(
+                    file,
+                    root,
+                    "source-syntax"
+                ) && target > 1i64)
+            }
+        }
+    }
+}
+
+public machine root_registration(
+    file: @[u8],
+    dependency: @[u8]
+) -> bool8
+    reaches none {
+    check_half(0u64, file, dependency) || check_half(1u64, file, dependency)
+
+    machine check_half(
+        half_index: u64,
+        file: @[u8],
+        dependency: @[u8]
+    ) -> bool8
+        reaches none {
+        let root: @[u8] = half_root(half_index);
+        let is_build_root: bool8 = file.length >= root.length && |byte_buffers|::starts_with(file, root) && |byte_buffers|::slice_equal(
+            @file[root.length..file.length],
+            "/build.omg"
+        );
+        transition is_build_root {
+            false -> false,
+            true -> {
+                let tail_span: |runtime|::TextSpan = strip_half_prefix_span(dependency, root);
+                let tail: @[u8] = @dependency[tail_span.offset..(tail_span.offset + tail_span.length)];
+                let component_span: |runtime|::TextSpan = first_component_span(tail);
+                let component_end: u64 = |byte_buffers|::min_u64(component_span.offset +| component_span.length, tail.length);
+                let component_start: u64 = |byte_buffers|::min_u64(component_span.offset, component_end);
+                tail.length > 0u64 && half_allows_subdirectory(half_index, @tail[component_start..component_end])
+            }
+        }
+    }
+
+    machine first_component_span(
+        path: @[u8]
+    ) -> |runtime|::TextSpan
+        reaches none
+        ensures result.offset <= path.length && result.length <= path.length - result.offset {
+        transition |byte_buffers|::find_byte_from(path, 47u8, 0u64) {
+            |byte_buffers|::FindOutcome::NotFound -> |runtime|::TextSpan { offset: 0u64, length: path.length },
+            |byte_buffers|::FindOutcome::Found { index as slash_index } ->
+                match slash_index <= path.length {
+                    true -> |runtime|::TextSpan { offset: 0u64, length: slash_index },
+                    false -> |runtime|::TextSpan { offset: 0u64, length: path.length }
+                }
+        }
+    }
+}
+
+public machine local_dependency(
+    file: @[u8],
+    dependency: @[u8]
+) -> bool8
+    reaches none {
+    check_half(0u64, file, dependency) || check_half(1u64, file, dependency)
+
+    machine first_area_span(
+        path: @[u8]
+    ) -> |runtime|::TextSpan
+        reaches none
+        ensures result.offset <= path.length && result.length <= path.length - result.offset {
+        transition |byte_buffers|::find_byte_from(path, 47u8, 0u64) {
+            |byte_buffers|::FindOutcome::NotFound -> |runtime|::TextSpan { offset: 0u64, length: path.length },
+            |byte_buffers|::FindOutcome::Found { index as slash_index } ->
+                match slash_index <= path.length {
+                    true -> |runtime|::TextSpan { offset: 0u64, length: slash_index },
+                    false -> |runtime|::TextSpan { offset: 0u64, length: path.length }
+                }
+        }
+    }
+
+    machine check_half(
+        half_index: u64,
+        file: @[u8],
+        dependency: @[u8]
+    ) -> bool8
+        reaches none {
+        let root: @[u8] = half_root(half_index);
+        let relative_span: |runtime|::TextSpan = strip_half_prefix_span(file, root);
+        let provider_span: |runtime|::TextSpan = strip_half_prefix_span(dependency, root);
+        let relative: @[u8] = @file[relative_span.offset..(relative_span.offset + relative_span.length)];
+        let provider: @[u8] = @dependency[provider_span.offset..(provider_span.offset + provider_span.length)];
+        transition relative.length > 0u64 && provider.length > 0u64 {
+            false -> false,
+            true -> {
+                let provider_area_span: |runtime|::TextSpan = first_area_span(provider);
+                let provider_end: u64 = |byte_buffers|::min_u64(provider_area_span.offset +| provider_area_span.length, provider.length);
+                let provider_start: u64 = |byte_buffers|::min_u64(provider_area_span.offset, provider_end);
+                let provider_area: @[u8] = @provider[provider_start..provider_end];
+                match |byte_buffers|::slice_equal(relative, half_envelope(half_index)) {
+                    true -> half_allows_subdirectory(half_index, provider_area),
+                    false ->
+                        match |byte_buffers|::starts_with(relative, "driver/parse_source_batch/parsed_files/") {
+                            true -> |byte_buffers|::slice_equal(provider, "representations/syntax-trees"),
+                            false ->
+                                match |byte_buffers|::starts_with(relative, "driver/parse_source_batch/") {
+                                    true -> |byte_buffers|::slice_equal(provider, "representations/source-files"),
+                                    false -> {
+                                        let relative_area_span: |runtime|::TextSpan = first_area_span(relative);
+                                        match_areas(
+                                            half_index,
+                                            file,
+                                            dependency,
+                                            relative,
+                                            provider,
+                                            @relative[relative_area_span.offset..(relative_area_span.offset + relative_area_span.length)],
+                                            provider_area
+                                        )
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine match_areas(
+        half_index: u64,
+        file: @[u8],
+        dependency: @[u8],
+        relative: @[u8],
+        provider: @[u8],
+        relative_area: @[u8],
+        provider_area: @[u8]
+    ) -> bool8
+        reaches none {
+        (|byte_buffers|::slice_equal(relative_area, "source-syntax") && |byte_buffers|::slice_equal(provider_area, "pipeline") && half_index == 0u64
+            && (stage_index_of(dependency, half_index) == 0i64 || stage_index_of(dependency, half_index) == 1i64)) || (|byte_buffers|::slice_equal(
+            relative_area,
+            "pipeline"
+        ) && |byte_buffers|::slice_equal(provider_area, "verification") && half_index == 1u64 && stage_index_of(file, half_index) == 0i64 && |byte_buffers|::slice_equal(
+            provider,
+            "verification/target-providers"
+        )) || (|byte_buffers|::slice_equal(relative_area, "verification") && |byte_buffers|::slice_equal(provider_area, "verification") && half_index == 1u64)
+            || (|byte_buffers|::slice_equal(relative_area, "pipeline") && |byte_buffers|::slice_equal(provider_area, "pipeline") && stage_index_of(
+            file,
+            half_index
+        ) >= 0i64 && stage_index_of(dependency, half_index) == stage_index_of(file, half_index)) || (|byte_buffers|::slice_equal(relative_area, "driver")
+            && (|byte_buffers|::slice_equal(provider_area, "driver") || |byte_buffers|::slice_equal(provider_area, "pipeline") || |byte_buffers|::slice_equal(
+            provider_area,
+            "representations"
+        ))) || ((|byte_buffers|::slice_equal(relative_area, "pipeline") || |byte_buffers|::slice_equal(relative_area, "representations")) && |byte_buffers|::slice_equal(
+            provider_area,
+            "representations"
+        )) || (|byte_buffers|::slice_equal(relative_area, "compile_time_invocations") && |byte_buffers|::slice_equal(provider_area, "compile_time_invocations"))
+            || (|byte_buffers|::slice_equal(relative_area, "targets") && |byte_buffers|::slice_equal(provider_area, "targets") && ((|byte_buffers|::starts_with(
+            relative,
+            "targets/wasm/"
+        ) && |byte_buffers|::starts_with(provider, "targets/wasm/")) || (|byte_buffers|::starts_with(relative, "targets/target_abi_driver/") && !|byte_buffers|::starts_with(
+            provider,
+            "targets/wasm/"
+        ))))
+    }
+}
+
+public machine check_package_import(
+    file: @[u8],
+    line: u64,
+    provider_directory: @[u8],
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let violations_after_source_half: |dependencies|::ViolationListOutcome = check_half_package_import(file, line, 0u64, provider_directory, move violations);
+    transition violations_after_source_half {
+        |dependencies|::ViolationListOutcome::Failed { list as failed_source_half } ->
+            |dependencies|::ViolationListOutcome::Failed { list: move failed_source_half },
+        |dependencies|::ViolationListOutcome::Ok { list as after_source_half } ->
+            match check_half_package_import(file, line, 1u64, provider_directory, move after_source_half) {
+                |dependencies|::ViolationListOutcome::Failed { list as failed_native_half } ->
+                    |dependencies|::ViolationListOutcome::Failed { list: move failed_native_half },
+                |dependencies|::ViolationListOutcome::Ok { list as after_native_half } ->
+                    check_source_syntax_package_import(file, line, provider_directory, move after_native_half)
+            }
+    }
+
+    machine check_half_package_import(
+        file: @[u8],
+        line: u64,
+        half_index: u64,
+        provider_directory: @[u8],
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let owner_stage_index: i64 = stage_index_of(file, half_index);
+        transition owner_stage_index >= 0i64 {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true ->
+                check_stage_representation_boundaries(
+                    file,
+                    |source_graph|::DEPENDENCY_SITE_LINE,
+                    line,
+                    owner_stage_index as u64,
+                    half_index,
+                    provider_directory,
+                    move violations
+                )
+        }
+    }
+
+    machine check_source_syntax_package_import(
+        file: @[u8],
+        line: u64,
+        provider_directory: @[u8],
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition is_under_subdirectory(file, source_to_psi_root(), "source-syntax") {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let allowed: bool8 = |byte_buffers|::starts_with(provider_directory, "source/foundation/") || |byte_buffers|::slice_equal(
+                    provider_directory,
+                    "source/subsystems/compiler/foundation"
+                ) || |byte_buffers|::slice_equal(provider_directory, "source/subsystems/source") || |byte_buffers|::slice_equal(
+                    provider_directory,
+                    "source/subsystems/source/lexer-literals"
+                ) || is_under_subdirectory(provider_directory, source_to_psi_root(), "source-syntax") || is_under_subdirectory(
+                    provider_directory,
+                    source_to_psi_root(),
+                    "pipeline/00_ingest/00_source-files-to-tokens"
+                ) || is_under_subdirectory(provider_directory, source_to_psi_root(), "pipeline/00_ingest/01_tokens-to-syntax-trees") || is_under_subdirectory(
+                    provider_directory,
+                    source_to_psi_root(),
+                    "representations/source-files"
+                ) || is_under_subdirectory(provider_directory, source_to_psi_root(), "representations/tokens") || is_under_subdirectory(
+                    provider_directory,
+                    source_to_psi_root(),
+                    "representations/syntax-trees"
+                );
+                match allowed {
+                    true -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+                    false -> {
+                        mutable digits: [u8; 24];
+                        let digit_count: u64 = |byte_buffers|::format_u64(line, @mutable digits[..]);
+                        match |runtime|::arena_create(file.length +| digit_count +| provider_directory.length +| 96u64) {
+                            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+                            |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                                match |runtime|::arena_push_joined3(move arena, file, ":", @digits[0..digit_count]) {
+                                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                                        |runtime|::arena_release(move arena_on_error);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                    },
+                                    |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span as prefix_span } -> {
+                                        let step_outcome: |dependencies|::ViolationListOutcome = push_arena_violation4(
+                                            @next_arena,
+                                            prefix_span,
+                                            move violations,
+                                            ": source-syntax can only compose lexer and parser stages, found `",
+                                            provider_directory,
+                                            "`"
+                                        );
+                                        |runtime|::arena_release(move next_arena);
+                                        step_outcome
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_stage_representation_boundaries(
+    file: @[u8],
+    site_kind: u64,
+    site_value: u64,
+    owner_index: u64,
+    half_index: u64,
+    resolved: @[u8],
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let owner_phase: @[u8] = half_stage_phase(half_index, owner_index);
+    let owner_stage: @[u8] = half_stage_name(half_index, owner_index);
+    transition half_index == 0u64 {
+        true ->
+            match owner_index >= 6u64 {
+                false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+                true -> check_retired_source_representations(file, site_kind, site_value, owner_phase, owner_stage, resolved, 0u64, move violations)
+            },
+        false ->
+            match half_index == 1u64 {
+                false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+                true ->
+                    match owner_index == 2u64 && |runtime|::under(resolved, "source/subsystems/compiler/psi") {
+                        true ->
+                            push_stage_representation_error(
+                                move violations,
+                                file,
+                                site_kind,
+                                site_value,
+                                owner_phase,
+                                owner_stage,
+                                "source/subsystems/compiler/psi",
+                                "`; selected-instruction optimization reads selected representations"
+                            ),
+                        false ->
+                            match owner_index == 4u64 {
+                                false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+                                true ->
+                                    check_retired_native_representations(file, site_kind, site_value, owner_phase, owner_stage, resolved, 0u64, move violations)
+                            }
+                    }
+            }
+    }
+
+    machine retired_source_representation_at(
+        index: u64
+    ) -> @[u8]
+        reaches none {
+        transition index {
+            0u64 -> "representations/syntax-trees",
+            1u64 -> "representations/symbol-resolved-trees/symbol-table",
+            2u64 -> "representations/typed-trees",
+            3u64 -> "representations/tokens",
+            _ -> ""
+        }
+    }
+
+    machine check_retired_source_representations(
+        file: @[u8],
+        site_kind: u64,
+        site_value: u64,
+        owner_phase: @[u8],
+        owner_stage: @[u8],
+        resolved: @[u8],
+        cursor: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition cursor < 4u64 {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let retired: @[u8] = retired_source_representation_at(cursor);
+                match is_under_subdirectory(resolved, source_to_psi_root(), retired) {
+                    true ->
+                        push_stage_representation_error(
+                            move violations,
+                            file,
+                            site_kind,
+                            site_value,
+                            owner_phase,
+                            owner_stage,
+                            retired,
+                            "`; source-free checking and publication consume lowered/checked representations"
+                        ),
+                    false ->
+                        check_retired_source_representations(file, site_kind, site_value, owner_phase, owner_stage, resolved, cursor +| 1u64, move violations)
+                }
+            }
+        }
+    }
+
+    machine retired_native_representation_at(
+        index: u64
+    ) -> @[u8]
+        reaches none {
+        transition index {
+            0u64 -> "representations/selected-instructions",
+            1u64 -> "representations/target-vocabulary",
+            _ -> ""
+        }
+    }
+
+    machine check_retired_native_representations(
+        file: @[u8],
+        site_kind: u64,
+        site_value: u64,
+        owner_phase: @[u8],
+        owner_stage: @[u8],
+        resolved: @[u8],
+        cursor: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition cursor < 2u64 {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let retired: @[u8] = retired_native_representation_at(cursor);
+                match is_under_subdirectory(resolved, psi_to_native_root(), retired) {
+                    true ->
+                        push_stage_representation_error(
+                            move violations,
+                            file,
+                            site_kind,
+                            site_value,
+                            owner_phase,
+                            owner_stage,
+                            retired,
+                            "`; image emission reads bound-framed-machine and object-file representations"
+                        ),
+                    false ->
+                        check_retired_native_representations(file, site_kind, site_value, owner_phase, owner_stage, resolved, cursor +| 1u64, move violations)
+                }
+            }
+        }
+    }
+
+    machine push_stage_representation_error(
+        violations: |dependencies|::ViolationList,
+        file: @[u8],
+        site_kind: u64,
+        site_value: u64,
+        owner_phase: @[u8],
+        owner_stage: @[u8],
+        dependency_target: @[u8],
+        reason_suffix: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let needed: u64 = file.length +| owner_phase.length +| owner_stage.length +| dependency_target.length +| reason_suffix.length +| 128u64;
+        transition |runtime|::arena_create(needed) {
+            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+            |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                match |source_graph|::source_graph_format_site_joined(file, site_kind, site_value, ": stage `", move arena) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                        |runtime|::arena_release(move arena_on_error);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as span_one } ->
+                        match |runtime|::arena_push_joined3(move arena_step_one, owner_phase, "/", owner_stage) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena_step_two } -> {
+                                |runtime|::arena_release(move failed_arena_step_two);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                            },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_two, span as span_two } -> {
+                                let step_outcome: |dependencies|::ViolationListOutcome = join_arena_site_violation5_two(
+                                    @arena_step_two,
+                                    span_one,
+                                    span_two,
+                                    move violations,
+                                    "` must not depend on `",
+                                    dependency_target,
+                                    reason_suffix
+                                );
+                                |runtime|::arena_release(move arena_step_two);
+                                step_outcome
+                            }
+                        }
+                }
+        }
+    }
+}
+
+machine join_site_violation6(
+    violations: |dependencies|::ViolationList,
+    first_part: @[u8],
+    second_part: @[u8],
+    third_part: @[u8],
+    fourth_part: @[u8],
+    fifth_part: @[u8],
+    sixth_part: @[u8]
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let total_length: u64 = first_part.length +| second_part.length +| third_part.length +| fourth_part.length +| fifth_part.length +| sixth_part.length;
+    transition |byte_buffers|::buffer_allocate(total_length +| 16u64) {
+        |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+        |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+            mutable scratch: |byte_buffers|::DynamicBytes = move buffer;
+            let first_condition_matched: bool8 = |byte_buffers|::buffer_write_joined3(@mutable scratch, first_part, second_part, third_part);
+            let second_condition_matched: bool8 = |byte_buffers|::buffer_write_joined3(@mutable scratch, fourth_part, fifth_part, sixth_part);
+            match first_condition_matched && second_condition_matched {
+                false -> {
+                    |byte_buffers|::buffer_release(move scratch);
+                    |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                },
+                true -> {
+                    let scratch_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@scratch.run);
+                    let step_outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
+                        move violations,
+                        @scratch_slice[0..|byte_buffers|::min_u64(scratch.length, scratch_slice.length)]
+                    );
+                    |byte_buffers|::buffer_release(move scratch);
+                    step_outcome
+                }
+            }
+        }
+    }
+}
+
+machine join_site_violation5(
+    violations: |dependencies|::ViolationList,
+    first_part: @[u8],
+    second_part: @[u8],
+    third_part: @[u8],
+    fourth_part: @[u8],
+    fifth_part: @[u8]
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let total_length: u64 = first_part.length +| second_part.length +| third_part.length +| fourth_part.length +| fifth_part.length;
+    transition |byte_buffers|::buffer_allocate(total_length +| 16u64) {
+        |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+        |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+            mutable scratch: |byte_buffers|::DynamicBytes = move buffer;
+            let first_condition_matched: bool8 = |byte_buffers|::buffer_write_joined3(@mutable scratch, first_part, second_part, third_part);
+            let second_condition_matched: bool8 = |byte_buffers|::buffer_write_bytes(@mutable scratch, fourth_part);
+            let third_condition_matched: bool8 = |byte_buffers|::buffer_write_bytes(@mutable scratch, fifth_part);
+            match first_condition_matched && second_condition_matched && third_condition_matched {
+                false -> {
+                    |byte_buffers|::buffer_release(move scratch);
+                    |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                },
+                true -> {
+                    let scratch_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@scratch.run);
+                    let step_outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
+                        move violations,
+                        @scratch_slice[0..|byte_buffers|::min_u64(scratch.length, scratch_slice.length)]
+                    );
+                    |byte_buffers|::buffer_release(move scratch);
+                    step_outcome
+                }
+            }
+        }
+    }
+}
+
+machine push_site_prefix_message(
+    violations: |dependencies|::ViolationList,
+    file: @[u8],
+    site_kind: u64,
+    site_value: u64,
+    message: @[u8]
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition |runtime|::arena_create(file.length +| message.length +| 64u64) {
+        |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+        |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+            match |source_graph|::source_graph_format_site_joined(file, site_kind, site_value, ":", move arena) {
+                |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } -> {
+                    |runtime|::arena_release(move failed_arena);
+                    |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                },
+                |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span as prefix_span } -> {
+                    let step_outcome: |dependencies|::ViolationListOutcome = push_arena_violation2(@next_arena, prefix_span, move violations, message);
+                    |runtime|::arena_release(move next_arena);
+                    step_outcome
+                }
+            }
+    }
+}
+
+machine push_site_prefix_message3(
+    violations: |dependencies|::ViolationList,
+    file: @[u8],
+    site_kind: u64,
+    site_value: u64,
+    first_part: @[u8],
+    second_part: @[u8],
+    third_part: @[u8]
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition |runtime|::arena_create(file.length +| first_part.length +| second_part.length +| third_part.length +| 64u64) {
+        |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+        |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+            match |source_graph|::source_graph_format_site_joined(file, site_kind, site_value, ":", move arena) {
+                |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } -> {
+                    |runtime|::arena_release(move failed_arena);
+                    |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                },
+                |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span as prefix_span } -> {
+                    let step_outcome: |dependencies|::ViolationListOutcome = push_arena_violation4(
+                        @next_arena,
+                        prefix_span,
+                        move violations,
+                        first_part,
+                        second_part,
+                        third_part
+                    );
+                    |runtime|::arena_release(move next_arena);
+                    step_outcome
+                }
+            }
+    }
+}
+
+machine check_target(
+    file: @[u8],
+    site_kind: u64,
+    site_value: u64,
+    resolved: @[u8],
+    half_index: u64,
+    stage: i64,
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let root: @[u8] = half_root(half_index);
+    transition stage >= 0i64 {
+        true -> check_stage_target(file, site_kind, site_value, stage as u64, half_index, resolved, move violations),
+        false ->
+            match is_under_subdirectory(file, root, "representations") {
+                true -> check_representation_target(file, site_kind, site_value, half_index, resolved, move violations),
+                false ->
+                    match half_index == 0u64 && is_under_subdirectory(file, root, "source-syntax") {
+                        true -> check_reader_target(file, site_kind, site_value, half_index, resolved, move violations),
+                        false -> |dependencies|::ViolationListOutcome::Ok { list: move violations }
+                    }
+            }
+    }
+
+    machine check_stage_target(
+        file: @[u8],
+        site_kind: u64,
+        site_value: u64,
+        owner_index: u64,
+        half_index: u64,
+        resolved: @[u8],
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let root: @[u8] = half_root(half_index);
+        let owner_phase: @[u8] = half_stage_phase(half_index, owner_index);
+        let owner_stage: @[u8] = half_stage_name(half_index, owner_index);
+        let dependency_index: i64 = stage_index_of(resolved, half_index);
+        transition dependency_index >= 0i64 {
+            true ->
+                match (dependency_index as u64) != owner_index {
+                    false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+                    true -> {
+                        let dependency_phase: @[u8] = half_stage_phase(half_index, dependency_index as u64);
+                        let dependency_stage: @[u8] = half_stage_name(half_index, dependency_index as u64);
+                        push_stage_dependency_error(move violations, file, site_kind, site_value, owner_phase, owner_stage, dependency_phase, dependency_stage)
+                    }
+                },
+            false ->
+                match is_under_subdirectory(resolved, root, "driver") {
+                    true -> push_stage_area_error(move violations, file, site_kind, site_value, owner_phase, owner_stage, "driver"),
+                    false ->
+                        match is_under_subdirectory(resolved, root, "source-syntax") {
+                            true -> push_stage_area_error(move violations, file, site_kind, site_value, owner_phase, owner_stage, "source-syntax"),
+                            false -> {
+                                let root_file_span: |runtime|::TextSpan = strip_half_prefix_span(resolved, root);
+                                let root_file: @[u8] = @resolved[root_file_span.offset..(root_file_span.offset + root_file_span.length)];
+                                let is_root_monolith: bool8 = root_file.length > 0u64 && is_legacy_monolith(root_file) && match |byte_buffers|::find_byte_from(
+                                        root_file,
+                                        47u8,
+                                        0u64
+                                    ) {
+                                    |byte_buffers|::FindOutcome::NotFound -> true,
+                                    |byte_buffers|::FindOutcome::Found { index as _ } -> false
+                                };
+                                match is_root_monolith {
+                                    true -> push_stage_monolith_error(move violations, file, site_kind, site_value, owner_phase, owner_stage, root_file),
+                                    false ->
+                                        check_stage_representation_boundaries(file, site_kind, site_value, owner_index, half_index, resolved, move violations)
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine push_stage_dependency_error(
+        violations: |dependencies|::ViolationList,
+        file: @[u8],
+        site_kind: u64,
+        site_value: u64,
+        owner_phase: @[u8],
+        owner_stage: @[u8],
+        dependency_phase: @[u8],
+        dependency_stage: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let needed: u64 = file.length +| owner_phase.length +| owner_stage.length +| dependency_phase.length +| dependency_stage.length +| 200u64;
+        transition |runtime|::arena_create(needed) {
+            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+            |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                match |source_graph|::source_graph_format_site_joined(file, site_kind, site_value, ": stage `", move arena) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                        |runtime|::arena_release(move arena_on_error);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as span_one } ->
+                        match |runtime|::arena_push_joined3(move arena_step_one, owner_phase, "/", owner_stage) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena_step_two } -> {
+                                |runtime|::arena_release(move failed_arena_step_two);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                            },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_two, span as span_two } ->
+                                match |runtime|::arena_push_joined3(move arena_step_two, dependency_phase, "/", dependency_stage) {
+                                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena_step_three } -> {
+                                        |runtime|::arena_release(move failed_arena_step_three);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                    },
+                                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_three, span as span_three } -> {
+                                        let step_outcome: |dependencies|::ViolationListOutcome = join_arena_site_violation5_three(
+                                            @arena_step_three,
+                                            span_one,
+                                            span_two,
+                                            span_three,
+                                            move violations,
+                                            "` must not depend on stage `",
+                                            "`; exchange data through representations and let driver orchestrate stages"
+                                        );
+                                        |runtime|::arena_release(move arena_step_three);
+                                        step_outcome
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine push_stage_area_error(
+        violations: |dependencies|::ViolationList,
+        file: @[u8],
+        site_kind: u64,
+        site_value: u64,
+        owner_phase: @[u8],
+        owner_stage: @[u8],
+        area: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let needed: u64 = file.length +| owner_phase.length +| owner_stage.length +| area.length +| 128u64;
+        transition |runtime|::arena_create(needed) {
+            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+            |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                match |source_graph|::source_graph_format_site_joined(file, site_kind, site_value, ": stage `", move arena) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                        |runtime|::arena_release(move arena_on_error);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as span_one } ->
+                        match |runtime|::arena_push_joined3(move arena_step_one, owner_phase, "/", owner_stage) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena_step_two } -> {
+                                |runtime|::arena_release(move failed_arena_step_two);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                            },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_two, span as span_two } -> {
+                                let step_outcome: |dependencies|::ViolationListOutcome = join_arena_site_violation5_two(
+                                    @arena_step_two,
+                                    span_one,
+                                    span_two,
+                                    move violations,
+                                    "` must not depend on `",
+                                    area,
+                                    "/`; let driver orchestrate stages"
+                                );
+                                |runtime|::arena_release(move arena_step_two);
+                                step_outcome
+                            }
+                        }
+                }
+        }
+    }
+
+    machine push_stage_monolith_error(
+        violations: |dependencies|::ViolationList,
+        file: @[u8],
+        site_kind: u64,
+        site_value: u64,
+        owner_phase: @[u8],
+        owner_stage: @[u8],
+        root_file: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let needed: u64 = file.length +| owner_phase.length +| owner_stage.length +| root_file.length +| 128u64;
+        transition |runtime|::arena_create(needed) {
+            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+            |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                match |source_graph|::source_graph_format_site_joined(file, site_kind, site_value, ": stage `", move arena) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                        |runtime|::arena_release(move arena_on_error);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as span_one } ->
+                        match |runtime|::arena_push_joined3(move arena_step_one, owner_phase, "/", owner_stage) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena_step_two } -> {
+                                |runtime|::arena_release(move failed_arena_step_two);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                            },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_two, span as span_two } -> {
+                                let step_outcome: |dependencies|::ViolationListOutcome = join_arena_site_violation5_two(
+                                    @arena_step_two,
+                                    span_one,
+                                    span_two,
+                                    move violations,
+                                    "` must not reach back into legacy monolith `",
+                                    root_file,
+                                    "`"
+                                );
+                                |runtime|::arena_release(move arena_step_two);
+                                step_outcome
+                            }
+                        }
+                }
+        }
+    }
+
+    machine check_reader_target(
+        file: @[u8],
+        site_kind: u64,
+        site_value: u64,
+        half_index: u64,
+        resolved: @[u8],
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let root: @[u8] = half_root(half_index);
+        transition is_under_subdirectory(resolved, root, "source-syntax") || local_dependency(file, resolved) {
+            true -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            false ->
+                push_site_prefix_message3(
+                    move violations,
+                    file,
+                    site_kind,
+                    site_value,
+                    " source-syntax can only compose lexer and parser stages, found `",
+                    resolved,
+                    "`"
+                )
+        }
+    }
+
+    machine check_representation_target(
+        file: @[u8],
+        site_kind: u64,
+        site_value: u64,
+        half_index: u64,
+        resolved: @[u8],
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let root: @[u8] = half_root(half_index);
+        transition is_under_subdirectory(resolved, root, "pipeline") {
+            true ->
+                push_site_prefix_message(
+                    move violations,
+                    file,
+                    site_kind,
+                    site_value,
+                    " representation must not depend on `pipeline/`; representations are stage-independent handoff contracts"
+                ),
+            false ->
+                match is_under_subdirectory(resolved, root, "driver") {
+                    true -> push_site_prefix_message(move violations, file, site_kind, site_value, " representation must not depend on `driver/`"),
+                    false ->
+                        match is_under_subdirectory(resolved, root, "source-syntax") {
+                            true ->
+                                push_site_prefix_message(move violations, file, site_kind, site_value, " representation must not depend on `source-syntax/`"),
+                            false -> {
+                                let root_file_span: |runtime|::TextSpan = strip_half_prefix_span(resolved, root);
+                                let root_file: @[u8] = @resolved[root_file_span.offset..(root_file_span.offset + root_file_span.length)];
+                                let is_root_monolith: bool8 = root_file.length > 0u64 && is_legacy_monolith(root_file) && match |byte_buffers|::find_byte_from(
+                                        root_file,
+                                        47u8,
+                                        0u64
+                                    ) {
+                                    |byte_buffers|::FindOutcome::NotFound -> true,
+                                    |byte_buffers|::FindOutcome::Found { index as _ } -> false
+                                };
+                                match is_root_monolith {
+                                    true ->
+                                        push_site_prefix_message3(
+                                            move violations,
+                                            file,
+                                            site_kind,
+                                            site_value,
+                                            " representation must not reach back into legacy monolith `",
+                                            root_file,
+                                            "`"
+                                        ),
+                                    false -> |dependencies|::ViolationListOutcome::Ok { list: move violations }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+machine check_module_in_half(
+    graph: @|source_graph|::SourceGraph,
+    module_index: u64,
+    half_index: u64,
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
+    let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+    let file_end: u64 = file_span.offset +| file_span.length;
+    let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+        true -> @graph_base[file_span.offset..file_end],
+        false -> @graph_base[0..0]
+    };
+    let root: @[u8] = half_root(half_index);
+    let package_name: @[u8] = half_package_name(half_index);
+    let stage: i64 = stage_index_of(file, half_index);
+    let source_free: bool8 = half_index == 0u64 && stage >= 0i64 && |byte_buffers|::slice_equal(half_stage_phase(half_index, stage as u64), "03_check");
+    let import_start: u64 = |source_graph|::source_graph_module_import_start(graph, module_index);
+    let import_count: u64 = |source_graph|::source_graph_module_import_count(graph, module_index);
+    match check_imports_loop(graph, file, root, package_name, half_index, stage, source_free, import_start, import_count, move violations) {
+        |dependencies|::ViolationListOutcome::Failed { list as failed_import_violations } ->
+            |dependencies|::ViolationListOutcome::Failed { list: move failed_import_violations },
+        |dependencies|::ViolationListOutcome::Ok { list as violations_after_imports } -> {
+            let path_start: u64 = |source_graph|::source_graph_module_path_start(graph, module_index);
+            let path_count: u64 = |source_graph|::source_graph_module_path_count(graph, module_index);
+            check_paths_loop(graph, file, half_index, stage, source_free, path_start, path_count, move violations_after_imports)
+        }
+    }
+
+    machine parent_dir_length(
+        file: @[u8]
+    ) -> u64
+        reaches none
+        ensures result <= file.length {
+        transition |byte_buffers|::rfind_byte(file, 47u8) {
+            |byte_buffers|::FindOutcome::NotFound -> 0u64,
+            |byte_buffers|::FindOutcome::Found { index as slash_offset } ->
+                match slash_offset <= file.length {
+                    true -> slash_offset,
+                    false -> 0u64
+                }
+        }
+    }
+
+    machine check_imports_loop(
+        graph: @|source_graph|::SourceGraph,
+        file: @[u8],
+        root: @[u8],
+        package_name: @[u8],
+        half_index: u64,
+        stage: i64,
+        source_free: bool8,
+        import_index: u64,
+        remaining: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition remaining > 0u64 {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let line: u64 = |source_graph|::source_graph_import_line(graph, import_index);
+                let has_package: bool8 = |source_graph|::source_graph_import_has_package(graph, import_index);
+                let import_package_span: |runtime|::TextSpan = |source_graph|::source_graph_import_package_span(graph, import_index);
+                let import_path_span: |runtime|::TextSpan = |source_graph|::source_graph_import_path_span(graph, import_index);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let package_end: u64 = import_package_span.offset +| import_package_span.length;
+                let import_package: @[u8] = match package_end <= graph_base.length && import_package_span.offset <= package_end {
+                    true -> @graph_base[import_package_span.offset..package_end],
+                    false -> @graph_base[0..0]
+                };
+                let import_path_end: u64 = import_path_span.offset +| import_path_span.length;
+                let import_path: @[u8] = match import_path_end <= graph_base.length && import_path_span.offset <= import_path_end {
+                    true -> @graph_base[import_path_span.offset..import_path_end],
+                    false -> @graph_base[0..0]
+                };
+                match source_free && has_package && |byte_buffers|::slice_equal(import_package, "omega_source") {
+                    false ->
+                        after_source_free_import(
+                            graph,
+                            file,
+                            root,
+                            package_name,
+                            half_index,
+                            stage,
+                            source_free,
+                            import_index,
+                            remaining,
+                            has_package,
+                            import_path,
+                            line,
+                            move violations
+                        ),
+                    true ->
+                        match push_site_prefix_message(
+                                move violations,
+                                file,
+                                |source_graph|::DEPENDENCY_SITE_LINE,
+                                line,
+                                " source-free phase `03_check` must not import `{omega_source}`"
+                            ) {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed_check_one_list } ->
+                                |dependencies|::ViolationListOutcome::Failed { list: move failed_check_one_list },
+                            |dependencies|::ViolationListOutcome::Ok { list as violations_step_one } ->
+                                after_source_free_import(
+                                    graph,
+                                    file,
+                                    root,
+                                    package_name,
+                                    half_index,
+                                    stage,
+                                    source_free,
+                                    import_index,
+                                    remaining,
+                                    has_package,
+                                    import_path,
+                                    line,
+                                    move violations_step_one
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine after_source_free_import(
+        graph: @|source_graph|::SourceGraph,
+        file: @[u8],
+        root: @[u8],
+        package_name: @[u8],
+        half_index: u64,
+        stage: i64,
+        source_free: bool8,
+        import_index: u64,
+        remaining: u64,
+        has_package: bool8,
+        import_path: @[u8],
+        line: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let import_package_span: |runtime|::TextSpan = |source_graph|::source_graph_import_package_span(graph, import_index);
+        let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+        let package_end: u64 = import_package_span.offset +| import_package_span.length;
+        let import_package_slice: @[u8] = match package_end <= graph_base.length && import_package_span.offset <= package_end {
+            true -> @graph_base[import_package_span.offset..package_end],
+            false -> @graph_base[0..0]
+        };
+        let skip_other_package: bool8 = has_package && !|byte_buffers|::slice_equal(import_package_slice, package_name);
+        transition skip_other_package {
+            true ->
+                check_imports_loop(graph, file, root, package_name, half_index, stage, source_free, import_index +| 1u64, remaining -| 1u64, move violations),
+            false ->
+                match check_local_import_targets(file, root, import_path, line, has_package, half_index, stage, move violations) {
+                    |dependencies|::ViolationListOutcome::Failed { list as failed_check_two_list } ->
+                        |dependencies|::ViolationListOutcome::Failed { list: move failed_check_two_list },
+                    |dependencies|::ViolationListOutcome::Ok { list as violations_step_two_list } ->
+                        check_imports_loop(
+                            graph,
+                            file,
+                            root,
+                            package_name,
+                            half_index,
+                            stage,
+                            source_free,
+                            import_index +| 1u64,
+                            remaining -| 1u64,
+                            move violations_step_two_list
+                        )
+                }
+        }
+    }
+
+    machine check_local_import_targets(
+        file: @[u8],
+        root: @[u8],
+        import_path: @[u8],
+        line: u64,
+        has_package: bool8,
+        half_index: u64,
+        stage: i64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_create((root.length +| file.length +| import_path.length) *| 2u64 +| 128u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+            |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                match |runtime|::arena_push_joined3(move arena, root, "/", import_path) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                        |runtime|::arena_release(move arena_on_error);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as target_span } -> {
+                        let arena_step_one_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena_step_one.storage.head.run);
+                        let target_span_outcome: |dependencies|::ViolationListOutcome = check_target_arena_span(
+                            @arena_step_one,
+                            target_span,
+                            file,
+                            |source_graph|::DEPENDENCY_SITE_LINE,
+                            line,
+                            half_index,
+                            stage,
+                            move violations
+                        );
+                        match target_span_outcome {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed_list_one } -> {
+                                |runtime|::arena_release(move arena_step_one);
+                                |dependencies|::ViolationListOutcome::Failed { list: move failed_list_one }
+                            },
+                            |dependencies|::ViolationListOutcome::Ok { list as first_condition_matched } ->
+                                match has_package {
+                                    true -> {
+                                        |runtime|::arena_release(move arena_step_one);
+                                        |dependencies|::ViolationListOutcome::Ok { list: move first_condition_matched }
+                                    },
+                                    false -> {
+                                        let parent_directory_length_value: u64 = parent_dir_length(file);
+                                        let parent_directory: @[u8] = @file[0..parent_directory_length_value];
+                                        match parent_directory.length > 0u64 {
+                                            true ->
+                                                match |runtime|::arena_push_joined3(move arena_step_one, parent_directory, "/", import_path) {
+                                                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena_step_two } -> {
+                                                        |runtime|::arena_release(move failed_arena_step_two);
+                                                        |dependencies|::ViolationListOutcome::Failed { list: move first_condition_matched }
+                                                    },
+                                                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_two, span as normalized_path_span } ->
+                                                        finish_normalized_relative(
+                                                            file,
+                                                            import_path,
+                                                            line,
+                                                            half_index,
+                                                            stage,
+                                                            target_span,
+                                                            normalized_path_span,
+                                                            move arena_step_two,
+                                                            move first_condition_matched
+                                                        )
+                                                },
+                                            false ->
+                                                match |runtime|::arena_push_bytes(move arena_step_one, import_path) {
+                                                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena_step_two } -> {
+                                                        |runtime|::arena_release(move failed_arena_step_two);
+                                                        |dependencies|::ViolationListOutcome::Failed { list: move first_condition_matched }
+                                                    },
+                                                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_two, span as normalized_path_span } ->
+                                                        finish_normalized_relative(
+                                                            file,
+                                                            import_path,
+                                                            line,
+                                                            half_index,
+                                                            stage,
+                                                            target_span,
+                                                            normalized_path_span,
+                                                            move arena_step_two,
+                                                            move first_condition_matched
+                                                        )
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine finish_normalized_relative(
+        file: @[u8],
+        import_path: @[u8],
+        line: u64,
+        half_index: u64,
+        stage: i64,
+        target_span: |runtime|::TextSpan,
+        normalized_path_span: |runtime|::TextSpan,
+        arena_step_two: |runtime|::TextArena,
+        first_condition_matched: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition |runtime|::normalize_lexical_span_to_arena(normalized_path_span, move arena_step_two) {
+            |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena_step_three } -> {
+                |runtime|::arena_release(move failed_arena_step_three);
+                |dependencies|::ViolationListOutcome::Failed { list: move first_condition_matched }
+            },
+            |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_three, span as normalized_span } -> {
+                let spans_match: bool8 = arena_spans_equal(@arena_step_three, normalized_span, target_span);
+                match spans_match {
+                    true -> {
+                        |runtime|::arena_release(move arena_step_three);
+                        |dependencies|::ViolationListOutcome::Ok { list: move first_condition_matched }
+                    },
+                    false -> {
+                        let normalized_span_outcome: |dependencies|::ViolationListOutcome = check_target_arena_span(
+                            @arena_step_three,
+                            normalized_span,
+                            file,
+                            |source_graph|::DEPENDENCY_SITE_LINE,
+                            line,
+                            half_index,
+                            stage,
+                            move first_condition_matched
+                        );
+                        |runtime|::arena_release(move arena_step_three);
+                        normalized_span_outcome
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_paths_loop(
+        graph: @|source_graph|::SourceGraph,
+        file: @[u8],
+        half_index: u64,
+        stage: i64,
+        source_free: bool8,
+        path_index: u64,
+        remaining: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition remaining > 0u64 {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let site_kind: u64 = |source_graph|::source_graph_path_site_kind(graph, path_index);
+                let site_value: u64 = |source_graph|::source_graph_path_site_value(graph, path_index);
+                let directory_span: |runtime|::TextSpan = |source_graph|::source_graph_path_directory_span(graph, path_index);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let directory_end: u64 = directory_span.offset +| directory_span.length;
+                let directory: @[u8] = match directory_end <= graph_base.length && directory_span.offset <= directory_end {
+                    true -> @graph_base[directory_span.offset..directory_end],
+                    false -> @graph_base[0..0]
+                };
+                match source_free && |byte_buffers|::slice_equal(directory, "source/subsystems/source") {
+                    false ->
+                        check_path_after_source_free(
+                            graph,
+                            file,
+                            half_index,
+                            stage,
+                            source_free,
+                            path_index,
+                            remaining,
+                            site_kind,
+                            site_value,
+                            directory,
+                            move violations
+                        ),
+                    true ->
+                        match push_site_prefix_message(
+                                move violations,
+                                file,
+                                site_kind,
+                                site_value,
+                                " source-free phase `03_check` must not depend on `source/subsystems/source`"
+                            ) {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed_check_one_list } ->
+                                |dependencies|::ViolationListOutcome::Failed { list: move failed_check_one_list },
+                            |dependencies|::ViolationListOutcome::Ok { list as violations_step_one } ->
+                                check_path_after_source_free(
+                                    graph,
+                                    file,
+                                    half_index,
+                                    stage,
+                                    source_free,
+                                    path_index,
+                                    remaining,
+                                    site_kind,
+                                    site_value,
+                                    directory,
+                                    move violations_step_one
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_path_after_source_free(
+        graph: @|source_graph|::SourceGraph,
+        file: @[u8],
+        half_index: u64,
+        stage: i64,
+        source_free: bool8,
+        path_index: u64,
+        remaining: u64,
+        site_kind: u64,
+        site_value: u64,
+        directory: @[u8],
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition check_target(file, site_kind, site_value, directory, half_index, stage, move violations) {
+            |dependencies|::ViolationListOutcome::Failed { list as failed_check_two_list } ->
+                |dependencies|::ViolationListOutcome::Failed { list: move failed_check_two_list },
+            |dependencies|::ViolationListOutcome::Ok { list as violations_step_two_list } ->
+                check_paths_loop(graph, file, half_index, stage, source_free, path_index +| 1u64, remaining -| 1u64, move violations_step_two_list)
+        }
+    }
+}
+
+public machine check_edges(
+    graph: @|source_graph|::SourceGraph,
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let total: u64 = |source_graph|::source_graph_module_count(graph);
+    match loop_half(graph, 0u64, 0u64, total, move violations) {
+        |dependencies|::ViolationListOutcome::Failed { list as failed_check_zero_list } ->
+            |dependencies|::ViolationListOutcome::Failed { list: move failed_check_zero_list },
+        |dependencies|::ViolationListOutcome::Ok { list as violations_step_zero } -> loop_half(graph, 1u64, 0u64, total, move violations_step_zero)
+    }
+
+    machine loop_half(
+        graph: @|source_graph|::SourceGraph,
+        half_index: u64,
+        module_index: u64,
+        total: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition module_index < total {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let file_end: u64 = file_span.offset +| file_span.length;
+                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+                    true -> @graph_base[file_span.offset..file_end],
+                    false -> @graph_base[0..0]
+                };
+                match |runtime|::under(file, half_root(half_index)) {
+                    false -> loop_half(graph, half_index, module_index +| 1u64, total, move violations),
+                    true ->
+                        match check_module_in_half(graph, module_index, half_index, move violations) {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                            |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                loop_half(graph, half_index, module_index +| 1u64, total, move updated_list)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// --- Aligned bucket allowlists ---
+
+machine aligned_root(
+    bucket_index: u64
+) -> @[u8]
+    reaches none {
+    transition bucket_index {
+        0u64 -> "source/application",
+        1u64 -> "source/subsystems/package-manager",
+        2u64 -> "source/subsystems/interpreter",
+        3u64 -> "source/subsystems/compiler/build/inputs",
+        4u64 -> "source/subsystems/compiler/psi/artifact/wire",
+        5u64 -> "source/subsystems/compiler/psi/semantics",
+        6u64 -> "source/subsystems/compiler/source-to-psi/compile_time_invocations",
+        7u64 -> "source/subsystems/compiler/source-to-psi/driver",
+        8u64 -> "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees",
+        9u64 -> typed_trees_root(),
+        10u64 -> "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
+        11u64 -> "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
+        12u64 -> "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
+        13u64 -> "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
+        14u64 -> "source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+        15u64 -> "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
+        16u64 -> "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+        17u64 -> "source/subsystems/compiler/psi-to-code/driver",
+        18u64 -> "source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations",
+        _ -> ""
+    }
+}
+
+// There are 25 entries total in ALIGNED_BUCKET_ALLOWLIST (0..24).
+const TOTAL_ALIGNED_BUCKET_COUNT: u64 = 25u64;
+
+machine aligned_bucket_root(
+    bucket_index: u64
+) -> @[u8]
+    reaches none {
+    transition bucket_index < 19u64 {
+        true -> aligned_root(bucket_index),
+        false ->
+            match bucket_index {
+                19u64 -> "source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection",
+                20u64 -> "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+                21u64 -> "source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+                22u64 -> "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image",
+                23u64 -> "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission",
+                24u64 -> "source/subsystems/compiler/psi-to-code/verification/provider-admission",
+                _ -> ""
+            }
+    }
+}
+
+machine aligned_bucket_allowlist_text(
+    bucket_index: u64
+) -> @[u8]
+    reaches none {
+    transition bucket_index {
+        0u64 -> "arguments, project_build, commands, execution, inspection, saved_program",
+        1u64 -> "dependencies, driver, facade, lockfile, project, review, source-acquisition, transaction",
+        2u64 -> "embedding, facade, host, instructions, memory, numeric-imports",
+        3u64 -> "build_execution, declarations, package, source, trees",
+        4u64 -> "codecs, contract_forms, foundation_validation, semantic_module, verification",
+        5u64 ->
+            "access, closed-predicates, default-integer-layouts, descriptors, execution, invocations, proofs, references, scalars, storage, storage-bounds, structural, supply, verifiers, work",
+        6u64 ->
+            "calls, candidates_and_scopes, constants, demand_order, demanded_values, demands_and_frontier, domain_access_plans, fixed_layouts, orchestration",
+        7u64 ->
+            "advisories, compile_build, compile_product, core_store, declaration_usage_and_native_exports, judge_lowered_source, parse_source_batch, registered_tests_and_package_handoff, resolve_and_type, rewrite_analysis, source_batch",
+        8u64 -> "declarations, lookup_and_source_queries, source_inputs, symbol-table",
+        9u64 -> "callables, definitions, expressions, proofs, selection, services, storage, type_records",
+        10u64 -> "assembly, contracts, declarations, errors, expressions, literals, parameters, patterns, statements, token_input, transitions, types",
+        11u64 -> "constants, declarations, deferred_bodies, lowering, names, selections",
+        12u64 -> "declarations, expressions, lowerer, patterns, statements, types",
+        13u64 -> "passes",
+        14u64 -> "body, callables, compilation, components, core, declare, elaboration, lower, publication, read, references",
+        15u64 -> "calls, control_flow, discharge, effects, obligations, proofs, publication, reports, storage, verdict",
+        16u64 -> "build, production, provider_supply, source",
+        17u64 ->
+            "alpha_native_pipeline, canonical_native_pipeline, compile_body_and_observations, front_half_pipeline, image, inputs, psiart_to_admitted_input, runtime, saved_psi_to_native",
+        18u64 ->
+            "abstract_lowering, admit_pipeline, calling_policy_plans, execution-scope, native_bindings, native_execution, program_entry, providers, published_application, scalar-applications, target_supply",
+        19u64 -> "bytes, call_abi, construction, edge_transfers, inputs, passes, scalar_graph, structural, transport",
+        20u64 -> "aegraph, pressure_order, rewrite_pipeline, selected_rewrites",
+        21u64 -> "allocate_pipeline, allocation, entry-planning, frame_planning, post_allocation, traffic",
+        22u64 -> "emit_pipeline, encoding-and-layout, image, image-elf, image-emission, image-macho, image-pe, native-artifact",
+        23u64 -> "entries, function_fragments, image, object, object_artifact, published_entry_bytes",
+        24u64 -> "authority, bindings, cohorts, entries, installation, same-stack",
+        _ -> ""
+    }
+}
+
+machine aligned_bucket_allows_first_part(
+    bucket_index: u64,
+    name: @[u8]
+) -> bool8
+    reaches none {
+    transition bucket_index {
+        0u64 ->
+            |byte_buffers|::slice_equal(name, "arguments") || |byte_buffers|::slice_equal(name, "project_build") || |byte_buffers|::slice_equal(
+                name,
+                "commands"
+            ) || |byte_buffers|::slice_equal(name, "execution") || |byte_buffers|::slice_equal(name, "inspection") || |byte_buffers|::slice_equal(
+                name,
+                "saved_program"
+            ),
+        1u64 ->
+            |byte_buffers|::slice_equal(name, "dependencies") || |byte_buffers|::slice_equal(name, "driver") || |byte_buffers|::slice_equal(name, "facade")
+                || |byte_buffers|::slice_equal(name, "lockfile") || |byte_buffers|::slice_equal(name, "project") || |byte_buffers|::slice_equal(name, "review")
+                || |byte_buffers|::slice_equal(name, "source-acquisition") || |byte_buffers|::slice_equal(name, "transaction"),
+        2u64 ->
+            |byte_buffers|::slice_equal(name, "embedding") || |byte_buffers|::slice_equal(name, "facade") || |byte_buffers|::slice_equal(name, "host")
+                || |byte_buffers|::slice_equal(name, "instructions") || |byte_buffers|::slice_equal(name, "memory") || |byte_buffers|::slice_equal(
+                name,
+                "numeric-imports"
+            ),
+        3u64 ->
+            |byte_buffers|::slice_equal(name, "build_execution") || |byte_buffers|::slice_equal(name, "declarations") || |byte_buffers|::slice_equal(
+                name,
+                "package"
+            ) || |byte_buffers|::slice_equal(name, "source") || |byte_buffers|::slice_equal(name, "trees"),
+        4u64 ->
+            |byte_buffers|::slice_equal(name, "codecs") || |byte_buffers|::slice_equal(name, "contract_forms") || |byte_buffers|::slice_equal(
+                name,
+                "foundation_validation"
+            ) || |byte_buffers|::slice_equal(name, "semantic_module") || |byte_buffers|::slice_equal(name, "verification"),
+        5u64 ->
+            |byte_buffers|::slice_equal(name, "access") || |byte_buffers|::slice_equal(name, "closed-predicates") || |byte_buffers|::slice_equal(
+                name,
+                "default-integer-layouts"
+            ) || |byte_buffers|::slice_equal(name, "descriptors") || |byte_buffers|::slice_equal(name, "execution") || |byte_buffers|::slice_equal(
+                name,
+                "invocations"
+            ) || |byte_buffers|::slice_equal(name, "proofs") || |byte_buffers|::slice_equal(name, "references") || |byte_buffers|::slice_equal(name, "scalars")
+                || |byte_buffers|::slice_equal(name, "storage") || |byte_buffers|::slice_equal(name, "storage-bounds") || |byte_buffers|::slice_equal(
+                name,
+                "structural"
+            ) || |byte_buffers|::slice_equal(name, "supply") || |byte_buffers|::slice_equal(name, "verifiers") || |byte_buffers|::slice_equal(name, "work"),
+        6u64 ->
+            |byte_buffers|::slice_equal(name, "calls") || |byte_buffers|::slice_equal(name, "candidates_and_scopes") || |byte_buffers|::slice_equal(
+                name,
+                "constants"
+            ) || |byte_buffers|::slice_equal(name, "demand_order") || |byte_buffers|::slice_equal(name, "demanded_values") || |byte_buffers|::slice_equal(
+                name,
+                "demands_and_frontier"
+            ) || |byte_buffers|::slice_equal(name, "domain_access_plans") || |byte_buffers|::slice_equal(name, "fixed_layouts") || |byte_buffers|::slice_equal(
+                name,
+                "orchestration"
+            ),
+        7u64 ->
+            |byte_buffers|::slice_equal(name, "advisories") || |byte_buffers|::slice_equal(name, "compile_build") || |byte_buffers|::slice_equal(
+                name,
+                "compile_product"
+            ) || |byte_buffers|::slice_equal(name, "core_store") || |byte_buffers|::slice_equal(name, "declaration_usage_and_native_exports")
+                || |byte_buffers|::slice_equal(name, "judge_lowered_source") || |byte_buffers|::slice_equal(name, "parse_source_batch") || |byte_buffers|::slice_equal(
+                name,
+                "registered_tests_and_package_handoff"
+            ) || |byte_buffers|::slice_equal(name, "resolve_and_type") || |byte_buffers|::slice_equal(name, "rewrite_analysis") || |byte_buffers|::slice_equal(
+                name,
+                "source_batch"
+            ),
+        8u64 ->
+            |byte_buffers|::slice_equal(name, "declarations") || |byte_buffers|::slice_equal(name, "lookup_and_source_queries") || |byte_buffers|::slice_equal(
+                name,
+                "source_inputs"
+            ) || |byte_buffers|::slice_equal(name, "symbol-table"),
+        9u64 ->
+            |byte_buffers|::slice_equal(name, "callables") || |byte_buffers|::slice_equal(name, "definitions") || |byte_buffers|::slice_equal(
+                name,
+                "expressions"
+            ) || |byte_buffers|::slice_equal(name, "proofs") || |byte_buffers|::slice_equal(name, "selection") || |byte_buffers|::slice_equal(name, "services")
+                || |byte_buffers|::slice_equal(name, "storage") || |byte_buffers|::slice_equal(name, "type_records"),
+        10u64 ->
+            |byte_buffers|::slice_equal(name, "assembly") || |byte_buffers|::slice_equal(name, "contracts") || |byte_buffers|::slice_equal(name, "declarations")
+                || |byte_buffers|::slice_equal(name, "errors") || |byte_buffers|::slice_equal(name, "expressions") || |byte_buffers|::slice_equal(
+                name,
+                "literals"
+            ) || |byte_buffers|::slice_equal(name, "parameters") || |byte_buffers|::slice_equal(name, "patterns") || |byte_buffers|::slice_equal(
+                name,
+                "statements"
+            ) || |byte_buffers|::slice_equal(name, "token_input") || |byte_buffers|::slice_equal(name, "transitions") || |byte_buffers|::slice_equal(
+                name,
+                "types"
+            ),
+        11u64 ->
+            |byte_buffers|::slice_equal(name, "constants") || |byte_buffers|::slice_equal(name, "declarations") || |byte_buffers|::slice_equal(
+                name,
+                "deferred_bodies"
+            ) || |byte_buffers|::slice_equal(name, "lowering") || |byte_buffers|::slice_equal(name, "names") || |byte_buffers|::slice_equal(name, "selections"),
+        12u64 ->
+            |byte_buffers|::slice_equal(name, "declarations") || |byte_buffers|::slice_equal(name, "expressions") || |byte_buffers|::slice_equal(
+                name,
+                "lowerer"
+            ) || |byte_buffers|::slice_equal(name, "patterns") || |byte_buffers|::slice_equal(name, "statements") || |byte_buffers|::slice_equal(name, "types"),
+        _ -> false
+    }
+}
+
+machine aligned_bucket_allows_second_part(
+    bucket_index: u64,
+    name: @[u8]
+) -> bool8
+    reaches none {
+    transition bucket_index {
+        13u64 -> |byte_buffers|::slice_equal(name, "passes"),
+        14u64 ->
+            |byte_buffers|::slice_equal(name, "body") || |byte_buffers|::slice_equal(name, "callables") || |byte_buffers|::slice_equal(name, "compilation")
+                || |byte_buffers|::slice_equal(name, "components") || |byte_buffers|::slice_equal(name, "core") || |byte_buffers|::slice_equal(name, "declare")
+                || |byte_buffers|::slice_equal(name, "elaboration") || |byte_buffers|::slice_equal(name, "lower") || |byte_buffers|::slice_equal(
+                name,
+                "publication"
+            ) || |byte_buffers|::slice_equal(name, "read") || |byte_buffers|::slice_equal(name, "references"),
+        15u64 ->
+            |byte_buffers|::slice_equal(name, "calls") || |byte_buffers|::slice_equal(name, "control_flow") || |byte_buffers|::slice_equal(name, "discharge")
+                || |byte_buffers|::slice_equal(name, "effects") || |byte_buffers|::slice_equal(name, "obligations") || |byte_buffers|::slice_equal(
+                name,
+                "proofs"
+            ) || |byte_buffers|::slice_equal(name, "publication") || |byte_buffers|::slice_equal(name, "reports") || |byte_buffers|::slice_equal(
+                name,
+                "storage"
+            ) || |byte_buffers|::slice_equal(name, "verdict"),
+        16u64 ->
+            |byte_buffers|::slice_equal(name, "build") || |byte_buffers|::slice_equal(name, "production") || |byte_buffers|::slice_equal(
+                name,
+                "provider_supply"
+            ) || |byte_buffers|::slice_equal(name, "source"),
+        17u64 ->
+            |byte_buffers|::slice_equal(name, "alpha_native_pipeline") || |byte_buffers|::slice_equal(name, "canonical_native_pipeline") || |byte_buffers|::slice_equal(
+                name,
+                "compile_body_and_observations"
+            ) || |byte_buffers|::slice_equal(name, "front_half_pipeline") || |byte_buffers|::slice_equal(name, "image") || |byte_buffers|::slice_equal(
+                name,
+                "inputs"
+            ) || |byte_buffers|::slice_equal(name, "psiart_to_admitted_input") || |byte_buffers|::slice_equal(name, "runtime") || |byte_buffers|::slice_equal(
+                name,
+                "saved_psi_to_native"
+            ),
+        18u64 ->
+            |byte_buffers|::slice_equal(name, "abstract_lowering") || |byte_buffers|::slice_equal(name, "admit_pipeline") || |byte_buffers|::slice_equal(
+                name,
+                "calling_policy_plans"
+            ) || |byte_buffers|::slice_equal(name, "execution-scope") || |byte_buffers|::slice_equal(name, "native_bindings") || |byte_buffers|::slice_equal(
+                name,
+                "native_execution"
+            ) || |byte_buffers|::slice_equal(name, "program_entry") || |byte_buffers|::slice_equal(name, "providers") || |byte_buffers|::slice_equal(
+                name,
+                "published_application"
+            ) || |byte_buffers|::slice_equal(name, "scalar-applications") || |byte_buffers|::slice_equal(name, "target_supply"),
+        19u64 ->
+            |byte_buffers|::slice_equal(name, "bytes") || |byte_buffers|::slice_equal(name, "call_abi") || |byte_buffers|::slice_equal(name, "construction")
+                || |byte_buffers|::slice_equal(name, "edge_transfers") || |byte_buffers|::slice_equal(name, "inputs") || |byte_buffers|::slice_equal(
+                name,
+                "passes"
+            ) || |byte_buffers|::slice_equal(name, "scalar_graph") || |byte_buffers|::slice_equal(name, "structural") || |byte_buffers|::slice_equal(
+                name,
+                "transport"
+            ),
+        20u64 ->
+            |byte_buffers|::slice_equal(name, "aegraph") || |byte_buffers|::slice_equal(name, "pressure_order") || |byte_buffers|::slice_equal(
+                name,
+                "rewrite_pipeline"
+            ) || |byte_buffers|::slice_equal(name, "selected_rewrites"),
+        21u64 ->
+            |byte_buffers|::slice_equal(name, "allocate_pipeline") || |byte_buffers|::slice_equal(name, "allocation") || |byte_buffers|::slice_equal(
+                name,
+                "entry-planning"
+            ) || |byte_buffers|::slice_equal(name, "frame_planning") || |byte_buffers|::slice_equal(name, "post_allocation") || |byte_buffers|::slice_equal(
+                name,
+                "traffic"
+            ),
+        22u64 ->
+            |byte_buffers|::slice_equal(name, "emit_pipeline") || |byte_buffers|::slice_equal(name, "encoding-and-layout") || |byte_buffers|::slice_equal(
+                name,
+                "image"
+            ) || |byte_buffers|::slice_equal(name, "image-elf") || |byte_buffers|::slice_equal(name, "image-emission") || |byte_buffers|::slice_equal(
+                name,
+                "image-macho"
+            ) || |byte_buffers|::slice_equal(name, "image-pe") || |byte_buffers|::slice_equal(name, "native-artifact"),
+        23u64 ->
+            |byte_buffers|::slice_equal(name, "entries") || |byte_buffers|::slice_equal(name, "function_fragments") || |byte_buffers|::slice_equal(
+                name,
+                "image"
+            ) || |byte_buffers|::slice_equal(name, "object") || |byte_buffers|::slice_equal(name, "object_artifact") || |byte_buffers|::slice_equal(
+                name,
+                "published_entry_bytes"
+            ),
+        24u64 ->
+            |byte_buffers|::slice_equal(name, "authority") || |byte_buffers|::slice_equal(name, "bindings") || |byte_buffers|::slice_equal(name, "cohorts")
+                || |byte_buffers|::slice_equal(name, "entries") || |byte_buffers|::slice_equal(name, "installation") || |byte_buffers|::slice_equal(
+                name,
+                "same-stack"
+            ),
+        _ -> false
+    }
+}
+
+machine aligned_bucket_allows(
+    bucket_index: u64,
+    name: @[u8]
+) -> bool8
+    reaches none {
+    transition bucket_index < 13u64 {
+        true -> aligned_bucket_allows_first_part(bucket_index, name),
+        false -> aligned_bucket_allows_second_part(bucket_index, name)
+    }
+}
+
+machine join_root_relative(
+    root: @[u8],
+    relative_path: @[u8],
+    arena: |runtime|::TextArena
+) -> |runtime|::TextArenaPushOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    |runtime|::arena_push_os_joined(move arena, root, relative_path)
+}
+
+machine check_retired_foundation_psi_files(
+    root: @[u8],
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    blocks? check_index(root, 0u64, move violations)
+
+    machine retired_file(
+        index: u64
+    ) -> @[u8]
+        reaches none {
+        transition index {
+            0u64 -> "flat_ir.omg",
+            1u64 -> "flat_ir_domains.omg",
+            2u64 -> "constant_bytes.omg",
+            _ -> ""
+        }
+    }
+
+    machine check_index(
+        root: @[u8],
+        index: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition index < 3u64 {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let file_name: @[u8] = retired_file(index);
+                match |runtime|::arena_create(root.length +| 96u64) {
+                    |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+                    |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                        match join_root_relative(root, "source/subsystems/compiler/foundation", move arena) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                                |runtime|::arena_release(move arena_on_error);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                            },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as base_span } -> {
+                                match |runtime|::arena_push_os_span_joined(move arena_step_one, base_span, file_name) {
+                                    |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena_step_two } -> {
+                                        |runtime|::arena_release(move failed_arena_step_two);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                    },
+                                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_two, span as full_span } -> {
+                                        let exists: bool8 = blocks? |runtime|::path_exists_arena_span(@arena_step_two, full_span);
+                                        |runtime|::arena_release(move arena_step_two);
+                                        match exists {
+                                            false -> blocks? check_index(root, index +| 1u64, move violations),
+                                            true ->
+                                                match |dependencies|::violations_push_joined3(
+                                                        move violations,
+                                                        "source/subsystems/compiler/foundation/",
+                                                        file_name,
+                                                        ": Psi machine IR belongs under source/subsystems/compiler/psi/ (`compiler_psi`), not compiler_foundation"
+                                                    ) {
+                                                    |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                                        |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                                    |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                                        blocks? check_index(root, index +| 1u64, move updated_list)
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine check_aligned_bucket_layout(
+    root: @[u8],
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    blocks? step_bucket(root, 0u64, move violations)
+
+    machine step_bucket(
+        root: @[u8],
+        bucket_index: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition bucket_index < TOTAL_ALIGNED_BUCKET_COUNT {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let relative_root: @[u8] = aligned_bucket_root(bucket_index);
+                match |runtime|::arena_create(root.length +| relative_root.length +| 32u64) {
+                    |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+                    |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                        match join_root_relative(root, relative_root, move arena) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                                |runtime|::arena_release(move arena_on_error);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                            },
+                            |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as directory_span } -> {
+                                let is_directory: bool8 = blocks? |runtime|::path_is_directory_arena_span(@arena_step_one, directory_span);
+                                match is_directory {
+                                    false -> {
+                                        |runtime|::arena_release(move arena_step_one);
+                                        blocks? step_bucket(root, bucket_index +| 1u64, move violations)
+                                    },
+                                    true -> {
+                                        let list_outcome: |runtime|::ImmediateEntriesOutcome = blocks? |runtime|::list_immediate_entries_arena_span(
+                                            @arena_step_one,
+                                            directory_span
+                                        );
+                                        |runtime|::arena_release(move arena_step_one);
+                                        match list_outcome {
+                                            |runtime|::ImmediateEntriesOutcome::OpenFailed ->
+                                                match |dependencies|::violations_push_joined2(move violations, relative_root, ": could not read directory") {
+                                                    |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                                        |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                                    |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                                        blocks? step_bucket(root, bucket_index +| 1u64, move updated_list)
+                                                },
+                                            |runtime|::ImmediateEntriesOutcome::Failed { arena as failed_entries_arena, entries as failed_entries_list } -> {
+                                                |runtime|::arena_release(move failed_entries_arena);
+                                                |runtime|::record_list_release(move failed_entries_list);
+                                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                            },
+                                            |runtime|::ImmediateEntriesOutcome::Ok { arena as entries_arena, entries as entries_list } ->
+                                                match |runtime|::arena_flatten_in_place(move entries_arena) {
+                                                    |runtime|::TextArenaCreateOutcome::Failed -> {
+                                                        |runtime|::record_list_release(move entries_list);
+                                                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                                    },
+                                                    |runtime|::TextArenaCreateOutcome::Ok { arena as flat_entries_arena } -> {
+                                                        let after_entries: |dependencies|::ViolationListOutcome = check_entries_in_bucket(
+                                                            bucket_index,
+                                                            relative_root,
+                                                            @flat_entries_arena,
+                                                            @entries_list,
+                                                            0u64,
+                                                            move violations
+                                                        );
+                                                        |runtime|::arena_release(move flat_entries_arena);
+                                                        |runtime|::record_list_release(move entries_list);
+                                                        match after_entries {
+                                                            |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                                                |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                                            |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                                                blocks? step_bucket(root, bucket_index +| 1u64, move updated_list)
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_entries_in_bucket(
+        bucket_index: u64,
+        relative_root: @[u8],
+        entries_arena: @|runtime|::TextArena,
+        entries: @|runtime|::RecordList,
+        entry_index: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition entry_index < entries.count {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let kind: u64 = |runtime|::record_list_get_u64(entries, entry_index, 16u64);
+                match kind == |runtime|::IMMEDIATE_ENTRY_DIR {
+                    false -> check_entries_in_bucket(bucket_index, relative_root, entries_arena, entries, entry_index +| 1u64, move violations),
+                    true -> {
+                        let name_span: |runtime|::TextSpan = |runtime|::TextSpan {
+                            offset: |runtime|::record_list_get_u64(entries, entry_index, 0u64),
+                            length: |runtime|::record_list_get_u64(entries, entry_index, 8u64)
+                        };
+                        let entries_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@entries_arena.storage.head.run);
+                        let name_end: u64 = name_span.offset +| name_span.length;
+                        let name: @[u8] = match name_end <= entries_base.length && name_span.offset <= name_end {
+                            true -> @entries_base[name_span.offset..name_end],
+                            false -> @entries_base[0..0]
+                        };
+                        match aligned_bucket_allows(bucket_index, name) {
+                            true -> check_entries_in_bucket(bucket_index, relative_root, entries_arena, entries, entry_index +| 1u64, move violations),
+                            false ->
+                                match join_site_violation6(
+                                        move violations,
+                                        relative_root,
+                                        "/",
+                                        name,
+                                        ": unexpected top-level subdirectory; place subpackages under one of the Rust-aligned buckets (",
+                                        aligned_bucket_allowlist_text(bucket_index),
+                                        ")"
+                                    ) {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                        |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                    |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                        check_entries_in_bucket(bucket_index, relative_root, entries_arena, entries, entry_index +| 1u64, move updated_list)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_typed_tree_package(
+    file: @[u8],
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let typed_root: @[u8] = typed_trees_root();
+    match |byte_buffers|::starts_with(file, typed_root) && typed_root.length <= 4611686018427387903u64 && file.length >= typed_root.length + 12u64
+            && file[typed_root.length] == 47u8 && |byte_buffers|::ends_with(file, "/build.omg") {
+        false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+        true -> {
+            let package_relative: @[u8] = @file[(typed_root.length + 1u64)..(file.length - 10u64)];
+            match is_typed_tree_package(package_relative) {
+                true -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+                false ->
+                    |dependencies|::violations_push_joined2(
+                        move violations,
+                        file,
+                        ": unexpected typed-tree package, extend the typed syntax side table instead"
+                    )
+            }
+        }
+    }
+}
+
+machine check_half_layout(
+    root: @[u8],
+    half_index: u64,
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    let half_root_path: @[u8] = half_root(half_index);
+    transition |runtime|::arena_create(root.length +| half_root_path.length +| 64u64) {
+        |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+        |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+            match join_root_relative(root, half_root_path, move arena) {
+                |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                    |runtime|::arena_release(move arena_on_error);
+                    |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                },
+                |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as half_span } -> {
+                    let is_directory: bool8 = blocks? |runtime|::path_is_directory_arena_span(@arena_step_one, half_span);
+                    match is_directory {
+                        false -> {
+                            |runtime|::arena_release(move arena_step_one);
+                            |dependencies|::ViolationListOutcome::Ok { list: move violations }
+                        },
+                        true -> {
+                            let half_entries: |runtime|::ImmediateEntriesOutcome = blocks? |runtime|::list_immediate_entries_arena_span(
+                                @arena_step_one,
+                                half_span
+                            );
+                            match half_entries {
+                                |runtime|::ImmediateEntriesOutcome::OpenFailed -> {
+                                    |runtime|::arena_release(move arena_step_one);
+                                    |dependencies|::violations_push_joined2(move violations, half_root_path, ": could not read directory")
+                                },
+                                |runtime|::ImmediateEntriesOutcome::Failed { arena as failed_entries_arena, entries as failed_entries_list } -> {
+                                    |runtime|::arena_release(move arena_step_one);
+                                    |runtime|::record_list_release(move failed_entries_list);
+                                    |runtime|::arena_release(move failed_entries_arena);
+                                    |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                },
+                                |runtime|::ImmediateEntriesOutcome::Ok { arena as entries_arena, entries as entries_list } ->
+                                    match |runtime|::arena_flatten_in_place(move entries_arena) {
+                                        |runtime|::TextArenaCreateOutcome::Failed -> {
+                                            |runtime|::arena_release(move arena_step_one);
+                                            |runtime|::record_list_release(move entries_list);
+                                            |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                        },
+                                        |runtime|::TextArenaCreateOutcome::Ok { arena as flat_entries_arena } -> {
+                                            let after_root: |dependencies|::ViolationListOutcome = check_half_root_entries(
+                                                half_index,
+                                                half_root_path,
+                                                @flat_entries_arena,
+                                                @entries_list,
+                                                0u64,
+                                                move violations
+                                            );
+                                            |runtime|::arena_release(move flat_entries_arena);
+                                            |runtime|::record_list_release(move entries_list);
+                                            match after_root {
+                                                |dependencies|::ViolationListOutcome::Failed { list as failed_list } -> {
+                                                    |runtime|::arena_release(move arena_step_one);
+                                                    |dependencies|::ViolationListOutcome::Failed { list: move failed_list }
+                                                },
+                                                |dependencies|::ViolationListOutcome::Ok { list as violations_after_root } ->
+                                                    blocks? check_half_pipeline(
+                                                        root,
+                                                        half_root_path,
+                                                        half_index,
+                                                        move arena_step_one,
+                                                        half_span,
+                                                        move violations_after_root
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine check_half_root_entries(
+        half_index: u64,
+        half_root_path: @[u8],
+        entries_arena: @|runtime|::TextArena,
+        entries: @|runtime|::RecordList,
+        entry_index: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition entry_index < entries.count {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let kind: u64 = |runtime|::record_list_get_u64(entries, entry_index, 16u64);
+                let name_span: |runtime|::TextSpan = |runtime|::TextSpan {
+                    offset: |runtime|::record_list_get_u64(entries, entry_index, 0u64),
+                    length: |runtime|::record_list_get_u64(entries, entry_index, 8u64)
+                };
+                let entries_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@entries_arena.storage.head.run);
+                let name_end: u64 = name_span.offset +| name_span.length;
+                let name: @[u8] = match name_end <= entries_base.length && name_span.offset <= name_end {
+                    true -> @entries_base[name_span.offset..name_end],
+                    false -> @entries_base[0..0]
+                };
+                match kind == |runtime|::IMMEDIATE_ENTRY_DIR {
+                    true ->
+                        match half_allows_subdirectory(half_index, name) {
+                            true -> check_half_root_entries(half_index, half_root_path, entries_arena, entries, entry_index +| 1u64, move violations),
+                            false ->
+                                match join_root_unexpected_dir(move violations, half_root_path, name, half_allowed_subdirectories_csv(half_index)) {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                        |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                    |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                        check_half_root_entries(half_index, half_root_path, entries_arena, entries, entry_index +| 1u64, move updated_list)
+                                }
+                        },
+                    false ->
+                        match kind == |runtime|::IMMEDIATE_ENTRY_FILE && |byte_buffers|::ends_with(name, ".omg") && !|byte_buffers|::slice_equal(
+                                name,
+                                "build.omg"
+                            ) && !|byte_buffers|::slice_equal(name, half_envelope(half_index)) && !|byte_buffers|::ends_with(name, "_test.omg") {
+                            false -> check_half_root_entries(half_index, half_root_path, entries_arena, entries, entry_index +| 1u64, move violations),
+                            true ->
+                                match join_site_violation6(
+                                        move violations,
+                                        half_root_path,
+                                        "/",
+                                        name,
+                                        ": root .omg file is forbidden; place stage code under ",
+                                        half_root_path,
+                                        "/pipeline/<NN_phase>/<NN_stage>/ or driver/"
+                                    ) {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                        |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                    |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                        check_half_root_entries(half_index, half_root_path, entries_arena, entries, entry_index +| 1u64, move updated_list)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine join_root_unexpected_dir(
+        violations: |dependencies|::ViolationList,
+        half_root_path: @[u8],
+        name: @[u8],
+        expected_subdirectories: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_create(half_root_path.length +| name.length +| expected_subdirectories.length +| 96u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+            |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                match |runtime|::arena_push_joined3(move arena, half_root_path, "/", name) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                        |runtime|::arena_release(move arena_on_error);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as span_one } -> {
+                        let step_outcome: |dependencies|::ViolationListOutcome = push_arena_violation4(
+                            @arena_step_one,
+                            span_one,
+                            move violations,
+                            ": unexpected directory in Omega compiler half (expected one of: ",
+                            expected_subdirectories,
+                            ")"
+                        );
+                        |runtime|::arena_release(move arena_step_one);
+                        step_outcome
+                    }
+                }
+        }
+    }
+
+    machine check_half_pipeline(
+        root: @[u8],
+        half_root_path: @[u8],
+        half_index: u64,
+        arena: |runtime|::TextArena,
+        half_span: |runtime|::TextSpan,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        match |runtime|::arena_push_os_span_joined(move arena, half_span, "pipeline") {
+            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                |runtime|::arena_release(move arena_on_error);
+                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+            },
+            |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as pipeline_span } -> {
+                let is_directory: bool8 = blocks? |runtime|::path_is_directory_arena_span(@arena_step_one, pipeline_span);
+                match is_directory {
+                    false -> {
+                        |runtime|::arena_release(move arena_step_one);
+                        |dependencies|::ViolationListOutcome::Ok { list: move violations }
+                    },
+                    true -> {
+                        let phase_entries: |runtime|::ImmediateEntriesOutcome = blocks? |runtime|::list_immediate_entries_arena_span(
+                            @arena_step_one,
+                            pipeline_span
+                        );
+                        match phase_entries {
+                            |runtime|::ImmediateEntriesOutcome::OpenFailed -> {
+                                |runtime|::arena_release(move arena_step_one);
+                                |dependencies|::violations_push_joined2(move violations, half_root_path, "/pipeline: could not read directory")
+                            },
+                            |runtime|::ImmediateEntriesOutcome::Failed { arena as failed_entries_arena, entries as failed_entries_list } -> {
+                                |runtime|::arena_release(move arena_step_one);
+                                |runtime|::arena_release(move failed_entries_arena);
+                                |runtime|::record_list_release(move failed_entries_list);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                            },
+                            |runtime|::ImmediateEntriesOutcome::Ok { arena as phase_arena, entries as phase_list } ->
+                                match |runtime|::arena_flatten_in_place(move phase_arena) {
+                                    |runtime|::TextArenaCreateOutcome::Failed -> {
+                                        |runtime|::arena_release(move arena_step_one);
+                                        |runtime|::record_list_release(move phase_list);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                    },
+                                    |runtime|::TextArenaCreateOutcome::Ok { arena as flat_phase_arena } -> {
+                                        let step_outcome: |dependencies|::ViolationListOutcome = blocks? step_phases(
+                                            half_index,
+                                            half_root_path,
+                                            @arena_step_one,
+                                            pipeline_span,
+                                            @flat_phase_arena,
+                                            @phase_list,
+                                            0u64,
+                                            move violations
+                                        );
+                                        |runtime|::arena_release(move arena_step_one);
+                                        |runtime|::arena_release(move flat_phase_arena);
+                                        |runtime|::record_list_release(move phase_list);
+                                        step_outcome
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine phase_declared_in_half(
+        half_index: u64,
+        phase_name: @[u8]
+    ) -> bool8
+        terminates?
+        reaches none {
+        check_at(half_index, phase_name, 0u64, half_stage_count(half_index))
+
+        machine check_at(
+            half_index: u64,
+            phase_name: @[u8],
+            cursor: u64,
+            total: u64
+        ) -> bool8
+            reaches none
+            terminates? {
+            transition cursor < total {
+                false -> false,
+                true ->
+                    match |byte_buffers|::slice_equal(half_stage_phase(half_index, cursor), phase_name) {
+                        true -> true,
+                        false -> check_at(half_index, phase_name, cursor +| 1u64, total)
+                    }
+            }
+        }
+    }
+
+    machine stage_declared_in_phase(
+        half_index: u64,
+        phase_name: @[u8],
+        stage_name: @[u8]
+    ) -> bool8
+        terminates?
+        reaches none {
+        check_at(half_index, phase_name, stage_name, 0u64, half_stage_count(half_index))
+
+        machine check_at(
+            half_index: u64,
+            phase_name: @[u8],
+            stage_name: @[u8],
+            cursor: u64,
+            total: u64
+        ) -> bool8
+            reaches none
+            terminates? {
+            transition cursor < total {
+                false -> false,
+                true ->
+                    match |byte_buffers|::slice_equal(half_stage_phase(half_index, cursor), phase_name) && |byte_buffers|::slice_equal(
+                            half_stage_name(half_index, cursor),
+                            stage_name
+                        ) {
+                        true -> true,
+                        false -> check_at(half_index, phase_name, stage_name, cursor +| 1u64, total)
+                    }
+            }
+        }
+    }
+
+    machine step_phases(
+        half_index: u64,
+        half_root_path: @[u8],
+        path_arena: @|runtime|::TextArena,
+        pipeline_span: |runtime|::TextSpan,
+        phase_arena: @|runtime|::TextArena,
+        phase_list: @|runtime|::RecordList,
+        phase_index: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        transition phase_index < phase_list.count {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let kind: u64 = |runtime|::record_list_get_u64(phase_list, phase_index, 16u64);
+                let name_span: |runtime|::TextSpan = |runtime|::TextSpan {
+                    offset: |runtime|::record_list_get_u64(phase_list, phase_index, 0u64),
+                    length: |runtime|::record_list_get_u64(phase_list, phase_index, 8u64)
+                };
+                let phase_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@phase_arena.storage.head.run);
+                let name_end: u64 = name_span.offset +| name_span.length;
+                let phase_name: @[u8] = match name_end <= phase_base.length && name_span.offset <= name_end {
+                    true -> @phase_base[name_span.offset..name_end],
+                    false -> @phase_base[0..0]
+                };
+                match kind == |runtime|::IMMEDIATE_ENTRY_FILE && |byte_buffers|::slice_equal(phase_name, "README.md") {
+                    true ->
+                        blocks? step_phases(
+                            half_index,
+                            half_root_path,
+                            path_arena,
+                            pipeline_span,
+                            phase_arena,
+                            phase_list,
+                            phase_index +| 1u64,
+                            move violations
+                        ),
+                    false ->
+                        match phase_declared_in_half(half_index, phase_name) {
+                            false ->
+                                match |dependencies|::violations_push_joined4(
+                                        move violations,
+                                        half_root_path,
+                                        "/pipeline/",
+                                        phase_name,
+                                        ": undeclared pipeline phase directory (see compiler_pipeline_architecture.md)"
+                                    ) {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                        |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                    |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                        blocks? step_phases(
+                                            half_index,
+                                            half_root_path,
+                                            path_arena,
+                                            pipeline_span,
+                                            phase_arena,
+                                            phase_list,
+                                            phase_index +| 1u64,
+                                            move updated_list
+                                        )
+                                },
+                            true ->
+                                match kind == |runtime|::IMMEDIATE_ENTRY_DIR {
+                                    false ->
+                                        match |dependencies|::violations_push_joined4(
+                                                move violations,
+                                                half_root_path,
+                                                "/pipeline/",
+                                                phase_name,
+                                                ": expected a phase directory or README.md"
+                                            ) {
+                                            |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                                |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                            |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                                blocks? step_phases(
+                                                    half_index,
+                                                    half_root_path,
+                                                    path_arena,
+                                                    pipeline_span,
+                                                    phase_arena,
+                                                    phase_list,
+                                                    phase_index +| 1u64,
+                                                    move updated_list
+                                                )
+                                        },
+                                    true ->
+                                        blocks? inspect_phase_stages(
+                                            half_index,
+                                            half_root_path,
+                                            path_arena,
+                                            pipeline_span,
+                                            phase_name,
+                                            phase_arena,
+                                            phase_list,
+                                            phase_index,
+                                            move violations
+                                        )
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine inspect_phase_stages(
+        half_index: u64,
+        half_root_path: @[u8],
+        path_arena: @|runtime|::TextArena,
+        pipeline_span: |runtime|::TextSpan,
+        phase_name: @[u8],
+        phase_arena: @|runtime|::TextArena,
+        phase_list: @|runtime|::RecordList,
+        phase_index: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        let path_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_arena.storage.head.run);
+        let pipeline_end: u64 = pipeline_span.offset +| pipeline_span.length;
+        let pipeline_directory: @[u8] = match pipeline_end <= path_base.length && pipeline_span.offset <= pipeline_end {
+            true -> @path_base[pipeline_span.offset..pipeline_end],
+            false -> @path_base[0..0]
+        };
+        transition |runtime|::arena_create(pipeline_directory.length +| phase_name.length +| 16u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+            |runtime|::TextArenaCreateOutcome::Ok { arena as phase_path_arena } ->
+                match |runtime|::arena_push_os_joined(move phase_path_arena, pipeline_directory, phase_name) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                        |runtime|::arena_release(move arena_on_error);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_two, span as phase_directory_span } -> {
+                        let stage_outcome: |runtime|::ImmediateEntriesOutcome = blocks? |runtime|::list_immediate_entries_arena_span(
+                            @arena_step_two,
+                            phase_directory_span
+                        );
+                        |runtime|::arena_release(move arena_step_two);
+                        match stage_outcome {
+                            |runtime|::ImmediateEntriesOutcome::OpenFailed ->
+                                match |dependencies|::violations_push_joined4(
+                                        move violations,
+                                        half_root_path,
+                                        "/pipeline/",
+                                        phase_name,
+                                        ": could not read directory"
+                                    ) {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                        |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                    |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                        blocks? step_phases(
+                                            half_index,
+                                            half_root_path,
+                                            path_arena,
+                                            pipeline_span,
+                                            phase_arena,
+                                            phase_list,
+                                            phase_index +| 1u64,
+                                            move updated_list
+                                        )
+                                },
+                            |runtime|::ImmediateEntriesOutcome::Failed { arena as failed_entries_arena, entries as failed_entries_list } -> {
+                                |runtime|::arena_release(move failed_entries_arena);
+                                |runtime|::record_list_release(move failed_entries_list);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                            },
+                            |runtime|::ImmediateEntriesOutcome::Ok { arena as stage_arena, entries as stage_list } ->
+                                match |runtime|::arena_flatten_in_place(move stage_arena) {
+                                    |runtime|::TextArenaCreateOutcome::Failed -> {
+                                        |runtime|::record_list_release(move stage_list);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                    },
+                                    |runtime|::TextArenaCreateOutcome::Ok { arena as flat_stage_arena } -> {
+                                        let after_stages: |dependencies|::ViolationListOutcome = step_stages(
+                                            half_index,
+                                            half_root_path,
+                                            phase_name,
+                                            @flat_stage_arena,
+                                            @stage_list,
+                                            0u64,
+                                            move violations
+                                        );
+                                        |runtime|::arena_release(move flat_stage_arena);
+                                        |runtime|::record_list_release(move stage_list);
+                                        match after_stages {
+                                            |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                                |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                            |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                                blocks? step_phases(
+                                                    half_index,
+                                                    half_root_path,
+                                                    path_arena,
+                                                    pipeline_span,
+                                                    phase_arena,
+                                                    phase_list,
+                                                    phase_index +| 1u64,
+                                                    move updated_list
+                                                )
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine step_stages(
+        half_index: u64,
+        half_root_path: @[u8],
+        phase_name: @[u8],
+        stage_arena: @|runtime|::TextArena,
+        stage_list: @|runtime|::RecordList,
+        stage_index: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition stage_index < stage_list.count {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let kind: u64 = |runtime|::record_list_get_u64(stage_list, stage_index, 16u64);
+                let name_span: |runtime|::TextSpan = |runtime|::TextSpan {
+                    offset: |runtime|::record_list_get_u64(stage_list, stage_index, 0u64),
+                    length: |runtime|::record_list_get_u64(stage_list, stage_index, 8u64)
+                };
+                let stage_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@stage_arena.storage.head.run);
+                let name_end: u64 = name_span.offset +| name_span.length;
+                let stage_name: @[u8] = match name_end <= stage_base.length && name_span.offset <= name_end {
+                    true -> @stage_base[name_span.offset..name_end],
+                    false -> @stage_base[0..0]
+                };
+                match kind == |runtime|::IMMEDIATE_ENTRY_FILE && |byte_buffers|::slice_equal(stage_name, "README.md") {
+                    true -> step_stages(half_index, half_root_path, phase_name, stage_arena, stage_list, stage_index +| 1u64, move violations),
+                    false ->
+                        match kind == |runtime|::IMMEDIATE_ENTRY_DIR && stage_declared_in_phase(half_index, phase_name, stage_name) {
+                            true -> step_stages(half_index, half_root_path, phase_name, stage_arena, stage_list, stage_index +| 1u64, move violations),
+                            false -> {
+                                let needed: u64 = half_root_path.length +| phase_name.length +| stage_name.length +| 160u64;
+                                match |runtime|::arena_create(needed) {
+                                    |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+                                    |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                                        match |runtime|::arena_push_joined3(move arena, half_root_path, "/pipeline/", phase_name) {
+                                            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                                                |runtime|::arena_release(move arena_on_error);
+                                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                            },
+                                            |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as span_one } -> {
+                                                let step_outcome: |dependencies|::ViolationListOutcome = join_arena_site_violation6(
+                                                    @arena_step_one,
+                                                    span_one,
+                                                    move violations,
+                                                    "/",
+                                                    stage_name,
+                                                    ": undeclared stage directory under phase `",
+                                                    phase_name,
+                                                    "` (see compiler_pipeline_architecture.md)"
+                                                );
+                                                |runtime|::arena_release(move arena_step_one);
+                                                match step_outcome {
+                                                    |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                                                        |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                                                    |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                                                        step_stages(
+                                                            half_index,
+                                                            half_root_path,
+                                                            phase_name,
+                                                            stage_arena,
+                                                            stage_list,
+                                                            stage_index +| 1u64,
+                                                            move updated_list
+                                                        )
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine push_arena_violation4(
+    arena: @|runtime|::TextArena,
+    first_span: |runtime|::TextSpan,
+    violations: |dependencies|::ViolationList,
+    second_part: @[u8],
+    third_part: @[u8],
+    fourth_part: @[u8]
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let end_one: u64 = first_span.offset +| first_span.length;
+    let prefix: @[u8] = match end_one <= arena_base.length && first_span.offset <= end_one {
+        true -> @arena_base[first_span.offset..end_one],
+        false -> @arena_base[0..0]
+    };
+    |dependencies|::violations_push_joined4(move violations, prefix, second_part, third_part, fourth_part)
+}
+
+machine push_arena_violation2(
+    arena: @|runtime|::TextArena,
+    first_span: |runtime|::TextSpan,
+    violations: |dependencies|::ViolationList,
+    second_part: @[u8]
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let end_one: u64 = first_span.offset +| first_span.length;
+    let prefix: @[u8] = match end_one <= arena_base.length && first_span.offset <= end_one {
+        true -> @arena_base[first_span.offset..end_one],
+        false -> @arena_base[0..0]
+    };
+    |dependencies|::violations_push_joined2(move violations, prefix, second_part)
+}
+
+machine join_arena_site_violation5_three(
+    arena: @|runtime|::TextArena,
+    first_span: |runtime|::TextSpan,
+    second_span: |runtime|::TextSpan,
+    third_span: |runtime|::TextSpan,
+    violations: |dependencies|::ViolationList,
+    middle: @[u8],
+    suffix: @[u8]
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let end_one: u64 = first_span.offset +| first_span.length;
+    let end_two: u64 = second_span.offset +| second_span.length;
+    let end_three: u64 = third_span.offset +| third_span.length;
+    let first_part: @[u8] = match end_one <= arena_base.length && first_span.offset <= end_one {
+        true -> @arena_base[first_span.offset..end_one],
+        false -> @arena_base[0..0]
+    };
+    let second_part: @[u8] = match end_two <= arena_base.length && second_span.offset <= end_two {
+        true -> @arena_base[second_span.offset..end_two],
+        false -> @arena_base[0..0]
+    };
+    let third_part: @[u8] = match end_three <= arena_base.length && third_span.offset <= end_three {
+        true -> @arena_base[third_span.offset..end_three],
+        false -> @arena_base[0..0]
+    };
+    join_site_violation5(move violations, first_part, second_part, middle, third_part, suffix)
+}
+
+machine join_arena_site_violation5_two(
+    arena: @|runtime|::TextArena,
+    first_span: |runtime|::TextSpan,
+    second_span: |runtime|::TextSpan,
+    violations: |dependencies|::ViolationList,
+    third_part: @[u8],
+    fourth_part: @[u8],
+    fifth_part: @[u8]
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let end_one: u64 = first_span.offset +| first_span.length;
+    let end_two: u64 = second_span.offset +| second_span.length;
+    let first_part: @[u8] = match end_one <= arena_base.length && first_span.offset <= end_one {
+        true -> @arena_base[first_span.offset..end_one],
+        false -> @arena_base[0..0]
+    };
+    let second_part: @[u8] = match end_two <= arena_base.length && second_span.offset <= end_two {
+        true -> @arena_base[second_span.offset..end_two],
+        false -> @arena_base[0..0]
+    };
+    join_site_violation5(move violations, first_part, second_part, third_part, fourth_part, fifth_part)
+}
+
+machine join_arena_site_violation6(
+    arena: @|runtime|::TextArena,
+    first_span: |runtime|::TextSpan,
+    violations: |dependencies|::ViolationList,
+    second_part: @[u8],
+    third_part: @[u8],
+    fourth_part: @[u8],
+    fifth_part: @[u8],
+    sixth_part: @[u8]
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let end_one: u64 = first_span.offset +| first_span.length;
+    let prefix: @[u8] = match end_one <= arena_base.length && first_span.offset <= end_one {
+        true -> @arena_base[first_span.offset..end_one],
+        false -> @arena_base[0..0]
+    };
+    join_site_violation6(move violations, prefix, second_part, third_part, fourth_part, fifth_part, sixth_part)
+}
+
+machine check_target_arena_span(
+    arena: @|runtime|::TextArena,
+    target_span: |runtime|::TextSpan,
+    file: @[u8],
+    site_kind: u64,
+    line: u64,
+    half_index: u64,
+    stage: i64,
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let target_end: u64 = target_span.offset +| target_span.length;
+    let target_slice: @[u8] = match target_end <= arena_base.length && target_span.offset <= target_end {
+        true -> @arena_base[target_span.offset..target_end],
+        false -> @arena_base[0..0]
+    };
+    check_target(file, site_kind, line, target_slice, half_index, stage, move violations)
+}
+
+machine arena_spans_equal(
+    arena: @|runtime|::TextArena,
+    span_left: |runtime|::TextSpan,
+    span_right: |runtime|::TextSpan
+) -> bool8
+    reaches none {
+    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let end_left: u64 = span_left.offset +| span_left.length;
+    let end_right: u64 = span_right.offset +| span_right.length;
+    let left_slice: @[u8] = match end_left <= arena_base.length && span_left.offset <= end_left {
+        true -> @arena_base[span_left.offset..end_left],
+        false -> @arena_base[0..0]
+    };
+    let right_slice: @[u8] = match end_right <= arena_base.length && span_right.offset <= end_right {
+        true -> @arena_base[span_right.offset..end_right],
+        false -> @arena_base[0..0]
+    };
+    |byte_buffers|::slice_equal(left_slice, right_slice)
+}
+
+public machine check(
+    root: @[u8],
+    graph: @|source_graph|::SourceGraph,
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    let violations_step_one_outcome: |dependencies|::ViolationListOutcome = blocks? check_retired_foundation_psi_files(root, move violations);
+    transition violations_step_one_outcome {
+        |dependencies|::ViolationListOutcome::Failed { list as failed_check_one_list } ->
+            |dependencies|::ViolationListOutcome::Failed { list: move failed_check_one_list },
+        |dependencies|::ViolationListOutcome::Ok { list as violations_step_one_list } -> {
+            let violations_step_two_outcome: |dependencies|::ViolationListOutcome = blocks? check_aligned_bucket_layout(root, move violations_step_one_list);
+            match violations_step_two_outcome {
+                |dependencies|::ViolationListOutcome::Failed { list as failed_check_two_list } ->
+                    |dependencies|::ViolationListOutcome::Failed { list: move failed_check_two_list },
+                |dependencies|::ViolationListOutcome::Ok { list as violations_step_two_list } -> {
+                    let violations_step_three_outcome: |dependencies|::ViolationListOutcome = check_all_typed_trees(
+                        graph,
+                        0u64,
+                        |source_graph|::source_graph_module_count(graph),
+                        move violations_step_two_list
+                    );
+                    match violations_step_three_outcome {
+                        |dependencies|::ViolationListOutcome::Failed { list as failed_check_three_list } ->
+                            |dependencies|::ViolationListOutcome::Failed { list: move failed_check_three_list },
+                        |dependencies|::ViolationListOutcome::Ok { list as violations_step_three_list } ->
+                            match blocks? check_half_layout(root, 0u64, move violations_step_three_list) {
+                                |dependencies|::ViolationListOutcome::Failed { list as failed_check_four_list } ->
+                                    |dependencies|::ViolationListOutcome::Failed { list: move failed_check_four_list },
+                                |dependencies|::ViolationListOutcome::Ok { list as violations_step_four_list } ->
+                                    match blocks? check_half_layout(root, 1u64, move violations_step_four_list) {
+                                        |dependencies|::ViolationListOutcome::Failed { list as failed_check_five_list } ->
+                                            |dependencies|::ViolationListOutcome::Failed { list: move failed_check_five_list },
+                                        |dependencies|::ViolationListOutcome::Ok { list as violations_step_five_list } ->
+                                            check_edges(graph, move violations_step_five_list)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_all_typed_trees(
+        graph: @|source_graph|::SourceGraph,
+        module_index: u64,
+        total: u64,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition module_index < total {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let file_end: u64 = file_span.offset +| file_span.length;
+                let file_slice: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+                    true -> @graph_base[file_span.offset..file_end],
+                    false -> @graph_base[0..0]
+                };
+                match check_typed_tree_package(file_slice, move violations) {
+                    |dependencies|::ViolationListOutcome::Failed { list as failed_list } ->
+                        |dependencies|::ViolationListOutcome::Failed { list: move failed_list },
+                    |dependencies|::ViolationListOutcome::Ok { list as updated_list } ->
+                        check_all_typed_trees(graph, module_index +| 1u64, total, move updated_list)
+                }
+            }
+        }
+    }
+}

@@ -63,8 +63,8 @@ scratch=$(mktemp -d)
 mkdir "$scratch/peer" "$scratch/customer"
 git archive ab9a33cc15b11f6adc06ae411bdc653e1123aa4b | tar -x -C "$scratch/peer"
 git archive b95769558667b7a88654cb42d6673d08811ca4c4 bootstrap/interpreted | tar -x -C "$scratch/customer"
-(cd "$scratch/peer" && mbx build --release -p xtask --target-dir target)
-export OMEGA_XTASK_BIN="$scratch/peer/target/release/xtask"
+omega build --build-dir "$scratch/xtask-build" tools/xtask/build.omg
+export OMEGA_XTASK_BIN="$scratch/xtask-build/omega-program"
 omega build --build-dir "$scratch/successor" "$scratch/peer/tests/bootstrap/independent/native/successor_test/cli/build.omg"
 "$scratch/successor/omega-program" --compile-epsilon --seconds 3600
 omega build --build-dir "$scratch/wide-output" tests/bootstrap/independent/epsilon/wide_output/cli/build.omg

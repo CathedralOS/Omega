@@ -203,10 +203,10 @@ The image and initial storage parameters share the record and have distinct
 identities. An inline carrier must match the field's wire kind and width.
 
 When a cached rules check names a missing directory after a rebase,
-compare the directory list in `tools/xtask/src/rules/bootstrap_subset.rs`
+compare the directory list in `tools/xtask/rules/bootstrap_subset.omg`
 with the reported path. The constructor moved and was later retired,
 leaving two different obsolete paths in older binaries. Run
-`mbx xtask check-rules` from the updated worker to refresh the checker
+`./target/release/xtask check-rules` from the updated worker to refresh the checker
 before investigating source files or restoring retired paths.
 
 ## Avoid duplicate interpreter runs

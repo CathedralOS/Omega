@@ -71,7 +71,7 @@ The [manifest](Cargo.toml) maps each test target to its source file. Grouped
 suites use a `main.rs` that lists their test modules.
 
 For repository samples with application entry points, run
-`mbx xtask sample-gate --filter samples/programs/basics/cli_mvp`. To inspect an
+`./target/release/xtask sample-gate --filter samples/programs/basics/cli_mvp`. To inspect an
 individual interpreted program, use `omega run --outputs <new-dir> app.omg`.
 The directory contains `termination.tsv`, guest stdout and stderr, and any
 requested private entry RAM.
@@ -359,7 +359,7 @@ with status 1. When supplied, `--max-psi-input-bytes` applies to each input file
 
 ### Process counters
 
-Run `mbx xtask bench stats --only source/foundation/arena/build.omg --runs 3`
+Run `./target/release/xtask bench stats --only source/foundation/arena/build.omg --runs 3`
 to print each build's `--stats` report, including stage timings and, on Linux
 with procfs, peak RSS and minor and major faults. Each run starts a new
 compiler process. Output goes under `build/bench-out/stats-<run>` by default.

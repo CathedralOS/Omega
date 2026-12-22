@@ -9,7 +9,7 @@ This folder holds only historical feature-qualification records still cited by
 sample or bootstrap READMEs, plus links to archived raw data.
 
 Raw run data does not belong in git: CSV, JSON, logs, per-fixture output, archives, patches and probe
-scripts stay out. `cargo xtask check-rules` (`tools/xtask/src/rules.rs`) rejects a pull request that
+scripts stay out. `./target/release/xtask check-rules` (`tools/xtask/rules/mod.omg`) rejects a pull request that
 adds a file here other than a `.md` file of at most 300 lines. Commit the summary, then link raw data by a pinned commit or
 record where it is kept, with its hashes, in the summary itself. A claim note is
 no place for it: notes are dropped when their claim ends.

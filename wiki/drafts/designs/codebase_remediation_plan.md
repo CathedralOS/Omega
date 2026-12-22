@@ -163,7 +163,7 @@ flowchart LR
 
 ### Exit Criteria
 - No `.omg` file in `source/` exceeds 3,000 lines.
-- `mbx xtask check-boundary` enforces the `NN_x-to-y` / `NN_x-to-x` DAG on
+- `./target/release/xtask check-boundary` enforces the `NN_x-to-y` / `NN_x-to-x` DAG on
   `source/`.
 - `Omega in [Omega in Rust]` and `Omega in [Omega in [Omega in Rust]]`
   scorecards are published with verified differential agreement.

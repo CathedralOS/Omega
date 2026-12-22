@@ -286,7 +286,7 @@ compiled literal checks. [Direct tests](../../../tests/bootstrap/interpreted/del
 Run on Linux x86-64 with Git, `xtask`, and `omega` on `PATH`. Use fresh output directories. From the repository root, prepare the snapshot with the earlier Gamma compiler, the snapshot with the revised Gamma classifier, and the later Epsilon lexer.
 
 ```sh
-export OMEGA_XTASK_BIN="$PWD/target/debug/xtask"
+export OMEGA_XTASK_BIN="$PWD/target/release/xtask"
 audit=$(mktemp -d)
 git worktree add --detach "$audit/early" 9063f0819b5
 git worktree add --detach "$audit/gamma" 43e334bc2b0

@@ -17,8 +17,8 @@ fixtures for retired selectors.
 `.github/workflows/branch-cleanup.yml` deletes stale branches; it runs only
 when started by hand (Actions, Branch cleanup, Run workflow) and by default
 only reports. Uncheck `dry_run` to delete. It exists because cloud agent
-sessions cannot delete refs. `mbx xtask branch-cleanup`
-(`tools/xtask/src/branch_cleanup.rs`) holds the rules: it
+sessions cannot delete refs. `./target/release/xtask branch-cleanup`
+(`tools/xtask/branch_cleanup.omg`) holds the rules: it
 keeps protected branches, branches with an open pull request and branches
 newer than `min_age_hours`, and deletes a branch whose merged or closed pull
 request still ends at its tip, or whose tip is already in main. Branches with
@@ -29,10 +29,10 @@ branch by category.
 ## LAN VM advisory and qualification runs
 
 No GitHub Actions workflow uses self-hosted runners. Advisory cross-revision
-complexity reports run via `mbx xtask vm complexity` or the pure-Omega
+complexity reports run via `./target/release/xtask vm complexity` or the pure-Omega
 [complexity runner](../complexity/README.md) (`tools/complexity/build.omg`),
 and Wasm/Psi differential qualification runs on the LAN VMs through
-`mbx xtask vm qualify` under `~/omega-agent/bin/vm-heavy`.
+`./target/release/xtask vm qualify` under `~/omega-agent/bin/vm-heavy`.
 
 ## Administration
 
