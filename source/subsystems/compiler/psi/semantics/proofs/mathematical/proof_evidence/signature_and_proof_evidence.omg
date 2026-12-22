@@ -5,6 +5,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
 // {signature.rs, proof_evidence/proof_evidence.rs, quotient/quotient.rs}` 1:1.
 
+use remap_memo.omg as rm;
 use typing/delta_congruence.omg as delta;
 use term/structural_equality.omg as seq_eq;
 use term/levels.omg as lv;
@@ -88,10 +89,28 @@ public machine check_signature(
     scratch_ctx: @mutable [u32],
     scratch_frames: @mutable [|tc|::JudgmentFrame],
     applications: @mutable [|delta|::Application],
-    visits: @mutable [|seq_eq|::PairVisit]
+    visits: @mutable [|seq_eq|::PairVisit],
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|tw|::RemapFrame],
+    remap_steps: u64
 ) -> SignatureCheckResult
     requires start_pos <= decls.length {
-    walk(terms, term_len, levels, level_len, decls, start_pos, budget, scratch_ctx, scratch_frames, applications, visits)
+    walk(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        start_pos,
+        budget,
+        scratch_ctx,
+        scratch_frames,
+        applications,
+        visits,
+        remap_slots,
+        remap_frames,
+        remap_steps
+    )
 
     machine walk(
         terms: @mutable [|tw|::TermNode],
@@ -104,7 +123,10 @@ public machine check_signature(
         scratch_ctx: @mutable [u32],
         scratch_frames: @mutable [|tc|::JudgmentFrame],
         applications: @mutable [|delta|::Application],
-        visits: @mutable [|seq_eq|::PairVisit]
+        visits: @mutable [|seq_eq|::PairVisit],
+        remap_slots: @mutable [|rm|::RemapSlot],
+        remap_frames: @mutable [|tw|::RemapFrame],
+        remap_steps: u64
     ) -> SignatureCheckResult
         requires pos <= decls.length
         terminates by decls.length - pos {
@@ -135,7 +157,10 @@ public machine check_signature(
                             scratch_ctx,
                             scratch_frames,
                             applications,
-                            visits
+                            visits,
+                            remap_slots,
+                            remap_frames,
+                            remap_steps
                         );
                         match inf.status != |tc|::TYPE_OK {
                             true ->
@@ -147,7 +172,16 @@ public machine check_signature(
                                     budget: inf.budget
                                 },
                             _ -> {
-                                let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(terms, inf.next_term_len, @decls[0..pos], inf.term, inf.budget);
+                                let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+                                    terms,
+                                    inf.next_term_len,
+                                    @decls[0..pos],
+                                    inf.term,
+                                    inf.budget,
+                                    remap_slots,
+                                    remap_frames,
+                                    remap_steps
+                                );
                                 match sr.status != |tc|::TYPE_OK {
                                     true ->
                                         SignatureCheckResult {
@@ -171,7 +205,10 @@ public machine check_signature(
                                                     scratch_ctx,
                                                     scratch_frames,
                                                     applications,
-                                                    visits
+                                                    visits,
+                                                    remap_slots,
+                                                    remap_frames,
+                                                    remap_steps
                                                 ),
                                             _ -> {
                                                 let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -187,7 +224,10 @@ public machine check_signature(
                                                     scratch_ctx,
                                                     scratch_frames,
                                                     applications,
-                                                    visits
+                                                    visits,
+                                                    remap_slots,
+                                                    remap_frames,
+                                                    remap_steps
                                                 );
                                                 match chk.status != |tc|::TYPE_OK {
                                                     true ->
@@ -210,7 +250,10 @@ public machine check_signature(
                                                             scratch_ctx,
                                                             scratch_frames,
                                                             applications,
-                                                            visits
+                                                            visits,
+                                                            remap_slots,
+                                                            remap_frames,
+                                                            remap_steps
                                                         )
                                                 }
                                             }
@@ -251,7 +294,10 @@ public machine verify_mathematical_proof_evidence(
     scratch_ctx: @mutable [u32],
     scratch_frames: @mutable [|tc|::JudgmentFrame],
     applications: @mutable [|delta|::Application],
-    visits: @mutable [|seq_eq|::PairVisit]
+    visits: @mutable [|seq_eq|::PairVisit],
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|tw|::RemapFrame],
+    remap_steps: u64
 ) -> ProofEvidenceVerificationResult
     requires ind_meta.length == decls.length {
     let hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(cache, nodes, decls, ind_meta);
@@ -266,7 +312,10 @@ public machine verify_mathematical_proof_evidence(
         scratch_ctx,
         scratch_frames,
         applications,
-        visits
+        visits,
+        remap_slots,
+        remap_frames,
+        remap_steps
     );
     let result: ProofEvidenceVerificationResult = match sig.status != PROOF_EVIDENCE_OK {
         true ->
@@ -294,7 +343,10 @@ public machine verify_mathematical_proof_evidence(
                 scratch_ctx,
                 scratch_frames,
                 applications,
-                visits
+                visits,
+                remap_slots,
+                remap_frames,
+                remap_steps
             )
     };
     match result.status == PROOF_EVIDENCE_OK {
@@ -323,7 +375,10 @@ public machine verify_mathematical_proof_evidence(
         scratch_ctx: @mutable [u32],
         scratch_frames: @mutable [|tc|::JudgmentFrame],
         applications: @mutable [|delta|::Application],
-        visits: @mutable [|seq_eq|::PairVisit]
+        visits: @mutable [|seq_eq|::PairVisit],
+        remap_slots: @mutable [|rm|::RemapSlot],
+        remap_frames: @mutable [|tw|::RemapFrame],
+        remap_steps: u64
     ) -> ProofEvidenceVerificationResult
         requires ctx_index <= ctx.length
         terminates by ctx.length - ctx_index {
@@ -342,7 +397,10 @@ public machine verify_mathematical_proof_evidence(
                     scratch_ctx,
                     scratch_frames,
                     applications,
-                    visits
+                    visits,
+                    remap_slots,
+                    remap_frames,
+                    remap_steps
                 );
                 match inf.status != |tc|::TYPE_OK {
                     true ->
@@ -355,7 +413,16 @@ public machine verify_mathematical_proof_evidence(
                             budget: inf.budget
                         },
                     _ -> {
-                        let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(terms, inf.next_term_len, decls, inf.term, inf.budget);
+                        let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+                            terms,
+                            inf.next_term_len,
+                            decls,
+                            inf.term,
+                            inf.budget,
+                            remap_slots,
+                            remap_frames,
+                            remap_steps
+                        );
                         match sr.status != |tc|::TYPE_OK {
                             true ->
                                 ProofEvidenceVerificationResult {
@@ -382,7 +449,10 @@ public machine verify_mathematical_proof_evidence(
                                     scratch_ctx,
                                     scratch_frames,
                                     applications,
-                                    visits
+                                    visits,
+                                    remap_slots,
+                                    remap_frames,
+                                    remap_steps
                                 )
                         }
                     }
@@ -403,7 +473,10 @@ public machine verify_mathematical_proof_evidence(
                     scratch_ctx,
                     scratch_frames,
                     applications,
-                    visits
+                    visits,
+                    remap_slots,
+                    remap_frames,
+                    remap_steps
                 );
                 match einf.status != |tc|::TYPE_OK {
                     true ->
@@ -416,7 +489,16 @@ public machine verify_mathematical_proof_evidence(
                             budget: einf.budget
                         },
                     _ -> {
-                        let esr: |tc|::SortCheckResult = |tc|::check_inferred_sort(terms, einf.next_term_len, decls, einf.term, einf.budget);
+                        let esr: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+                            terms,
+                            einf.next_term_len,
+                            decls,
+                            einf.term,
+                            einf.budget,
+                            remap_slots,
+                            remap_frames,
+                            remap_steps
+                        );
                         match esr.status != |tc|::TYPE_OK {
                             true ->
                                 ProofEvidenceVerificationResult {
@@ -441,7 +523,10 @@ public machine verify_mathematical_proof_evidence(
                                     scratch_ctx,
                                     scratch_frames,
                                     applications,
-                                    visits
+                                    visits,
+                                    remap_slots,
+                                    remap_frames,
+                                    remap_steps
                                 );
                                 ProofEvidenceVerificationResult {
                                     status: chk.status,
