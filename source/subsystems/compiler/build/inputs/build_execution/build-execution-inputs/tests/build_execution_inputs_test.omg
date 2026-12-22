@@ -2253,3 +2253,124 @@ public machine test_prelude_and_successor_unbounded_slices()
     );
     require_true(short_sel.units.status == |prelude|::PRELUDE_INCOMPLETE && !saved_flags[1u64] && saved_len == 70u64);
 }
+
+public machine test_retain_supplied_optional_catalog_materializes_and_fails_closed()
+    crashes? Trap {
+    mutable files: [|custody|::SourceFile; 40];
+    mutable pool: [u8; 393216];
+    mutable selection: |sources|::SourceSelection;
+    files[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[0].path = |custody|::TextSpan { start: 0, len: 9 };
+    files[0].source = |custody|::TextSpan { start: 9, len: 18 };
+    let entry: @[u8] = "build.omgmachine build() {}";
+    seed_bytes(@mutable pool[..], entry, 0);
+    |sources|::explicit(@mutable selection, 1);
+    |sources|::set(@mutable selection, 0, true);
+    let decision: |vocabulary|::BuildPreludeDecision = |vocabulary|::BuildPreludeDecision { inject: true, has_alias_for: true, alias_source_id: 0 };
+    mutable no_imports: |authored|::EntryImports;
+    mutable prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @no_imports,
+        decision,
+        0,
+        @mutable files[..],
+        1,
+        @mutable pool[..],
+        entry.length,
+        @mutable selection
+    );
+    require_true(prepared.units.status == |prelude|::PRELUDE_OK);
+    let page_id: u64 = prepared.file_count;
+    let base_imports: u64 = prepared.import_count;
+    let base_bytes: u64 = prepared.byte_count;
+    mutable page: |custody|::SourceFile;
+    page.source_id.index = page_id;
+    page.origin = |custody|::SOURCE_ORIGIN_USER;
+    page.resolution_stratum = |custody|::STRATUM_BASE;
+    page.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    page.has_package_identity = true;
+    page.package_identity.digest[0] = 23u8;
+    files[page_id] = page;
+    prepared.file_count = page_id + 1;
+    |sources|::explicit(@mutable selection, page_id + 1);
+    |sources|::set(@mutable selection, page_id, true);
+
+    // Positive twin: process_exit.omg (optional slot PRELUDE_UNIT_COUNT + 24)
+    // pulls in types/never.omg (PRELUDE_UNIT_COUNT + 28) transitively.
+    mutable requests: |authored|::EntryImports;
+    let exit_slot: u64 = |prelude|::PRELUDE_UNIT_COUNT + 24u64;
+    let never_slot: u64 = |prelude|::PRELUDE_UNIT_COUNT + 28u64;
+    requests.count = 1u64;
+    requests.edges[0u64] = |authored|::Occurrence {
+        importer: |authored|::Importer::Authored { source_id: page_id },
+        ordinal: 7u64,
+        target: |authored|::Target::Installed { slot: exit_slot }
+    };
+
+    // Negative twin: out-of-range catalog slot fails closed without mutating counts.
+    requests.edges[0u64].target = |authored|::Target::Installed { slot: |authored|::CATALOG_FILE_COUNT };
+    require_true(|prelude|::retain_supplied_core_with_catalog(page, @requests, @mutable files[..], @mutable pool[..], @mutable selection, @mutable prepared) == |prelude|::PRELUDE_INCOMPLETE);
+    require_true(prepared.file_count == page_id + 1 && prepared.byte_count == base_bytes && prepared.import_count == base_imports);
+
+    // Negative twin: product-scoped page is refused.
+    requests.edges[0u64].target = |authored|::Target::Installed { slot: exit_slot };
+    page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    require_true(|prelude|::retain_supplied_core_with_catalog(page, @requests, @mutable files[..], @mutable pool[..], @mutable selection, @mutable prepared) == |prelude|::PRELUDE_INVALID_SOURCE);
+    page.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+
+    // Positive materialize: appends process_exit.omg and never.omg and both edges.
+    require_true(|prelude|::retain_supplied_core_with_catalog(page, @requests, @mutable files[..], @mutable pool[..], @mutable selection, @mutable prepared) == |prelude|::PRELUDE_OK);
+    require_true(prepared.file_count == page_id + 3 && |sources|::length(@selection) == page_id + 3);
+    require_true(prepared.import_count == base_imports + 2);
+    require_true(files[page_id + 1].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[page_id + 1].dependency_scope == |provenance|::DEP_SCOPE_BUILD);
+    require_true(files[page_id + 2].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[page_id + 2].dependency_scope == |provenance|::DEP_SCOPE_BUILD);
+    require_true(|sources|::source_selection_includes(@selection, (page_id + 1) as u32));
+    require_true(|sources|::source_selection_includes(@selection, (page_id + 2) as u32));
+    require_true(|sources|::importer(prepared.imports[base_imports]) == page_id && |sources|::ordinal(prepared.imports[base_imports]) == 7u64
+        && |sources|::declaration(prepared.imports[base_imports]) == page_id + 1);
+    require_true(|sources|::importer(prepared.imports[base_imports + 1]) == page_id + 1 && |sources|::declaration(prepared.imports[base_imports + 1]) == page_id + 2);
+
+    // Negative twin: re-retaining the same ordinal is rejected as PRELUDE_DUPLICATE.
+    require_true(|prelude|::retain_supplied_core_with_catalog(page, @requests, @mutable files[..], @mutable pool[..], @mutable selection, @mutable prepared) == |prelude|::PRELUDE_DUPLICATE);
+    require_true(prepared.file_count == page_id + 3 && prepared.import_count == base_imports + 2);
+
+    // Positive reuse twin: another supplied page importing never_slot reuses page_id + 2.
+    let second_id: u64 = prepared.file_count;
+    mutable second_page: |custody|::SourceFile = page;
+    second_page.source_id.index = second_id;
+    files[second_id] = second_page;
+    prepared.file_count = second_id + 1;
+    |sources|::explicit(@mutable selection, second_id + 1);
+    |sources|::set(@mutable selection, second_id, true);
+    requests.edges[0u64] = |authored|::Occurrence {
+        importer: |authored|::Importer::Authored { source_id: second_id },
+        ordinal: 3u64,
+        target: |authored|::Target::Installed { slot: never_slot }
+    };
+    require_true(|prelude|::retain_supplied_core_with_catalog(
+        second_page,
+        @requests,
+        @mutable files[..],
+        @mutable pool[..],
+        @mutable selection,
+        @mutable prepared
+    ) == |prelude|::PRELUDE_OK);
+    require_true(prepared.file_count == second_id + 1 && prepared.import_count == base_imports + 3);
+    require_true(|sources|::importer(prepared.imports[base_imports + 2]) == second_id && |sources|::declaration(prepared.imports[base_imports + 2]) == page_id + 2);
+
+    machine seed_bytes(
+        pool: @mutable [u8],
+        src: @[u8],
+        index: u64
+    )
+        requires index <= src.length && src.length <= pool.length
+        terminates by src.length - index {
+        transition index < src.length {
+            true -> {
+                pool[index] = src[index];
+                seed_bytes(pool, src, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
