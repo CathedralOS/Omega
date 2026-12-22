@@ -3307,8 +3307,9 @@ pub(super) fn dce_and_copy_prop_with_policy(
             let can_transfer_work = can_transfer_to_term || has_transfer_host;
             let can_transfer_edges = can_transfer_edges_to_term || has_transfer_host;
             let mut transferred_provs: Vec<SelectedInstructionProvenance> = Vec::new();
-            let mut keep = Vec::with_capacity(orig_len);
-            for inst in std::mem::take(&mut block.instructions) {
+            // Most fixed-point visits keep every instruction. Move only the
+            // survivors after a deletion and preserve provenance in scan order.
+            block.instructions.retain_mut(|inst| {
                 let protected = protected_origin_insts.contains(inst.id.0)
                     || obligation_read_insts.contains(inst.id.0)
                     || inst
@@ -3332,8 +3333,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 // compares like `ScalarFloatCompareFlags` or `CompareI64*`) exist solely
                 // for their implicit or memory effects and must never be dropped by DCE.
                 if protected || !has_any_def || has_live_def {
-                    keep.push(inst);
-                    continue;
+                    return true;
                 }
                 let removable_action = match register_op_purity(&inst.kind) {
                     Some(true) => {
@@ -3367,7 +3367,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                     .contains_key(inst.operands[0].virtual_register.0))
                                 || is_folded_ext_load(inst.id)
                                 || cse_removable_loads.contains(inst.id.0)
-                                || view_desc_load_key(&inst).is_some()))
+                                || view_desc_load_key(inst).is_some()))
                             || (matches!(
                                 inst.kind,
                                 SelectedInstructionKind::Load32Indexed
@@ -3390,13 +3390,14 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         }
                     }
                 };
-                match removable_action {
-                    Some(true) => transferred_provs.push(inst.provenance),
-                    Some(false) => {}
-                    None => keep.push(inst),
+                let Some(transfer_provenance) = removable_action else {
+                    return true;
+                };
+                if transfer_provenance {
+                    transferred_provs.push(std::mem::take(&mut inst.provenance));
                 }
-            }
-            block.instructions = keep;
+                false
+            });
             if !transferred_provs.is_empty() {
                 let mut to_term = Vec::new();
                 let mut to_host = Vec::new();

@@ -1916,7 +1916,7 @@ impl<'a> BlockCtx<'a> {
     fn vreg_escapes_current_block(&self, block: &SelectedBlock, vreg: VirtualRegisterId) -> bool {
         if self
             .vreg_use_blocks
-            .get(&vreg)
+            .get(vreg.0)
             .is_some_and(|&use_block| use_block != self.current_block_idx)
         {
             return true;

@@ -167,6 +167,25 @@ fn is_checked_assembly_function(
         .is_some_and(|abi| abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some())
 }
 
+// The calling convention and deployment are invariant under body rewrites.
+// Block proofs are not. Only retain the two program-level decisions below.
+#[derive(Default)]
+struct PromotionFacts {
+    external_win64: bool,
+    late_x86_rewrites: bool,
+}
+
+fn has_feature_probe(function: &SelectedFunction) -> bool {
+    function.instructions().any(|instruction| {
+        matches!(
+            instruction.kind,
+            SelectedInstructionKind::RegisterAccess {
+                operation: selected_instructions::RegisterOperation::CpuFeatureProbe(_),
+            }
+        )
+    })
+}
+
 pub(crate) fn promote_and_simplify_with_contracts(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
@@ -192,27 +211,38 @@ pub(crate) fn promote_and_simplify_with_contracts(
         gpr64_class,
     );
     use selected_instruction_analyses::auto_vectorize::LoopIsa;
+    use target::X86TargetFeature;
+    use worker_budget::prelude::*;
+    let parallel = functions.len() > 1 && worker_budget::current_workers() > 1;
     let entries = FunctionMachineContext::entry_features(
         functions,
         contracts,
         &[
-            target::X86TargetFeature::Avx512vl,
-            target::X86TargetFeature::Avx512f,
-            target::X86TargetFeature::Avx512bw,
-            target::X86TargetFeature::Avx2,
+            X86TargetFeature::Avx512vl,
+            X86TargetFeature::Avx512f,
+            X86TargetFeature::Avx512bw,
+            X86TargetFeature::Avx2,
         ],
     );
     let contexts = || contracts.map(|program| MachineContexts::new(program, environment));
     let run = |machines: &mut Option<MachineContexts<'_>>,
                (index, function): (usize, &mut SelectedFunction)| {
-        if is_checked_assembly_function(contracts, function.machine) {
-            return Ok(());
-        }
+        let mut facts = PromotionFacts::default();
         let mut isa = LoopIsa::Unavailable;
         let admitted = if let (Some(program), Some(machines)) = (contracts, machines) {
             let Some(machine) = machines.for_function(function, entries[index]) else {
-                return Ok(());
+                facts.late_x86_rewrites = has_feature_probe(function);
+                return Ok(facts);
             };
+            facts.external_win64 = machine.is_external_win64();
+            if is_checked_assembly_function(contracts, function.machine) {
+                facts.late_x86_rewrites = has_feature_probe(function);
+                return Ok(facts);
+            }
+            let deployment = machine.deployment_x86_features();
+            facts.late_x86_rewrites = deployment.contains(X86TargetFeature::Avx512f)
+                || deployment.contains(X86TargetFeature::Avx2)
+                || deployment.contains(X86TargetFeature::Bmi2);
             if program.allows_auto_vectorization() {
                 isa = LoopIsa::for_target(program.profile(), machine.deployment_x86_features());
                 if slp::has_candidates(function) {
@@ -259,30 +289,56 @@ pub(crate) fn promote_and_simplify_with_contracts(
                 VectorizationError::MalformedLoop => StructuralRewriteError::custody(),
             })?;
         }
-        Ok(())
+        // A probe can establish caller or local facts even in a function
+        // that contains no candidate instruction of its own.
+        facts.late_x86_rewrites |= contracts.is_some() && has_feature_probe(function);
+        Ok(facts)
     };
-    if functions.len() > 1 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
+    let facts = if parallel {
         functions
             .par_iter_mut()
             .enumerate()
             .map_init(contexts, run)
-            .collect::<Result<Vec<()>, StructuralRewriteError>>()?;
+            .collect::<Result<Vec<_>, StructuralRewriteError>>()?
     } else {
         let mut machines = contexts();
         functions
             .iter_mut()
             .enumerate()
-            .try_for_each(|item| run(&mut machines, item))?;
-    }
+            .map(|item| run(&mut machines, item))
+            .collect::<Result<Vec<_>, StructuralRewriteError>>()?
+    };
     if let Some(contracts) = contracts
         && environment.target().architecture == target::Architecture::X86_64
+        && facts.iter().any(|function| function.late_x86_rewrites)
     {
-        zmm::promote(functions, contracts, environment, &keys)?;
+        let late_entries = FunctionMachineContext::entry_features(
+            functions,
+            Some(contracts),
+            &[
+                X86TargetFeature::Avx512f,
+                X86TargetFeature::Avx512bw,
+                X86TargetFeature::Avx2,
+                X86TargetFeature::Bmi2,
+            ],
+        );
+        zmm::promote_with_entries(functions, &late_entries, contracts, environment, &keys)?;
+        promote_avx_byte_loops_with_entries(
+            functions,
+            &late_entries,
+            Some(contracts),
+            environment,
+            &keys,
+        );
+        promote_bmi2_shifts_with_entries(
+            functions,
+            &late_entries,
+            Some(contracts),
+            environment,
+            &keys,
+        );
     }
-    promote_avx_byte_loops(functions, contracts, environment, &keys);
-    promote_bmi2_shifts(functions, contracts, environment, &keys);
-    insert_module_late_vzeroupper(functions, contracts, environment, &keys);
+    insert_module_late_vzeroupper(functions, &facts, contracts, environment, &keys);
     Ok(())
 }
 
@@ -290,23 +346,24 @@ pub(crate) fn promote_and_simplify_with_contracts(
 /// Compute call-site proofs before mutating the selected functions.
 fn for_each_proven_x86_block(
     functions: &mut [SelectedFunction],
+    entries: &[target::X86FeatureSet],
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     environment: &ValidatedTargetRegisterEnvironment,
     feature: target::X86TargetFeature,
-    mut promote: impl FnMut(&mut selected_instructions::SelectedBlock),
+    promote: impl Fn(&mut selected_instructions::SelectedBlock) + Sync,
 ) {
     let Some(contracts) = contracts else { return };
     if environment.target().architecture != target::Architecture::X86_64 {
         return;
     }
-    let entries = FunctionMachineContext::entry_features(functions, Some(contracts), &[feature]);
-    let mut machines = MachineContexts::new(contracts, environment);
-    for (function, entry) in functions.iter_mut().zip(entries) {
+    debug_assert_eq!(functions.len(), entries.len());
+    let run = |machines: &mut MachineContexts<'_>,
+               (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)| {
         if is_checked_assembly_function(Some(contracts), function.machine) {
-            continue;
+            return;
         }
         let Some(machine) = machines.for_feature(function, entry, feature) else {
-            continue;
+            return;
         };
         for index in 0..function.blocks.len() {
             if machine
@@ -316,6 +373,19 @@ fn for_each_proven_x86_block(
                 promote(&mut function.blocks[index]);
             }
         }
+    };
+    if functions.len() > 1 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        functions
+            .par_iter_mut()
+            .zip(entries.par_iter())
+            .map_init(|| MachineContexts::new(contracts, environment), run)
+            .for_each(|()| {});
+    } else {
+        let mut machines = MachineContexts::new(contracts, environment);
+        for item in functions.iter_mut().zip(entries.iter()) {
+            run(&mut machines, item);
+        }
     }
 }
 
@@ -323,8 +393,24 @@ fn for_each_proven_x86_block(
 /// `shlx`/`shrx`/`sarx` where BMI2 is proved.
 /// Runs after all scalar immediate/strength-reduction passes so constant-count
 /// shifts still fold to immediate shifts first.
+#[cfg(test)]
 fn promote_bmi2_shifts(
     functions: &mut [SelectedFunction],
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) {
+    let entries = FunctionMachineContext::entry_features(
+        functions,
+        contracts,
+        &[target::X86TargetFeature::Bmi2],
+    );
+    promote_bmi2_shifts_with_entries(functions, &entries, contracts, environment, keys);
+}
+
+fn promote_bmi2_shifts_with_entries(
+    functions: &mut [SelectedFunction],
+    entries: &[target::X86FeatureSet],
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
@@ -337,6 +423,7 @@ fn promote_bmi2_shifts(
     use selected_instructions::instructions::Bmi2ShiftDirection as Dir;
     for_each_proven_x86_block(
         functions,
+        entries,
         contracts,
         environment,
         target::X86TargetFeature::Bmi2,
@@ -411,8 +498,24 @@ fn promote_bmi2_shifts(
 /// (which is gated on `allows_opportunistic_vector_registers()` and
 /// `SelectedPackedVectorPromotion`), keeping `UefiX64`, interrupt handlers,
 /// and no-vector builds free of VEX instructions and YMM clobbers.
+#[cfg(test)]
 fn promote_avx_byte_loops(
     functions: &mut [SelectedFunction],
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) {
+    let entries = FunctionMachineContext::entry_features(
+        functions,
+        contracts,
+        &[target::X86TargetFeature::Avx2],
+    );
+    promote_avx_byte_loops_with_entries(functions, &entries, contracts, environment, keys);
+}
+
+fn promote_avx_byte_loops_with_entries(
+    functions: &mut [SelectedFunction],
+    entries: &[target::X86FeatureSet],
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
@@ -430,6 +533,7 @@ fn promote_avx_byte_loops(
     };
     for_each_proven_x86_block(
         functions,
+        entries,
         contracts,
         environment,
         target::X86TargetFeature::Avx2,
@@ -2402,19 +2506,21 @@ fn promote_function(
     let mut mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
     let mut mem_delete: InstSet = InstSet::new();
     let mut folded_ext_load_groups: Vec<FoldedExtLoadGroup> = Vec::new();
-    let mut forwarded_state: Vec<Option<SavedBlockCtxState>> = vec![None; n];
+    let mut forwarded_state: Vec<Option<SavedBlockCtxState>> = Vec::with_capacity(n);
+    forwarded_state.resize_with(n, || None);
 
-    let mut vreg_use_blocks: VregMap<usize> = VregMap::new();
+    let mut vreg_use_blocks: selected_instructions::scratch::StampMap<usize> =
+        selected_instructions::scratch::StampMap::with_capacity(function.virtual_registers.len());
     let mut any_use_vregs: VregSet = VregSet::new();
     let mut non_low8_use_vregs: VregSet = VregSet::new();
     let mut record_vreg_use = |vreg: VirtualRegisterId, b_idx: usize| {
         any_use_vregs.insert(vreg);
-        if let Some(&prev) = vreg_use_blocks.get(&vreg) {
-            if prev != b_idx {
-                vreg_use_blocks.insert(vreg, usize::MAX);
+        if let Some(prev) = vreg_use_blocks.get_mut(vreg.0) {
+            if *prev != b_idx {
+                *prev = usize::MAX;
             }
         } else {
-            vreg_use_blocks.insert(vreg, b_idx);
+            vreg_use_blocks.insert(vreg.0, b_idx);
         }
     };
     for (b_idx, block) in function.blocks.iter().enumerate() {
@@ -2634,7 +2740,6 @@ fn promote_function(
 
         if let Some(saved) = forwarded_state[block_idx].take() {
             ctx.restore_state(saved);
-            ctx.ext_store_info.clear();
         } else {
             for (vreg, &(def_b, slot, offset)) in slot_analysis.ptr_to_slot_global.iter() {
                 if def_b != block_idx && cfg.dom.dominates(def_b, block_idx) {
@@ -2663,20 +2768,17 @@ fn promote_function(
             }
         }
 
-        let mut block = function.blocks[block_idx].clone();
+        let block = &function.blocks[block_idx];
         let term_inst_pre = terminator_instruction(&block.terminator);
         let flags_live_at_term = touches_flags(&term_inst_pre.implicit_uses)
             || cfg
                 .succs(block_idx)
                 .iter()
                 .any(|&(_, succ_idx)| flags_live_on_entry[succ_idx]);
-        let mut out = ctx.promote_block_body(&block, flags_live_at_term)?;
+        let mut out = ctx.promote_block_body(block, flags_live_at_term)?;
 
         let target_slot = linear_forward_target[block_idx];
-        if target_slot != NO_INDEX {
-            forwarded_state[target_slot as usize] = Some(ctx.save_state());
-            ctx.pending_vec_writes.clear();
-        } else {
+        if target_slot == NO_INDEX {
             let mut epilogue: Vec<SelectedInstruction> = Vec::new();
             // 1. Resolve incoming `VECTOR128` BlockParameter arguments for every promoted successor,
             //    reusing per `(slot, offset)` so multi-edge terminators share one resolved value.
@@ -3012,11 +3114,12 @@ fn promote_function(
                         .ok_or_else(StructuralRewriteError::custody)?;
                         final_bindings.push((vp, arg_vreg, arg_sv));
                     }
-                    let succ_edge =
-                        selected_instructions::terminator_successors_mut(&mut block.terminator)
-                            .into_iter()
-                            .nth(edge_ord)
-                            .ok_or_else(StructuralRewriteError::custody)?;
+                    let succ_edge = selected_instructions::terminator_successors_mut(
+                        &mut function.blocks[block_idx].terminator,
+                    )
+                    .into_iter()
+                    .nth(edge_ord)
+                    .ok_or_else(StructuralRewriteError::custody)?;
                     for (vp, arg_vreg, arg_sv) in final_bindings {
                         debug_assert_eq!(succ_edge.bindings.len(), vp.parameter_index);
                         succ_edge.bindings.push(SelectedValueBinding {
@@ -3035,77 +3138,86 @@ fn promote_function(
             }
         }
 
-        let mut remapped_obligation_mem = InstSet::new();
-        for &orig in &obligation_mem_ids {
-            if let Some(targets) = ctx.mem_remap.get(&orig) {
-                for &(_, new_id) in targets {
-                    remapped_obligation_mem.insert(new_id);
-                }
-            }
-        }
-        let is_obligation_mem = |id: SelectedInstructionId| -> bool {
-            !obligation_mem_ids.is_empty()
-                && (obligation_mem_insts.contains(&id) || remapped_obligation_mem.contains(&id))
-        };
-        coalesce_external_stores(
-            &mut out,
-            |id| (!is_obligation_mem(id)).then(|| ctx.ext_store_info.get(&id).copied())?,
-            environment,
-            packed_keys,
-            vec128_class,
-            |slot| slot_analysis.non_escaping_slots.contains(&slot),
-            ctx.ptr_origin.iter().map(|(v, &orig)| (v, orig)),
-            |vreg| multi_def_vregs.contains(&vreg),
-            ctx.next_inst_id,
-            ctx.next_vreg_id,
-            ctx.added_vregs,
-            |deleted, old_last, coalesced_id| {
-                ctx.mem_delete.extend(deleted.iter().copied());
-                let mut updated_existing = false;
-                for targets in ctx.mem_remap.values_mut() {
-                    for (target_is_read, id) in targets.iter_mut() {
-                        if !*target_is_read && *id == old_last {
-                            *id = coalesced_id;
-                            updated_existing = true;
-                        }
+        // Both coalescers query remapped obligations. Avoid scanning the
+        // function's obligation list when neither can rewrite this block.
+        if !ctx.ext_store_info.is_empty()
+            || out.iter().any(|instruction| {
+                external_coalescing::packed_copy_destination(&instruction.kind).is_some()
+            })
+        {
+            let mut remapped_obligation_mem = InstSet::new();
+            for &orig in &obligation_mem_ids {
+                if let Some(targets) = ctx.mem_remap.get(&orig) {
+                    for &(_, new_id) in targets {
+                        remapped_obligation_mem.insert(new_id);
                     }
                 }
-                if !updated_existing {
-                    ctx.mem_remap
-                        .entry(old_last)
-                        .or_default()
-                        .push((false, coalesced_id));
-                }
-            },
-        )?;
-        block.instructions = out;
-        function.blocks[block_idx].terminator = block.terminator.clone();
-        coalesce_packed_dest_copies(
-            &mut block.instructions,
-            block_idx,
-            &function.blocks,
-            |vreg| multi_def_vregs.contains(&vreg),
-            is_obligation_mem,
-            |old_id, packed_id, rewrite_chain| {
-                if rewrite_chain {
+            }
+            let is_obligation_mem = |id: SelectedInstructionId| -> bool {
+                !obligation_mem_ids.is_empty()
+                    && (obligation_mem_insts.contains(&id) || remapped_obligation_mem.contains(&id))
+            };
+            coalesce_external_stores(
+                &mut out,
+                |id| (!is_obligation_mem(id)).then(|| ctx.ext_store_info.get(&id).copied())?,
+                environment,
+                packed_keys,
+                vec128_class,
+                |slot| slot_analysis.non_escaping_slots.contains(&slot),
+                ctx.ptr_origin.iter().map(|(v, &orig)| (v, orig)),
+                |vreg| multi_def_vregs.contains(&vreg),
+                ctx.next_inst_id,
+                ctx.next_vreg_id,
+                ctx.added_vregs,
+                |deleted, old_last, coalesced_id| {
+                    ctx.mem_delete.extend(deleted.iter().copied());
+                    let mut updated_existing = false;
                     for targets in ctx.mem_remap.values_mut() {
-                        for (is_read, target_id) in targets.iter_mut() {
-                            if !*is_read && *target_id == old_id {
-                                *target_id = packed_id;
+                        for (target_is_read, id) in targets.iter_mut() {
+                            if !*target_is_read && *id == old_last {
+                                *id = coalesced_id;
+                                updated_existing = true;
                             }
                         }
                     }
-                }
-                ctx.mem_remap
-                    .entry(old_id)
-                    .or_default()
-                    .push((false, packed_id));
-            },
-            |old_id| {
-                ctx.mem_delete.insert(old_id);
-            },
-        );
-        function.blocks[block_idx] = block;
+                    if !updated_existing {
+                        ctx.mem_remap
+                            .entry(old_last)
+                            .or_default()
+                            .push((false, coalesced_id));
+                    }
+                },
+            )?;
+            coalesce_packed_dest_copies(
+                &mut out,
+                block_idx,
+                &function.blocks,
+                |vreg| multi_def_vregs.contains(&vreg),
+                is_obligation_mem,
+                |old_id, packed_id, rewrite_chain| {
+                    if rewrite_chain {
+                        for targets in ctx.mem_remap.values_mut() {
+                            for (is_read, target_id) in targets.iter_mut() {
+                                if !*is_read && *target_id == old_id {
+                                    *target_id = packed_id;
+                                }
+                            }
+                        }
+                    }
+                    ctx.mem_remap
+                        .entry(old_id)
+                        .or_default()
+                        .push((false, packed_id));
+                },
+                |old_id| {
+                    ctx.mem_delete.insert(old_id);
+                },
+            );
+        }
+        if target_slot != NO_INDEX {
+            forwarded_state[target_slot as usize] = Some(ctx.into_forwarded_state());
+        }
+        function.blocks[block_idx].instructions = out;
     }
 
     function.virtual_registers.extend(new_vregs);
@@ -4347,6 +4459,7 @@ pub(crate) fn verify_path_sensitive_vzeroupper(
 
 fn insert_module_late_vzeroupper(
     functions: &mut [SelectedFunction],
+    facts: &[PromotionFacts],
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
@@ -4377,22 +4490,22 @@ fn insert_module_late_vzeroupper(
     // 1. Check first whether any function directly dirties upper YMM halves
     //    (via a VECTOR256 vreg or bulk vector byte op) before building any
     //    call graph or machine lookup index.
-    let mut may_dirty_ymm = vec![false; n];
-    let mut any_dirty_ymm = false;
-    for (i, func) in functions.iter().enumerate() {
-        let dirty = func
+    let directly_dirty = |function: &SelectedFunction| {
+        function
             .virtual_registers
             .iter()
-            .any(|vr| vr.class == vec256_class)
-            || func
+            .any(|register| register.class == vec256_class)
+            || function
                 .instructions()
-                .any(|inst| wide_vector_operation(inst.kind));
-        if dirty {
-            may_dirty_ymm[i] = true;
-            any_dirty_ymm = true;
-        }
-    }
-    if !any_dirty_ymm {
+                .any(|instruction| wide_vector_operation(instruction.kind))
+    };
+    let mut may_dirty_ymm: Vec<bool> = if n > 1 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        functions.par_iter().map(directly_dirty).collect()
+    } else {
+        functions.iter().map(directly_dirty).collect()
+    };
+    if !may_dirty_ymm.contains(&true) {
         return;
     }
 
@@ -4467,16 +4580,7 @@ fn insert_module_late_vzeroupper(
     //    entries, and any function tail-called from them). When `contracts` or its
     //    execution roots are absent (standalone unit tests), assume all functions
     //    may return to foreign code.
-    let mut machines = contracts.map(|program| MachineContexts::new(program, environment));
-    let external_win64: Vec<_> = functions
-        .iter()
-        .map(|function| {
-            machines
-                .as_mut()
-                .and_then(|machines| machines.for_function(function, target::X86FeatureSet::EMPTY))
-                .is_some_and(|machine| machine.is_external_win64())
-        })
-        .collect();
+    debug_assert_eq!(functions.len(), facts.len());
     let mut returns_to_foreign = vec![false; n];
     if let Some(contracts) = contracts
         && let Some(execution) = contracts.execution()
@@ -4493,7 +4597,7 @@ fn insert_module_late_vzeroupper(
             let is_asm_entry = contracts.function_abi(func.machine).is_some_and(|abi| {
                 abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
             });
-            let win64_entry = external_win64[i];
+            let win64_entry = facts[i].external_win64;
             if is_root || is_asm_entry || win64_entry {
                 returns_to_foreign[i] = true;
             }
@@ -4562,7 +4666,7 @@ fn insert_module_late_vzeroupper(
             // A Win64 caller of a private machine saves XMM6..15 even
             // when its own body has no vector values. Without an AVX entry
             // proof those prologue stores are legacy SSE instructions.
-            let saves_xmm_for_call = external_win64[i]
+            let saves_xmm_for_call = facts[i].external_win64
                 && functions[i].calls.iter().any(|site| {
                     site.call.call_plan.policy == calling_conventions::CallingPolicy::SystemVAMD64
                 });
@@ -4638,11 +4742,13 @@ fn insert_module_late_vzeroupper(
         }
         false
     };
-    for (i, function) in functions.iter_mut().enumerate() {
-        if !may_dirty_ymm[i] && !may_enter_dirty[i] {
-            continue;
+    // All interprocedural facts are frozen. Each worker mutates only
+    // its own function, including any edge splits and renumbering.
+    let emit = |(index, function): (usize, &mut SelectedFunction)| {
+        if !may_dirty_ymm[index] && !may_enter_dirty[index] {
+            return;
         }
-        let entry_state = if may_enter_dirty[i] {
+        let entry_state = if may_enter_dirty[index] {
             UpperYmmState::Dirty
         } else {
             UpperYmmState::Clean
@@ -4654,7 +4760,7 @@ fn insert_module_late_vzeroupper(
             vzeroupper_key,
             vzeroupper_row,
             keys.jump,
-            emit_before_return[i],
+            emit_before_return[index],
             &direct_callee_dirty,
             &call_needs_vzeroupper,
         ) {
@@ -4665,7 +4771,7 @@ fn insert_module_late_vzeroupper(
                 function,
                 entry_state,
                 vec256_class,
-                emit_before_return[i],
+                emit_before_return[index],
                 &direct_callee_dirty,
                 &call_needs_vzeroupper,
             ),
@@ -4673,6 +4779,12 @@ fn insert_module_late_vzeroupper(
             "path-sensitive VZeroUpper invariant violated in function {:?}",
             function.machine
         );
+    };
+    if n > 1 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        functions.par_iter_mut().enumerate().for_each(emit);
+    } else {
+        functions.iter_mut().enumerate().for_each(emit);
     }
 }
 
@@ -5903,7 +6015,13 @@ mod cfg_analysis_tests {
             SelectedInstructionKind::PackedLoadInteger512 { lane_bytes: 1 },
             keys.packed_load_512.unwrap(),
         );
-        insert_module_late_vzeroupper(std::slice::from_mut(&mut zmm_merge), None, &env, &keys);
+        insert_module_late_vzeroupper(
+            std::slice::from_mut(&mut zmm_merge),
+            &[PromotionFacts::default()],
+            None,
+            &env,
+            &keys,
+        );
         assert_eq!(
             zmm_merge.blocks[1].instructions.last().unwrap().kind,
             SelectedInstructionKind::VZeroUpper

@@ -183,3 +183,80 @@ mod slp_tests;
 mod vec256_and_scalar_float;
 mod x86_forms;
 mod zmm;
+
+#[test]
+fn encoded_scalar_and_late_vzeroupper_are_deterministic_across_worker_counts() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let row = environment.constraint(keys.materialize_i64).unwrap();
+    let class = row.operands[0].class;
+    let mut functions = Vec::new();
+    for index in 1..=32 {
+        let mut registers = Vec::new();
+        let mut rows = Vec::new();
+        for position in 0..64 {
+            let id = SelectedInstructionId(position);
+            let register = VirtualRegisterId(position);
+            registers.push(make_vreg(register, class, id, 0));
+            rows.push(SelectedInstruction {
+                id,
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(u128::from(position)),
+                },
+                constraint: row.key,
+                operands: vec![op_from(row, 0, register)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        }
+        let mut function = base_function(
+            Vec::new(),
+            registers,
+            rows,
+            SelectedInstructionId(64),
+            keys.return_unit,
+        );
+        function.machine = MachineId::new(index).unwrap();
+        functions.push(function);
+    }
+    functions[0].blocks[0].instructions[0].kind = SelectedInstructionKind::StoreEncodedScalar;
+    functions[1].blocks[0].instructions[0].kind = SelectedInstructionKind::VectorZeroBytes;
+    let contracts = native_contracts(environment.target(), functions[0].machine);
+    let run_with_workers = |workers| {
+        let mut copy = functions.clone();
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                encoded_scalar_specialization::specialize_encoded_scalar_codecs(
+                    &mut copy,
+                    Some(&contracts),
+                    &environment,
+                    &keys,
+                    class,
+                );
+                let facts: Vec<PromotionFacts> =
+                    (0..copy.len()).map(|_| PromotionFacts::default()).collect();
+                insert_module_late_vzeroupper(
+                    &mut copy,
+                    &facts,
+                    Some(&contracts),
+                    &environment,
+                    &keys,
+                );
+            });
+        copy
+    };
+    let serial = run_with_workers(1);
+    let parallel = run_with_workers(16);
+    assert!(
+        serial[1].blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| inst.kind == SelectedInstructionKind::VZeroUpper)
+    );
+    assert_eq!(serial, parallel);
+}

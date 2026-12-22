@@ -909,15 +909,50 @@ fn late_vzeroupper_preserves_normalized_foreign_call_floating_control_envelope_a
             ownership: Vec::new(),
         });
 
-    let contracts = native_contracts(env.target(), function.machine).with_x86_deployment_features(
-        target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx2),
+    // Exercise the same foreign boundary in a mixed module. The clean
+    // sibling must never inherit another function's dirty upper lanes.
+    let mut clean = base_function(
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        SelectedInstructionId(0),
+        keys.return_unit,
     );
-    promote_and_simplify_with_contracts(
-        std::slice::from_mut(&mut function),
-        &env,
-        Some(&contracts),
-    )
-    .unwrap();
+    clean.machine = MachineId::new(2).unwrap();
+    let contracts = crate::machine_fixture::program_contracts(
+        env.target(),
+        function.machine,
+        vec![function.machine, clean.machine],
+        CallingPolicy::native_for_target(env.target()),
+    );
+    let input = [clean, function];
+    let mut scalar = input.clone();
+    promote_and_simplify_with_contracts(&mut scalar, &env, Some(&contracts)).unwrap();
+    assert!(
+        scalar[1]
+            .instructions()
+            .any(|row| row.kind == SelectedInstructionKind::ZeroBytes)
+    );
+    assert!(scalar.iter().all(|body| {
+        body.instructions()
+            .all(|row| row.kind != SelectedInstructionKind::VZeroUpper)
+    }));
+
+    let contracts = contracts.with_x86_deployment_features(target::X86FeatureSet::from_feature(
+        target::X86TargetFeature::Avx2,
+    ));
+    let promote = |workers| {
+        let mut functions = input.clone();
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| promote_and_simplify_with_contracts(&mut functions, &env, Some(&contracts)))
+            .unwrap();
+        functions
+    };
+    let serial = promote(1);
+    assert_eq!(serial, promote(16));
+    let [clean, function] = serial;
+    assert!(clean.instructions().next().is_none());
 
     let kinds: Vec<_> = function.blocks[0]
         .instructions
