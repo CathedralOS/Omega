@@ -494,7 +494,7 @@ machine emit_place(
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && inst.imm_u64 != 0 && is_fixed_byte_window_recast(typed, program, slot) -> state,
         (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && inst.imm_u64 != 0 && |views|::shared_bytes(@typed.pool, inst.type_id) && b > 0 && b <= slot && program.insts[b - 1].op == |lowered_ir|::OP_CONST_UINT && program.insts[b - 1].imm_u64 == 0 && verdict.index_minimum_length[slot] == 0) || (inst.op == |lowered_ir|::OP_COLLECTION_LENGTH && a > 0 && a <= slot && workspace.value_places[a - 1].prefix != 0) ->
             |view_reads|::emit_byte_prefix(typed, verdict, program, slot, state, workspace),
-        inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && (b != 0 || inst.imm_u64 != 0)) || (inst.op == |lowered_ir|::OP_INDEX_READ && (|projection|::nominal(@typed.pool, inst.type_id) || |views|::shared_bytes(@typed.pool, inst.type_id))) ->
+        inst.op == |lowered_ir|::OP_BYTE_PREDICATE || inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && (b != 0 || inst.imm_u64 != 0)) || (inst.op == |lowered_ir|::OP_INDEX_READ && (|projection|::nominal(@typed.pool, inst.type_id) || |views|::shared_bytes(@typed.pool, inst.type_id))) ->
             |view_reads|::emit_element_view(typed, verdict, program, slot, state, workspace, slot, @empty),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
             transition |collection_views|::establish(

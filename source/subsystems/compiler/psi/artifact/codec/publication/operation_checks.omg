@@ -680,6 +680,11 @@ machine validate_one_struct_op(
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64
                                         && sop.id_d != 0u64 && cb == 1u64 && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path)
                                         && |operand_paths|::materialize_struct_arg(input, fb, @mutable sarg),
+                                sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_PREDICATE ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(op.result.scalar_type, |scalar|::boolean_type())
+                                        && |sop_enc|::byte_predicate_tag(sop.id_a) != 0 && sop.id_b != 0 && sop.id_c == 0 && sop.id_d == 0 && ca == 1
+                                        && cb == 0 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
+                                        && measured_source(input, first_op, preceding, sop, |sop_enc|::OP_BYTE_SEQUENCE_LENGTH),
                                 sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_READ ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(
                                         op.result.scalar_type,

@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/block_state.omg;
 use production/publication/value_bindings.omg;
@@ -217,8 +218,7 @@ machine emit_measured_read(
         !|measured_index|::prove_element(@mutable workspace.input, state.machine_id, index, obligation, length, minimum, fact, guarded_length) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
-            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar };
-            workspace.input.struct_ops[item] = |canonical_publish|::PublishedStructOp {
+            let op: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
                 op_tag: match {
                     byte -> |structural|::OP_BYTE_SEQUENCE_READ,
                     path.count == 0 -> |stores|::OP_ELEMENT_VIEW_READ,
@@ -234,6 +234,58 @@ machine emit_measured_read(
                 id_c: obligation,
                 ..
             };
+            mutable next: |block_state|::MachineBlockState = state;
+            next.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
+            emit_measured_scalar(slot, scalar, op, next, workspace)
+        }
+    }
+}
+
+// A whole-view predicate reuses the length operand. It consumes no index
+// and creates no element access obligation.
+machine emit_measured_predicate(
+    slot: u64,
+    argument: u64,
+    length: u64,
+    predicate: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    transition {
+        predicate >= |predicates|::PRED_COUNT || argument >= workspace.input.struct_args.length ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            let op: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+                op_tag: |structural|::OP_BYTE_SEQUENCE_PREDICATE,
+                result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                first_a: argument as u32,
+                count_a: 1,
+                id_a: |predicates|::pred_mask_bit(predicate as u8) as u64,
+                id_b: length,
+                ..
+            };
+            emit_measured_scalar(slot, |scalar_body|::boolean_type(), op, state, workspace)
+        }
+    }
+}
+
+machine emit_measured_scalar(
+    slot: u64,
+    scalar: |scalar_body|::ScalarType,
+    op: |canonical_publish|::PublishedStructOp,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    let item: u64 = workspace.input.struct_op_count;
+    let target: u64 = workspace.input.op_count;
+    transition {
+        item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        _ -> {
+            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar };
+            workspace.input.struct_ops[item] = op;
             workspace.input.struct_op_count = item + 1;
             workspace.input.ops[target] = |scalar_body|::ScalarOperation {
                 id: state.next_op_id,
@@ -245,13 +297,11 @@ machine emit_measured_read(
             workspace.input.op_count = target + 1;
             workspace.val_remap[slot] = result.id;
             workspace.val_types[slot] = result.scalar_type;
-            mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+            |block_state|::block_state_with_op_and_value(
                 state,
                 |block_state|::increment_u64_clamped(state.next_op_id),
                 |block_state|::increment_u64_clamped(state.next_value_id)
-            );
-            next.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
-            next
+            )
         }
     }
 }
