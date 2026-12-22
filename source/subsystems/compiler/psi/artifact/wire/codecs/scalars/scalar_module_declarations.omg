@@ -720,7 +720,7 @@ public machine bind_program_graph(
             false,
         root == 0 && !selected_seals(@all, count, evidence, checked, 0) -> false,
         count > tables.machines.length || counts.callable_descriptor_count > tables.callable_descriptors.length -> false,
-        root != 0 && !select_closure(graph, root, evidence, checked, @tables.machines[..count], @tables.callable_descriptors[..counts.callable_descriptor_count]) ->
+        root != 0 && !select_closure(graph, root, evidence, checked, @tables.machines[..count], @tables.descriptor_edges[..], @tables.callable_descriptors[..counts.callable_descriptor_count]) ->
             false,
         counts.service_count > tables.services.length || counts.concrete_reach_count > tables.concrete_reach.length -> false,
         // Declaration validation resolved the root services. A reach ceiling
@@ -763,6 +763,7 @@ machine visit(
     graph: @ScalarGraph,
     index: u64,
     machines: @[|catalog|::MachineEntryRow],
+    edges: @[u64],
     descriptors: @[|ccat|::MachineDescriptorRow]
 ) -> bool8
     requires index <= selection.queue.length
@@ -782,8 +783,9 @@ machine visit(
                         (index == 0 && row.entry_requires) || row.decl.machine != slot + 1 || start > graph.call_count || size > graph.call_count - start ->
                             false,
                         !append_calls(selection, graph, start, size) -> false,
-                        slot >= machines.length || !append_selections(selection, @machines[slot].body.selected, descriptors, graph.count, 0) -> false,
-                        _ -> visit(selection, graph, index + 1, machines, descriptors)
+                        slot >= machines.length -> false,
+                        !append_selections(selection, @machines[slot].body.selected, edges, descriptors, graph.count, 0) -> false,
+                        _ -> visit(selection, graph, index + 1, machines, edges, descriptors)
                     }
                 }
             }
@@ -794,20 +796,25 @@ machine visit(
     // invoked. Its selection consumes no proof-call ordinal.
     machine append_selections(
         selection: @mutable Selection,
-        selected: @|machine_body|::DescriptorSet,
+        selected: @|machine_body|::DescriptorSpan,
+        edges: @[u64],
         descriptors: @[|ccat|::MachineDescriptorRow],
         count: u64,
         index: u64
     ) -> bool8
-        requires index <= selected.limit
-        terminates by selected.limit - index {
-        let word: u64 = index / 64;
+        requires index <= edges.length
+        terminates by edges.length - index {
         transition {
-            index >= selected.limit -> true,
-            index >= descriptors.length || word >= selected.words.length -> false,
-            (selected.words[word] & (1u64 << (index % 64))) != 0 && (descriptors[index].descriptor_id != index + 1 || !enqueue(selection, descriptors[index].machine_id, count)) ->
-                false,
-            _ -> append_selections(selection, selected, descriptors, count, index + 1)
+            selected.start > selected.end || selected.end > edges.length -> false,
+            index >= selected.end - selected.start -> true,
+            _ -> {
+                let id: u64 = edges[selected.start + index];
+                transition {
+                    id == 0 || id > descriptors.length -> false,
+                    descriptors[id - 1].descriptor_id != id || !enqueue(selection, descriptors[id - 1].machine_id, count) -> false,
+                    _ -> append_selections(selection, selected, edges, descriptors, count, index + 1)
+                }
+            }
         }
     }
 
@@ -877,12 +884,13 @@ public machine select_closure(
     evidence: @[|prefix|::IdentitySlot],
     checked: @[|seals|::GoalLink],
     machines: @[|catalog|::MachineEntryRow],
+    edges: @[u64],
     descriptors: @[|ccat|::MachineDescriptorRow]
 ) -> bool8 {
     mutable selection: Selection = Selection { .. };
     transition {
         graph.count > graph.rows.length || !enqueue(@mutable selection, root, graph.count) -> false,
-        !visit(@mutable selection, graph, 0, machines, descriptors) || !selected_seals(@selection, graph.count, evidence, checked, 0) -> false,
+        !visit(@mutable selection, graph, 0, machines, edges, descriptors) || !selected_seals(@selection, graph.count, evidence, checked, 0) -> false,
         _ -> {
             graph.has_entry_requirements = false;
             compact(graph, @selection, 0, 0, 0);

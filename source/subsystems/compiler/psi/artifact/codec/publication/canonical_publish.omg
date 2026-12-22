@@ -63,7 +63,7 @@ public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
 // The system Build lowers over 9,000 instructions across 54+ machines with
 // 1,033+ Build selections passing two scalar arguments each (> 2,048).
 // Reserve headroom for the full multi-platform system Build module.
-public const CANONICAL_MAX_OPS: u64 = 49152u64;
+public const CANONICAL_MAX_OPS: u64 = |catalog|::MAX_OPERATIONS;
 // Build manifests carry far fewer host call sites than Product instruction streams.
 public const BUILD_MAX_CALL_SITES: u64 = 16384u64;
 public const CANONICAL_MAX_ARGS: u64 = 1048576u64;
