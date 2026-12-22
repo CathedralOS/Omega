@@ -853,14 +853,32 @@ machine publish_requirement(
         requirement > rows.counts.length -> false,
         _ -> {
             let count: u64 = rows.counts[requirement - 1];
-            let base: u64 = (requirement - 1) * |ir|::MAX_SERVICE_REACH;
-            let first: u64 = input.boundary_service_id_count;
-            mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
             transition {
+                count == 0 -> true,
                 count > |ir|::MAX_SERVICE_REACH -> false,
-                !mark_services(@rows.symbols[base..base + |ir|::MAX_SERVICE_REACH], count, resolved, catalog, input, @mutable selected[..], 0) -> false,
-                !append_marked(@selected[..], @mutable input.boundary_service_ids[..], @mutable input.boundary_service_id_count, 0) -> false,
-                _ -> input.boundary_service_id_count -| first == count
+                _ -> {
+                    let base: u64 = (requirement - 1) * |ir|::MAX_SERVICE_REACH;
+                    let first: u64 = input.boundary_service_id_count;
+                    mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
+                    transition !mark_services(@rows.symbols[base..base + |ir|::MAX_SERVICE_REACH], count, resolved, catalog, input, @mutable selected[..], 0) {
+                        true -> false,
+                        false -> {
+                            let service_limit: u64 = match input.service_count <= selected.length {
+                                true -> input.service_count,
+                                false -> selected.length
+                            };
+                            transition !append_marked(
+                                    @selected[..service_limit],
+                                    @mutable input.boundary_service_ids[..],
+                                    @mutable input.boundary_service_id_count,
+                                    0
+                                ) {
+                                true -> false,
+                                false -> input.boundary_service_id_count -| first == count
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -917,15 +935,27 @@ machine publish_row(
 ) -> bool8
     requires slot < |ir|::MAX_LOWERED_MACHINES {
     let count: u64 = rows.counts[slot];
-    let base: u64 = slot * |ir|::MAX_SERVICE_REACH;
-    let first: u64 = input.machine_service_id_count;
-    mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
     transition {
         count == 0 -> true,
         count > |ir|::MAX_SERVICE_REACH -> false,
-        !mark_services(@rows.symbols[base..base + |ir|::MAX_SERVICE_REACH], count, resolved, catalog, input, @mutable selected[..], 0) -> false,
-        !append_services(@selected[..], root, input, 0) -> false,
-        _ -> input.machine_service_id_count -| first == count
+        _ -> {
+            let base: u64 = slot * |ir|::MAX_SERVICE_REACH;
+            let first: u64 = input.machine_service_id_count;
+            mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
+            transition !mark_services(@rows.symbols[base..base + |ir|::MAX_SERVICE_REACH], count, resolved, catalog, input, @mutable selected[..], 0) {
+                true -> false,
+                false -> {
+                    let service_limit: u64 = match input.service_count <= selected.length {
+                        true -> input.service_count,
+                        false -> selected.length
+                    };
+                    transition !append_services(@selected[..service_limit], root, input, 0) {
+                        true -> false,
+                        false -> input.machine_service_id_count -| first == count
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1041,7 +1071,11 @@ machine publish_parents(
                 !selected[slot] -> false,
                 _ -> {
                     selected[slot] = false;
-                    transition append_marked(@selected[..], @mutable input.service_parents[..], @mutable input.service_parent_count, 0) {
+                    let service_limit: u64 = match input.service_count <= selected.length {
+                        true -> input.service_count,
+                        false -> selected.length
+                    };
+                    transition append_marked(@selected[..service_limit], @mutable input.service_parents[..], @mutable input.service_parent_count, 0) {
                         false -> false,
                         true -> {
                             input.services[slot].first_parent = first;

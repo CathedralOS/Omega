@@ -175,6 +175,7 @@ public data CanonicalPsiPublishWorkspace {
     dirty_machine_count: u64;
     dirty_type_count: u64;
     dirty_join_place_count: u64;
+    block_byte_values_dirty: bool8;
 }
 
 public machine default_portable_publication_custody(
