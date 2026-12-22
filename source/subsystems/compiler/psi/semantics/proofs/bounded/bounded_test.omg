@@ -33,13 +33,26 @@ public machine test_classicality_and_admission_routes()
     // Foundation classifications across constructive, decidable, and trusted admission.
     require_true(|bd|::accepted_rule_foundation(|bd|::RULE_ASSUMPTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
     require_true(|bd|::accepted_rule_foundation(|bd|::RULE_STRUCTURAL_CASE_EXHAUSTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
+    require_true(|bd|::accepted_rule_foundation(|bd|::RULE_INT_MATH_REMAINDER_ZERO) == |bd|::FOUNDATION_CONSTRUCTIVE_DECIDABLE);
+    require_true(|bd|::accepted_rule_foundation(40u8) == |bd|::FOUNDATION_CLASSICAL);
     require_true(|bd|::accepted_rule_foundation(|bd|::RULE_PRIMITIVE) == |bd|::FOUNDATION_CONSTRUCTIVE_DECIDABLE);
     require_true(|bd|::accepted_rule_foundation(|bd|::RULE_INTEGER_AFFINE_BOUND) == |bd|::FOUNDATION_CONSTRUCTIVE_DECIDABLE);
     require_true(|bd|::accepted_rule_foundation(|bd|::RULE_SEMANTIC_AXIOM) == |bd|::FOUNDATION_TRUSTED_ADMISSION);
     require_true(!|bd|::accepted_rule_is_provisional(|bd|::RULE_INTEGER_AFFINE_BOUND));
+    require_true(!|bd|::accepted_rule_is_provisional(|bd|::RULE_INT_MATH_REMAINDER_ZERO));
     require_true(|bd|::accepted_rule_cites_semantic_axioms(|bd|::RULE_SEMANTIC_AXIOM));
     require_true(|bd|::accepted_rule_cites_semantic_axioms(|bd|::RULE_INTEGER_CAST_BOUND));
     require_true(!|bd|::accepted_rule_cites_semantic_axioms(|bd|::RULE_ASSUMPTION));
+    require_true(!|bd|::accepted_rule_cites_semantic_axioms(|bd|::RULE_INT_MATH_REMAINDER_ZERO));
+
+    // Proof system marker 12 has no compatibility ladder (rejects 11 and 13).
+    require_true(|bd|::PROOF_SYSTEM_MARKER_CURRENT == 12u16);
+    require_true(|bd|::proof_system_marker_is_current(12u16));
+    require_true(!|bd|::proof_system_marker_is_current(11u16));
+    require_true(!|bd|::proof_system_marker_is_current(13u16));
+
+    let math_rem_rules: [u8; 2] = [|bd|::RULE_ASSUMPTION, |bd|::RULE_INT_MATH_REMAINDER_ZERO];
+    require_true(|bd|::proof_evidence_worst_foundation(@math_rem_rules[..]) == |bd|::FOUNDATION_CONSTRUCTIVE_DECIDABLE);
 
     let rules: [u8; 3] = [
         |bd|::RULE_ASSUMPTION,

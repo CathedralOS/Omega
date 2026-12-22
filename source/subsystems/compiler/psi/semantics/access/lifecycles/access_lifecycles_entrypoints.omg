@@ -61,6 +61,26 @@ public machine validate_storage_qualifications(
     |rc|::validate_storage_qualifications(quals, descendants_len, granted, content)
 }
 
+public machine validate_storage_backing_qualification(
+    extracting: bool8,
+    backing_field_identity: u64,
+    has_region_field: bool8,
+    region_field_identity: u64,
+    granted: u32,
+    root_qualifications: @[u32],
+    projected_qualifications: @[|al|::StorageProjectedQualRow]
+) -> bool8 {
+    |al|::validate_storage_backing_qualification(
+        extracting,
+        backing_field_identity,
+        has_region_field,
+        region_field_identity,
+        granted,
+        root_qualifications,
+        projected_qualifications
+    )
+}
+
 public machine validate_result_contract_shape(
     op: u8,
     multiplicity_is_affine: bool8,
@@ -72,8 +92,7 @@ public machine validate_result_contract_shape(
     storage_access: u8,
     returned_empty_non_linear: bool8,
     projected_quals_empty: bool8,
-    failures_ok: bool8,
-    is_run_owner: bool8
+    failures_ok: bool8
 ) -> bool8 {
     |rc|::validate_result_contract_shape(
         op,
@@ -86,7 +105,6 @@ public machine validate_result_contract_shape(
         storage_access,
         returned_empty_non_linear,
         projected_quals_empty,
-        failures_ok,
-        is_run_owner
+        failures_ok
     )
 }

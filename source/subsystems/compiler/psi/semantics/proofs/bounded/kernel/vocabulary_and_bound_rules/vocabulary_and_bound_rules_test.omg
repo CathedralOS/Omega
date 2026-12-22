@@ -71,3 +71,18 @@ public machine test_correlated_ledger_boundaries()
     // Bound assumption index >= assumption_len -> UNKNOWN_ASSUMPTION.
     assert_true(|vbr|::check_correlated_ledger_boundaries(3u64, 3u64, 2u64, 2u64, true, 3u64, 5u64) == |vbr|::LEDGER_ERR_UNKNOWN_ASSUMPTION);
 }
+
+public machine test_math_remainder_zero_bound_rule_classification()
+    satisfies BoundedVocabularyAndBoundRulesTests::run
+    crashes? Trap {
+    assert_true(|vbr|::is_cited_integer_bound_rule(|vbr|::RULE_AFFINE_BOUND));
+    assert_true(|vbr|::is_cited_integer_bound_rule(|vbr|::RULE_MULTIPLE_REMAINDER));
+    // Negative twins: RULE_INT_MATH_REMAINDER_ZERO and unknown tags are excluded from cited-bound dispatch.
+    assert_true(!|vbr|::is_cited_integer_bound_rule(|vbr|::RULE_INT_MATH_REMAINDER_ZERO));
+    assert_true(!|vbr|::is_cited_integer_bound_rule(0u64));
+    assert_true(!|vbr|::is_cited_integer_bound_rule(99u64));
+
+    assert_true(|vbr|::classify_remainder_zero_rule(true, false) == |vbr|::RULE_INT_MATH_REMAINDER_ZERO);
+    assert_true(|vbr|::classify_remainder_zero_rule(false, true) == |vbr|::RULE_MULTIPLE_REMAINDER);
+    assert_true(|vbr|::classify_remainder_zero_rule(false, false) == 0u64);
+}

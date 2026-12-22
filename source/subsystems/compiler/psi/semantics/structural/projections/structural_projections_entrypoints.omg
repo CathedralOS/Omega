@@ -24,12 +24,30 @@ public machine proj_fixed_index_checks(
     |place|::fixed_index_checks(index, signed, width, extent)
 }
 
+public machine proj_canonical_primitive_read_type_from_fields(
+    container_is_record_or_case: bool8,
+    fields: @[|rfs|::ContractFieldDeclaration],
+    target_field_id: u64,
+    child_is_primitive_scalar: bool8,
+    child_scalar_type_id: u32
+) -> |place|::PrimitiveReadTypeResult {
+    |place|::canonical_primitive_read_type_from_fields(container_is_record_or_case, fields, target_field_id, child_is_primitive_scalar, child_scalar_type_id)
+}
+
 // 3. record_field_and_storage.omg
 public machine proj_byte_carrier_geometry_matches(
     field: |rfs|::ByteCarrierSpec,
     declared: |rfs|::ByteCarrierSpec
 ) -> bool8 {
     |rfs|::byte_carrier_geometry_matches(field, declared)
+}
+
+public machine proj_observed_contract_field_declaration(
+    container_is_record_or_case: bool8,
+    fields: @[|rfs|::ContractFieldDeclaration],
+    target_field_id: u64
+) -> |rfs|::ContractFieldLookup {
+    |rfs|::observed_contract_field_declaration(container_is_record_or_case, fields, target_field_id)
 }
 
 // 4. structural_window.omg

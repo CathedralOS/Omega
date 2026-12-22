@@ -297,3 +297,51 @@ public machine classify_call_argument_invalidation(
         }
     }
 }
+
+// Mirrors `terminal_flow/storage_and_writes.rs` (`9c5499220b`, `33530268d7`,
+// `5dac112bc0`, `3921e43d68`): sealed borrowed-view boundary executions skip
+// occupancy invalidation when their boundary write effect is `None`.
+public const FLOW_EXEC_OTHER: u8 = 0u8;
+public const FLOW_EXEC_ACCESS_VIEW: u8 = 1u8;
+public const FLOW_EXEC_OWNED_ACTIVATION: u8 = 2u8;
+public const FLOW_EXEC_CORE_RESIDENT: u8 = 3u8;
+public const FLOW_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 4u8;
+public const FLOW_EXEC_CORE_EACH: u8 = 5u8;
+
+public const ACT_OP_LEASE_GET: u8 = 10u8;
+public const ACT_OP_LEASE_GET_MUTABLE: u8 = 11u8;
+
+public const CORE_RESIDENT_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_BORROW_PINNED_MUT: u8 = 6u8;
+public const CORE_RESIDENT_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
+
+public const CORE_EACH_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
+
+public machine boundary_call_preserves_occupancy_without_invalidation(
+    execution_kind: u8,
+    sub_op: u8,
+    write_effect_is_none: bool8
+) -> bool8
+    reaches none {
+    match write_effect_is_none {
+        false -> false,
+        true ->
+            match execution_kind {
+                1u8 -> true,
+                2u8 -> sub_op == ACT_OP_LEASE_GET || sub_op == ACT_OP_LEASE_GET_MUTABLE,
+                3u8 ->
+                    sub_op == CORE_RESIDENT_BORROW_SHARED || sub_op == CORE_RESIDENT_BORROW_MUT || sub_op == CORE_RESIDENT_BORROW_PINNED_MUT || sub_op == CORE_RESIDENT_PINNED_AS_REF
+                        || sub_op == CORE_RESIDENT_BORROW_SLICE || sub_op == CORE_RESIDENT_BORROW_SLICE_MUT,
+                4u8 -> true,
+                5u8 ->
+                    sub_op == CORE_EACH_BORROW_ONE || sub_op == CORE_EACH_BORROW_ONE_MUT || sub_op == CORE_EACH_SPARSE_BORROW_ONE || sub_op == CORE_EACH_SPARSE_BORROW_ONE_MUT,
+                _ -> false
+            }
+    }
+}

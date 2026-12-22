@@ -36,3 +36,19 @@ public machine content_domain_natural_literal_valid(
     requires len <= bytes.length {
     |preservation|::natural_literal_valid(bytes, len)
 }
+
+public machine content_domain_validate_content_scalar_path(
+    steps: @[|preservation|::ContentPathStepField]
+) -> |preservation|::ContentScalarPathOutcome {
+    |preservation|::validate_content_scalar_path(steps)
+}
+
+public machine content_domain_validate_field_dependency_read(
+    root_place: u64,
+    subject_place: u64,
+    has_storage_path: bool8,
+    steps: @[|preservation|::ContentPathStepField],
+    expected_scalar_type_id: u32
+) -> bool8 {
+    |preservation|::validate_field_dependency_read(root_place, subject_place, has_storage_path, steps, expected_scalar_type_id)
+}

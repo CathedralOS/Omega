@@ -1584,3 +1584,85 @@ public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
         }
     }
 }
+
+public machine test_math_remainder_zero_denotation_and_tier()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap {
+    // Required theory tier for IntegerMathRemainderZero is Standard.
+    require_true(|fsts|::tier_eq(|bdc_ep|::bdc_math_remainder_zero_required_tier(), |fsts|::IntegerTheoryTier::Standard));
+
+    // Polynomial: base + idx * 16 (carrier 1 = address, carrier 2 = u64).
+    let coeffs_aligned: [i64; 2] = [1i64, 16i64];
+    let var_starts: [u32; 2] = [0u32, 1u32];
+    let var_counts: [u32; 2] = [1u32, 1u32];
+    let var_types: [u32; 2] = [1u32, 2u32];
+    let var_ids: [u32; 2] = [1u32, 2u32];
+
+    // 1. Positive: `base % 8 == 0` -> `(base + idx * 16) % 8 == 0` (exact divisor, left-zero orientation).
+    mutable known_8: |bmr|::KnownDivisible = |bmr|::known_divisible_new();
+    let rec_exact: |bmr|::DivisorRefinementPlan = |bmr|::known_divisible_record_refined(@mutable known_8, 1u32, 1u32, 8i64, 8i64, 10u32, 20u32);
+    require_true(rec_exact.ok && !rec_exact.needs_refinement && rec_exact.divisor_quotient == 1i64 && rec_exact.rem_zero_lemma == |bmr|::REM_ZERO_LEMMA_POS);
+    let plan_8: |bmr|::MathRemainderEvidencePlan = |bdc_ep|::bdc_plan_math_remainder_zero_evidence(
+        8i64,
+        false,
+        true,
+        @coeffs_aligned[..],
+        @var_starts[..],
+        @var_counts[..],
+        @var_types[..],
+        @var_ids[..],
+        @known_8
+    );
+    require_true(plan_8.ok && plan_8.rem_zero_lemma == |bmr|::REM_ZERO_LEMMA_POS && !plan_8.needs_divisor_cong_right && plan_8.needs_symmetry);
+
+    // 2. Positive: divisor refinement `base % 8 == 0` -> `(base + idx * 16) % -4 == 0` with premise-resolved divisor.
+    mutable known_neg4: |bmr|::KnownDivisible = |bmr|::known_divisible_new();
+    let rec_ref: |bmr|::DivisorRefinementPlan = |bmr|::known_divisible_record_refined(@mutable known_neg4, 1u32, 1u32, 8i64, -4i64, 10u32, 20u32);
+    require_true(rec_ref.ok && rec_ref.needs_refinement && rec_ref.divisor_quotient == -2i64 && rec_ref.rem_zero_lemma == |bmr|::REM_ZERO_LEMMA_NEG);
+    let plan_neg4: |bmr|::MathRemainderEvidencePlan = |bdc_ep|::bdc_plan_math_remainder_zero_evidence(
+        -4i64,
+        true,
+        false,
+        @coeffs_aligned[..],
+        @var_starts[..],
+        @var_counts[..],
+        @var_types[..],
+        @var_ids[..],
+        @known_neg4
+    );
+    require_true(plan_neg4.ok && plan_neg4.rem_zero_lemma == |bmr|::REM_ZERO_LEMMA_NEG && plan_neg4.needs_divisor_cong_right && !plan_neg4.needs_symmetry);
+
+    // 3. Negative twin: non-multiple `(base + 3) % 8 == 0` rejects.
+    let coeffs_unaligned: [i64; 2] = [1i64, 3i64];
+    let counts_unaligned: [u32; 2] = [1u32, 0u32];
+    let plan_bad: |bmr|::MathRemainderEvidencePlan = |bdc_ep|::bdc_plan_math_remainder_zero_evidence(
+        8i64,
+        false,
+        false,
+        @coeffs_unaligned[..],
+        @var_starts[..],
+        @counts_unaligned[..],
+        @var_types[..],
+        @var_ids[..],
+        @known_8
+    );
+    require_true(!plan_bad.ok && plan_bad.rem_zero_lemma == |bmr|::REM_ZERO_LEMMA_INVALID);
+
+    // 4. Negative twins: non-refining divisor (`6` -> `4`) and zero divisor fail closed.
+    require_true(!|bdc_ep|::bdc_plan_divisor_refinement(6i64, 4i64).ok);
+    require_true(!|bdc_ep|::bdc_plan_divisor_refinement(8i64, 0i64).ok);
+    require_true(!|bdc_ep|::bdc_plan_divisor_refinement(0i64, 8i64).ok);
+    require_true(!|bdc_ep|::bdc_plan_divisor_refinement(-9223372036854775807i64 - 1i64, -1i64).ok);
+    let plan_zero_mod: |bmr|::MathRemainderEvidencePlan = |bdc_ep|::bdc_plan_math_remainder_zero_evidence(
+        0i64,
+        false,
+        false,
+        @coeffs_aligned[..],
+        @var_starts[..],
+        @var_counts[..],
+        @var_types[..],
+        @var_ids[..],
+        @known_8
+    );
+    require_true(!plan_zero_mod.ok);
+}

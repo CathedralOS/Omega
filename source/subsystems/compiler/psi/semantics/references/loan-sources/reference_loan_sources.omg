@@ -497,3 +497,44 @@ public machine classify_contents_targets(
         }
     }
 }
+
+// Mirrors `loan_sources::provider_loan_access_indexed` (`9c5499220b`, `33530268d7`,
+// `5dac112bc0`, `3921e43d68`): classifies sealed borrow-view executions as access-view
+// provider loan sources (excluding retired `RunSlice`).
+public const LOAN_EXEC_OTHER: u8 = 0u8;
+public const LOAN_EXEC_ACCESS_VIEW: u8 = 1u8;
+public const LOAN_EXEC_OWNED_ACTIVATION: u8 = 2u8;
+public const LOAN_EXEC_CORE_RESIDENT: u8 = 3u8;
+public const LOAN_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 4u8;
+public const LOAN_EXEC_CORE_EACH: u8 = 5u8;
+
+public const ACT_LEASE_GET_MUTABLE: u8 = 11u8;
+
+public const CORE_RESIDENT_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
+
+public const CORE_EACH_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
+
+public machine provider_loan_access_is_access_view(
+    execution_kind: u8,
+    sub_op: u8
+) -> bool8
+    reaches none {
+    match execution_kind {
+        1u8 -> true,
+        2u8 -> sub_op == ACT_LEASE_GET_MUTABLE,
+        3u8 ->
+            sub_op == CORE_RESIDENT_BORROW_SHARED || sub_op == CORE_RESIDENT_BORROW_MUT || sub_op == CORE_RESIDENT_PINNED_AS_REF || sub_op == CORE_RESIDENT_BORROW_SLICE
+                || sub_op == CORE_RESIDENT_BORROW_SLICE_MUT,
+        4u8 -> true,
+        5u8 ->
+            sub_op == CORE_EACH_BORROW_ONE || sub_op == CORE_EACH_BORROW_ONE_MUT || sub_op == CORE_EACH_SPARSE_BORROW_ONE || sub_op == CORE_EACH_SPARSE_BORROW_ONE_MUT,
+        _ -> false
+    }
+}

@@ -757,15 +757,7 @@ public machine test_shifted_dense_block_lookup_and_provider_slot_coverage()
     crashes? Trap {
     // Contiguous shifted block IDs (100..=108) classify as LOOKUP_MODE_DENSE and resolve in O(1).
     let shifted_dense_ids: [u64; 9] = [
-        100u64,
-        101u64,
-        102u64,
-        103u64,
-        104u64,
-        105u64,
-        106u64,
-        107u64,
-        108u64
+        100u64, 101u64, 102u64, 103u64, 104u64, 105u64, 106u64, 107u64, 108u64
     ];
     let dummy_pairs: [|flow_core|::BlockIndexPair; 1] = [|flow_core|::BlockIndexPair { block_id: 0u64, slot_index: 0u64 }];
     require_true(|flow_core|::classify_block_lookup_mode(@shifted_dense_ids[..]) == |flow_core|::LOOKUP_MODE_DENSE);
@@ -934,4 +926,99 @@ public machine test_consumption_and_payload_are_distinct()
             _ -> false
         }
     );
+}
+
+public machine test_core_resident_and_core_each_borrowed_view_flow()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap {
+    // 1. AccessOrigins borrowed-view origination in `calls.omg`.
+    require_true(|call_flow|::boundary_call_originates_borrowed_access_view(
+        true,
+        |storage_writes|::FLOW_EXEC_CORE_RESIDENT,
+        |storage_writes|::CORE_RESIDENT_BORROW_SHARED,
+        true
+    ));
+    require_true(|call_flow|::boundary_call_originates_borrowed_access_view(
+        true,
+        |storage_writes|::FLOW_EXEC_CORE_RESIDENT,
+        |storage_writes|::CORE_RESIDENT_BORROW_MUT,
+        true
+    ));
+    require_true(|call_flow|::boundary_call_originates_borrowed_access_view(
+        true,
+        |storage_writes|::FLOW_EXEC_CORE_RESIDENT,
+        |storage_writes|::CORE_RESIDENT_PINNED_AS_REF,
+        true
+    ));
+    require_true(|call_flow|::boundary_call_originates_borrowed_access_view(
+        true,
+        |storage_writes|::FLOW_EXEC_CORE_RESIDENT,
+        |storage_writes|::CORE_RESIDENT_BORROW_SLICE,
+        true
+    ));
+    require_true(|call_flow|::boundary_call_originates_borrowed_access_view(
+        true,
+        |storage_writes|::FLOW_EXEC_CORE_RESIDENT,
+        |storage_writes|::CORE_RESIDENT_BORROW_SLICE_MUT,
+        true
+    ));
+    require_true(!|call_flow|::boundary_call_originates_borrowed_access_view(
+        true,
+        |storage_writes|::FLOW_EXEC_CORE_RESIDENT,
+        |storage_writes|::CORE_RESIDENT_BORROW_PINNED_MUT,
+        true
+    ));
+    require_true(|call_flow|::boundary_call_originates_borrowed_access_view(true, |storage_writes|::FLOW_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, true));
+    require_true(|call_flow|::boundary_call_originates_borrowed_access_view(
+        true,
+        |storage_writes|::FLOW_EXEC_CORE_EACH,
+        |storage_writes|::CORE_EACH_BORROW_ONE,
+        true
+    ));
+    require_true(|call_flow|::boundary_call_originates_borrowed_access_view(
+        true,
+        |storage_writes|::FLOW_EXEC_CORE_EACH,
+        |storage_writes|::CORE_EACH_SPARSE_BORROW_ONE_MUT,
+        true
+    ));
+    require_true(!|call_flow|::boundary_call_originates_borrowed_access_view(
+        false,
+        |storage_writes|::FLOW_EXEC_CORE_EACH,
+        |storage_writes|::CORE_EACH_BORROW_ONE,
+        true
+    ));
+    require_true(!|call_flow|::boundary_call_originates_borrowed_access_view(
+        true,
+        |storage_writes|::FLOW_EXEC_CORE_EACH,
+        |storage_writes|::CORE_EACH_BORROW_ONE,
+        false
+    ));
+
+    // 2. Occupancy preservation without invalidation in `storage_and_writes.omg`.
+    require_true(|storage_writes|::boundary_call_preserves_occupancy_without_invalidation(|storage_writes|::FLOW_EXEC_ACCESS_VIEW, 0u8, true));
+    require_true(|storage_writes|::boundary_call_preserves_occupancy_without_invalidation(
+        |storage_writes|::FLOW_EXEC_CORE_RESIDENT,
+        |storage_writes|::CORE_RESIDENT_BORROW_PINNED_MUT,
+        true
+    ));
+    require_true(|storage_writes|::boundary_call_preserves_occupancy_without_invalidation(
+        |storage_writes|::FLOW_EXEC_CORE_RESIDENT,
+        |storage_writes|::CORE_RESIDENT_BORROW_SLICE_MUT,
+        true
+    ));
+    require_true(|storage_writes|::boundary_call_preserves_occupancy_without_invalidation(|storage_writes|::FLOW_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, true));
+    require_true(|storage_writes|::boundary_call_preserves_occupancy_without_invalidation(
+        |storage_writes|::FLOW_EXEC_CORE_EACH,
+        |storage_writes|::CORE_EACH_SPARSE_BORROW_ONE,
+        true
+    ));
+    // Negative twins: opaque write effect, non-borrow core op, and unknown tags fail closed.
+    require_true(!|storage_writes|::boundary_call_preserves_occupancy_without_invalidation(
+        |storage_writes|::FLOW_EXEC_CORE_RESIDENT,
+        |storage_writes|::CORE_RESIDENT_BORROW_MUT,
+        false
+    ));
+    require_true(!|storage_writes|::boundary_call_preserves_occupancy_without_invalidation(|storage_writes|::FLOW_EXEC_CORE_RESIDENT, 0u8, true));
+    require_true(!|storage_writes|::boundary_call_preserves_occupancy_without_invalidation(|storage_writes|::FLOW_EXEC_CORE_EACH, 10u8, true));
+    require_true(!|storage_writes|::boundary_call_preserves_occupancy_without_invalidation(9u8, 0u8, true));
 }

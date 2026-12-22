@@ -41,12 +41,38 @@ public machine sq_displayed_domain_eq(
     |mv|::displayed_domain_eq(left, right)
 }
 
+public machine sq_cast_requires_denied_establishment(
+    membership_state: u8,
+    subject: u8,
+    has_routes_or_explicitly_empty: bool8,
+    excludes_current_machine: bool8
+) -> bool8 {
+    |mv|::cast_requires_denied_establishment(membership_state, subject, has_routes_or_explicitly_empty, excludes_current_machine)
+}
+
 // 4. operation_permissions.omg
 public machine sq_answer_key_cmp(
     left: |op|::AnswerKey,
     right: |op|::AnswerKey
 ) -> u8 {
     |op|::answer_key_cmp(left, right)
+}
+
+public machine sq_borrowed_provider_access(
+    execution_kind: u8,
+    sub_op: u8,
+    backing_ident_kind: u8,
+    has_backing_range_region_field: bool8,
+    view_param0_access: u8
+) -> u8 {
+    |op|::borrowed_provider_access(execution_kind, sub_op, backing_ident_kind, has_backing_range_region_field, view_param0_access)
+}
+
+public machine sq_is_sealed_borrowed_view_execution(
+    execution_kind: u8,
+    sub_op: u8
+) -> bool8 {
+    |op|::is_sealed_borrowed_view_execution(execution_kind, sub_op)
 }
 
 public machine sq_answer_table_get_presorted(

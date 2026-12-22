@@ -1,5 +1,6 @@
 use discreteness_and_power_of_two.omg as dp;
 use transitivity_and_substitution.omg as ts;
+use math_remainder_zero.omg as mrz;
 
 public machine terms_equal(
     first: |dp|::OrderTerm,
@@ -28,4 +29,13 @@ public machine check_order_weakening(
     conclusion: |dp|::OrderRel
 ) -> |dp|::OrderRuleVerdict {
     |ts|::check_order_weakening(relation, conclusion)
+}
+
+public machine check_math_remainder_zero(
+    math_terms: @[|mrz|::MathTermNode],
+    scalar_terms: @[|mrz|::ScalarTermNode],
+    conclusion: |mrz|::MathProp,
+    premises: @[|mrz|::MathProp]
+) -> |mrz|::MathRemainderVerdict {
+    |mrz|::check_math_remainder_zero(math_terms, scalar_terms, conclusion, premises)
 }

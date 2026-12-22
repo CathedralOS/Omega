@@ -29,3 +29,10 @@ public machine nominal_cleanup_contract_is_safe(
 ) -> bool8 {
     |nominal_cleanup|::contract_is_safe_for_cleanup(contract)
 }
+
+public machine nominal_cleanup_validate_decomposition_record_fields(
+    is_record: bool8,
+    fields: @[|nominal_cleanup|::DecompositionFieldSpec]
+) -> |nominal_cleanup|::CleanupStatus {
+    |nominal_cleanup|::validate_decomposition_record_fields(is_record, fields)
+}

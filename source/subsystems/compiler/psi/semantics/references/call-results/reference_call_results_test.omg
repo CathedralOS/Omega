@@ -276,3 +276,32 @@ public machine test_fail_closed_reference_call_results()
     let ref_actual0: [|rcr|::PublicRegionRow; 1] = [|rcr|::PublicRegionRow { leaf_kind: |rcr|::LEAF_REFERENCE, dest_path_id: 10u32, is_invocation: false, argument_index: 0u32, formal_exists: true, endpoint_resolved: true, region_access: |rcr|::ACCESS_SHARED_BORROW }];
     assert_true(!|rcr|::bind_public_reference_origins(@ref_actual0[..], @actual_bad[..], @mutable buckets1[..]).ok && buckets1[0u64].dest_path_id == 999u32);
 }
+
+public machine test_core_resident_and_core_each_boundary_results()
+    satisfies ReferenceCallResultsTests::run
+    crashes? Trap {
+    // Sealed mutable borrow views forbid non-empty reference_outputs and succeed when empty.
+    assert_true(|rcr|::validate_sealed_boundary_reference_outputs(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT, |rcr|::CORE_RESIDENT_BORROW_MUT, true, false));
+    assert_true(!|rcr|::validate_sealed_boundary_reference_outputs(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT, |rcr|::CORE_RESIDENT_BORROW_MUT, false, true));
+    assert_true(!|rcr|::validate_sealed_boundary_reference_outputs(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT, |rcr|::CORE_RESIDENT_BORROW_PINNED_MUT, false, true));
+    assert_true(!|rcr|::validate_sealed_boundary_reference_outputs(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT, |rcr|::CORE_RESIDENT_STACK_BACKING_OPEN, false, true));
+    assert_true(!|rcr|::validate_sealed_boundary_reference_outputs(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT, |rcr|::CORE_RESIDENT_BORROW_SLICE_MUT, false, true));
+    assert_true(!|rcr|::validate_sealed_boundary_reference_outputs(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, false, true));
+    assert_true(!|rcr|::validate_sealed_boundary_reference_outputs(|rcr|::BOUNDARY_EXEC_CORE_EACH, |rcr|::CORE_EACH_BORROW_ONE_MUT, false, true));
+    assert_true(!|rcr|::validate_sealed_boundary_reference_outputs(|rcr|::BOUNDARY_EXEC_CORE_EACH, |rcr|::CORE_EACH_SPARSE_BORROW_ONE_MUT, false, true));
+
+    // Shared borrows fall through to normal writable-slot coverage check.
+    assert_true(|rcr|::validate_sealed_boundary_reference_outputs(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT, |rcr|::CORE_RESIDENT_BORROW_SHARED, false, true));
+    assert_true(!|rcr|::validate_sealed_boundary_reference_outputs(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT, |rcr|::CORE_RESIDENT_BORROW_SHARED, true, false));
+
+    // Access-view result slot classification.
+    assert_true(|rcr|::boundary_result_slots_is_access_view_execution(|rcr|::BOUNDARY_EXEC_ACCESS_VIEW, 0u8));
+    assert_true(|rcr|::boundary_result_slots_is_access_view_execution(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT, |rcr|::CORE_RESIDENT_BORROW_SLICE));
+    assert_true(|rcr|::boundary_result_slots_is_access_view_execution(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT, |rcr|::CORE_RESIDENT_BORROW_SLICE_MUT));
+    assert_true(!|rcr|::boundary_result_slots_is_access_view_execution(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT, |rcr|::CORE_RESIDENT_BORROW_PINNED_MUT));
+    assert_true(|rcr|::boundary_result_slots_is_access_view_execution(|rcr|::BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8));
+    assert_true(|rcr|::boundary_result_slots_is_access_view_execution(|rcr|::BOUNDARY_EXEC_CORE_EACH, |rcr|::CORE_EACH_BORROW_ONE));
+    assert_true(|rcr|::boundary_result_slots_is_access_view_execution(|rcr|::BOUNDARY_EXEC_CORE_EACH, |rcr|::CORE_EACH_SPARSE_BORROW_ONE_MUT));
+    assert_true(!|rcr|::boundary_result_slots_is_access_view_execution(|rcr|::BOUNDARY_EXEC_CORE_EACH, 0u8));
+    assert_true(!|rcr|::boundary_result_slots_is_access_view_execution(9u8, 0u8));
+}

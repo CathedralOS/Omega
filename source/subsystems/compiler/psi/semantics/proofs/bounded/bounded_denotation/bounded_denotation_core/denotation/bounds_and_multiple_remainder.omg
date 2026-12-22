@@ -760,3 +760,133 @@ public machine poly_all_terms_divisible(
         }
     }
 }
+
+public const REM_ZERO_LEMMA_INVALID: u8 = 0u8;
+public const REM_ZERO_LEMMA_POS: u8 = 1u8;
+public const REM_ZERO_LEMMA_NEG: u8 = 2u8;
+
+const I64_MIN_128: i128 = -9223372036854775808i128;
+const I64_MAX_128: i128 = 9223372036854775807i128;
+
+public data DivisorRefinementPlan [copy] {
+    ok: bool8;
+    needs_refinement: bool8;
+    divisor_quotient: i64;
+    rem_zero_lemma: u8;
+}
+
+public data MathRemainderEvidencePlan [copy] {
+    ok: bool8;
+    rem_zero_lemma: u8;
+    needs_divisor_cong_right: bool8;
+    needs_symmetry: bool8;
+}
+
+machine select_rem_zero_lemma(
+    goal_divisor: i64
+) -> u8 {
+    transition {
+        goal_divisor > 0i64 -> REM_ZERO_LEMMA_POS,
+        goal_divisor < 0i64 -> REM_ZERO_LEMMA_NEG,
+        _ -> REM_ZERO_LEMMA_INVALID
+    }
+}
+
+// Mirrors `multiple_remainder.rs::math_remainder_zero_evidence` divisor refinement
+// (`rem(v, d_prem) == 0` -> `rem(v, d) == 0` when `d_prem = q_d * d`).
+public machine plan_divisor_refinement(
+    premise_divisor: i64,
+    goal_divisor: i64
+) -> DivisorRefinementPlan {
+    transition premise_divisor == 0i64 || goal_divisor == 0i64 {
+        true -> DivisorRefinementPlan {
+                ok: false,
+                needs_refinement: false,
+                divisor_quotient: 0i64,
+                rem_zero_lemma: REM_ZERO_LEMMA_INVALID
+            },
+        false -> {
+            let premise_wide: i128 = premise_divisor as i128;
+            let goal_wide: i128 = goal_divisor as i128;
+            let remainder_wide: i128 = premise_wide % goal_wide;
+            let quotient_wide: i128 = premise_wide / goal_wide;
+            let valid_quotient: bool8 = remainder_wide == 0i128 && quotient_wide >= I64_MIN_128 && quotient_wide <= I64_MAX_128;
+            transition valid_quotient {
+                true ->
+                    DivisorRefinementPlan {
+                        ok: true,
+                        needs_refinement: premise_divisor != goal_divisor,
+                        divisor_quotient: quotient_wide as i64,
+                        rem_zero_lemma: select_rem_zero_lemma(goal_divisor)
+                    },
+                false -> DivisorRefinementPlan {
+                        ok: false,
+                        needs_refinement: false,
+                        divisor_quotient: 0i64,
+                        rem_zero_lemma: REM_ZERO_LEMMA_INVALID
+                    }
+            }
+        }
+    }
+}
+
+// Records a divisibility premise into `KnownDivisible` only when `premise_divisor`
+// refines `goal_divisor` (`premise_divisor % goal_divisor == 0`). Fails closed on
+// zero divisors, non-refining divisors, or table overflow.
+public machine known_divisible_record_refined(
+    table: @mutable KnownDivisible,
+    carrier_id: u32,
+    value_id: u32,
+    premise_divisor: i64,
+    goal_divisor: i64,
+    type_handle: u32,
+    evidence_handle: u32
+) -> DivisorRefinementPlan {
+    let plan: DivisorRefinementPlan = plan_divisor_refinement(premise_divisor, goal_divisor);
+    transition !plan.ok {
+        true -> plan,
+        false -> {
+            let inserted: bool8 = known_divisible_insert_if_absent(table, carrier_id, value_id, type_handle, evidence_handle);
+            transition inserted {
+                true -> plan,
+                false -> DivisorRefinementPlan {
+                        ok: false,
+                        needs_refinement: false,
+                        divisor_quotient: 0i64,
+                        rem_zero_lemma: REM_ZERO_LEMMA_INVALID
+                    }
+            }
+        }
+    }
+}
+
+// Plans kernel evidence elaboration for `ProofRule::IntegerMathRemainderZero`,
+// mirroring `multiple_remainder.rs::math_remainder_zero_evidence`.
+public machine plan_math_remainder_zero_evidence(
+    goal_divisor: i64,
+    has_divisor_eq_slot: bool8,
+    zero_on_left: bool8,
+    coeffs: @[i64],
+    var_starts: @[u32],
+    var_counts: @[u32],
+    var_types: @[u32],
+    var_ids: @[u32],
+    known: @KnownDivisible
+) -> MathRemainderEvidencePlan {
+    let lemma: u8 = select_rem_zero_lemma(goal_divisor);
+    let divisible: bool8 = lemma != REM_ZERO_LEMMA_INVALID && poly_all_terms_divisible(coeffs, var_starts, var_counts, var_types, var_ids, goal_divisor, known);
+    transition divisible {
+        true -> MathRemainderEvidencePlan {
+                ok: true,
+                rem_zero_lemma: lemma,
+                needs_divisor_cong_right: has_divisor_eq_slot,
+                needs_symmetry: zero_on_left
+            },
+        false -> MathRemainderEvidencePlan {
+                ok: false,
+                rem_zero_lemma: REM_ZERO_LEMMA_INVALID,
+                needs_divisor_cong_right: false,
+                needs_symmetry: false
+            }
+    }
+}

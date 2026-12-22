@@ -329,3 +329,42 @@ public machine test_wired_all_nominal_cleanup_and_carriers_entrypoints()
     assert_true(st.code == 0u64);
     assert_true(|entrypoints|::nominal_cleanup_contract_is_safe(safe_contract()));
 }
+
+public machine test_nominal_decomposition_erased_fields()
+    satisfies NominalCleanupAndCarriersTests::run
+    crashes? Trap {
+    let valid_fields: [|nc|::DecompositionFieldSpec; 2] = [
+        |nc|::DecompositionFieldSpec {
+            is_erased_relevance: false,
+            field_type_kind: |nc|::DECOMP_FIELD_SCALAR
+        },
+        |nc|::DecompositionFieldSpec {
+            is_erased_relevance: true,
+            field_type_kind: |nc|::DECOMP_FIELD_ERASED
+        }
+    ];
+    let ok_status: |nc|::CleanupStatus = |entrypoints|::nominal_cleanup_validate_decomposition_record_fields(true, @valid_fields[..]);
+    assert_true(ok_status.code == 0u64);
+
+    let non_record_status: |nc|::CleanupStatus = |entrypoints|::nominal_cleanup_validate_decomposition_record_fields(false, @valid_fields[..]);
+    assert_true(non_record_status.code == 9u64);
+
+    // Negative twin: erased non-Erased structural field fails closed.
+    let bad_erased_fields: [|nc|::DecompositionFieldSpec; 2] = [
+        |nc|::DecompositionFieldSpec {
+            is_erased_relevance: false,
+            field_type_kind: |nc|::DECOMP_FIELD_SCALAR
+        },
+        |nc|::DecompositionFieldSpec {
+            is_erased_relevance: true,
+            field_type_kind: |nc|::DECOMP_FIELD_STRUCTURAL
+        }
+    ];
+    let bad_status: |nc|::CleanupStatus = |entrypoints|::nominal_cleanup_validate_decomposition_record_fields(true, @bad_erased_fields[..]);
+    assert_true(bad_status.code == 10u64);
+
+    // Unknown field type tag also fails closed.
+    let unknown_fields: [|nc|::DecompositionFieldSpec; 1] = [|nc|::DecompositionFieldSpec { is_erased_relevance: true, field_type_kind: 9u8 }];
+    let unknown_status: |nc|::CleanupStatus = |entrypoints|::nominal_cleanup_validate_decomposition_record_fields(true, @unknown_fields[..]);
+    assert_true(unknown_status.code == 10u64);
+}
