@@ -54,6 +54,43 @@ machine lookup(
     }
 }
 
+// A constant is identified by its declaration and the ordered universe
+// arguments. Independent applications need not share arena handles.
+public machine constants_equal(
+    nodes: @[|lv|::LevelNode],
+    len: u32,
+    left: |tw|::TermNode,
+    right: |tw|::TermNode,
+    visits: @mutable [|lv|::LevelVisit],
+    params: @mutable [|lv|::NormalParameter]
+) -> bool8 {
+    let a: |lv|::Arguments = |tw|::constant_arguments(left);
+    let b: |lv|::Arguments = |tw|::constant_arguments(right);
+    transition {
+        left.payload != right.payload || a.count != b.count -> false,
+        !|lv|::valid_arguments(a, len) || !|lv|::valid_arguments(b, len) -> false,
+        _ -> same(nodes, len, a.first, b.first, a.count, visits, params)
+    }
+
+    machine same(
+        nodes: @[|lv|::LevelNode],
+        len: u32,
+        a: u32,
+        b: u32,
+        remaining: u32,
+        visits: @mutable [|lv|::LevelVisit],
+        params: @mutable [|lv|::NormalParameter]
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            a >= len || b >= len -> false,
+            !|lv|::compare_levels(nodes, len, a, b, |lv|::Relation::Equal, visits, params).holds -> false,
+            _ -> same(nodes, len, a + 1, b + 1, remaining - 1, visits, params)
+        }
+    }
+}
+
 machine payloads_equal(
     levels: @[|lv|::LevelNode],
     level_len: u32,
@@ -68,7 +105,7 @@ machine payloads_equal(
         left.tag != right.tag || left.tag == |tw|::TERM_DUMMY || left.tag > |tw|::TERM_CONSTANT -> false,
         left.tag == |tw|::TERM_VARIABLE && left.payload >= depth -> inserted <= |lv|::U32_MAX - left.payload && left.payload + inserted == right.payload,
         left.tag == |tw|::TERM_VARIABLE -> left.payload == right.payload,
-        left.tag == |tw|::TERM_CONSTANT -> left.payload == right.payload && left.c0 == right.c0 && left.c1 == right.c1,
+        left.tag == |tw|::TERM_CONSTANT -> constants_equal(levels, level_len, left, right, level_visits, normal_params),
         left.tag == |tw|::TERM_SORT -> {
             let lk: u8 = match left.payload == 0 {
                 true -> |lv|::SORT_TYPE,

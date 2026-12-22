@@ -629,9 +629,15 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         mutable subst_work: [|tw|::RemapFrame; 128];
         dirty_frames(@mutable subst_work[..], 666666u32, 0u64);
 
+        mutable whnf_levels: [|lv|::LevelNode; 0];
+        mutable whnf_visits: [|lv|::LevelVisit; 0];
+        mutable whnf_len: u32 = 0;
         let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
             @mutable nodes[..],
             162u32,
+            @mutable whnf_levels[..],
+            @mutable whnf_len,
+            @mutable whnf_visits[..],
             @decls[..],
             161u32,
             |tw|::budget_default(),
@@ -645,6 +651,9 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         let bad_whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
             @mutable nodes[..],
             162u32,
+            @mutable whnf_levels[..],
+            @mutable whnf_len,
+            @mutable whnf_visits[..],
             @decls[..],
             161u32,
             |tw|::budget_default(),
@@ -1315,9 +1324,15 @@ public machine beta_preserves_waiting_projection()
     mutable decls: [|tw|::Declaration; 1];
     mutable work: [|tw|::RemapFrame; 3];
     mutable slots: [|rm|::RemapSlot; 4];
+    mutable whnf_levels: [|lv|::LevelNode; 0];
+    mutable whnf_visits: [|lv|::LevelVisit; 0];
+    mutable whnf_len: u32 = 0;
     let short: |tw|::TermOpResult = |tw|::weak_head_normalize(
         @mutable nodes[..],
         6,
+        @mutable whnf_levels[..],
+        @mutable whnf_len,
+        @mutable whnf_visits[..],
         @decls[..0],
         5,
         |tw|::budget_default(),
@@ -1329,6 +1344,9 @@ public machine beta_preserves_waiting_projection()
     let result: |tw|::TermOpResult = |tw|::weak_head_normalize(
         @mutable nodes[..],
         6,
+        @mutable whnf_levels[..],
+        @mutable whnf_len,
+        @mutable whnf_visits[..],
         @decls[..0],
         5,
         |tw|::budget_default(),

@@ -180,9 +180,13 @@ public machine check_signature(
                                     budget: inf.budget
                                 },
                             _ -> {
+                                mutable sort_len: u32 = inf.next_level_len;
                                 let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(
                                     terms,
                                     inf.next_term_len,
+                                    levels,
+                                    @mutable sort_len,
+                                    level_visits,
                                     @decls[0..pos],
                                     inf.term,
                                     inf.budget,
@@ -196,7 +200,7 @@ public machine check_signature(
                                             status: sr.status,
                                             failed_decl: pos,
                                             next_term_len: sr.next_term_len,
-                                            next_level_len: inf.next_level_len,
+                                            next_level_len: sort_len,
                                             budget: sr.budget
                                         },
                                     _ ->
@@ -206,7 +210,7 @@ public machine check_signature(
                                                     terms,
                                                     sr.next_term_len,
                                                     levels,
-                                                    inf.next_level_len,
+                                                    sort_len,
                                                     decls,
                                                     pos + 1u64,
                                                     sr.budget,
@@ -225,7 +229,7 @@ public machine check_signature(
                                                     terms,
                                                     sr.next_term_len,
                                                     levels,
-                                                    inf.next_level_len,
+                                                    sort_len,
                                                     @decls[0..pos],
                                                     @empty_ctx[..],
                                                     d.level_arity,
@@ -435,9 +439,13 @@ public machine verify_mathematical_proof_evidence(
                             budget: inf.budget
                         },
                     _ -> {
+                        mutable sort_len: u32 = inf.next_level_len;
                         let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(
                             terms,
                             inf.next_term_len,
+                            levels,
+                            @mutable sort_len,
+                            level_visits,
                             decls,
                             inf.term,
                             inf.budget,
@@ -452,7 +460,7 @@ public machine verify_mathematical_proof_evidence(
                                     failed_stage: STAGE_CONTEXT,
                                     failed_index: ctx_index,
                                     next_term_len: sr.next_term_len,
-                                    next_level_len: inf.next_level_len,
+                                    next_level_len: sort_len,
                                     budget: sr.budget
                                 },
                             _ ->
@@ -460,7 +468,7 @@ public machine verify_mathematical_proof_evidence(
                                     terms,
                                     sr.next_term_len,
                                     levels,
-                                    inf.next_level_len,
+                                    sort_len,
                                     decls,
                                     level_arity,
                                     ctx,
@@ -515,9 +523,13 @@ public machine verify_mathematical_proof_evidence(
                             budget: einf.budget
                         },
                     _ -> {
+                        mutable sort_len: u32 = einf.next_level_len;
                         let esr: |tc|::SortCheckResult = |tc|::check_inferred_sort(
                             terms,
                             einf.next_term_len,
+                            levels,
+                            @mutable sort_len,
+                            level_visits,
                             decls,
                             einf.term,
                             einf.budget,
@@ -532,7 +544,7 @@ public machine verify_mathematical_proof_evidence(
                                     failed_stage: STAGE_TERM,
                                     failed_index: 0u64,
                                     next_term_len: esr.next_term_len,
-                                    next_level_len: einf.next_level_len,
+                                    next_level_len: sort_len,
                                     budget: esr.budget
                                 },
                             _ -> {
@@ -540,7 +552,7 @@ public machine verify_mathematical_proof_evidence(
                                     terms,
                                     esr.next_term_len,
                                     levels,
-                                    einf.next_level_len,
+                                    sort_len,
                                     decls,
                                     ctx,
                                     level_arity,
