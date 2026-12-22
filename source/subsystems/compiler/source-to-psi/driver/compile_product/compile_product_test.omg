@@ -288,15 +288,15 @@ public machine test_wired_compile_product_subpackages()
         target_is_select_provider: true,
         static_argument_count: 2,
         value_argument_count: 1,
-        slot_resolved: true,
-        provider_resolved: true,
-        subject_declaration_id: 1,
-        provider_symbol_id: 2,
         ..
     };
-    require_true(|auth_def|::validate_authored_default_statement(statement) == 0u8);
+    mutable candidate: |choices|::ProviderSelection;
+    candidate.subject.identity.symbol.raw = 1;
+    candidate.provider_type.symbol.raw = 2;
+    mutable prior: [|choices|::ProviderSelection; 0];
+    require_true(|auth_def|::admit_authored_default(statement, @candidate, @prior[..]) == |auth_def|::DEFAULT_OK);
     statement.static_argument_count = 1;
-    require_true(|auth_def|::validate_authored_default_statement(statement) != 0u8);
+    require_true(|auth_def|::admit_authored_default(statement, @candidate, @prior[..]) == |auth_def|::DEFAULT_WRONG_STATIC_ARITY);
 
     let slot: |prov_ch|::SlotKey = |prov_ch|::SlotKey {
         symbol: |prov_ch|::ChoiceSymbolKey { arena_index: 1, generation: 2 },

@@ -1,7 +1,10 @@
 use authored_defaults.omg as defaults;
 use root_bindings.omg as bindings;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use root_bindings_and_authored_defaults_entrypoints.omg as entry;
+use imported_member.omg as member;
+use {compiler_foundation}/declaration-identity/symbol.omg as identity;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as vocabulary;
+use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
 
 public trait CompilerDriverRootBindingsAndAuthoredDefaultsTests {
     machine run()
@@ -94,65 +97,65 @@ public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal
     require_true(|bindings|::collect_root_bindings(invisible_req[0u64..1u64], candidates[2u64..3u64], @mutable inv_table) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
 }
 
-public machine test_authored_defaults_harvest_and_conflict_refusals()
+public machine test_authored_default_checks_the_formed_selection_before_append()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
     crashes? Trap {
-    let good_stmts: [|defaults|::AuthoredDefaultStatement; 2] = [
-        |defaults|::AuthoredDefaultStatement {
-            is_call_statement: true,
-            target_is_select_provider: true,
-            target_resolved_to_machine: false,
-            static_argument_count: 2u64,
-            value_argument_count: 1u64,
-            slot_has_application: false,
-            provider_has_application: false,
-            slot_resolved: true,
-            provider_resolved: true,
-            subject_declaration_id: 100u64,
-            provider_symbol_id: 500u64
-        },
-        |defaults|::AuthoredDefaultStatement {
-            is_call_statement: true,
-            target_is_select_provider: true,
-            target_resolved_to_machine: false,
-            static_argument_count: 2u64,
-            value_argument_count: 1u64,
-            slot_has_application: false,
-            provider_has_application: false,
-            slot_resolved: true,
-            provider_resolved: true,
-            subject_declaration_id: 100u64,
-            provider_symbol_id: 500u64
-        }
-    ];
-    mutable harvested: |defaults|::HarvestedDefaultTable;
-    let status: u8 = |defaults|::harvest_authored_defaults(good_stmts[0u64..2u64], @mutable harvested);
-    require_true(status == |defaults|::DEFAULT_OK && harvested.count == 2u64);
+    mutable call: |defaults|::AuthoredDefaultStatement = |defaults|::AuthoredDefaultStatement {
+        is_call_statement: true,
+        target_is_select_provider: true,
+        target_resolved_to_machine: false,
+        static_argument_count: 2,
+        value_argument_count: 1
+    };
+    mutable selected: [|choices|::ProviderSelection; 24];
+    fill(@mutable selected[..], 0);
+    mutable choice: |choices|::ProviderSelection = selected[0];
+    require_true(|defaults|::admit_authored_default(call, @choice, @selected[..]) == |defaults|::DEFAULT_OK);
+    choice.provider_type.symbol.raw = 500;
+    require_true(|defaults|::admit_authored_default(call, @choice, @selected[..]) == |defaults|::DEFAULT_CONFLICTING_PROVIDERS);
+    choice = selected[23];
+    choice.provider_type.symbol.raw = 500;
+    require_true(|defaults|::admit_authored_default(call, @choice, @selected[..23]) == |defaults|::DEFAULT_OK);
+    require_true(|defaults|::admit_authored_default(call, @choice, @selected[..]) == |defaults|::DEFAULT_CONFLICTING_PROVIDERS);
 
-    // Negative twin 1: two different providers for same slot conflict
-    let conflict_stmts: [|defaults|::AuthoredDefaultStatement; 2] = [
-        good_stmts[0u64],
-        |defaults|::AuthoredDefaultStatement {
-            is_call_statement: true,
-            target_is_select_provider: true,
-            target_resolved_to_machine: false,
-            static_argument_count: 2u64,
-            value_argument_count: 1u64,
-            slot_has_application: false,
-            provider_has_application: false,
-            slot_resolved: true,
-            provider_resolved: true,
-            subject_declaration_id: 100u64,
-            provider_symbol_id: 501u64
-        }
-    ];
-    mutable conflict_out: |defaults|::HarvestedDefaultTable;
-    require_true(|defaults|::harvest_authored_defaults(conflict_stmts[0u64..2u64], @mutable conflict_out) == |defaults|::DEFAULT_CONFLICTING_PROVIDERS);
+    choice = selected[0];
+    choice.provider_type.symbol = |identity|::symbol_handle_invalid();
+    require_true(|defaults|::admit_authored_default(call, @choice, @selected[..]) == |defaults|::DEFAULT_UNRESOLVED_OPERAND);
+    choice = selected[0];
+    choice.provider_type.application.index = 1;
+    require_true(|defaults|::admit_authored_default(call, @choice, @selected[..]) == |defaults|::DEFAULT_APPLIED_OPERAND_REFUSED);
+    choice = selected[0];
+    choice.subject.identity.applied = true;
+    require_true(|defaults|::admit_authored_default(call, @choice, @selected[..]) == |defaults|::DEFAULT_APPLIED_OPERAND_REFUSED);
+    choice = selected[0];
+    choice.has_target = true;
+    require_true(|defaults|::admit_authored_default(call, @choice, @selected[..]) == |defaults|::DEFAULT_QUALIFIED_TARGET);
+    choice = selected[0];
+    choice.composition_mode = |vocabulary|::COMP_MODE_INDEPENDENT;
+    require_true(|defaults|::admit_authored_default(call, @choice, @selected[..]) == |defaults|::DEFAULT_EXPLICIT_COMPOSITION_MODE);
+    call.value_argument_count = 2;
+    require_true(|defaults|::admit_authored_default(call, @selected[0], @selected[..]) == |defaults|::DEFAULT_EXPLICIT_COMPOSITION_MODE);
+    call.value_argument_count = 1;
+    call.target_resolved_to_machine = true;
+    require_true(|defaults|::admit_authored_default(call, @selected[0], @selected[..]) == |defaults|::DEFAULT_NOT_SELECT_PROVIDER_CALL);
 
-    // Negative twin 2: explicit composition mode (2 value args) refuses
-    mutable explicit_mode: |defaults|::AuthoredDefaultStatement = good_stmts[0u64];
-    explicit_mode.value_argument_count = 2u64;
-    require_true(|defaults|::validate_authored_default_statement(explicit_mode) == |defaults|::DEFAULT_EXPLICIT_COMPOSITION_MODE);
+    machine fill(
+        rows: @mutable [|choices|::ProviderSelection],
+        index: u64
+    )
+        requires index <= rows.length
+        requires rows.length <= 24
+        terminates by rows.length - index {
+        transition index == rows.length {
+            true -> {},
+            false -> {
+                rows[index].subject.kind = |choices|::SUBJ_BOUNDARY_REQUIREMENT;
+                rows[index].subject.identity.symbol.raw = (index + 1) as u32;
+                rows[index].provider_type.symbol.raw = (index + 100) as u32;
+                fill(rows, index + 1)
+            }
+        }
+    }
 }
 
 public machine test_authored_bindings_use_their_own_visibility()
@@ -217,24 +220,21 @@ public machine test_authored_bindings_use_their_own_visibility()
     require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_INVALID_MODE);
 }
 
-public machine test_wired_all_root_bindings_and_authored_defaults_entrypoints()
+public machine test_empty_product_and_invalid_binding_mode()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
     crashes? Trap {
-    mutable stmt: |defaults|::AuthoredDefaultStatement;
-    require_true(|entry|::root_bindings_validate_authored_default_statement(stmt) == |defaults|::DEFAULT_NOT_SELECT_PROVIDER_CALL);
-
     mutable product: |symbols|::ResolvedSyntaxSideTable;
     mutable rows: [|bindings|::MachineBindingCandidate; 2];
-    |entry|::root_bindings_imported_member_candidates(@product, 0u64, 0u64, 1u32, @mutable rows[..], 0u64);
+    |member|::candidates(@product, |symbols|::ROOT_SYMBOL, 0u64, 0u64, 1u32, @mutable rows[..], 0u64);
     require_true(!rows[0u64].in_scope);
 
     mutable req: |bindings|::RootBindingRequest;
     req.mode = 255u8;
-    let res: |bindings|::SingleRootBindingResolution = |entry|::root_bindings_resolve_authored_root_binding(req, @rows[..]);
+    let res: |bindings|::SingleRootBindingResolution = |bindings|::resolve_authored_root_binding(req, @rows[..]);
     require_true(res.status == |bindings|::ROOT_BIND_INVALID_MODE);
 }
 
-public machine test_root_bindings_and_authored_defaults_into_exceed_legacy_caps()
+public machine test_root_binding_capacity_and_late_duplicate()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
     crashes? Trap {
     // 24 root binding requests (> MAX_ROOT_BINDINGS = 16).
@@ -242,17 +242,13 @@ public machine test_root_bindings_and_authored_defaults_into_exceed_legacy_caps(
     fill_root_binding_requests(@mutable binding_reqs[..], 0u64);
     let empty_candidates: [|bindings|::MachineBindingCandidate; 1] = [|bindings|::MachineBindingCandidate { symbol_id: 0u64, is_selected: false, in_scope: false, display_path_id: 0u64, name_id: 0u64 }];
     mutable binding_rows: [|bindings|::AdmittedRootBindingRow; 24];
-    let bind_ok: |bindings|::RootBindingsOutcome = |entry|::root_bindings_collect_root_bindings_into(
-        @binding_reqs[..],
-        @empty_candidates[..],
-        @mutable binding_rows[..]
-    );
+    let bind_ok: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(@binding_reqs[..], @empty_candidates[..], @mutable binding_rows[..]);
     require_true(bind_ok.status == |bindings|::ROOT_BIND_OK && bind_ok.count == 24u64);
     require_true(binding_rows[0u64].slot_id == 100u64 && binding_rows[0u64].implementation_symbol_id == 1000u64);
     require_true(binding_rows[23u64].slot_id == 123u64 && binding_rows[23u64].implementation_symbol_id == 1023u64);
 
     // Negative twin 1: undersized 23-row slice and legacy fixed-16 wrapper both fail closed.
-    let bind_short: |bindings|::RootBindingsOutcome = |entry|::root_bindings_collect_root_bindings_into(
+    let bind_short: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(
         @binding_reqs[..],
         @empty_candidates[..],
         @mutable binding_rows[0u64..23u64]
@@ -265,40 +261,8 @@ public machine test_root_bindings_and_authored_defaults_into_exceed_legacy_caps(
     // Negative twin 2: duplicate slot at index 23 (> 16 away from slot at index 0) refuses.
     binding_reqs[23u64].slot_id = 100u64;
     binding_reqs[23u64].described_slot_id = 100u64;
-    let bind_dup: |bindings|::RootBindingsOutcome = |entry|::root_bindings_collect_root_bindings_into(
-        @binding_reqs[..],
-        @empty_candidates[..],
-        @mutable binding_rows[..]
-    );
+    let bind_dup: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(@binding_reqs[..], @empty_candidates[..], @mutable binding_rows[..]);
     require_true(bind_dup.status == |bindings|::ROOT_BIND_DUPLICATE_SLOT && bind_dup.count == 0u64);
-
-    // 24 authored default statements (> MAX_HARVESTED_DEFAULTS = 16).
-    mutable default_stmts: [|defaults|::AuthoredDefaultStatement; 24];
-    fill_default_statements(@mutable default_stmts[..], 0u64);
-    mutable default_rows: [|defaults|::HarvestedDefaultRow; 24];
-    let def_ok: |defaults|::HarvestedDefaultsOutcome = |entry|::root_bindings_harvest_authored_defaults_into(@default_stmts[..], @mutable default_rows[..]);
-    require_true(def_ok.status == |defaults|::DEFAULT_OK && def_ok.count == 24u64);
-    require_true(default_rows[0u64].subject_declaration_id == 200u64 && default_rows[0u64].provider_symbol_id == 2000u64);
-    require_true(default_rows[23u64].subject_declaration_id == 223u64 && default_rows[23u64].provider_symbol_id == 2023u64);
-
-    // Negative twin 3: undersized 23-row slice and legacy fixed-16 wrapper both fail closed.
-    let def_short: |defaults|::HarvestedDefaultsOutcome = |entry|::root_bindings_harvest_authored_defaults_into(
-        @default_stmts[..],
-        @mutable default_rows[0u64..23u64]
-    );
-    require_true(def_short.status == |defaults|::DEFAULT_CAPACITY_EXCEEDED && def_short.count == 23u64);
-    mutable legacy_defaults: |defaults|::HarvestedDefaultTable;
-    require_true(|defaults|::harvest_authored_defaults(@default_stmts[..], @mutable legacy_defaults) == |defaults|::DEFAULT_CAPACITY_EXCEEDED);
-    require_true(legacy_defaults.count == 16u64);
-
-    // Negative twin 4: conflicting provider at index 23 (> 16 away from subject at index 0) refuses.
-    default_stmts[23u64].subject_declaration_id = 200u64;
-    default_stmts[23u64].provider_symbol_id = 9999u64;
-    let def_conflict: |defaults|::HarvestedDefaultsOutcome = |entry|::root_bindings_harvest_authored_defaults_into(
-        @default_stmts[..],
-        @mutable default_rows[..]
-    );
-    require_true(def_conflict.status == |defaults|::DEFAULT_CONFLICTING_PROVIDERS && def_conflict.count == 23u64);
 
     machine fill_root_binding_requests(
         reqs: @mutable [|bindings|::RootBindingRequest],
@@ -325,35 +289,6 @@ public machine test_root_bindings_and_authored_defaults_into_exceed_legacy_caps(
                     probe_id: 0u64
                 };
                 fill_root_binding_requests(reqs, idx + 1u64)
-            }
-        }
-    }
-
-    machine fill_default_statements(
-        stmts: @mutable [|defaults|::AuthoredDefaultStatement],
-        idx: u64
-    )
-        reaches none
-        requires idx <= stmts.length
-        requires stmts.length <= 24u64
-        terminates by stmts.length - idx {
-        match idx == stmts.length {
-            true -> {},
-            false -> {
-                stmts[idx] = |defaults|::AuthoredDefaultStatement {
-                    is_call_statement: true,
-                    target_is_select_provider: true,
-                    target_resolved_to_machine: false,
-                    static_argument_count: 2u64,
-                    value_argument_count: 1u64,
-                    slot_has_application: false,
-                    provider_has_application: false,
-                    slot_resolved: true,
-                    provider_resolved: true,
-                    subject_declaration_id: 200u64 + idx,
-                    provider_symbol_id: 2000u64 + idx
-                };
-                fill_default_statements(stmts, idx + 1u64)
             }
         }
     }
