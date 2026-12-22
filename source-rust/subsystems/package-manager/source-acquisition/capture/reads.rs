@@ -200,8 +200,23 @@ impl SourceReads {
         );
     }
 
-    pub(crate) fn retain_file(&self, path: &Path, metadata: &Metadata, bytes: &FileBytes) {
-        let (payload, content_digest) = match bytes {
+    /// Records this read, or returns the observation an overlapping capture
+    /// recorded first when it holds the same unchanged file and bytes. Adopting
+    /// that observation keeps one buffer and one content digest per file.
+    pub(crate) fn retain_file(
+        &self,
+        path: &Path,
+        metadata: &Metadata,
+        bytes: FileBytes,
+    ) -> FileBytes {
+        let holds_same_bytes =
+            |first: &FileBytes| std::ptr::eq(&**first, &*bytes) || **first == *bytes;
+        if let Some(first) = self.lookup_file(path, metadata)
+            && holds_same_bytes(&first)
+        {
+            return first;
+        }
+        let (payload, content_digest) = match &bytes {
             FileBytes::Text { text, digest } => {
                 (ObservedPayload::Text(Arc::clone(text)), Arc::clone(digest))
             }
@@ -209,9 +224,13 @@ impl SourceReads {
                 ObservedPayload::Bytes(Arc::clone(bytes)),
                 Arc::clone(digest),
             ),
-            FileBytes::Owned(_) => return,
+            FileBytes::Owned(_) => return bytes,
         };
         self.retain_payload(path, metadata, payload, content_digest);
+        match self.lookup_file(path, metadata) {
+            Some(first) if holds_same_bytes(&first) => first,
+            Some(_) | None => bytes,
+        }
     }
 
     fn retain_payload(
@@ -401,6 +420,31 @@ mod tests {
             assert!(status.success());
             assert!(discovery_text(&fifo_path).is_err());
         }
+    }
+
+    /// Two captures that read one file at the same time each arrive with their
+    /// own buffer. The later one adopts the first only when the bytes agree.
+    #[test]
+    fn a_racing_read_adopts_equal_bytes_and_keeps_different_ones() {
+        use super::{FileBytes, Metadata, SourceReads};
+        use std::sync::OnceLock;
+
+        let temp = TemporaryDirectory::create("racing-reads", false).unwrap();
+        let path = temp.path().join("main.omg");
+        std::fs::write(&path, "alpha").unwrap();
+        let metadata = Metadata::from_file(&std::fs::File::open(&path).unwrap()).unwrap();
+        let observed = |text: &str| FileBytes::Text {
+            text: Arc::from(text),
+            digest: Arc::new(OnceLock::new()),
+        };
+
+        let reads = SourceReads::default();
+        let first = reads.retain_file(&path, &metadata, observed("alpha"));
+        let second = reads.retain_file(&path, &metadata, observed("alpha"));
+        assert!(std::ptr::eq(&*first, &*second));
+
+        let different = reads.retain_file(&path, &metadata, observed("omega"));
+        assert_eq!(&*different, b"omega");
     }
 
     #[test]
