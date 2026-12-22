@@ -35,3 +35,4 @@ target-bound-program = { path = ".." }
 target-provider-admission = { path = "../../../verification/target-providers" }
 terminal-codec = { path = "../../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../../psi" }
+terminal-semantics = { path = "../../../../psi/semantics" }

@@ -43,6 +43,46 @@ pub fn reconstruct_psi_optimization_unit_with_inputs(
     scalar_values: Option<&[u8]>,
     scope_provider_closure: Option<[u8; 32]>,
 ) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
+    let mut unit = build_psi_optimization_unit_unhashed(
+        plan,
+        work_schedule,
+        lowering_target,
+        scalar_values,
+        scope_provider_closure,
+    )?;
+    unit.identity = recompute_psi_optimization_unit_identity(&unit);
+    Ok(unit)
+}
+
+/// Reconstruct a `PsiOptimizationUnit` and immediately attach verified module
+/// context, computing the canonical unit identity once instead of twice.
+pub fn reconstruct_psi_optimization_unit_with_inputs_and_context(
+    plan: &AbstractOperationPlan,
+    work_schedule: WorkScheduleIdentity,
+    lowering_target: Option<&str>,
+    scalar_values: Option<&[u8]>,
+    scope_provider_closure: Option<[u8; 32]>,
+    module: &terminal_psi::TerminalModule,
+) -> Result<PsiOptimizationUnit, Result<OptimizationUnitBuildError, MachineId>> {
+    let mut unit = build_psi_optimization_unit_unhashed(
+        plan,
+        work_schedule,
+        lowering_target,
+        scalar_values,
+        scope_provider_closure,
+    )
+    .map_err(Ok)?;
+    super::attach_verified_module_context(&mut unit, module).map_err(Err)?;
+    Ok(unit)
+}
+
+fn build_psi_optimization_unit_unhashed(
+    plan: &AbstractOperationPlan,
+    work_schedule: WorkScheduleIdentity,
+    lowering_target: Option<&str>,
+    scalar_values: Option<&[u8]>,
+    scope_provider_closure: Option<[u8; 32]>,
+) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
     if let Some(pair) = plan
         .functions
         .windows(2)
@@ -52,13 +92,20 @@ pub fn reconstruct_psi_optimization_unit_with_inputs(
             pair[1].machine,
         ));
     }
-    let functions = plan
-        .functions
-        .iter()
-        .map(reconstruct_psi_optimization_function_seed)
-        .collect::<Result<Vec<_>, _>>()?;
-    // Placeholder identity replaced immediately below once all unit fields are populated.
-    let mut unit = PsiOptimizationUnit {
+    let functions = if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+        use worker_budget::prelude::*;
+        plan.functions
+            .par_iter()
+            .map(reconstruct_psi_optimization_function_seed)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        plan.functions
+            .iter()
+            .map(reconstruct_psi_optimization_function_seed)
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    // Placeholder identity replaced by caller or `attach_verified_module_context`.
+    Ok(PsiOptimizationUnit {
         identity: OptimizationUnitIdentity::from_canonical_bytes(b"pending canonical content"),
         psi: plan.psi,
         work_schedule,
@@ -85,9 +132,7 @@ pub fn reconstruct_psi_optimization_unit_with_inputs(
             rows: functions,
             digest: super::identity::unit_encoding::function_digest(&plan.functions),
         },
-    };
-    unit.identity = recompute_psi_optimization_unit_identity(&unit);
-    Ok(unit)
+    })
 }
 
 pub fn reconstruct_psi_optimization_function_seed(

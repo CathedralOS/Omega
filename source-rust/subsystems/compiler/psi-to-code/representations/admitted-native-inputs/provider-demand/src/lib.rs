@@ -58,6 +58,9 @@ impl<Publisher> ProviderDemandAuthority<Publisher> {
 pub struct IssuedProviderDemand<Publisher> {
     inputs: ProviderDemandInputs,
     publisher: Arc<ProviderDemandAuthority<Publisher>>,
+    shared_analyses: Option<
+        Arc<std::sync::Mutex<Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>>>,
+    >,
 }
 
 impl<Publisher> IssuedProviderDemand<Publisher> {
@@ -65,7 +68,27 @@ impl<Publisher> IssuedProviderDemand<Publisher> {
         Self {
             inputs,
             publisher: Arc::new(ProviderDemandAuthority(publisher)),
+            shared_analyses: None,
         }
+    }
+
+    /// Attach a lifetime-free `ReusableModuleAnalyses` computed during demand
+    /// closure so Stage 01 binding over the same artifact can reuse it.
+    pub fn with_shared_analyses(
+        mut self,
+        analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+    ) -> Self {
+        self.shared_analyses = analyses.map(|bundle| Arc::new(std::sync::Mutex::new(Some(bundle))));
+        self
+    }
+
+    /// Take the attached `ReusableModuleAnalyses` if present and not yet claimed.
+    pub fn take_shared_analyses(
+        &self,
+    ) -> Option<terminal_semantics::module_analyses::ReusableModuleAnalyses> {
+        self.shared_analyses
+            .as_ref()
+            .and_then(|cell| cell.lock().ok().and_then(|mut guard| guard.take()))
     }
 
     /// Project the publisher's checked choices onto the corresponding portable artifact.
@@ -290,11 +313,11 @@ impl IssuedProviderDemand<()> {
         let module = artifact.semantic_module();
         let name = profile.target_name();
         let numeric_support = profile.numeric_source_capabilities();
-        let (logical, bodies) =
-            psi_provider_selections::logical_reach::ProviderReach::with_identity(
-                module,
-                artifact.view().identity(),
-            )
+        let provider_reach = psi_provider_selections::logical_reach::ProviderReach::with_identity(
+            module,
+            artifact.view().identity(),
+        );
+        let (logical, bodies) = provider_reach
             .close_roots_with_numeric_support(
                 name,
                 entry_roots,
@@ -302,6 +325,7 @@ impl IssuedProviderDemand<()> {
                 Some(&numeric_support),
             )?
             .into_parts();
+        let reusable_analyses = provider_reach.into_reusable_analyses();
         let requirements = logical.requirements();
         let mut labels = Vec::with_capacity(requirements.len());
         for id in requirements {
@@ -320,6 +344,6 @@ impl IssuedProviderDemand<()> {
             origins,
             review: None,
         };
-        Ok(Self::issue((), facts))
+        Ok(Self::issue((), facts).with_shared_analyses(reusable_analyses))
     }
 }

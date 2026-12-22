@@ -160,6 +160,31 @@ impl<'execution> sealed::LoweringRequestSealed for NativeRealizationAdmission<'_
 
 impl LoweringRequest for NativeRealizationAdmission<'_, '_, '_> {}
 
+/// Admit a lowered artifact input while reusing a shared `ModuleAnalyses` bundle.
+pub struct NativeRealizationAdmissionWithAnalyses<'a, 'analyses, 'request, 'execution> {
+    pub input: VerifiedNativeArtifactInput,
+    pub artifact: &'a terminal_codec::CanonicalTerminalArtifact,
+    pub request: &'a NativeAdmissionRequest<'request, 'execution>,
+    pub shared_analyses: Option<&'analyses terminal_semantics::ModuleAnalyses<'a>>,
+}
+
+impl<'execution> sealed::LoweringRequestSealed
+    for NativeRealizationAdmissionWithAnalyses<'_, '_, '_, 'execution>
+{
+    type Output = AdmittedNativeRealization<'execution>;
+
+    fn execute(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        admit_providers::admit_prepared_native_realization_with_analyses(
+            self.input,
+            self.artifact,
+            self.request,
+            self.shared_analyses,
+        )
+    }
+}
+
+impl LoweringRequest for NativeRealizationAdmissionWithAnalyses<'_, '_, '_, '_> {}
+
 /// Admit an executable `ProgramEntry` settlement against the lowered root input.
 pub struct ExecutableEntryAdmission<'a> {
     pub input: &'a VerifiedNativeArtifactInput,

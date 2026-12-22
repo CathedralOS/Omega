@@ -18,4 +18,5 @@ abstract-operations = { path = ".." }
 language-core = { path = "../../../../foundation/language-core" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 terminal-psi = { path = "../../../../psi" }
+worker-budget = { path = "../../../../foundation/worker-budget" }
 

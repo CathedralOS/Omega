@@ -63,6 +63,7 @@ pub use construction::{
     OptimizationUnitBuildError, operation_definition, operation_uses,
     reconstruct_psi_optimization_function_seed, reconstruct_psi_optimization_unit_seed,
     reconstruct_psi_optimization_unit_with_inputs,
+    reconstruct_psi_optimization_unit_with_inputs_and_context,
 };
 pub(crate) use dominance::DominatorSets;
 pub(crate) use graph::ValueUse;

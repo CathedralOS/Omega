@@ -200,7 +200,14 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
     if imports.len() > 1 && !imports.is_sorted_by_key(|supplier| supplier.receiving_boundary) {
         imports.sort_unstable_by_key(|supplier| supplier.receiving_boundary);
     }
-    token_wait_failure(receiver.module(), Some(start.into()), scope, |slot| {
+    let start = start.into();
+    if imports.is_empty()
+        && let terminal_semantics::synchronization::ProgressStart::Entry(entry) = start
+        && prove_token_free_entry_progress(receiver.module(), entry, &local)
+    {
+        return None;
+    }
+    token_wait_failure(receiver.module(), Some(start), scope, |slot| {
         if imports.is_empty()
             || slot < imports[0].receiving_boundary
             || slot > imports[imports.len() - 1].receiving_boundary
@@ -228,6 +235,153 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
         }
         Some(TokenCall::Imported(supplier.progress.clone()))
     })
+}
+
+/// Fail-closed fast path for `invocation_progress_failure`: returns `true`
+/// only when it proves that `token_wait_failure` cannot emit any held sync
+/// token, task obligation, escape, unknown callback, or overlapping-field
+/// failure for `entry` with no imported components.
+fn prove_token_free_entry_progress(
+    module: &terminal_psi::TerminalModule,
+    entry: MachineId,
+    local: &impl Fn(BoundaryMachineId) -> Option<MachineId>,
+) -> bool {
+    if !module
+        .interfaces
+        .installed_interrupt_registrations
+        .is_empty()
+        || !module.interfaces.callback_applications.is_empty()
+    {
+        return false;
+    }
+    if terminal_psi::OverlappingFields::from_applications(
+        &module.layouts.target_layout_applications,
+    )
+    .is_err()
+    {
+        return false;
+    }
+    for structural_type in &module.types.structural_types {
+        if let Some(declaration) = module.identities.text(structural_type.declaration_identity)
+            && (matches!(
+                declaration,
+                "toolchain::Guard"
+                    | "toolchain::ReleaseSeal"
+                    | "toolchain::Obligation"
+                    | "toolchain::Completion"
+                    | "toolchain::FulfillmentSeal"
+                    | "toolchain::ChannelSender"
+                    | "toolchain::CloseSeal"
+                    | "toolchain::ChannelReceiver"
+                    | "toolchain::ReceiverCloseSeal"
+                    | "toolchain::Channel"
+                    | "toolchain::Permit"
+                    | "toolchain::CapacitySeal"
+                    | "toolchain::InterruptMaskGuard"
+            ) || declaration.contains("concurrency/task.omg::Task"))
+        {
+            return false;
+        }
+    }
+    let boundaries = &module.interfaces.boundary_machines;
+    for boundary in boundaries {
+        if let Some(declaration) = &boundary.declaration
+            && (matches!(
+                declaration.execution,
+                terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+            ) || declaration.execution.static_interrupt_operation().is_some())
+        {
+            return false;
+        }
+        if let Some(name) = module.identities.text(boundary.identity)
+            && (name == "TaskRuntime::start"
+                || name.starts_with("TaskRuntime::start#")
+                || name == "TaskRuntime::try_start"
+                || name.starts_with("TaskRuntime::try_start#")
+                || name == "TaskLifecycle::finish"
+                || name.starts_with("TaskLifecycle::finish#")
+                || name == "TaskLifecycle::request_cancel"
+                || name.starts_with("TaskLifecycle::request_cancel#"))
+        {
+            return false;
+        }
+    }
+    let machines = &module.machines;
+    let machines_strictly_sorted = machines.windows(2).all(|pair| pair[0].id < pair[1].id);
+    let sorted_machines: Vec<(MachineId, usize)> = if machines_strictly_sorted {
+        Vec::new()
+    } else {
+        let mut pairs: Vec<(MachineId, usize)> = machines
+            .iter()
+            .enumerate()
+            .map(|(index, machine)| (machine.id, index))
+            .collect();
+        pairs.sort_unstable_by_key(|&(id, _)| id);
+        if pairs.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return false;
+        }
+        pairs
+    };
+    let lookup_machine = |id: MachineId| -> Option<usize> {
+        if machines_strictly_sorted {
+            machines
+                .binary_search_by_key(&id, |machine| machine.id)
+                .ok()
+        } else {
+            sorted_machines
+                .binary_search_by_key(&id, |&(machine_id, _)| machine_id)
+                .ok()
+                .map(|index| sorted_machines[index].1)
+        }
+    };
+    let boundaries_strictly_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
+    let sorted_boundaries: Vec<BoundaryMachineId> = if boundaries_strictly_sorted {
+        Vec::new()
+    } else {
+        let mut ids: Vec<BoundaryMachineId> = boundaries.iter().map(|row| row.id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let has_boundary = |id: BoundaryMachineId| -> bool {
+        if boundaries_strictly_sorted {
+            boundaries.binary_search_by_key(&id, |row| row.id).is_ok()
+        } else {
+            sorted_boundaries.binary_search(&id).is_ok()
+        }
+    };
+    let Some(entry_slot) = lookup_machine(entry) else {
+        return false;
+    };
+    let mut visited = vec![false; machines.len()];
+    visited[entry_slot] = true;
+    let mut worklist = vec![entry_slot];
+    while let Some(slot) = worklist.pop() {
+        let machine = &machines[slot];
+        for call in machine.module_invocations() {
+            let Some(callee_slot) = lookup_machine(call.inputs.callee) else {
+                return false;
+            };
+            if !visited[callee_slot] {
+                visited[callee_slot] = true;
+                worklist.push(callee_slot);
+            }
+        }
+        for call in machine.boundary_invocations() {
+            if !has_boundary(call.boundary) {
+                return false;
+            }
+            if let Some(callee) = local(call.boundary) {
+                let Some(callee_slot) = lookup_machine(callee) else {
+                    return false;
+                };
+                if !visited[callee_slot] {
+                    visited[callee_slot] = true;
+                    worklist.push(callee_slot);
+                }
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]

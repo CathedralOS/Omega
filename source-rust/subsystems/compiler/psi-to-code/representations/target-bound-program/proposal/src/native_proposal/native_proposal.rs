@@ -168,10 +168,45 @@ mod proposal;
 
 pub use proposal::{NativeRootNomination, TerminalNativeProposalRequest};
 
-#[derive(Debug, PartialEq, Eq)]
 pub struct RetainedTerminalArtifact {
     artifact: psi_authorization::AdmittedTerminalArtifact, // Authorized canonical Terminal artifact.
     native_realization_proposal: TerminalNativeRealizationProposal, // Complete Stage 01 proposal projected from `artifact`.
+    shared_analyses:
+        std::sync::Mutex<Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>>, // Cached lifetime-free `ModuleAnalyses` for `artifact`, offloaded on drop.
+}
+
+impl std::fmt::Debug for RetainedTerminalArtifact {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RetainedTerminalArtifact")
+            .field("artifact", &self.artifact)
+            .field(
+                "native_realization_proposal",
+                &self.native_realization_proposal,
+            )
+            .finish()
+    }
+}
+
+impl PartialEq for RetainedTerminalArtifact {
+    fn eq(&self, other: &Self) -> bool {
+        self.artifact == other.artifact
+            && self.native_realization_proposal == other.native_realization_proposal
+    }
+}
+
+impl Eq for RetainedTerminalArtifact {}
+
+impl Drop for RetainedTerminalArtifact {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.shared_analyses.lock()
+            && let Some(reusable) = guard.take()
+        {
+            let _ = std::thread::Builder::new()
+                .name("omega-drop-analyses".into())
+                .spawn(move || drop(reusable));
+        }
+    }
 }
 
 impl RetainedTerminalArtifact {
@@ -189,5 +224,23 @@ impl RetainedTerminalArtifact {
 
     pub const fn native_realization_proposal(&self) -> &TerminalNativeRealizationProposal {
         &self.native_realization_proposal
+    }
+
+    pub fn store_shared_analyses(
+        &self,
+        analyses: terminal_semantics::module_analyses::ReusableModuleAnalyses,
+    ) {
+        if let Ok(mut guard) = self.shared_analyses.lock() {
+            *guard = Some(analyses);
+        }
+    }
+
+    pub fn take_shared_analyses(
+        &self,
+    ) -> Option<terminal_semantics::module_analyses::ReusableModuleAnalyses> {
+        self.shared_analyses
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
     }
 }
