@@ -1,0 +1,68 @@
+// Call classification and block instruction rows for late vector rewrites.
+public const INST_OTHER: u8 = 0u8;
+public const INST_CALL_UNIT: u8 = 1u8;
+public const INST_CALL_SCALAR: u8 = 2u8;
+public const INST_CALL_AGGREGATE: u8 = 3u8;
+public const INST_INVOKE_NO_NORMAL: u8 = 4u8;
+public const INST_TAIL_CALL: u8 = 5u8;
+public const INST_NORMALIZED_FOREIGN_CALL: u8 = 6u8;
+public const INST_HOSTED_WRITE_BYTE_I32: u8 = 8u8;
+public const INST_SAVE_FLOATING_CONTROL: u8 = 9u8;
+public const INST_VZEROUPPER: u8 = 10u8;
+public const INST_PACKED_MOVEMASK_U8X16: u8 = 11u8;
+public const INST_COPY_I64: u8 = 12u8;
+public const INST_ZERO_EXTEND_U32: u8 = 13u8;
+public const INST_BITWISE_OR_I64: u8 = 14u8;
+public const INST_BITWISE_AND_I64: u8 = 15u8;
+public const INST_PACKED_BIT_OR_U8X16: u8 = 16u8;
+public const INST_PACKED_BIT_AND_U8X16: u8 = 17u8;
+
+// A resolved direct call refers to a row in the module policy table.
+public data Target [copy] {
+    case None;
+    case Direct(index: u64);
+    case IndirectCallable;
+    case Other;
+}
+
+public data BlockInstructionItem [copy] {
+    instruction_id: u32;
+    kind_tag: u8;
+    target: Target;
+    // True for wide operations and instructions with a 256-bit operand.
+    wide: bool8;
+    boundary_operation_id: u32;
+    has_boundary_operation: bool8;
+    has_fixed_view: bool8;
+    has_tied_operand: bool8;
+    has_obligations: bool8;
+    has_origin_dependent: bool8;
+    flags_read_downstream: bool8;
+    in_settlement_block: bool8;
+    operand_0: u32;
+    operand_1: u32;
+    operand_2: u32;
+    provenance_mask: u64;
+}
+
+public machine is_call(
+    kind: u8
+) -> bool8 {
+    kind == INST_CALL_UNIT || kind == INST_CALL_SCALAR || kind == INST_CALL_AGGREGATE || kind == INST_INVOKE_NO_NORMAL || kind == INST_TAIL_CALL
+}
+
+public machine foreign_boundary(
+    item: BlockInstructionItem
+) -> bool8 {
+    transition is_call(item.kind_tag) {
+        false -> item.kind_tag == INST_NORMALIZED_FOREIGN_CALL || item.kind_tag == INST_HOSTED_WRITE_BYTE_I32,
+        true -> {
+            match item.target {
+                Target::Direct { index } -> false,
+                Target::None -> false,
+                Target::IndirectCallable -> true,
+                Target::Other -> true
+            }
+        }
+    }
+}

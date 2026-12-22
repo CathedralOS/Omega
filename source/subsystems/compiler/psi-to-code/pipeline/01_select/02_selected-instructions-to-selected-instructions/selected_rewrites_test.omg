@@ -73,7 +73,7 @@ use {slot_analysis}/slot_analysis.omg as slots;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength;
 use {vec256_promotion}/splat_and_block_params.omg as vec256;
 use {vector_promotion}/vector_promotion.omg as vectors;
-use {vector_promotion}/vzeroupper_and_movemask.omg as vp_vz;
+use {vector_promotion}/instruction.omg as vp_vz;
 
 public trait SelectedRewritesTests {
     machine run()
@@ -780,12 +780,19 @@ public machine test_range_progress_and_hazards()
 
 public machine test_vector_promotion()
     crashes? Trap {
-    // vzeroupper_and_movemask
-    require_ok(|vp_vz|::needs_vzeroupper_before_inst(|vp_vz|::INST_NORMALIZED_FOREIGN_CALL, |vp_vz|::CALL_TARGET_NONE));
-    require_ok(!|vp_vz|::needs_vzeroupper_before_inst(|vp_vz|::INST_CALL_SCALAR, |vp_vz|::CALL_TARGET_DIRECT_MACHINE));
-    let hit: |vp_vz|::DirectCallTargetResult = |vp_vz|::direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_DIRECT_MACHINE, 91u32);
-    let miss: |vp_vz|::DirectCallTargetResult = |vp_vz|::direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_INDIRECT_CALLABLE, 91u32);
-    require_ok(hit.found && hit.machine_id == 91u32 && !miss.found);
+    let direct: |vp_vz|::BlockInstructionItem = |vp_vz|::BlockInstructionItem {
+        kind_tag: |vp_vz|::INST_CALL_SCALAR,
+        target: |vp_vz|::Target::Direct { index: 0 },
+        ..
+    };
+    let indirect: |vp_vz|::BlockInstructionItem = |vp_vz|::BlockInstructionItem {
+        kind_tag: |vp_vz|::INST_TAIL_CALL,
+        target: |vp_vz|::Target::IndirectCallable,
+        ..
+    };
+    require_ok(!|vp_vz|::foreign_boundary(direct) && |vp_vz|::foreign_boundary(indirect));
+    require_ok(|vp_vz|::foreign_boundary(|vp_vz|::BlockInstructionItem { kind_tag: |vp_vz|::INST_NORMALIZED_FOREIGN_CALL,.. }));
+    require_ok(|vp_vz|::foreign_boundary(|vp_vz|::BlockInstructionItem { kind_tag: |vp_vz|::INST_HOSTED_WRITE_BYTE_I32,.. }));
 
     // address-mode-fold/{common_base, x86_memory_alu_fold}
     let cb_rows: [|amf_cb|::Instruction; 0] = [];

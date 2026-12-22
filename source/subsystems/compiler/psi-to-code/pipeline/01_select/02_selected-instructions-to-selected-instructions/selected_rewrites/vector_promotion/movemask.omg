@@ -1,6 +1,6 @@
 // A single-use scalar register either has a movemask producer or has
 // no candidate. Each copy links back to its input without copying a list.
-use vzeroupper_and_movemask.omg as inst;
+use instruction.omg as inst;
 
 public data Chain [copy] {
     valid: bool8;

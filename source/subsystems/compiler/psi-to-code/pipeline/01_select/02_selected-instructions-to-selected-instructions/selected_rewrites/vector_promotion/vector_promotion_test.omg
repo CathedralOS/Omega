@@ -1,9 +1,10 @@
+use vzeroupper.omg as zero;
 use ymm_module.omg as ym;
 use cfg.omg;
 use movemask.omg as mm;
 use chunk_liveness.omg as liveness;
 use vector_promotion.omg as vp;
-use vzeroupper_and_movemask.omg as vz;
+use instruction.omg as vz;
 use {address_mode_fold}/address_mode_fold.omg as addr_mode;
 use {address_mode_fold}/common_base.omg as addr_cb;
 use {address_mode_fold}/x86_memory_alu_fold.omg as addr_x86;
@@ -99,14 +100,19 @@ public machine test_vzeroupper_module_propagation_and_contracts()
     satisfies VectorPromotionTests::run
     crashes? Trap {
     // Classification helpers.
-    require_true(!|vz|::needs_vzeroupper_before_inst(|vz|::INST_CALL_UNIT, |vz|::CALL_TARGET_DIRECT_MACHINE));
-    require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
-    require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_NORMALIZED_FOREIGN_CALL, |vz|::CALL_TARGET_NONE));
-    require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_HOSTED_WRITE_BYTE_I32, |vz|::CALL_TARGET_NONE));
-    require_true(|vz|::is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
-    let target_hit: |vz|::DirectCallTargetResult = |vz|::direct_call_target(|vz|::INST_CALL_AGGREGATE, |vz|::CALL_TARGET_DIRECT_MACHINE, 42u32);
-    let target_miss: |vz|::DirectCallTargetResult = |vz|::direct_call_target(|vz|::INST_CALL_AGGREGATE, |vz|::CALL_TARGET_INDIRECT_CALLABLE, 42u32);
-    require_true(target_hit.found && target_hit.machine_id == 42u32 && !target_miss.found);
+    let direct: |vz|::BlockInstructionItem = |vz|::BlockInstructionItem {
+        kind_tag: |vz|::INST_CALL_SCALAR,
+        target: |vz|::Target::Direct { index: 0 },
+        ..
+    };
+    let indirect: |vz|::BlockInstructionItem = |vz|::BlockInstructionItem {
+        kind_tag: |vz|::INST_TAIL_CALL,
+        target: |vz|::Target::IndirectCallable,
+        ..
+    };
+    require_true(!|vz|::foreign_boundary(direct) && |vz|::foreign_boundary(indirect));
+    require_true(|vz|::foreign_boundary(|vz|::BlockInstructionItem { kind_tag: |vz|::INST_NORMALIZED_FOREIGN_CALL,.. }));
+    require_true(|vz|::foreign_boundary(|vz|::BlockInstructionItem { kind_tag: |vz|::INST_HOSTED_WRITE_BYTE_I32,.. }));
 
     // Module with no dirty YMM functions returns early with all false.
     mutable clean_fns: [|ym|::Function; 2];
@@ -189,38 +195,64 @@ public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
     items[2u64].boundary_operation_id = 9u32;
     items[3u64].instruction_id = 4u32;
     items[3u64].kind_tag = |vz|::INST_CALL_SCALAR;
-    items[3u64].call_target_kind = |vz|::CALL_TARGET_DIRECT_MACHINE;
-    let res: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@items[..], true, true, 100u32);
-    require_true(res.inserted && !res.overflow && res.instruction_count == 6u64 && res.instructions[0u64].kind_tag == |vz|::INST_VZEROUPPER && res.instructions[0u64].instruction_id == 100u32
-        && res.instructions[1u64].kind_tag == |vz|::INST_SAVE_FLOATING_CONTROL && res.instructions[2u64].kind_tag == |vz|::INST_OTHER && res.instructions[3u64].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL
-        && res.instructions[4u64].kind_tag == |vz|::INST_CALL_SCALAR && res.instructions[5u64].kind_tag == |vz|::INST_VZEROUPPER && res.instructions[5u64].instruction_id == 101u32
-        && res.next_instruction_id == 102u32);
+    items[3u64].target = |vz|::Target::Direct { index: 0 };
+    mutable policies: [|ym|::Policy; 1];
+    mutable pos: [|zero|::Position; 19];
+    mutable output: [|vz|::BlockInstructionItem; 6];
+    let res: |zero|::Result = |zero|::rewrite(@items[..], @policies[..], true, true, 100, @mutable output[..], @mutable pos[..]);
+    require_true(res.valid && res.count == 6 && res.next_id == 102 && !res.exit_dirty);
+    require_true(output[0].kind_tag == |vz|::INST_VZEROUPPER && output[0].instruction_id == 100 && output[1].kind_tag == |vz|::INST_SAVE_FLOATING_CONTROL);
+    require_true(output[2].kind_tag == |vz|::INST_OTHER && output[3].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL && output[4].kind_tag == |vz|::INST_CALL_SCALAR);
+    require_true(output[5].kind_tag == |vz|::INST_VZEROUPPER && output[5].instruction_id == 101);
+    mutable replay: [|vz|::BlockInstructionItem; 6];
+    let repeated: |zero|::Result = |zero|::rewrite(@output[..], @policies[..], true, true, 200, @mutable replay[..], @mutable pos[..]);
+    require_true(repeated.valid && repeated.count == 6 && repeated.next_id == 200);
+    let clean: |zero|::Result = |zero|::rewrite(@items[..], @policies[..], false, true, 300, @mutable replay[..], @mutable pos[..]);
+    require_true(clean.valid && clean.count == 4 && clean.next_id == 300 && !clean.exit_dirty);
 
-    // Re-running on already-zeroed block inserts nothing (idempotent!).
-    let res_idem: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@res.instructions[0u64..res.instruction_count], true, true, 200u32);
-    require_true(!res_idem.inserted && !res_idem.overflow && res_idem.instruction_count == 6u64 && res_idem.next_instruction_id == 200u32);
+    // Do not publish partial output on refusal, including a final ID overflow.
+    output[0].instruction_id = 55;
+    require_true(!|zero|::rewrite(@items[..], @policies[..], true, true, 100, @mutable output[..5], @mutable pos[..]).valid);
+    require_true(!|zero|::rewrite(@items[..], @policies[..], true, true, 4294967294u32, @mutable output[..], @mutable pos[..]).valid);
+    require_true(!|zero|::rewrite(@items[..], @policies[..], true, true, 100, @mutable output[..], @mutable pos[..4]).valid);
+    require_true(!|zero|::rewrite(@items[..], @policies[..0], true, true, 100, @mutable output[..], @mutable pos[..]).valid);
+    require_true(output[0].instruction_id == 55);
 
-    // Negative twin 1: full 16-instruction block requiring VZeroUpper before return fails closed with overflow.
-    mutable full_items: [|vz|::BlockInstructionItem; 16];
-    let full_ret_ov: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@full_items[..], true, true, 100u32);
-    require_true(full_ret_ov.overflow && !full_ret_ov.inserted);
-
-    // Negative twin 2: full 16-instruction block with foreign call fails closed instead of dropping the call.
-    full_items[15u64].kind_tag = |vz|::INST_NORMALIZED_FOREIGN_CALL;
-    let full_call_ov: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@full_items[..], false, false, 100u32);
-    require_true(full_call_ov.overflow && !full_call_ov.inserted);
-
-    // Negative twin 3: u32::MAX next_instruction_id fails closed instead of duplicating instruction IDs.
-    let id_ov: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@items[..], true, true, 4294967295u32);
-    require_true(id_ov.overflow && !id_ov.inserted);
-
-    // 18-instruction block beyond MAX_BLOCK_INSTRUCTIONS = 16 via `_into`.
     mutable items18: [|vz|::BlockInstructionItem; 18];
     items18[17u64].kind_tag = |vz|::INST_NORMALIZED_FOREIGN_CALL;
     mutable out20: [|vz|::BlockInstructionItem; 20];
-    let res18: |vz|::VzeroupperSliceResult = |vz|::insert_late_vzeroupper_block_into(@items18[..], true, true, 300u32, @mutable out20[..]);
-    require_true(res18.inserted && !res18.overflow && res18.instruction_count == 20u64 && out20[17u64].kind_tag == |vz|::INST_VZEROUPPER && out20[18u64].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL
-        && out20[19u64].kind_tag == |vz|::INST_VZEROUPPER && res18.next_instruction_id == 302u32);
+    let large: |zero|::Result = |zero|::rewrite(@items18[..], @policies[..], true, true, 300, @mutable out20[..], @mutable pos[..]);
+    require_true(large.valid && large.count == 20 && out20[17].kind_tag == |vz|::INST_VZEROUPPER && out20[18].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL);
+    require_true(out20[19].kind_tag == |vz|::INST_VZEROUPPER && large.next_id == 302);
+}
+
+public machine test_direct_callee_policies_and_avx_save_order()
+    satisfies VectorPromotionTests::run
+    crashes? Trap {
+    mutable items: [|vz|::BlockInstructionItem; 4];
+    items[0].kind_tag = |vz|::INST_SAVE_FLOATING_CONTROL;
+    items[0].has_boundary_operation = true;
+    items[1].kind_tag = |vz|::INST_CALL_UNIT;
+    items[1].target = |vz|::Target::Direct { index: 0 };
+    items[2].kind_tag = |vz|::INST_NORMALIZED_FOREIGN_CALL;
+    items[2].has_boundary_operation = true;
+    items[3].kind_tag = |vz|::INST_CALL_AGGREGATE;
+    items[3].target = |vz|::Target::Direct { index: 1 };
+    mutable policies: [|ym|::Policy; 2];
+    policies[0].may_dirty_ymm = true;
+    policies[1].requires_clean_entry = true;
+    mutable pos: [|zero|::Position; 5];
+    mutable out: [|vz|::BlockInstructionItem; 6];
+    let res: |zero|::Result = |zero|::rewrite(@items[..], @policies[..], false, true, 80, @mutable out[..], @mutable pos[..]);
+    require_true(res.valid && res.count == 6 && !res.exit_dirty && pos[4].index == 6);
+    require_true(out[0].kind_tag == |vz|::INST_SAVE_FLOATING_CONTROL && out[2].kind_tag == |vz|::INST_VZEROUPPER && out[4].kind_tag == |vz|::INST_VZEROUPPER);
+    policies[0].emit_before_return = true;
+    let clean: |zero|::Result = |zero|::rewrite(@items[..], @policies[..], false, true, 80, @mutable out[..], @mutable pos[..]);
+    require_true(clean.valid && clean.count == 4 && !clean.exit_dirty);
+    items[1].kind_tag = |vz|::INST_OTHER;
+    items[1].wide = true;
+    let dirty: |zero|::Result = |zero|::rewrite(@items[..3], @policies[..], false, false, 80, @mutable out[..], @mutable pos[..]);
+    require_true(dirty.valid && dirty.count == 4 && dirty.exit_dirty && out[2].kind_tag == |vz|::INST_VZEROUPPER);
 }
 
 public machine test_movemask_bitwise_fusion_block_rewrite()
@@ -648,21 +680,11 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
     vz_in[3u64].boundary_operation_id = 7u32;
 
     mutable vz_out: [|vz|::BlockInstructionItem; 8];
-    mutable pos_map: [u32; 5];
-    let vz_res: |vz|::VzeroupperSliceResult = |vz|::insert_late_vzeroupper_block_with_settlements_into(
-        @vz_in[..],
-        true,
-        true,
-        500u32,
-        @mutable vz_out[..],
-        @mutable pos_map[..]
-    );
-    require_true(vz_res.inserted && !vz_res.overflow && vz_res.instruction_count == 6u64);
-    require_true(|vz|::remap_settlement_index(@pos_map[..], 0u32) == 0u32);
-    require_true(|vz|::remap_settlement_index(@pos_map[..], 1u32) == 2u32);
-    require_true(|vz|::remap_settlement_index(@pos_map[..], 2u32) == 3u32);
-    require_true(|vz|::remap_settlement_index(@pos_map[..], 3u32) == 4u32);
-    require_true(|vz|::remap_settlement_index(@pos_map[..], 4u32) == 6u32);
+    mutable pos_map: [|zero|::Position; 5];
+    let policies: [|ym|::Policy; 0] = [];
+    let vz_res: |zero|::Result = |zero|::rewrite(@vz_in[..], @policies[..], true, true, 500, @mutable vz_out[..], @mutable pos_map[..]);
+    require_true(vz_res.valid && vz_res.count == 6);
+    require_true(pos_map[0].index == 0 && pos_map[1].index == 2 && pos_map[2].index == 3 && pos_map[3].index == 4 && pos_map[4].index == 6);
 
     // 2. Movemask bitwise fusion: positive twin fuses, negative twins refuse on
     //    settled block, downstream flag reader, or origin-dependent chain instruction (#19232).
@@ -855,15 +877,6 @@ public machine test_scalar_addressing_and_vector_rewrites()
     // 20. vectors/vec256-promotion
     require_true(|vec256|::splat_lane_mask(1u8) == 255u64);
     require_true(|vec256|::splat_lane_mask(2u8) == 65535u64);
-
-    // 21. vzeroupper_and_movemask
-    require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_NORMALIZED_FOREIGN_CALL, |vz|::CALL_TARGET_NONE));
-    require_true(!|vz|::needs_vzeroupper_before_inst(|vz|::INST_CALL_UNIT, |vz|::CALL_TARGET_DIRECT_MACHINE));
-    let tgt_ok: |vz|::DirectCallTargetResult = |vz|::direct_call_target(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_DIRECT_MACHINE, 77u32);
-    let tgt_bad: |vz|::DirectCallTargetResult = |vz|::direct_call_target(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_INDIRECT_CALLABLE, 77u32);
-    require_true(tgt_ok.found && tgt_ok.machine_id == 77u32 && !tgt_bad.found);
-    require_true(|vz|::is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
-    require_true(!|vz|::is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_DIRECT_MACHINE));
 
     // 22. addressing/address-mode-fold/{common_base, x86_memory_alu_fold} (settled-block fail-closed guard)
     let cb_rows: [|addr_cb|::Instruction; 0] = [];
