@@ -359,11 +359,9 @@ pub(super) fn plan_specialized_provider_conformance_members(
                     return None;
                 }
                 // Do not reuse a specialization plan already bound to a distinct boundary call.
-                let already_claimed = context.machine_plans.iter().any(|plan| {
-                    plan.source == member_source
-                        && plan.spec_id == Some(spec_id)
-                        && plan.synthetic_spec.is_some()
-                });
+                let already_claimed = context
+                    .plans_for_source(member_source)
+                    .any(|plan| plan.spec_id == Some(spec_id) && plan.synthetic_spec.is_some());
                 if already_claimed {
                     return None;
                 }
@@ -513,13 +511,12 @@ pub(super) fn plan_specialized_provider_conformance_members(
                 plan_result?;
             }
             if !symbolic_const_params.is_empty() {
-                let already_symbolic = context.machine_plans.iter().any(|plan| {
-                    plan.source == member_source
-                        && plan.synthetic_spec.is_some_and(|idx| {
-                            !context.synthetic_conformance_specs[idx]
-                                .symbolic_const_params
-                                .is_empty()
-                        })
+                let already_symbolic = context.plans_for_source(member_source).any(|plan| {
+                    plan.synthetic_spec.is_some_and(|idx| {
+                        !context.synthetic_conformance_specs[idx]
+                            .symbolic_const_params
+                            .is_empty()
+                    })
                 });
                 if !already_symbolic {
                     let sym_idx = context.synthetic_conformance_specs.len();
@@ -634,12 +631,11 @@ pub(super) fn plan_specialized_calling_policy_members(
         else {
             continue;
         };
-        let already_planned = context.machine_plans.iter().any(|plan| {
-            plan.source == member_source
-                && plan.synthetic_spec.is_some_and(|idx| {
-                    context.synthetic_conformance_specs[idx].calling_policy_owner_trait
-                        == Some(spec.owner_trait_symbol)
-                })
+        let already_planned = context.plans_for_source(member_source).any(|plan| {
+            plan.synthetic_spec.is_some_and(|idx| {
+                context.synthetic_conformance_specs[idx].calling_policy_owner_trait
+                    == Some(spec.owner_trait_symbol)
+            })
         });
         if already_planned {
             continue;

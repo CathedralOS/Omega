@@ -1075,12 +1075,14 @@ pub(crate) struct SideTableContext<'a> {
     pub field_openings: crate::read::field_openings::FieldOpenings,
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
-    first_plan_by_source: FlatFnvMap<MachineSource, MachineId>,
+    plan_slots_by_source: FlatFnvMap<MachineSource, (usize, usize)>,
+    next_plan_slot_by_source: Vec<Option<usize>>,
     /// Entry states with an operator spelling, in the same precedence order as machine_plans.
     operator_plans: Vec<(language_core::OperatorSpelling, usize)>,
     /// Plan slots that can implement a trait issuer, in publication order.
     pub(super) trait_issuer_plans: Vec<usize>,
     pub erased_private_machines: Vec<u32>,
+    erased_private_machine_set: FlatFnvMap<u32, ()>,
     /// Resolved generic slots for which Build selected a provider explicitly.
     pub(super) selected_generic_members: Vec<SymbolId>,
     pub(super) selected_provider_methods: Vec<SelectedProviderMethod>,
@@ -1335,10 +1337,12 @@ impl<'a> SideTableContext<'a> {
             records: IdTable::default(),
             data_type_requires_origins: Vec::new(),
             machine_plans: Vec::new(),
-            first_plan_by_source: FlatFnvMap::new(),
+            plan_slots_by_source: FlatFnvMap::new(),
+            next_plan_slot_by_source: Vec::new(),
             operator_plans: Vec::new(),
             trait_issuer_plans: Vec::new(),
             erased_private_machines: Vec::new(),
+            erased_private_machine_set: FlatFnvMap::new(),
             qualified_arguments: Vec::new(),
             item_to_machine: Vec::new(),
             service_aliases: Vec::new(),
@@ -1412,12 +1416,25 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    pub(super) fn push_machine_plan(&mut self, plan: LoweredMachinePlan) {
-        if !self.first_plan_by_source.contains_key(plan.source) {
-            self.first_plan_by_source
-                .insert(plan.source, plan.machine_id);
+    pub(super) fn record_erased_private_machine(&mut self, symbol_id: u32) {
+        if self
+            .erased_private_machine_set
+            .insert(symbol_id, ())
+            .is_none()
+        {
+            self.erased_private_machines.push(symbol_id);
         }
+    }
+
+    pub(super) fn push_machine_plan(&mut self, plan: LoweredMachinePlan) {
         let slot = self.machine_plans.len();
+        self.next_plan_slot_by_source.push(None);
+        if let Some((_, last_slot)) = self.plan_slots_by_source.get_mut(plan.source) {
+            self.next_plan_slot_by_source[*last_slot] = Some(slot);
+            *last_slot = slot;
+        } else {
+            self.plan_slots_by_source.insert(plan.source, (slot, slot));
+        }
         if let Some(declaration) = self.machine_decl(plan.source) {
             if plan.state_index == 0 {
                 if let Some(spelling) = declaration.spelling {
@@ -1441,7 +1458,25 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(super) fn first_machine_for_source(&self, source: MachineSource) -> Option<MachineId> {
-        self.first_plan_by_source.get(source).copied()
+        let &(first_slot, _) = self.plan_slots_by_source.get(source)?;
+        self.machine_plans
+            .get(first_slot)
+            .map(|plan| plan.machine_id)
+    }
+
+    pub(super) fn plans_for_source(
+        &self,
+        source: MachineSource,
+    ) -> impl Iterator<Item = &LoweredMachinePlan> {
+        let mut next = self
+            .plan_slots_by_source
+            .get(source)
+            .map(|&(first_slot, _)| first_slot);
+        std::iter::from_fn(move || {
+            let slot = next?;
+            next = self.next_plan_slot_by_source[slot];
+            self.machine_plans.get(slot)
+        })
     }
 
     pub(super) fn machine_plan(&self, machine: MachineId) -> Option<&LoweredMachinePlan> {

@@ -914,6 +914,12 @@ pub(crate) fn lower_declarations_and_signatures(
     // (or fall back to monomorphic machines if no specializations were pre-registered).
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
 
+    let mut non_scalar_math_defs: arena::FlatFnvMap<u32, ()> = arena::FlatFnvMap::new();
+    for &(known, def_handle) in &context.resolved.mathematical_definitions {
+        if math_def_is_non_scalar_predicate(context, def_handle) {
+            non_scalar_math_defs.insert(known.raw(), ());
+        }
+    }
     let is_quotient_proof_machine = |context: &SideTableContext<'_>, decl: &Machine| -> bool {
         let syntax = context.syntax;
         let has_math_fact = |contracts_span| {
@@ -932,19 +938,11 @@ pub(crate) fn lower_declarations_and_signatures(
                             return false;
                         };
                         let is_math_def = |h| {
-                            context
-                                .resolved
-                                .expression_symbol(context.dense_index, h)
-                                .is_some_and(|sym| {
-                                    context.resolved.mathematical_definitions.iter().any(
-                                        |&(known, def_handle)| {
-                                            known == sym
-                                                && math_def_is_non_scalar_predicate(
-                                                    context, def_handle,
-                                                )
-                                        },
-                                    )
-                                })
+                            !non_scalar_math_defs.is_empty()
+                                && context
+                                    .resolved
+                                    .expression_symbol(context.dense_index, h)
+                                    .is_some_and(|sym| non_scalar_math_defs.contains_key(sym.raw()))
                         };
                         is_math_def(*expr)
                             || is_math_def(call.callee)
@@ -1011,7 +1009,7 @@ pub(crate) fn lower_declarations_and_signatures(
     // Proof steps are checked in the enclosing law's scope, with the actual
 
     // arguments of the transition. They have no independent runtime signature.
-    let mut proof_steps = Vec::new();
+    let mut proof_steps: arena::FlatFnvMap<(u32, u32), ()> = arena::FlatFnvMap::new();
     if skipped_proof_data || !context.indexed.records.is_empty() {
         for &(_, source) in &machine_sources {
             if let Some(machine) = context.machine_decl(source)
@@ -1023,10 +1021,16 @@ pub(crate) fn lower_declarations_and_signatures(
                             || is_imported_proof_machine(context, machine)
                             || is_mathematical_proof_only_machine(context, machine))))
             {
-                proof_steps.extend(machine.nested_machines.handles());
+                for handle in machine.nested_machines.handles() {
+                    proof_steps.insert((handle.arena_index(), handle.generation()), ());
+                }
             }
         }
     }
+    let is_proof_step = |handle: ItemHandle| {
+        !proof_steps.is_empty()
+            && proof_steps.contains_key((handle.arena_index(), handle.generation()))
+    };
     if context.prepared.specialization_count() > 0 {
         let reachable_sources = reachable_info.as_ref().map(|info| &info.sources);
         // A selected entry owns the first machine ID in the published module,
@@ -1117,7 +1121,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             let spec_type_args = context.prepared.specialization_type_args(spec_id);
-            if matches!(source, MachineSource::Item(handle) if proof_steps.contains(&handle)) {
+            if matches!(source, MachineSource::Item(handle) if is_proof_step(handle)) {
                 continue;
             }
             if let Some(decl) = context.machine_decl(source) {
@@ -1126,14 +1130,7 @@ pub(crate) fn lower_declarations_and_signatures(
                         && is_quotient_proof_machine(context, decl)
                         && !selected_law(context, decl))
                 {
-                    if !context
-                        .erased_private_machines
-                        .contains(&entry.declaration_symbol_id)
-                    {
-                        context
-                            .erased_private_machines
-                            .push(entry.declaration_symbol_id);
-                    }
+                    context.record_erased_private_machine(entry.declaration_symbol_id);
                     continue;
                 }
                 let is_indexed_theorem = !context.indexed.records.is_empty()
@@ -1172,17 +1169,30 @@ pub(crate) fn lower_declarations_and_signatures(
         }
         // Inline members, selected machines and nested helpers may lack a
         // prepared specialization even when a provider reaches them.
+        let mut selected_provider_impls: arena::FlatFnvMap<(u32, u32), ()> =
+            arena::FlatFnvMap::new();
+        for method in &context.selected_provider_methods {
+            selected_provider_impls.insert(
+                (
+                    method.implementation.arena_index(),
+                    method.implementation.generation(),
+                ),
+                (),
+            );
+        }
+        let mut nested_in_conformance_set: arena::FlatFnvMap<(u32, u32), ()> =
+            arena::FlatFnvMap::new();
+        for &handle in &nested_in_conformance {
+            nested_in_conformance_set.insert((handle.arena_index(), handle.generation()), ());
+        }
         for &(symbol_id, source) in &machine_sources {
             if !matches!(source, MachineSource::ConformanceMember { .. })
-                && !context
-                    .selected_provider_methods
-                    .iter()
-                    .any(|method| source == MachineSource::Item(method.implementation))
+                && !matches!(source, MachineSource::Item(h) if selected_provider_impls.contains_key((h.arena_index(), h.generation())))
                 && !context
                     .checked_numeric
                     .iter()
                     .any(|row| row.implementation == symbol_id)
-                && !matches!(source, MachineSource::Item(h) if nested_in_conformance.contains(&h))
+                && !matches!(source, MachineSource::Item(h) if nested_in_conformance_set.contains_key((h.arena_index(), h.generation())))
             {
                 continue;
             }
@@ -1196,9 +1206,7 @@ pub(crate) fn lower_declarations_and_signatures(
             }
             if let Some(decl) = context.machine_decl(source) {
                 if is_imported_proof_machine(context, decl) {
-                    if !context.erased_private_machines.contains(&symbol_id) {
-                        context.erased_private_machines.push(symbol_id);
-                    }
+                    context.record_erased_private_machine(symbol_id);
                     continue;
                 }
                 let is_callable_proof =
@@ -1253,9 +1261,7 @@ pub(crate) fn lower_declarations_and_signatures(
                     .is_some_and(|(cleanup, _)| cleanup.raw() == symbol_id)
             });
             if is_imported_proof_machine(context, decl) {
-                if !context.erased_private_machines.contains(&symbol_id) {
-                    context.erased_private_machines.push(symbol_id);
-                }
+                context.record_erased_private_machine(symbol_id);
                 continue;
             }
             let is_callable_proof =
@@ -1264,7 +1270,7 @@ pub(crate) fn lower_declarations_and_signatures(
             let is_proof_law = super::structural_laws::law_carrier(context, decl).is_some();
             let is_primary_monomorphic = seed_primary_file
                 && !declaration_roots
-                && matches!(source, MachineSource::Item(handle) if !proof_steps.contains(&handle))
+                && matches!(source, MachineSource::Item(handle) if !is_proof_step(handle))
                 && primary_source_id == Some(decl.name.source_span().source_id)
                 && !decl.bodyless
                 && !decl.boundary
@@ -1295,14 +1301,12 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     } else {
         for &(symbol_id, source) in &machine_sources {
-            if matches!(source, MachineSource::Item(handle) if proof_steps.contains(&handle)) {
+            if matches!(source, MachineSource::Item(handle) if is_proof_step(handle)) {
                 continue;
             }
             if let Some(decl) = context.machine_decl(source) {
                 if is_imported_proof_machine(context, decl) {
-                    if !context.erased_private_machines.contains(&symbol_id) {
-                        context.erased_private_machines.push(symbol_id);
-                    }
+                    context.record_erased_private_machine(symbol_id);
                     continue;
                 }
                 let is_callable_proof =
@@ -1367,7 +1371,7 @@ pub(crate) fn lower_declarations_and_signatures(
             let MachineSource::Item(handle) = source else {
                 continue;
             };
-            if proof_steps.contains(&handle) {
+            if is_proof_step(handle) {
                 continue;
             }
             let Some(decl) = context.machine_decl(source) else {

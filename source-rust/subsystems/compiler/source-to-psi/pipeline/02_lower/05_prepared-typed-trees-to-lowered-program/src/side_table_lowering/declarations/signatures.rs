@@ -18,12 +18,7 @@ pub(super) fn plan_machine_states(
         return Ok(());
     }
     let record_erased_private = |context: &mut SideTableContext<'_>| {
-        if !context
-            .erased_private_machines
-            .contains(&declaration_symbol_id)
-        {
-            context.erased_private_machines.push(declaration_symbol_id);
-        }
+        context.record_erased_private_machine(declaration_symbol_id);
     };
     if super::super::contracts::content::is_projection(context, machine_decl)
         || (super::super::views::is_plan(context, source)
