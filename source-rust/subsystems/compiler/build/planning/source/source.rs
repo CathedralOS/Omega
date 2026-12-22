@@ -530,7 +530,6 @@ pub struct AssembledPlanningStage(pending_check::PendingCheck<Result<JudgedStage
 
 struct BuildCompilation {
     build_frontend: source_compiler::SourceFrontends,
-    build_catalog: Arc<std::sync::OnceLock<Vec<source_admission::SourceFile>>>,
     handoff_writes: HandoffWrites,
     root: std::path::PathBuf,
     preparations: super::super::BuildPreparations,
@@ -690,7 +689,6 @@ fn assemble_sources(
     }
     Ok(BuildCompilation {
         build_frontend: project_core.build_frontend.clone(),
-        build_catalog: Arc::clone(&project_core.build_catalog),
         handoff_writes: Arc::downgrade(&project_core.handoff_writes),
         root: request.root.to_path_buf(),
         preparations,
@@ -726,7 +724,6 @@ struct JudgedStage {
 fn judge_stage(mut compilation: BuildCompilation) -> Result<JudgedStage, CompileFailure> {
     let BuildCompilation {
         build_frontend,
-        build_catalog,
         preparations,
         execution,
         assembled,
@@ -745,7 +742,7 @@ fn judge_stage(mut compilation: BuildCompilation) -> Result<JudgedStage, Compile
     let new_catalog =
         if !execution.interpreter_providers.is_empty() || !stage.pending_imports.is_empty() {
             None
-        } else if let Some(checked) = build_catalog.get() {
+        } else if let Some(checked) = preparation.build_catalog.get() {
             stage.reuse_build_catalog(checked);
             None
         } else {
@@ -786,7 +783,7 @@ fn judge_stage(mut compilation: BuildCompilation) -> Result<JudgedStage, Compile
         )
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     if let Some(catalog) = new_catalog {
-        let _ = build_catalog.set(catalog);
+        let _ = preparation.build_catalog.set(catalog);
     }
     preparations.declaration_usage.extend(&provisional_usage);
     Ok(JudgedStage {

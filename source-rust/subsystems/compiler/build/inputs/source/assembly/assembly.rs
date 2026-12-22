@@ -52,8 +52,6 @@ use toolchain::{append_build_prelude, seed_core_vocabulary};
 pub struct ProjectCore {
     /// One installed frontend per walk. Never retains a script or its evaluation.
     pub build_frontend: source_compiler::SourceFrontends,
-    /// Only files in a successfully judged implicit catalog, never a Build result.
-    pub build_catalog: Arc<std::sync::OnceLock<Vec<source_admission::SourceFile>>>,
     /// Only the project walk holds a strong reference. Products may outlive
     /// the walk, so they submit through a weak handle.
     pub handoff_writes: Arc<HandoffWrites>,

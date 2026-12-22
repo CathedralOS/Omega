@@ -1446,6 +1446,79 @@ mod bundled_review_tests {
     use super::*;
     use platform_custody::temporary_directory::TemporaryDirectory;
 
+    fn resolve_consumer(
+        session: &mut PackageBuildSession,
+        project: &Path,
+    ) -> ResolvedPackageProject {
+        let preparation = crate::operations::begin_local_project_preparation(
+            &project.join("main.omg"),
+            &[TargetProfile::host_if_supported().unwrap()],
+            true,
+        )
+        .unwrap();
+        resolve_build_sources(
+            session,
+            preparation.acquire_root().unwrap(),
+            &mut preparation.source_acquisitions().unwrap(),
+            Default::default(),
+        )
+        .unwrap()
+    }
+
+    fn system_entry(resolved: &ResolvedPackageProject) -> &PackageReviewBuildEntry {
+        use crate::resolution::graph::PackageRootSourceRequest;
+        resolved
+            .builds
+            .0
+            .iter()
+            .find(|entry| {
+                entry.bundled_context.as_ref().is_some_and(|context| {
+                    matches!(context.source.root_request(),
+                    PackageRootSourceRequest::Bundled { name } if name.as_str() == "system")
+                })
+            })
+            .expect("system should be eligible for the bundled store")
+    }
+
+    #[test]
+    fn warm_system_review_reopens_the_product_for_another_consumer() {
+        let cache = TemporaryDirectory::create("system-review-cache", false).unwrap();
+        if std::env::var_os("OMEGA_SYSTEM_REVIEW_TEST").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg(std::thread::current().name().unwrap())
+                .env("OMEGA_SYSTEM_REVIEW_TEST", "1")
+                .env("OMEGA_CACHE_DIR", cache.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        package_compilation::toolchain_library::configure(&repository.join("source/library"))
+            .unwrap();
+        for (sample, cold) in [("horner_eval", true), ("insertion_sort", false)] {
+            // Each update starts a new session with only the disk store shared.
+            bundled_store::clear_in_process_bundled_records();
+            let fixture = repository.join("samples/programs/algorithms").join(sample);
+            let project = TemporaryDirectory::create(sample, false).unwrap();
+            for name in ["build.omg", "main.omg"] {
+                std::fs::copy(fixture.join(name), project.path().join(name)).unwrap();
+            }
+            let workspace = TemporaryDirectory::create("review-session", false).unwrap();
+            let mut session = PackageBuildSession::create(workspace.path()).unwrap();
+            let resolved = resolve_consumer(&mut session, project.path());
+            let entry = system_entry(&resolved);
+            let inputs = {
+                let build = entry.build.lock().unwrap();
+                assert_eq!(build.has_live_source(), cold, "{sample}");
+                build.inputs().clone()
+            };
+            resolved.builds.product(&inputs, &mut session).unwrap();
+            assert!(entry.build.lock().unwrap().has_live_source());
+        }
+    }
+
     #[test]
     fn bundled_system_review_reproduces_the_stored_program_fingerprint() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1460,30 +1533,8 @@ mod bundled_review_tests {
         }
         let workspace = TemporaryDirectory::create("bundled-session", false).unwrap();
         let mut session = PackageBuildSession::create(workspace.path()).unwrap();
-        let preparation = crate::operations::begin_local_project_preparation(
-            &project.path().join("main.omg"),
-            &[TargetProfile::host_if_supported().unwrap()],
-            true,
-        )
-        .unwrap();
-        let resolved = resolve_build_sources(
-            &mut session,
-            preparation.acquire_root().unwrap(),
-            &mut preparation.source_acquisitions().unwrap(),
-            Default::default(),
-        )
-        .unwrap();
-        use crate::resolution::graph::PackageRootSourceRequest;
-        let context = resolved
-            .builds
-            .0
-            .iter()
-            .filter_map(|entry| entry.bundled_context.as_ref())
-            .find(|context| {
-                matches!(context.source.root_request(),
-                PackageRootSourceRequest::Bundled { name } if name.as_str() == "system")
-            })
-            .expect("system should be eligible for the bundled store");
+        let resolved = resolve_consumer(&mut session, project.path());
+        let context = system_entry(&resolved).bundled_context.as_ref().unwrap();
         let key_for = |targets: &[TargetProfile]| {
             bundled_store::compute_bundled_store_key(
                 &context.source,
