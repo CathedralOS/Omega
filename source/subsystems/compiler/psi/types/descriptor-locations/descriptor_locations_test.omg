@@ -1,5 +1,7 @@
 // Functional tests for PSI descriptor locations, path overlap, and structural path byte encoding.
 
+use {compiler_foundation}/semantic-records/storage/structural_path_encoding.omg as tags;
+use {wire}/codec_bytes.omg as bytes;
 use descriptor_locations.omg as dl;
 use structural_path_encoding.omg as pe;
 
@@ -234,47 +236,46 @@ public machine path_encoding_test(
 )
     satisfies DescriptorLocationsTests::run
     crashes? Trap {
-    // Field(0x1234) -> [1, 0x34, 0x12, 0, 0]
-    let f_seg: |pe|::EncodableSegment = |pe|::EncodableSegment {
-        tag: |pe|::TAG_FIELD,
-        u32_payload: 4660u32,
-        u64_a: 0u64,
-        u64_b: 0u64,
-        has_scalar: false,
-        scalar_byte: 0u8
-    };
-    let n1: u64 = |pe|::encode_structural_path_segment(f_seg, @mutable bufs.bytes[..]);
-    require_true(n1 == 5u64 && bufs.bytes[0u64] == 1u8 && bufs.bytes[1u64] == 52u8 && bufs.bytes[2u64] == 18u8 && bufs.bytes[3u64] == 0u8 && bufs.bytes[4u64] == 0u8);
+    let empty: [u8; 0] = [];
+    let field: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::Field { index: 4660u32 };
+    let a: |bytes|::WriteResult = |pe|::encode_structural_path_segment(field, @empty[..], @mutable bufs.bytes[..5]);
+    require_true(a.ok && a.next_pos == 5u64 && bufs.bytes[0u64] == 1u8 && bufs.bytes[1u64] == 52u8 && bufs.bytes[2u64] == 18u8 && bufs.bytes[4u64] == 0u8);
 
-    // FixedRange { start: 2, end: 7 } -> 17 bytes
-    let r_seg: |pe|::EncodableSegment = |pe|::EncodableSegment {
-        tag: |pe|::TAG_FIXED_RANGE,
-        u32_payload: 0u32,
-        u64_a: 2u64,
-        u64_b: 7u64,
-        has_scalar: false,
-        scalar_byte: 0u8
-    };
-    let n2: u64 = |pe|::encode_structural_path_segment(r_seg, @mutable bufs.bytes[..]);
-    require_true(n2 == 17u64 && bufs.bytes[0u64] == 4u8 && bufs.bytes[1u64] == 2u8 && bufs.bytes[9u64] == 7u8);
+    let variant: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::Case { id: 4294967303u64 };
+    let b: |bytes|::WriteResult = |pe|::encode_structural_path_segment(variant, @empty[..], @mutable bufs.bytes[..9]);
+    require_true(b.ok && b.next_pos == 9u64 && bufs.bytes[0u64] == 7u8 && bufs.bytes[1u64] == 7u8 && bufs.bytes[5u64] == 1u8);
+    let literal: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::FixedIndex { index: 2u64 };
+    let index: |bytes|::WriteResult = |pe|::encode_structural_path_segment(literal, @empty[..], @mutable bufs.bytes[..9]);
+    require_true(index.ok && index.next_pos == 9u64 && bufs.bytes[0u64] == 2u8 && bufs.bytes[1u64] == 2u8 && bufs.bytes[5u64] == 0u8);
 
-    // RepresentationView { type: 7, scalar: Some(0xa5) } -> [8, 7, 0..0, 1, 0xa5]
-    let rv_seg: |pe|::EncodableSegment = |pe|::EncodableSegment {
-        tag: |pe|::TAG_REPRESENTATION_VIEW,
-        u32_payload: 0u32,
-        u64_a: 7u64,
-        u64_b: 0u64,
-        has_scalar: true,
-        scalar_byte: 165u8
-    };
-    let n3: u64 = |pe|::encode_structural_path_segment(rv_seg, @mutable bufs.bytes[..]);
-    require_true(n3 == 11u64 && bufs.bytes[0u64] == 8u8 && bufs.bytes[1u64] == 7u8 && bufs.bytes[9u64] == 1u8 && bufs.bytes[10u64] == 165u8);
+    let window: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::FixedRange { start: 2u64, end: 7u64 };
+    let c: |bytes|::WriteResult = |pe|::encode_structural_path_segment(window, @empty[..], @mutable bufs.bytes[..17]);
+    require_true(c.ok && c.next_pos == 17u64 && bufs.bytes[0u64] == 4u8 && bufs.bytes[1u64] == 2u8 && bufs.bytes[9u64] == 7u8);
+    let selector: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::RuntimeIndex { index: 2u64, obligation: 7u64 };
+    let d: |bytes|::WriteResult = |pe|::encode_structural_path_segment(selector, @empty[..], @mutable bufs.bytes[..17]);
+    require_true(d.ok && d.next_pos == 17u64 && bufs.bytes[0u64] == 6u8 && bufs.bytes[1u64] == 2u8 && bufs.bytes[9u64] == 7u8);
 
-    // Retired & enclosing tags rejected.
-    require_true(!|pe|::segment_tag_is_valid(0u8));
-    require_true(!|pe|::segment_tag_is_valid(5u8));
-    require_true(!|pe|::segment_tag_is_valid(9u8));
-    require_true(!|pe|::segment_tag_is_valid(11u8));
-    require_true(!|pe|::segment_tag_is_valid(255u8));
-    require_true(|pe|::segment_tag_is_valid(|pe|::TAG_ALL_ELEMENTS));
+    let ref: |bytes|::WriteResult = |pe|::encode_structural_path_segment(|pe|::StructuralPathSegment::Referent, @empty[..], @mutable bufs.bytes[..1]);
+    require_true(ref.ok && ref.next_pos == 1u64 && bufs.bytes[0u64] == 3u8);
+    let all: |bytes|::WriteResult = |pe|::encode_structural_path_segment(|pe|::StructuralPathSegment::AllElements, @empty[..], @mutable bufs.bytes[..1]);
+    require_true(all.ok && all.next_pos == 1u64 && bufs.bytes[0u64] == 10u8);
+
+    let view: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::RepresentationView { structural_type: 7u64, stored_scalar: true };
+    let raw: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::RepresentationView { structural_type: 7u64, stored_scalar: false };
+    let scalar: [u8; 3] = [165u8, 222u8, 173u8];
+    let short: |bytes|::WriteResult = |pe|::encode_structural_path_segment(view, @scalar[..], @mutable bufs.bytes[..12]);
+    require_true(!short.ok && short.next_pos == 0u64 && bufs.bytes[0u64] == 10u8);
+    let plain: |bytes|::WriteResult = |pe|::encode_structural_path_segment(raw, @empty[..], @mutable bufs.bytes[..10]);
+    require_true(plain.ok && plain.next_pos == 10u64 && bufs.bytes[0u64] == 8u8 && bufs.bytes[1u64] == 7u8 && bufs.bytes[9u64] == 0u8);
+    let one: |bytes|::WriteResult = |pe|::encode_structural_path_segment(view, @scalar[..1], @mutable bufs.bytes[..11]);
+    require_true(one.ok && one.next_pos == 11u64 && bufs.bytes[9u64] == 1u8 && bufs.bytes[10u64] == 165u8);
+    let extended: |bytes|::WriteResult = |pe|::encode_structural_path_segment(view, @scalar[..], @mutable bufs.bytes[..13]);
+    require_true(extended.ok && extended.next_pos == 13u64 && bufs.bytes[11u64] == 222u8 && bufs.bytes[12u64] == 173u8);
+    require_true(!|pe|::encode_structural_path_segment(field, @scalar[..], @mutable bufs.bytes[..]).ok);
+    require_true(!|pe|::encode_structural_path_segment(raw, @scalar[..], @mutable bufs.bytes[..]).ok);
+    require_true(|tags|::segment_tag_from_byte(0u8) == |tags|::SEG_TAG_NONE);
+    require_true(|tags|::segment_tag_from_byte(5u8) == |tags|::SEG_TAG_NONE);
+    require_true(|tags|::segment_tag_from_byte(9u8) == |tags|::SEG_TAG_NONE);
+    require_true(|tags|::segment_tag_from_byte(11u8) == |tags|::SEG_TAG_NONE);
+    require_true(|tags|::segment_tag_from_byte(255u8) == |tags|::SEG_TAG_NONE);
 }

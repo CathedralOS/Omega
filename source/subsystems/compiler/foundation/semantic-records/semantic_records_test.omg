@@ -346,7 +346,7 @@ public machine test_storage_predicates_paths_and_bit_ranges(
     require_true(|spe|::segment_tag_from_byte(1u8) == |spe|::SEG_TAG_FIELD);
     require_true(|spe|::segment_tag_from_byte(5u8) == |spe|::SEG_TAG_NONE);
     require_true(|spe|::segment_tag_from_byte(10u8) == |spe|::SEG_TAG_ALL_ELEMENTS);
-    let seg: |spe|::CanonicalStructuralPathSegment = |spe|::CanonicalStructuralPathSegment { tag: |spe|::SEG_TAG_FIXED_INDEX, id_or_index: 42u64 };
+    let seg: |spe|::CanonicalStructuralPathSegment = |spe|::CanonicalStructuralPathSegment::FixedIndex { index: 42u64 };
     let swr: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(seg, @mutable bufs.buf[..], 0u64);
     require_true(swr.ok && swr.next_pos == 9u64 && bufs.buf[0u64] == |spe|::SEG_TAG_FIXED_INDEX && bufs.buf[1u64] == 42u8);
 
@@ -2876,4 +2876,26 @@ public machine test_float_meaning_clauses_unbounded_slices(
             _ -> {}
         }
     }
+}
+
+public machine test_canonical_path_identity_width(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap {
+    let field: |spe|::CanonicalStructuralPathSegment = |spe|::CanonicalStructuralPathSegment::Field { id: 4294967297u64 };
+    let variant: |spe|::CanonicalStructuralPathSegment = |spe|::CanonicalStructuralPathSegment::Case { id: 9223372036854775810u64 };
+    let zero: |spe|::CanonicalStructuralPathSegment = |spe|::CanonicalStructuralPathSegment::Field { id: 0u64 };
+    let step: |spe|::CanonicalStructuralPathSegment = |spe|::CanonicalStructuralPathSegment::Referent;
+    bufs.buf[1u64] = 93u8;
+    let short: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(field, @mutable bufs.buf[..9], 1u64);
+    require_true(!short.ok && short.next_pos == 1u64 && bufs.buf[1u64] == 93u8);
+    let invalid: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(zero, @mutable bufs.buf[..], 1u64);
+    require_true(!invalid.ok && invalid.next_pos == 1u64 && bufs.buf[1u64] == 93u8);
+    let a: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(field, @mutable bufs.buf[..10], 1u64);
+    require_true(a.ok && a.next_pos == 10u64 && bufs.buf[1u64] == 1u8 && bufs.buf[2u64] == 1u8 && bufs.buf[6u64] == 1u8 && bufs.buf[9u64] == 0u8);
+    let b: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(variant, @mutable bufs.buf[..], a.next_pos);
+    require_true(b.ok && b.next_pos == 19u64 && bufs.buf[10u64] == 7u8 && bufs.buf[11u64] == 2u8 && bufs.buf[18u64] == 128u8);
+    let c: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(step, @mutable bufs.buf[..20], b.next_pos);
+    require_true(c.ok && c.next_pos == 20u64 && bufs.buf[19u64] == 3u8);
 }

@@ -15,8 +15,10 @@ public const SEG_TAG_REPRESENTATION_VIEW: u8 = 8u8;
 public const SEG_TAG_ALL_ELEMENTS: u8 = 10u8;
 
 public data CanonicalStructuralPathSegment [copy] {
-    tag: u8;
-    id_or_index: u64;
+    case Field(id: u64);
+    case FixedIndex(index: u64);
+    case Case(id: u64);
+    case Referent;
 }
 
 // Rejects retired tag 5 and tags belonging to enclosing path vocabularies.
@@ -40,54 +42,40 @@ public machine encode_canonical_structural_path_segment(
     segment: CanonicalStructuralPathSegment,
     out: @mutable [u8],
     pos: u64
-) -> |cb|::WriteResult
-    requires pos <= out.length {
-    match segment.tag {
-        1u8 -> encode_tag_u32_checked(SEG_TAG_FIELD, segment.id_or_index, out, pos),
-        2u8 -> encode_tag_u64(SEG_TAG_FIXED_INDEX, segment.id_or_index, out, pos),
-        7u8 -> encode_tag_u32_checked(SEG_TAG_CASE, segment.id_or_index, out, pos),
-        3u8 -> |cb|::write_byte(out, pos, SEG_TAG_REFERENT),
-        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+) -> |cb|::WriteResult {
+    match segment {
+        CanonicalStructuralPathSegment::Field { id } -> identity(SEG_TAG_FIELD, id, out, pos),
+        CanonicalStructuralPathSegment::Case { id } -> identity(SEG_TAG_CASE, id, out, pos),
+        CanonicalStructuralPathSegment::FixedIndex { index } -> encode_word(SEG_TAG_FIXED_INDEX, index, out, pos),
+        CanonicalStructuralPathSegment::Referent -> |cb|::write_byte(out, pos, SEG_TAG_REFERENT)
     }
+}
 
-    machine encode_tag_u32_checked(
-        tag: u8,
-        val: u64,
-        out: @mutable [u8],
-        pos: u64
-    ) -> |cb|::WriteResult
-        requires pos <= out.length {
-        match val <= 4294967295u64 {
-            true -> encode_tag_u32(tag, val as u32, out, pos),
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
-        }
+// Canonical fields and cases carry semantic IDs. A field table index
+// in a terminal structural path has a separate, narrower representation.
+machine identity(
+    tag: u8,
+    id: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult {
+    match id != 0u64 {
+        true -> encode_word(tag, id, out, pos),
+        false -> |cb|::WriteResult { ok: false, next_pos: pos }
     }
+}
 
-    machine encode_tag_u32(
-        tag: u8,
-        val: u32,
-        out: @mutable [u8],
-        pos: u64
-    ) -> |cb|::WriteResult
-        requires pos <= out.length {
-        let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, tag);
-        match w1.ok && w1.next_pos <= out.length {
-            true -> |cb|::write_u32(out, w1.next_pos, val),
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
-        }
-    }
-
-    machine encode_tag_u64(
-        tag: u8,
-        val: u64,
-        out: @mutable [u8],
-        pos: u64
-    ) -> |cb|::WriteResult
-        requires pos <= out.length {
-        let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, tag);
-        match w1.ok && w1.next_pos <= out.length {
-            true -> |cb|::write_u64(out, w1.next_pos, val),
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
-        }
+machine encode_word(
+    tag: u8,
+    word: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult {
+    match pos < out.length && out.length - pos >= 9u64 {
+        true -> {
+            out[pos] = tag;
+            |cb|::write_u64(out, pos + 1u64, word)
+        },
+        false -> |cb|::WriteResult { ok: false, next_pos: pos }
     }
 }
