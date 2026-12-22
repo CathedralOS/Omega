@@ -548,6 +548,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
         let mut arms = Vec::new();
         let mut default = None;
+        // Lower every row for diagnostics and result typing. Once a row
+        // matches unconditionally, later selectors and defaults are unreachable.
+        let mut push_arm = |selector: Option<Selector>, value: Expression| {
+            if default.is_none() {
+                match selector {
+                    Some(selector) => arms.push((selector, value)),
+                    None => default = Some(Box::new(value)),
+                }
+            }
+        };
         let mut inferred_result: Option<ValueType> = None;
 
         if lowered_subjects.is_empty() {
@@ -557,9 +567,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 self.label_match_arm(&arm_value, &[], arm.guard);
                 if arm.guard.is_valid() {
                     let guard_expr = self.lower_expression(arm.guard)?;
-                    arms.push((Selector::Guard(guard_expr), arm_value));
+                    push_arm(Some(Selector::Guard(guard_expr)), arm_value);
                 } else {
-                    default = Some(Box::new(arm_value));
+                    push_arm(None, arm_value);
                 }
             }
         } else if let [operand] = lowered_subjects.as_slice() {
@@ -607,9 +617,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                         if arm.guard.is_valid() {
                             let guard_expr = self.lower_expression(arm.guard)?;
-                            arms.push((Selector::Guard(guard_expr), arm_value));
+                            push_arm(Some(Selector::Guard(guard_expr)), arm_value);
                         } else {
-                            default = Some(Box::new(arm_value));
+                            push_arm(None, arm_value);
                         }
                     }
                     Some(MatchPattern::Value(pattern_expr)) => {
@@ -641,13 +651,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             self.active_dispatch_case = prev_active_case;
                             let (condition, arm_value) = arm_result?;
                             self.label_match_arm(&arm_value, &row_patterns, arm.guard);
-                            arms.push((
-                                Selector::Case(CaseSelector {
+                            push_arm(
+                                Some(Selector::Case(CaseSelector {
                                     case: case_index,
                                     condition,
-                                }),
+                                })),
                                 arm_value,
-                            ));
+                            );
                         } else if let syntax_trees::expression::ExpressionNode::Name {
                             members, ..
                         } = *self.context.syntax.expressions.expression(pattern_expr)
@@ -690,7 +700,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let arm_value =
                                 self.lower_match_arm(arm.value, &mut inferred_result)?;
                             self.label_match_arm(&arm_value, &row_patterns, arm.guard);
-                            arms.push((Selector::Guard(selector_guard), arm_value));
+                            push_arm(Some(Selector::Guard(selector_guard)), arm_value);
                         } else {
                             let arm_value =
                                 self.lower_match_arm(arm.value, &mut inferred_result)?;
@@ -719,11 +729,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     result: Some(ValueType::plain(ScalarType::Boolean)),
                                     source: arm_origin,
                                 };
-                                arms.push((Selector::Guard(combined), arm_value));
+                                push_arm(Some(Selector::Guard(combined)), arm_value);
                             } else if exhaustive_bool_pair && arm_index == 1 {
-                                default = Some(Box::new(arm_value));
+                                push_arm(None, arm_value);
                             } else {
-                                arms.push((Selector::Value(pattern_val), arm_value));
+                                push_arm(Some(Selector::Value(pattern_val)), arm_value);
                             }
                         }
                     }
@@ -765,11 +775,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             raw_arm_value
                         };
                         self.label_match_arm(&arm_value, &row_patterns, arm.guard);
-                        if let Some(guard_expr) = final_cond {
-                            arms.push((Selector::Guard(guard_expr), arm_value));
-                        } else {
-                            default = Some(Box::new(arm_value));
-                        }
+                        push_arm(final_cond.map(Selector::Guard), arm_value);
                     }
                     Some(MatchPattern::Destructure(destructure)) => {
                         if let Some(record_id) = sum_record_id {
@@ -836,13 +842,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 }
                             };
                             self.label_match_arm(&arm_value, &row_patterns, arm.guard);
-                            arms.push((
-                                Selector::Case(CaseSelector {
+                            push_arm(
+                                Some(Selector::Case(CaseSelector {
                                     case: case_index,
                                     condition: final_cond.map(Box::new),
-                                }),
+                                })),
                                 arm_value,
-                            ));
+                            );
                         } else if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result
                             && self
                                 .context
@@ -889,11 +895,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 }
                             };
                             self.label_match_arm(&arm_value, &row_patterns, arm.guard);
-                            if let Some(cond) = final_cond {
-                                arms.push((Selector::Guard(cond), arm_value));
-                            } else if default.is_none() {
-                                default = Some(Box::new(arm_value));
-                            }
+                            push_arm(final_cond.map(Selector::Guard), arm_value);
                         } else {
                             self.saved_subjects.truncate(saved_subjects_checkpoint);
                             return Err(refuse(
@@ -1002,10 +1004,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 };
                 self.label_match_arm(&arm_value, &arm_patterns, arm.guard);
-                match arm_cond {
-                    Some(cond_expr) => arms.push((Selector::Guard(cond_expr), arm_value)),
-                    None => default = Some(Box::new(arm_value)),
-                }
+                push_arm(arm_cond.map(Selector::Guard), arm_value);
             }
         }
 

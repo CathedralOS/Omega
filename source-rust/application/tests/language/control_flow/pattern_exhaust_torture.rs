@@ -108,6 +108,28 @@ fn assert_soundly_rejected_no_ice(case: &str, source: &str, expected_any: &[&str
 }
 
 #[test]
+fn scalar_binding_precedes_later_literal_and_wildcard() {
+    const SOURCE: &str = r#"
+machine choose(value: u8) -> u8 {
+    match value {
+        0 -> 5,
+        captured -> captured,
+        1 -> 9,
+        _ -> 0,
+    }
+}
+
+machine main() crashes? Trap {
+    transition choose(0) == 5 && choose(1) == 1 && choose(71) == 71 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}
+"#;
+    assert_native_matches_psi_with_every_validator("first-scalar-binding", SOURCE);
+}
+
+#[test]
 fn positive_deep_nested_sum_record_sum_four_levels() {
     const SOURCE: &str = r#"
 data LeafTag [copy] {
