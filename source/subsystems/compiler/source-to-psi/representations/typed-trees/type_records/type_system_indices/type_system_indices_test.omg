@@ -1,4 +1,5 @@
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
+use {symbol_table}/boundary_primitives.omg as primitives;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use typed_syntax_side_table.omg as side;
@@ -11,21 +12,21 @@ public trait TypeSystemIndicesTests {
         crashes? Trap;
 }
 
+public trait CorePrimitiveIndicesTests {
+    machine run()
+        crashes? Trap;
+}
+
 machine require_true(
     condition: bool8
 )
+    ensures condition
     crashes? Trap {
     transition condition {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap {
-        crash Trap;
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
@@ -884,4 +885,178 @@ public machine test_sealed_run_boundary_signature_and_applied_signature()
     typed.boundary_applications[1u64].signature = inst_sig_ok;
     typed.boundary_applications[1u64].member_arguments = member_wrong_owner;
     require_true(|side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
+}
+
+public machine test_sealed_core_resident_and_each_primitives_and_intrinsic_decls()
+    satisfies CorePrimitiveIndicesTests::run
+    crashes? Trap {
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_for_symbols(@mutable typed, 128u64);
+
+    let resident_op_sym: u32 = 50u32;
+    let pinned_mut_sym: u32 = 51u32;
+    let each_op_sym: u32 = 52u32;
+    let ordinary_sym: u32 = 53u32;
+
+    let declared_sig: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U64);
+    let inst_sig_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U32);
+    typed.sym_types[49u64] = declared_sig;
+    typed.sym_types[50u64] = declared_sig;
+    typed.sym_types[51u64] = declared_sig;
+    typed.sym_types[52u64] = declared_sig;
+
+    typed.sealed_primitives.entries[0u64] = |primitives|::SealedPrimitiveEntry {
+        symbol: resident_op_sym,
+        kind: |side|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 15u8
+    };
+    typed.sealed_primitives.entries[1u64] = |primitives|::SealedPrimitiveEntry {
+        symbol: pinned_mut_sym,
+        kind: |side|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
+        op: 0u8
+    };
+    typed.sealed_primitives.entries[2u64] = |primitives|::SealedPrimitiveEntry {
+        symbol: each_op_sym,
+        kind: |side|::PRIMITIVE_KIND_CORE_EACH,
+        op: 24u8
+    };
+    typed.sealed_primitives.count = 3u64;
+
+    typed.intrinsic_decls = |primitives|::CoreIntrinsicDecls {
+        resident: 60u32,
+        each_quantity: 61u32,
+        each: 62u32,
+        each_at: 63u32,
+        sparse_each: 64u32,
+        sparse_each_at: 65u32
+    };
+
+    // Positive twins: all three sealed primitive kinds are recognized by lookup, is_sealed_primitive, and boundary_signature.
+    let res_match: |primitives|::SealedPrimitiveMatch = |side|::lookup_sealed_primitive(@typed, resident_op_sym);
+    require_true(res_match.found && res_match.kind == |side|::PRIMITIVE_KIND_CORE_RESIDENT && res_match.op == 15u8);
+    let pin_match: |primitives|::SealedPrimitiveMatch = |side|::lookup_sealed_primitive(@typed, pinned_mut_sym);
+    require_true(pin_match.found && pin_match.kind == |side|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT && pin_match.op == 0u8);
+    let each_match: |primitives|::SealedPrimitiveMatch = |side|::lookup_sealed_primitive(@typed, each_op_sym);
+    require_true(each_match.found && each_match.kind == |side|::PRIMITIVE_KIND_CORE_EACH && each_match.op == 24u8);
+
+    require_true(|side|::is_sealed_primitive(@typed, resident_op_sym));
+    require_true(|side|::is_sealed_primitive(@typed, pinned_mut_sym));
+    require_true(|side|::is_sealed_primitive(@typed, each_op_sym));
+    require_true(|side|::boundary_signature(@typed, resident_op_sym) == declared_sig);
+    require_true(|side|::boundary_signature(@typed, pinned_mut_sym) == declared_sig);
+    require_true(|side|::boundary_signature(@typed, each_op_sym) == declared_sig);
+
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
+    let each_member: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, each_op_sym, 0u32, 1u32);
+    let app_id: u32 = |side|::retain_boundary_application(@mutable typed, each_op_sym, 0u32, each_member, inst_sig_ok, 0u64, 0u64);
+    require_true(app_id != 0u32 && |side|::applied_boundary_signature(@typed, app_id) == inst_sig_ok);
+
+    require_true(|side|::lookup_intrinsic_decl(@typed, 60u32) == |side|::INTRINSIC_DECL_RESIDENT);
+    require_true(|side|::lookup_intrinsic_decl(@typed, 61u32) == |side|::INTRINSIC_DECL_EACH_QUANTITY);
+    require_true(|side|::lookup_intrinsic_decl(@typed, 62u32) == |side|::INTRINSIC_DECL_EACH);
+    require_true(|side|::lookup_intrinsic_decl(@typed, 63u32) == |side|::INTRINSIC_DECL_EACH_AT);
+    require_true(|side|::lookup_intrinsic_decl(@typed, 64u32) == |side|::INTRINSIC_DECL_SPARSE_EACH);
+    require_true(|side|::lookup_intrinsic_decl(@typed, 65u32) == |side|::INTRINSIC_DECL_SPARSE_EACH_AT);
+
+    // Negative twins: ordinary symbol and zero fail closed.
+    require_true(!|side|::is_sealed_primitive(@typed, ordinary_sym));
+    require_true(!|side|::is_sealed_primitive(@typed, 0u32));
+    require_true(!|side|::lookup_sealed_primitive(@typed, ordinary_sym).found);
+    require_true(|side|::boundary_signature(@typed, ordinary_sym) == |side|::TYPE_NONE);
+    require_true(|side|::lookup_intrinsic_decl(@typed, ordinary_sym) == |side|::INTRINSIC_DECL_NONE);
+    require_true(|side|::lookup_intrinsic_decl(@typed, 0u32) == |side|::INTRINSIC_DECL_NONE);
+
+    // Re-initialization resets sealed primitives and intrinsic declarations cleanly.
+    |side|::init_for_symbols(@mutable typed, 128u64);
+    require_true(!|side|::is_sealed_primitive(@typed, each_op_sym));
+    require_true(|side|::lookup_intrinsic_decl(@typed, 60u32) == |side|::INTRINSIC_DECL_NONE);
+}
+
+public machine test_domain_index_param_symbols_erased_data_and_generic_carrier_matches()
+    satisfies CorePrimitiveIndicesTests::run
+    crashes? Trap {
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_for_symbols(@mutable typed, 128u64);
+
+    // 1. domain_index_param_symbols record, lookup, and reset twins.
+    let params_a: [u32; 3] = [101u32, 0u32, 103u32];
+    require_true(|side|::record_domain_index_param_symbols(@mutable typed, 70u32, @params_a[..]));
+    let span_a: |side|::DomainIndexParamSpan = |side|::find_domain_index_param_span(@typed, 70u32);
+    require_true(span_a.domain_symbol == 70u32 && span_a.count == 3u32);
+    require_true(|side|::domain_index_param_symbol_at(@typed, 70u32, 0u32) == 101u32);
+    require_true(|side|::domain_index_param_symbol_at(@typed, 70u32, 1u32) == 0u32);
+    require_true(|side|::domain_index_param_symbol_at(@typed, 70u32, 2u32) == 103u32);
+    require_true(|side|::domain_index_param_symbol_at(@typed, 70u32, 3u32) == 0u32);
+    require_true(|side|::domain_index_param_symbol_at(@typed, 71u32, 0u32) == 0u32);
+
+    // 2. generic_carrier_matches and substitute_param_bindings twins.
+    let region_sym: u32 = 80u32;
+    let other_sym: u32 = 81u32;
+    let virtual_ty: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, 90u32, 0u32, 0u32);
+    let physical_ty: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, 91u32, 0u32, 0u32);
+    let rw_ty: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, 92u32, 0u32, 0u32);
+    let p_space: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, 100u32, 0u32, 0u32);
+    let p_access: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, 101u32, 0u32, 0u32);
+    let p_base: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, 102u32, 0u32, 0u32);
+    let ptr_idx: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_INPUT_INDEX, 200u32, 0u32, 0u32);
+
+    let wildcard_start: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, p_space));
+    require_true(|side|::append_type_arg(@mutable typed.pool, p_access));
+    require_true(|side|::append_type_arg(@mutable typed.pool, p_base));
+    let wildcard_region: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_sym, wildcard_start, 3u32);
+
+    let virtual_req_start: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, virtual_ty));
+    require_true(|side|::append_type_arg(@mutable typed.pool, p_access));
+    require_true(|side|::append_type_arg(@mutable typed.pool, p_base));
+    let virtual_req: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_sym, virtual_req_start, 3u32);
+
+    let concrete_virt_start: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, virtual_ty));
+    require_true(|side|::append_type_arg(@mutable typed.pool, rw_ty));
+    require_true(|side|::append_type_arg(@mutable typed.pool, ptr_idx));
+    let concrete_virt: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_sym, concrete_virt_start, 3u32);
+
+    let concrete_phys_start: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, physical_ty));
+    require_true(|side|::append_type_arg(@mutable typed.pool, rw_ty));
+    require_true(|side|::append_type_arg(@mutable typed.pool, ptr_idx));
+    let concrete_phys: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_sym, concrete_phys_start, 3u32);
+
+    let wrong_owner_start: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, virtual_ty));
+    require_true(|side|::append_type_arg(@mutable typed.pool, rw_ty));
+    require_true(|side|::append_type_arg(@mutable typed.pool, ptr_idx));
+    let wrong_owner: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, other_sym, wrong_owner_start, 3u32);
+
+    // Positive twins: wildcard GenericParam slots match concrete args.
+    require_true(|side|::generic_carrier_matches(@typed.pool, wildcard_region, concrete_virt));
+    require_true(|side|::generic_carrier_matches(@typed.pool, wildcard_region, concrete_phys));
+    require_true(|side|::generic_carrier_matches(@typed.pool, virtual_req, concrete_virt));
+
+    // Negative twins: concrete argument mismatch and owner mismatch are rejected.
+    require_true(!|side|::generic_carrier_matches(@typed.pool, virtual_req, concrete_phys));
+    require_true(!|side|::generic_carrier_matches(@typed.pool, wildcard_region, wrong_owner));
+
+    // Substituting `p_space -> virtual_ty` turns `wildcard_region` into `virtual_req`.
+    let bind_syms: [u32; 1] = [100u32];
+    let bind_tys: [u32; 1] = [virtual_ty];
+    let subst: u32 = |side|::substitute_param_bindings(@mutable typed.pool, wildcard_region, @bind_syms[..], @bind_tys[..]);
+    require_true(subst == virtual_req);
+    require_true(|side|::generic_carrier_matches(@typed.pool, subst, concrete_virt));
+    require_true(!|side|::generic_carrier_matches(@typed.pool, subst, concrete_phys));
+
+    // 3. erased_data record and is_erased_data_type twins.
+    let region_data_ty: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, region_sym, 0u32, 0u32);
+    let other_data_ty: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, other_sym, 0u32, 0u32);
+    require_true(!|side|::is_erased_data_type(@typed, region_data_ty));
+    require_true(|side|::record_erased_data(@mutable typed, region_sym));
+    require_true(|side|::is_erased_data_type(@typed, region_data_ty));
+    require_true(|side|::is_erased_data_type(@typed, concrete_virt));
+    require_true(!|side|::is_erased_data_type(@typed, other_data_ty));
+    require_true(!|side|::is_erased_data_type(@typed, |side|::TYPE_U64));
+
+    |side|::reset_domain_index_param_symbols(@mutable typed);
+    require_true(|side|::find_domain_index_param_span(@typed, 70u32).domain_symbol == 0u32);
 }

@@ -1,11 +1,13 @@
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use build_prelude.omg;
 use declaration_lookup.omg as declarations;
 use {stage02_declared_types}/declared_types.omg as decl_types;
 use resolve_syntax.omg as resolver;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {symbol_table}/boundary_primitives.omg as primitives;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -2471,4 +2473,118 @@ public machine test_ios_build_targets_seeded_in_build_scope()
     require_ok(|rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, ios_name, |rside|::NS_VALUE) == resolved.build_targets[17].constant_symbol);
     require_ok(|rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, sim_name, |rside|::NS_VALUE) == resolved.build_targets[18].constant_symbol);
     require_ok(missing_name == 0 || |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, missing_name, |rside|::NS_VALUE) == |rside|::SYMBOL_NONE);
+}
+
+public machine test_side_table_preserves_core_resident_and_each_primitives_across_pages()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+    require_ok(resolved.primitives.sealed_primitives.count == 0u64);
+    require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, |rside|::SYMBOL_NONE) == |primitives|::INTRINSIC_DECL_NONE);
+
+    let resident_mod: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::SYMBOL_NONE, 0u32, true, 0u32, 0u64, 0u64);
+    let each_mod: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::SYMBOL_NONE, 0u32, true, 0u32, 0u64, 0u64);
+    let resident_name: u32 = |rside|::intern_name(@mutable resolved.names, "Resident");
+    let init_name: u32 = |rside|::intern_name(@mutable resolved.names, "initialize");
+    let pinned_field_name: u32 = |rside|::intern_name(@mutable resolved.names, "pinned_field_mut");
+    let borrow_slice_name: u32 = |rside|::intern_name(@mutable resolved.names, "borrow_slice");
+    let relocate_in_name: u32 = |rside|::intern_name(@mutable resolved.names, "relocate_in");
+    let each_qty_name: u32 = |rside|::intern_name(@mutable resolved.names, "EachQuantity");
+    let each_name: u32 = |rside|::intern_name(@mutable resolved.names, "Each");
+    let each_at_name: u32 = |rside|::intern_name(@mutable resolved.names, "EachAt");
+    let sparse_each_name: u32 = |rside|::intern_name(@mutable resolved.names, "SparseEach");
+    let sparse_each_at_name: u32 = |rside|::intern_name(@mutable resolved.names, "SparseEachAt");
+    let empty_qty_name: u32 = |rside|::intern_name(@mutable resolved.names, "empty_quantity");
+    let borrow_one_mut_at_name: u32 = |rside|::intern_name(@mutable resolved.names, "borrow_one_mut_at");
+    let sparse_borrow_mut_at_name: u32 = |rside|::intern_name(@mutable resolved.names, "sparse_borrow_one_mut_at");
+
+    let resident_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, resident_mod, resident_name, true, 0u32, 0u64, 0u64);
+    let init_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, resident_mod, init_name, true, 1u32, 0u64, 0u64);
+    let pinned_field_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, resident_mod, pinned_field_name, true, 2u32, 0u64, 0u64);
+    let borrow_slice_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, resident_mod, borrow_slice_name, true, 3u32, 0u64, 0u64);
+    let relocate_in_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, resident_mod, relocate_in_name, true, 4u32, 0u64, 0u64);
+    let each_qty_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, each_mod, each_qty_name, true, 0u32, 0u64, 0u64);
+    let each_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, each_mod, each_name, true, 1u32, 0u64, 0u64);
+    let each_at_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, each_mod, each_at_name, true, 2u32, 0u64, 0u64);
+    let sparse_each_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, each_mod, sparse_each_name, true, 3u32, 0u64, 0u64);
+    let sparse_each_at_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, each_mod, sparse_each_at_name, true, 4u32, 0u64, 0u64);
+    let empty_qty_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, each_mod, empty_qty_name, true, 5u32, 0u64, 0u64);
+    let borrow_one_mut_at_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        each_mod,
+        borrow_one_mut_at_name,
+        true,
+        6u32,
+        0u64,
+        0u64
+    );
+    let sparse_borrow_mut_at_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        each_mod,
+        sparse_borrow_mut_at_name,
+        true,
+        7u32,
+        0u64,
+        0u64
+    );
+
+    // Index bundled core/memory/resident.omg and core/memory/each.omg declarations.
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_RESIDENT, "Resident", resident_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_RESIDENT, "initialize", init_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_RESIDENT, "pinned_field_mut", pinned_field_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_RESIDENT, "borrow_slice", borrow_slice_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_RESIDENT, "relocate_in", relocate_in_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_EACH, "EachQuantity", each_qty_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_EACH, "Each", each_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_EACH, "EachAt", each_at_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_EACH, "SparseEach", sparse_each_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_EACH, "SparseEachAt", sparse_each_at_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_EACH, "empty_quantity", empty_qty_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_EACH, "borrow_one_mut_at", borrow_one_mut_at_sym);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_EACH, "sparse_borrow_one_mut_at", sparse_borrow_mut_at_sym);
+    // Negative twin: BF_CORE_REGION and BF_CORE_BACKING never classify resident/each primitives.
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_REGION, "initialize", 9001u32);
+    _ = |primitives|::index(@mutable resolved.primitives, |core_files|::BF_CORE_BACKING, "Each", 9002u32);
+
+    // Clearing page-local syntax/expression columns preserves cross-page primitive bindings.
+    |rside|::clear_syntax(@mutable resolved);
+    |rside|::clear_expressions(@mutable resolved);
+
+    require_ok(resolved.primitives.sealed_primitives.count == 7u64);
+    let init_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, init_sym);
+    let pinned_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, pinned_field_sym);
+    let slice_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, borrow_slice_sym);
+    let relocate_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, relocate_in_sym);
+    let empty_qty_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, empty_qty_sym);
+    let borrow_one_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, borrow_one_mut_at_sym);
+    let sparse_borrow_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, sparse_borrow_mut_at_sym);
+    let bad_region_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, 9001u32);
+
+    require_ok(init_match.found && init_match.kind == |primitives|::PRIMITIVE_KIND_CORE_RESIDENT && init_match.op == |sealed|::CORE_RESIDENT_INITIALIZE);
+    require_ok(pinned_match.found && pinned_match.kind == |primitives|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT && pinned_match.op == 0u8);
+    require_ok(slice_match.found && slice_match.kind == |primitives|::PRIMITIVE_KIND_CORE_RESIDENT && slice_match.op == |sealed|::CORE_RESIDENT_BORROW_SLICE);
+    require_ok(|primitives|::run_kind(@resolved.primitives, borrow_slice_sym) == |primitives|::SEALED_RESIDENT_BORROW_SLICE);
+    require_ok(relocate_match.found && relocate_match.kind == |primitives|::PRIMITIVE_KIND_CORE_RESIDENT && relocate_match.op == |sealed|::CORE_RESIDENT_RELOCATE);
+    require_ok(empty_qty_match.found && empty_qty_match.kind == |primitives|::PRIMITIVE_KIND_CORE_EACH && empty_qty_match.op == |sealed|::CORE_EACH_EMPTY_QUANTITY);
+    require_ok(borrow_one_match.found && borrow_one_match.kind == |primitives|::PRIMITIVE_KIND_CORE_EACH && borrow_one_match.op == |sealed|::CORE_EACH_BORROW_ONE_MUT);
+    require_ok(sparse_borrow_match.found && sparse_borrow_match.kind == |primitives|::PRIMITIVE_KIND_CORE_EACH && sparse_borrow_match.op == |sealed|::CORE_EACH_SPARSE_BORROW_ONE_MUT);
+    require_ok(!bad_region_match.found && bad_region_match.kind == |primitives|::PRIMITIVE_KIND_NONE);
+
+    require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, resident_sym) == |primitives|::INTRINSIC_DECL_RESIDENT);
+    require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, each_qty_sym) == |primitives|::INTRINSIC_DECL_EACH_QUANTITY);
+    require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, each_sym) == |primitives|::INTRINSIC_DECL_EACH);
+    require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, each_at_sym) == |primitives|::INTRINSIC_DECL_EACH_AT);
+    require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, sparse_each_sym) == |primitives|::INTRINSIC_DECL_SPARSE_EACH);
+    require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, sparse_each_at_sym) == |primitives|::INTRINSIC_DECL_SPARSE_EACH_AT);
+    require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, 9002u32) == |primitives|::INTRINSIC_DECL_NONE);
+
+    // Re-initializing the side table resets sealed_primitives and intrinsic_decls cleanly.
+    |resolver|::init_side_table(@mutable resolved);
+    require_ok(resolved.primitives.sealed_primitives.count == 0u64);
+    require_ok(!|primitives|::lookup_sealed_primitive(@resolved.primitives, init_sym).found);
+    require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, resident_sym) == |primitives|::INTRINSIC_DECL_NONE);
 }

@@ -594,9 +594,9 @@ machine finish_expression_type(
                                                     )
                                             };
                                             let effective_callee_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, effective_callee_sym);
-                                            match |tside|::sealed_run_kind(typed, effective_callee_sym) == |tside|::SEALED_RUN_NONE && ((value.target_is_static
-                                                    && effective_callee_kind == |rside|::KIND_STATE) || ((effective_callee_kind == |rside|::KIND_MACHINE
-                                                    || effective_callee_kind == |rside|::KIND_STATE) && |tside|::boundary_signature(typed, effective_callee_sym) != |tside|::TYPE_NONE)) {
+                                            match !|tside|::is_sealed_primitive(typed, effective_callee_sym) && ((value.target_is_static && effective_callee_kind == |rside|::KIND_STATE)
+                                                    || ((effective_callee_kind == |rside|::KIND_MACHINE || effective_callee_kind == |rside|::KIND_STATE)
+                                                    && |tside|::boundary_signature(typed, effective_callee_sym) != |tside|::TYPE_NONE)) {
                                                 true -> {
                                                     let applied: u32 = match value.receiver.arena_index != 0u32 {
                                                         true -> |queries|::get_expr_type(typed, value.receiver),

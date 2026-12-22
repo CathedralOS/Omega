@@ -545,12 +545,12 @@ machine direct_signature(
     };
     let owner: u64 = symbol as u64;
     let args: |rel|::PageHandleSpan = call.machine_arguments;
-    let is_sealed_run: bool8 = |tside|::sealed_run_kind(typed, symbol) != |tside|::SEALED_RUN_NONE;
+    let is_sealed_prim: bool8 = |tside|::is_sealed_primitive(typed, symbol);
     transition {
         owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
         resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || |rside|::overloaded(resolved, symbol) ->
             raw,
-        !is_sealed_run && !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) ->
+        !is_sealed_prim && !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) ->
             raw,
         args.count > resolved.type_parameters[owner - 1].count -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1].count, args.count);
@@ -588,13 +588,13 @@ machine direct_signature(
                         true -> {
                             typed.expr_types[head - 1] = signature;
                             typed.call_targets[slot] = symbol;
-                            match partial || is_sealed_run {
+                            match partial || is_sealed_prim {
                                 true -> {
                                     typed.inferred_calls[slot] = receiver;
                                 },
                                 false -> {}
                             };
-                            match is_sealed_run {
+                            match is_sealed_prim {
                                 true -> {
                                     _ = |tside|::retain_boundary_application(typed, symbol, |tside|::TYPE_NONE, receiver, signature, start, end);
                                 },
@@ -638,14 +638,14 @@ machine has_value_index(
         transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= typed.index_values.length {
             true -> {
                 let kind: u8 = resolved.symbol_kind[id - 1];
+                let carrier: u32 = |type_declarations|::get_sym_type(typed, id as u32);
+                let is_scalar: bool8 = |tside|::is_int_type(@typed.pool, carrier) || |tside|::is_boolean_type(@typed.pool, carrier);
                 transition {
-                    kind == |rside|::KIND_GENERIC_PARAM ->
-                        resolved.parameter_role[id - 1] == |rside|::PARAMETER_VALUE && |tside|::is_int_type(
-                            @typed.pool,
-                            |type_declarations|::get_sym_type(typed, id as u32)
-                        ),
+                    kind == |rside|::KIND_GENERIC_PARAM -> resolved.parameter_role[id - 1] == |rside|::PARAMETER_VALUE && is_scalar,
+                    kind == |rside|::KIND_FIELD -> is_scalar,
                     kind == |rside|::KIND_CONSTANT -> typed.index_values[id - 1] in |tside|::IndexValue::Literal,
-                    kind == |rside|::KIND_PARAMETER || kind == |rside|::KIND_LOCAL -> !(typed.index_values[id - 1] in |tside|::IndexValue::Unknown),
+                    kind == |rside|::KIND_PARAMETER || kind == |rside|::KIND_LOCAL ->
+                        !(typed.index_values[id - 1] in |tside|::IndexValue::Unknown) || |tside|::is_boolean_type(@typed.pool, carrier),
                     _ -> false
                 }
             },

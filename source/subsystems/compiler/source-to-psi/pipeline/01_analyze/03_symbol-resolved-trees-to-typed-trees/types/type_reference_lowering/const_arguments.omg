@@ -306,66 +306,72 @@ public machine classify_const_argument_admission(
                             }
                     },
                 false -> {
-                    let proceed_to_carrier: bool8 = (evidence.argument_node_kind == ARG_NODE_CONST_EXPRESSION && evidence.needs_admission) || evidence.argument_node_kind == ARG_NODE_NAMED_OTHER_VALID;
-                    match !proceed_to_carrier {
+                    let is_named_value_binding: bool8 = evidence.parameter_kind == PARAM_KIND_VALUE && evidence.argument_node_kind == ARG_NODE_NAMED_OTHER_VALID;
+                    match is_named_value_binding {
                         true ->
-                            match evidence.needs_admission {
-                                true -> CONST_ARG_REQUIRES_TYPING,
-                                false -> CONST_ARG_UNCHANGED
-                            },
-                        false ->
-                            match evidence.argument_node_kind != ARG_NODE_CONST_EXPRESSION || evidence.carrier_kind == CARRIER_KIND_NONE {
+                            match evidence.named_carrier_matches {
                                 true -> CONST_ARG_UNCHANGED,
-                                false ->
-                                    match evidence.expr_kind == EXPR_KIND_INTEGER_LITERAL {
-                                        true ->
-                                            match evidence.carrier_kind == CARRIER_KIND_INTEGER {
-                                                true ->
-                                                    match evidence.literal_has_landing && evidence.literal_landed_integer_id != evidence.carrier_fixed_integer_id {
-                                                        true -> CONST_ARG_TYPE_MISMATCH,
-                                                        false ->
-                                                            match evidence.literal_has_landing && !evidence.literal_is_exact_domain {
-                                                                true -> CONST_ARG_UNCHANGED,
-                                                                false ->
-                                                                    match evidence.literal_fits_carrier {
-                                                                        true -> CONST_ARG_CANONICAL,
-                                                                        false -> CONST_ARG_OUT_OF_RANGE
-                                                                    }
-                                                            }
-                                                    },
-                                                false -> CONST_ARG_TYPE_MISMATCH
-                                            },
-                                        false ->
-                                            match evidence.expr_kind == EXPR_KIND_BOOLEAN_LITERAL {
-                                                true ->
-                                                    match evidence.carrier_kind == CARRIER_KIND_BOOL {
-                                                        true -> CONST_ARG_CANONICAL,
-                                                        false -> CONST_ARG_TYPE_MISMATCH
-                                                    },
-                                                false ->
-                                                    match evidence.expr_kind == EXPR_KIND_CALL {
-                                                        true ->
-                                                            match evidence.call_return_carrier_kind == CARRIER_KIND_NONE {
-                                                                true -> CONST_ARG_UNCHANGED,
-                                                                false -> {
-                                                                    let matches_bool: bool8 = evidence.call_return_carrier_kind == CARRIER_KIND_BOOL
-                                                                        && evidence.carrier_kind == CARRIER_KIND_BOOL;
-                                                                    let matches_int: bool8 = evidence.call_return_carrier_kind == CARRIER_KIND_INTEGER
-                                                                        && evidence.carrier_kind == CARRIER_KIND_INTEGER && evidence.call_return_fixed_integer_id == evidence.carrier_fixed_integer_id;
-                                                                    match matches_bool || matches_int {
-                                                                        true -> CONST_ARG_UNCHANGED,
-                                                                        false -> CONST_ARG_CALL_RETURN_MISMATCH
-                                                                    }
-                                                                }
-                                                            },
-                                                        false -> CONST_ARG_UNCHANGED
-                                                    }
-                                            }
-                                    }
-                            }
+                                false -> CONST_ARG_TYPE_MISMATCH
+                            },
+                        false -> classify_non_const_source(evidence)
                     }
                 }
             }
+        }
+    }
+
+    machine classify_non_const_source(
+        evidence: ConstArgumentEvidence
+    ) -> u32 {
+        let proceed_to_carrier: bool8 = (evidence.argument_node_kind == ARG_NODE_CONST_EXPRESSION && evidence.needs_admission) || evidence.argument_node_kind == ARG_NODE_NAMED_OTHER_VALID;
+        transition !proceed_to_carrier {
+            true ->
+                match evidence.needs_admission {
+                    true -> CONST_ARG_REQUIRES_TYPING,
+                    false -> CONST_ARG_UNCHANGED
+                },
+            false ->
+                match evidence.argument_node_kind != ARG_NODE_CONST_EXPRESSION || evidence.carrier_kind == CARRIER_KIND_NONE {
+                    true -> CONST_ARG_UNCHANGED,
+                    false -> classify_const_expr_carrier(evidence)
+                }
+        }
+    }
+
+    machine classify_const_expr_carrier(
+        evidence: ConstArgumentEvidence
+    ) -> u32 {
+        transition {
+            evidence.expr_kind == EXPR_KIND_INTEGER_LITERAL ->
+                match evidence.carrier_kind == CARRIER_KIND_INTEGER {
+                    false -> CONST_ARG_TYPE_MISMATCH,
+                    true ->
+                        match {
+                            evidence.literal_has_landing && evidence.literal_landed_integer_id != evidence.carrier_fixed_integer_id -> CONST_ARG_TYPE_MISMATCH,
+                            evidence.literal_has_landing && !evidence.literal_is_exact_domain -> CONST_ARG_UNCHANGED,
+                            evidence.literal_fits_carrier -> CONST_ARG_CANONICAL,
+                            _ -> CONST_ARG_OUT_OF_RANGE
+                        }
+                },
+            evidence.expr_kind == EXPR_KIND_BOOLEAN_LITERAL ->
+                match evidence.carrier_kind == CARRIER_KIND_BOOL {
+                    true -> CONST_ARG_CANONICAL,
+                    false -> CONST_ARG_TYPE_MISMATCH
+                },
+            evidence.expr_kind == EXPR_KIND_CALL ->
+                match evidence.call_return_carrier_kind == CARRIER_KIND_NONE {
+                    true -> CONST_ARG_UNCHANGED,
+                    false -> {
+                        let matches_bool: bool8 = evidence.call_return_carrier_kind == CARRIER_KIND_BOOL && evidence.carrier_kind == CARRIER_KIND_BOOL;
+                        let matches_int: bool8 = evidence.call_return_carrier_kind == CARRIER_KIND_INTEGER && evidence.carrier_kind == CARRIER_KIND_INTEGER
+                            && evidence.call_return_fixed_integer_id == evidence.carrier_fixed_integer_id;
+                        match matches_bool || matches_int {
+                            true -> CONST_ARG_UNCHANGED,
+                            false -> CONST_ARG_CALL_RETURN_MISMATCH
+                        }
+                    }
+                },
+            _ -> CONST_ARG_UNCHANGED
         }
     }
 }
@@ -380,24 +386,16 @@ public machine classify_alias_const_argument_request(
     needs_admission: bool8,
     has_builtin_carrier: bool8
 ) -> u32 {
-    match admission_verdict == CONST_ARG_CANONICAL {
-        true -> ALIAS_REQUEST_NONE,
-        false ->
-            match argument_node_kind == ARG_NODE_NAMED_CONST_PARAMETER {
-                true -> ALIAS_REQUEST_NONE,
-                false ->
-                    match argument_node_kind == ARG_NODE_NAMED_CONST_DECLARATION {
-                        true -> ALIAS_REQUEST_CONST_ARGUMENT_ADMISSION,
-                        false ->
-                            match argument_node_kind == ARG_NODE_CONST_EXPRESSION {
-                                true ->
-                                    match needs_admission && parameter_kind == PARAM_KIND_CONST && has_builtin_carrier {
-                                        true -> ALIAS_REQUEST_TYPE_EXPRESSION_EVALUATION,
-                                        false -> ALIAS_REQUEST_CONST_ARGUMENT_ADMISSION
-                                    },
-                                false -> ALIAS_REQUEST_INVALID_CONST_ARGUMENT
-                            }
-                    }
-            }
+    transition {
+        admission_verdict == CONST_ARG_CANONICAL -> ALIAS_REQUEST_NONE,
+        argument_node_kind == ARG_NODE_NAMED_CONST_PARAMETER -> ALIAS_REQUEST_NONE,
+        parameter_kind == PARAM_KIND_VALUE && argument_node_kind == ARG_NODE_NAMED_OTHER_VALID -> ALIAS_REQUEST_NONE,
+        argument_node_kind == ARG_NODE_NAMED_CONST_DECLARATION -> ALIAS_REQUEST_CONST_ARGUMENT_ADMISSION,
+        argument_node_kind == ARG_NODE_CONST_EXPRESSION ->
+            match needs_admission && parameter_kind == PARAM_KIND_CONST && has_builtin_carrier {
+                true -> ALIAS_REQUEST_TYPE_EXPRESSION_EVALUATION,
+                false -> ALIAS_REQUEST_CONST_ARGUMENT_ADMISSION
+            },
+        _ -> ALIAS_REQUEST_INVALID_CONST_ARGUMENT
     }
 }
