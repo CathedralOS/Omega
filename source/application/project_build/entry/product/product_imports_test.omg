@@ -211,6 +211,18 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
     check(|product|::select_query(source, 0, 2, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
     operand.subject.applied = true;
+    let provider_source: @[u8] = "use old.omg; use src/main.omg as app; Build::select_provider::<|app|::Acquire<|old|::Backing<u8>, i32>, |app|::Host>(builder, target);";
+    mutable subject: |types|::ProductOperand = operand.subject;
+    subject.name = |symbols|::intern_name(@mutable names, "|app|::Acquire");
+    subject.written = |rel|::SyntaxSpan { start: 63, end: 102 };
+    let head: @[u8] = |product|::requirement_path(provider_source, subject, @names);
+    check(|bytes|::bytes_equal(head, "|app|::Acquire"));
+    check(|product|::spelling(provider_source, subject, @names).length == 0);
+    check(|product|::request_operand(provider_source, 0, 1, @items[..], @members[..], head, true, @mutable output));
+    check(output.count == 1 && output.edges[0].ordinal == 1);
+    check(|bytes|::bytes_equal(|product|::member(head, "app"), "Acquire"));
+    subject.written.end = 101;
+    check(|product|::requirement_path(provider_source, subject, @names).length == 0);
     let applied: @[u8] = "use old.omg; use src/main.omg as app; Build::bind_native::<|app|::Ops::run < |app|::Work::call >>(builder, target, locator);";
     mutable binding: |types|::ProductOperands = operand;
     binding.subject.name = |symbols|::intern_name(@mutable names, "|app|::Ops::run");
