@@ -107,6 +107,7 @@ machine expand_expression(
                     },
                 _ -> destination
             };
+            let finish_slot: u64 = stack.len;
             |work|::push_expected_work(
                 stack,
                 match item.kind == |work|::WORK_PATTERN_EXPAND {
@@ -135,7 +136,15 @@ machine expand_expression(
                             item.direct_callee,
                             item.position
                         ) {
-                        true -> |input_indices|::invalidate(resolved, expression.target, typed),
+                        true -> {
+                            // Type the loan against the current record before retiring its identity.
+                            match finish_slot < stack.len && finish_slot < stack.items.length {
+                                true -> {
+                                    stack.items[finish_slot].write_target = expression.target;
+                                },
+                                false -> {}
+                            };
+                        },
                         false -> {}
                     };
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.target, 0u32, 0u32, typed)
@@ -313,8 +322,13 @@ machine drain_expr_worklist(
                         },
                         work.kind == |work|::WORK_EXPR_EXPAND || work.kind == |work|::WORK_PATTERN_EXPAND ->
                             expand_expression(source, tables, resolved, work, local_ctx.machine_symbol, pending, stack, typed),
-                        work.kind == |work|::WORK_EXPR_FINISH || work.kind == |work|::WORK_PATTERN_FINISH ->
-                            |finish|::finish_expression_type(source, tables, resolved, parameters, work, local_ctx, typed),
+                        work.kind == |work|::WORK_EXPR_FINISH || work.kind == |work|::WORK_PATTERN_FINISH -> {
+                            |finish|::finish_expression_type(source, tables, resolved, parameters, work, local_ctx, typed);
+                            match work.write_target.arena_index != 0 {
+                                true -> |input_indices|::invalidate_place(@tables.expressions, resolved, work.write_target, typed),
+                                false -> {}
+                            };
+                        },
                         work.kind == |work|::WORK_FINISH_CONSTANT -> publish_inferred_type(tables, resolved, work.handle, work.index, typed),
                         work.kind == |work|::WORK_STMT || work.kind == |work|::WORK_TAIL_STMT -> {
                             match work.handle.arena_index > 0u32 {
@@ -412,7 +426,7 @@ machine drain_expr_worklist(
                                                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value.value, 0u32, 0u32, typed);
                                                     match rhs < stack.len && rhs < stack.items.length {
                                                         true -> {
-                                                            stack.items[rhs].assignment_target = value.target;
+                                                            stack.items[rhs].write_target = value.target;
                                                         },
                                                         false -> {}
                                                     };
@@ -552,7 +566,7 @@ machine drain_expr_worklist(
                                             match stmt {
                                                 |flow|::StatementNode::Assignment { value } -> {
                                                     let target_ty: u32 = |queries|::get_expr_type(typed, value.target);
-                                                    |input_indices|::invalidate(resolved, value.target, typed);
+                                                    |input_indices|::invalidate_place(@tables.expressions, resolved, value.target, typed);
                                                     let rhs_ty: u32 = |destinations|::destination_type(tables, resolved, value.value, target_ty, typed);
                                                     let layout_carrier: u32 = |members|::layout_storage_carrier_type(resolved, @typed.pool, target_ty);
                                                     match |tside|::is_never_type(typed, rhs_ty) || |tside|::is_never_type(typed, target_ty) || |tside|::types_compatible(
