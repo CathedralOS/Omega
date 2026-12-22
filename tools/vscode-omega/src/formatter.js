@@ -8,8 +8,9 @@
  */
 
 const INDENT_CONTINUATION_KEYWORDS = new Set([
-  'requires', 'ensures', 'reaches', 'crashes', 'terminates',
-  'invariant', 'preserves', 'where',
+  'satisfies', 'requires', 'ensures', 'reaches', 'invokes', 'crashes',
+  'blocks', 'suspends', 'terminates', 'same_stack', 'registers', 'clobbers',
+  'outcomes', 'selectors', 'invariant', 'preserves', 'where',
 ]);
 
 const CONTROL_PAREN_KEYWORDS = new Set([
@@ -747,8 +748,8 @@ function needsSpace(prev, curr) {
   if (p === '(' || p === '[') return false;
   if (c === ')' || c === ']') return false;
 
-  // Commas, semicolons, colons:
-  if (c === ',' || c === ';' || c === ':') return false;
+  // Commas, semicolons, colons, and effect `?` markers (`crashes?`, `blocks?`, `terminates?`, `suspends?`):
+  if (c === ',' || c === ';' || c === ':' || c === '?') return false;
   if (p === ',' || p === ';' || p === ':') return true;
 
   // Inline braces:
@@ -844,6 +845,7 @@ function formatAllLines(text, indentUnit) {
   const formattedLines = [];
   let blockDepth = 0;
   let inContinuation = false;
+  let inClauseContinuation = false;
   let inHeaderOrClause = false;
   // Tracks whether we are inside a multi-line block comment and its base indent.
   let blockCommentBaseIndent = '';
@@ -892,14 +894,26 @@ function formatAllLines(text, indentUnit) {
     // Determine indentation level for this line.
     let lineDepth = Math.max(0, blockDepth - leadingClosers);
 
-    // Contract clauses (`requires`, `ensures`, `reaches`, `crashes`, `terminates`,
-    // `invariant`, `preserves`, `where`) align with the declaration at `blockDepth`.
-    const startsClause = firstCode && firstCode.kind === 'word' && INDENT_CONTINUATION_KEYWORDS.has(firstCode.text);
+    // Contract clauses (`satisfies`, `requires`, `ensures`, `reaches`, `crashes?`,
+    // `blocks?`, `suspends?`, `terminates?`, `where`, etc.) indent one level under
+    // the declaration, matching `omega source format` (`clause_indent_width = 4`).
+    // Call-site `blocks? expr()` / `suspends? expr()` statements in a body stay at `blockDepth`.
+    const isBodyEffectCall =
+      firstCode &&
+      firstCode.kind === 'word' &&
+      (firstCode.text === 'blocks' || firstCode.text === 'suspends') &&
+      codeTokens.some((tok, idx) => idx > 0 && !(tok.kind === 'punct' && (tok.text === '?' || tok.text === '{' || tok.text === ';')));
+    const startsClause =
+      firstCode &&
+      firstCode.kind === 'word' &&
+      INDENT_CONTINUATION_KEYWORDS.has(firstCode.text) &&
+      !isBodyEffectCall;
     const startsBrace = firstCode && firstCode.kind === 'punct' && firstCode.text === '{';
     const startsArrow = firstCode && firstCode.kind === 'punct' && firstCode.text === '->';
 
     if (startsClause || startsBrace || leadingClosers > 0) {
       inContinuation = false;
+      inClauseContinuation = false;
     }
     if (startsClause) {
       inHeaderOrClause = true;
@@ -909,7 +923,9 @@ function formatAllLines(text, indentUnit) {
     }
 
     let extraIndent = 0;
-    if (startsArrow || inContinuation) {
+    if (inClauseContinuation) {
+      extraIndent = 2;
+    } else if (startsClause || startsArrow || inContinuation) {
       extraIndent = 1;
     }
 
@@ -942,16 +958,19 @@ function formatAllLines(text, indentUnit) {
 
       if (netDelta !== 0) {
         inContinuation = false;
+        inClauseContinuation = false;
         inHeaderOrClause = false;
       } else if (lastCode.kind === 'punct' && (lastCode.text === ';' || lastCode.text === '{' || lastCode.text === '}')) {
         inContinuation = false;
+        inClauseContinuation = false;
         inHeaderOrClause = false;
       } else if (
         lastCode.kind === 'word' &&
         INDENT_CONTINUATION_KEYWORDS.has(lastCode.text)
       ) {
-        // Bare clause keyword (`requires\n    x < y`) indents the next line.
-        inContinuation = true;
+        // Bare clause keyword (`requires\n        x < y`) indents the next line past the clause.
+        inContinuation = false;
+        inClauseContinuation = true;
         inHeaderOrClause = true;
       } else if (
         lastCode.kind === 'punct' &&
@@ -959,7 +978,10 @@ function formatAllLines(text, indentUnit) {
       ) {
         // A trailing `,` inside a block (`transition` arms, record literals) separates
         // sibling entries; it only indents when continuing a declaration header or clause.
-        if (lastCode.text !== ',' || inHeaderOrClause || startsDecl) {
+        if (startsClause || (inHeaderOrClause && !startsDecl)) {
+          inClauseContinuation = true;
+          inContinuation = false;
+        } else if (lastCode.text !== ',' || startsDecl) {
           inContinuation = true;
         }
         if (startsDecl) inHeaderOrClause = true;
@@ -968,6 +990,11 @@ function formatAllLines(text, indentUnit) {
         // or `machine foo(...)\n    -> Bar;`) continues on the next line unless
         // the next line starts a clause or `{`.
         inContinuation = true;
+        inClauseContinuation = false;
+        inHeaderOrClause = true;
+      } else if (startsClause) {
+        inContinuation = false;
+        inClauseContinuation = false;
         inHeaderOrClause = true;
       }
     }
@@ -1026,3 +1053,4 @@ module.exports = {
   formatLineRange,
   tokenize,
 };
+

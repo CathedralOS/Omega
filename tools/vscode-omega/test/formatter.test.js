@@ -110,7 +110,7 @@ test('formats postfix as-casts and operator declarations per the spec', () => {
     '}',
     '',
     'machine [] read<Element [copy]>(items: @[Element], index: u64) -> Element',
-    'requires index < items.length;',
+    '    requires index < items.length;',
     '',
     'machine casts(x: u32, a: bool8, b: bool8) {',
     '    let w: u32 in Wrapping = x as +Wrapping;',
@@ -148,17 +148,17 @@ test('aligns contract clauses and indents continuation lines', () => {
   const expected = [
     'boundary trait ArrayAccess {',
     '    machine index<T, const N: u64>(items: @[T; N], index: u64) -> T',
-    '    reaches none',
-    '    requires',
-    '        index < items.length',
-    '    crashes none;',
+    '        reaches none',
+    '        requires',
+    '            index < items.length',
+    '        crashes none;',
     '}',
     '',
     'public machine push<Role>(vec: Vec, value: u32) -> Vec',
-    'requires vec.length < vec.capacity',
-    'ensures result.length == vec.length + 1,',
-    '    result.capacity == vec.capacity',
-    'crashes Trap',
+    '    requires vec.length < vec.capacity',
+    '    ensures result.length == vec.length + 1,',
+    '        result.capacity == vec.capacity',
+    '    crashes Trap',
     '{',
     '    vec',
     '}',
@@ -226,13 +226,13 @@ test('formats a selected line range using surrounding indentation context', () =
   assert.equal(formatLineRange(input, 2, 2), '    let b: u64 = 2 + 3;');
 });
 
-test('VS Code document and range formatting providers work via extension activation', () => {
+test('VS Code document and range formatting providers work via extension activation', async () => {
   const workspace = loadExtension([path.resolve(__dirname, '..')]);
   const messy = 'machine f(){\nlet x:u64=1+2;\n}\n';
   const clean = 'machine f() {\n    let x: u64 = 1 + 2;\n}\n';
-  assert.equal(workspace.format(messy), clean);
-  assert.equal(workspace.format(clean), clean);
-  assert.equal(workspace.format('machine f() {\r\n    let x: u64 = 1 + 2;\r\n}\r\n'), clean);
+  assert.equal(await workspace.format(messy), clean);
+  assert.equal(await workspace.format(clean), clean);
+  assert.equal(await workspace.format('machine f() {\r\n    let x: u64 = 1 + 2;\r\n}\r\n'), clean);
   assert.equal(
     workspace.formatRange('machine f() {\nlet a:u64=1;\nlet b:u64=2;\n}\n', 2, 2),
     'machine f() {\nlet a:u64=1;\n    let b: u64 = 2;\n}\n',
@@ -258,4 +258,36 @@ test('formatting is idempotent across every bundled library .omg file', () => {
     const twice = formatDocument(once);
     assert.equal(twice, once, `formatter was not idempotent on ${file}`);
   }
+});
+
+test('keeps ? attached on effect clauses and aligns satisfies/crashes?/blocks? clauses', () => {
+  const input = [
+    'public machine run_case(',
+    'x: u32',
+    ')',
+    'satisfies Suite::run',
+    'blocks ?',
+    'terminates ?',
+    'crashes ? Trap {',
+    'blocks ? helper(x);',
+    'assert_true(true);',
+    '}',
+  ].join('\n');
+
+  const expected = [
+    'public machine run_case(',
+    '    x: u32',
+    ')',
+    '    satisfies Suite::run',
+    '    blocks?',
+    '    terminates?',
+    '    crashes? Trap {',
+    '    blocks? helper(x);',
+    '    assert_true(true);',
+    '}',
+    '',
+  ].join('\n');
+
+  assert.equal(formatDocument(input), expected);
+  assert.equal(formatDocument(expected), expected);
 });
