@@ -1,4 +1,5 @@
 [
   {"name": "app", "uses": ["lib"], "files": ["main.omg"]},
-  {"name": "lib", "files": ["limits.omg", "grant.omg"]}
+  {"name": "lib", "uses": ["omega_language_core"], "files": ["limits.omg", "grant.omg"]},
+  {"name": "omega_language_core", "role": 1, "root": "source/library/core", "files": ["numeric/numeric_conversion.omg"]}
 ]

@@ -702,25 +702,25 @@ machine OmegaScalarCompiler::template_type(
     machine member(target: i32) {
         let data_row: OmegaDataSyntax = self.parser.data_items[target];
         transition (owner >= 0) && (argument == 0) && (data_row.is_erased == 1) {
-            true -> witness(data_row, self.parser.data_items[owner])
-            _ -> arguments(data_row.first_static_parameter, data_row.static_parameter_count, index)
+            true -> witness(target, self.parser.data_items[owner])
+            _ -> arguments(target, data_row.static_parameter_count, index)
         }
     }
-    machine witness(target: OmegaDataSyntax, container: OmegaDataSyntax) {
+    machine witness(target: i32, container: OmegaDataSyntax) {
         transition container.multiplicity {
             OmegaDataMultiplicity::Unrestricted -> copyable(target)
-            _ -> arguments(target.first_static_parameter, target.static_parameter_count, index)
+            _ -> arguments(target, self.parser.data_items[target].static_parameter_count, index)
         }
     }
-    machine copyable(target: OmegaDataSyntax) {
-        transition target.multiplicity {
-            OmegaDataMultiplicity::Unrestricted -> arguments(target.first_static_parameter, target.static_parameter_count, index)
+    machine copyable(target: i32) {
+        transition self.parser.data_items[target].multiplicity {
+            OmegaDataMultiplicity::Unrestricted -> arguments(target, self.parser.data_items[target].static_parameter_count, index)
             _ -> OmegaTypeVisibility::Private
         }
     }
-    machine arguments(first: i32, count: i32, slot: i32) {
+    machine arguments(target: i32, count: i32, slot: i32) {
         transition count > 0 {
-            true -> parameter(first, count - 1, slot, self.parser.static_parameters[first + count - 1])
+            true -> formal(target, count - 1, slot, self.parser.unit_index)
             _ -> end_arguments(self.parser.type_references[slot])
         }
     }
@@ -731,29 +731,50 @@ machine OmegaScalarCompiler::template_type(
             _ -> OmegaTypeVisibility::Private
         }
     }
-    // Tags have their own scope and arity walk in check_type_lifetimes.
-    machine parameter(first: i32, left: i32, slot: i32, param: OmegaStaticParameterSyntax) {
-        transition param.kind {
-            OmegaStaticParameterKind::Lifetime -> arguments(first, left, slot)
-            OmegaStaticParameterKind::Type -> type_argument(first, left, self.parser.type_references[slot])
-            _ -> value_argument(first, left, self.parser.type_references[slot], self.primitive_type(source, param.type_reference), param.kind)
-        }
-    }
-    machine type_argument(first: i32, left: i32, app: OmegaTypeReferenceSyntax) {
-        transition app.kind {
-            OmegaTypeReferenceKind::Applied -> checked(first, left, app.payload0, self.template_type(source, owner, variant, app.payload1, 1))
-            _ -> OmegaTypeVisibility::Private
-        }
-    }
-    machine value_argument(first: i32, left: i32, app: OmegaTypeReferenceSyntax, kind: i32, mode: OmegaStaticParameterKind) {
-        transition kind > 0 {
-            true -> checked(first, left, app.payload0, self.template_index(source, owner, variant, app, kind, mode))
+    // Parameter slots and carrier types belong to the declaration file.
+    // Restore the application file before following any argument handles.
+    machine formal(target: i32, left: i32, slot: i32, caller: i32) {
+        transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Data, target)) {
+            1 -> parameter(target, left, slot, caller, self.parser.static_parameters[self.parser.data_items[target].first_static_parameter + left])
             _ -> OmegaTypeVisibility::Unsupported
         }
     }
-    machine checked(first: i32, left: i32, next_slot: i32, result: OmegaTypeVisibility) {
+    machine parameter(target: i32, left: i32, slot: i32, caller: i32, param: OmegaStaticParameterSyntax) {
+        transition param.kind {
+            OmegaStaticParameterKind::Lifetime -> restore(target, left, slot, caller, param.kind, 0)
+            OmegaStaticParameterKind::Type -> restore(target, left, slot, caller, param.kind, 0)
+            _ -> restore(target, left, slot, caller, param.kind, self.primitive_type(source, param.type_reference))
+        }
+    }
+    machine restore(target: i32, left: i32, slot: i32, caller: i32, mode: OmegaStaticParameterKind, kind: i32) {
+        transition self.select_construction_unit(source, caller) {
+            1 -> actual(target, left, slot, mode, kind)
+            _ -> OmegaTypeVisibility::Unsupported
+        }
+    }
+    // Tags have their own scope and arity walk in check_type_lifetimes.
+    machine actual(target: i32, left: i32, slot: i32, mode: OmegaStaticParameterKind, kind: i32) {
+        transition mode {
+            OmegaStaticParameterKind::Lifetime -> arguments(target, left, slot)
+            OmegaStaticParameterKind::Type -> type_argument(target, left, self.parser.type_references[slot])
+            _ -> value_argument(target, left, self.parser.type_references[slot], kind, mode)
+        }
+    }
+    machine type_argument(target: i32, left: i32, app: OmegaTypeReferenceSyntax) {
+        transition app.kind {
+            OmegaTypeReferenceKind::Applied -> checked(target, left, app.payload0, self.template_type(source, owner, variant, app.payload1, 1))
+            _ -> OmegaTypeVisibility::Private
+        }
+    }
+    machine value_argument(target: i32, left: i32, app: OmegaTypeReferenceSyntax, kind: i32, mode: OmegaStaticParameterKind) {
+        transition kind > 0 {
+            true -> checked(target, left, app.payload0, self.template_index(source, owner, variant, app, kind, mode))
+            _ -> OmegaTypeVisibility::Unsupported
+        }
+    }
+    machine checked(target: i32, left: i32, next_slot: i32, result: OmegaTypeVisibility) {
         transition result {
-            OmegaTypeVisibility::Public -> arguments(first, left, next_slot)
+            OmegaTypeVisibility::Public -> arguments(target, left, next_slot)
             _ -> result
         }
     }
