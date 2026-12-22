@@ -308,11 +308,11 @@ public machine validate_execution_for_encode(
 ) -> u32 {
     match {
         is_unit_execution_tag(exec.tag) -> OK,
+        exec.tag == TAG_EXEC_HOSTED_PRIMITIVE && exec.sub_op != TAG_HOSTED_OP_PROCESS_EXIT -> ERR_INVALID_TAG,
         exec.tag == TAG_EXEC_HOSTED_PRIMITIVE ->
-            match {
-                exec.sub_op != TAG_HOSTED_OP_PROCESS_EXIT -> ERR_INVALID_TAG,
-                exec.id_payload == 0u64 -> ERR_ZERO_IDENTITY,
-                _ -> OK
+            match exec.id_payload != 0u64 {
+                true -> OK,
+                false -> ERR_ZERO_IDENTITY
             },
         exec.tag == TAG_EXEC_OWNED_ACTIVATION ->
             match is_valid_activation_op(exec.sub_op) {
@@ -325,9 +325,9 @@ public machine validate_execution_for_encode(
                 false -> ERR_INVALID_TAG
             },
         exec.tag == TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT ->
-            match {
-                exec.id_payload == 0u64 || exec.secondary_id == 0u64 -> ERR_ZERO_IDENTITY,
-                _ -> OK
+            match exec.id_payload != 0u64 && exec.secondary_id != 0u64 {
+                true -> OK,
+                false -> ERR_ZERO_IDENTITY
             },
         exec.tag == TAG_EXEC_CORE_EACH ->
             match is_valid_core_each_op(exec.sub_op) {
