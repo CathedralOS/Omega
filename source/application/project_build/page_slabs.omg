@@ -450,6 +450,36 @@ public machine allocate_stage06(
     }
 }
 
+// --- frontend::Stage06Scratch slab -----------------------------------------
+//
+// One fresh zero-filled scratch per Stage 06 check. The checker touches
+// only the table prefixes the program uses; the rest is never faulted in.
+
+public data CheckScratchAllocation {
+    case Ready(storage: |pages|::ZeroedPageRun<|frontend|::Stage06Scratch>);
+    case Failed;
+}
+
+public machine release_check_scratch(
+    storage: |pages|::ZeroedPageRun<|frontend|::Stage06Scratch>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |pages|::release_zeroed_pages::<|frontend|::Stage06Scratch>(move storage);
+}
+
+public machine allocate_check_scratch(
+) -> CheckScratchAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |pages|::allocate_zeroed_pages::<|frontend|::Stage06Scratch>(1u64) {
+        |pages|::ZeroedPageAllocation::Failed -> CheckScratchAllocation::Failed,
+        |pages|::ZeroedPageAllocation::Ready { storage } -> CheckScratchAllocation::Ready { storage: move storage }
+    }
+}
+
 // --- executable::Workspace slab ---------------------------------------------
 
 public data EmissionAllocation {

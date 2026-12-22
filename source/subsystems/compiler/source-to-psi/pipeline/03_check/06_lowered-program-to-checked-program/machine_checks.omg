@@ -25,19 +25,35 @@ machine check_machines(
     requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
     mutable states: |check_workspace|::LocalStateTable;
     mutable workspace: |check_workspace|::MachineCheckWorkspace;
-    workspace.unproved_count = 0;
-    |crash_contracts|::collect_contracts(program, @mutable workspace, 0, machine_count, verdict);
-    check_requirement_ceilings(program, facts, @workspace, 0u64, machine_count, verdict);
-    loop_machines(program, facts, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
     mutable waits: |waiting_guarantees|::Waiting;
-    let needed: bool8 = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, facts, 0, machine_count, @mutable waits, false);
+    check_machines_with(program, facts, machine_count, @mutable states, @mutable workspace, @mutable waits, verdict);
+}
+
+// The checks over caller-owned state. Every table starts zero-filled:
+// either as the zero-initialized locals of `check_machines` or as a
+// scratch the caller placed in fresh zero-filled pages.
+machine check_machines_with(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_count: u64,
+    states: @mutable |check_workspace|::LocalStateTable,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    waits: @mutable |waiting_guarantees|::Waiting,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+    workspace.unproved_count = 0;
+    |crash_contracts|::collect_contracts(program, workspace, 0, machine_count, verdict);
+    check_requirement_ceilings(program, facts, workspace, 0u64, machine_count, verdict);
+    loop_machines(program, facts, 0u64, machine_count, states, workspace, verdict);
+    let needed: bool8 = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, facts, 0, machine_count, waits, false);
     |call_progress|::check(@mutable workspace.calls, program, facts, machine_count, needed, verdict);
     match needed && |cverdict|::is_ok(verdict) {
-        true -> |waiting_guarantees|::check(program, @workspace.calls, machine_count, @mutable waits, verdict),
+        true -> |waiting_guarantees|::check(program, @workspace.calls, machine_count, waits, verdict),
         false -> {}
     };
     transition workspace.unproved_count <= workspace.unproved.length {
-        true -> |verdict_checks|::finalize_canonical_verdict(@workspace, verdict),
+        true -> |verdict_checks|::finalize_canonical_verdict(workspace, verdict),
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
     }
 }

@@ -1,10 +1,28 @@
 // Stage 06 leaves partial programs unadmitted. For complete inputs,
 // machine_checks.omg drives the checks and verdict_checks.omg combines
 // their refusals before admission.
+//
+// The per-program check state (`MachineCheckScratch`) is several hundred
+// megabytes at the IR capacities. `check_lowered_program` keeps it in
+// zero-initialized stack locals. A host that can map memory passes a
+// scratch in fresh zero-filled pages to `check_lowered_program_in`
+// instead: the checks start from the same zero state, but only the pages
+// the program touches are ever faulted in or written.
 
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
+use check_workspace.omg;
+use waiting_guarantees.omg;
 use machine_checks.omg;
+
+// `used` is false only in fresh zero-filled storage. A second check in
+// the same scratch is refused rather than reading stale tables.
+public data MachineCheckScratch {
+    used: bool8;
+    states: |check_workspace|::LocalStateTable;
+    workspace: |check_workspace|::MachineCheckWorkspace;
+    waits: |waiting_guarantees|::Waiting;
+}
 
 public machine is_admitted(
     verdict: @|cverdict|::CheckedProgramVerdict
@@ -16,17 +34,63 @@ public machine check_lowered_program(
     program: @|lpir|::LoweredProgram,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
+    let machine_count: u64 = program.machine_count as u64;
+    transition admit_tables(program, verdict) && machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+        true -> |machine_checks|::check_machines(program, @program.types, machine_count, verdict),
+        false -> {}
+    }
+}
+
+public machine check_lowered_program_in(
+    program: @|lpir|::LoweredProgram,
+    scratch: @mutable MachineCheckScratch,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let machine_count: u64 = program.machine_count as u64;
+    transition admit_tables(program, verdict) && machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+        true -> {
+            transition scratch.used {
+                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+                false -> {
+                    scratch.used = true;
+                    |machine_checks|::check_machines_with(
+                        program,
+                        @program.types,
+                        machine_count,
+                        @mutable scratch.states,
+                        @mutable scratch.workspace,
+                        @mutable scratch.waits,
+                        verdict
+                    );
+                }
+            }
+        },
+        false -> {}
+    }
+}
+
+// Starts a fresh verdict and records a capacity refusal for tables the
+// machine checks cannot index. A partial program keeps its Stage 05
+// diagnostic: its fresh verdict stays unadmitted without a refusal.
+machine admit_tables(
+    program: @|lpir|::LoweredProgram,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> bool8 {
     |cverdict|::init_checked_verdict(verdict);
     let machine_count: u64 = program.machine_count as u64;
-    transition {
-        // A partial program keeps its Stage 05 diagnostic. Leave the
-        // fresh verdict unadmitted without checking any partial tables.
-        !|lpir|::is_ok(program) -> {},
-        // Publication and type rows share the same declaration ID domain.
-        program.types.symbol_count != (program.types.publication.symbol_count as u64) || program.types.symbol_count > program.types.declarations.length || program.types.selection_count > program.types.selections.length || program.types.boundary_count > program.types.boundary_applications.length ->
-            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-        machine_count > |lpir|::MAX_LOWERED_MACHINES || program.crash_route_count > |lpir|::MAX_CRASH_ROUTES ->
-            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-        _ -> |machine_checks|::check_machines(program, @program.types, machine_count, verdict)
+    transition !|lpir|::is_ok(program) {
+        true -> false,
+        false -> {
+            // Publication and type rows share the same declaration ID domain.
+            transition program.types.symbol_count == (program.types.publication.symbol_count as u64) && program.types.symbol_count <= program.types.declarations.length
+                    && program.types.selection_count <= program.types.selections.length && program.types.boundary_count <= program.types.boundary_applications.length
+                    && machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+                true -> true,
+                false -> {
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                    false
+                }
+            }
+        }
     }
 }

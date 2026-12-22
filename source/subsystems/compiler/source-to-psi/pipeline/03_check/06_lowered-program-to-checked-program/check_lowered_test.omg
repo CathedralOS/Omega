@@ -11075,3 +11075,19 @@ public machine test_publication_cannot_reuse_a_different_declaration_domain()
     require_ok(!|checker|::is_admitted(@verdict));
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY);
 }
+
+public machine test_check_lowered_program_in_refuses_reused_scratch()
+    satisfies CheckLoweredTests::publication_domain
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    mutable scratch: |checker|::MachineCheckScratch;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program_in(@program, @mutable scratch, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    require_ok(scratch.used);
+    verdict.admitted = true;
+    |checker|::check_lowered_program_in(@program, @mutable scratch, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY);
+}

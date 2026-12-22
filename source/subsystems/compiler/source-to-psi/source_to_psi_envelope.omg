@@ -580,6 +580,23 @@ public machine check_lowered(
     |stage06_check|::is_admitted(verdict)
 }
 
+// Stage 06 check state for `check_lowered_in`. Hosts place it in fresh
+// zero-filled pages, one scratch per check, so the checker's tables are
+// faulted in only where the program touches them.
+public data Stage06Scratch {
+    machine: |stage06_check|::MachineCheckScratch;
+}
+
+public machine check_lowered_in(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    scratch: @mutable Stage06Scratch,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    |stage06_check|::check_lowered_program_in(program, @mutable scratch.machine, verdict);
+    |stage06_check|::is_admitted(verdict)
+}
+
 public machine admitted(
     workspace: @Stage06Workspace
 ) -> bool8 {
