@@ -6439,7 +6439,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_marker(index: i32) {
         transition self.check_generic_data_template(source, self.parser.data_items[index]) {
             1 -> templates(index + 1)
-            _ -> {}
+            0 -> {}
+            _ -> internal()
         }
     }
     machine classify_record(index: i32) {
