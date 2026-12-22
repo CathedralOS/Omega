@@ -228,7 +228,7 @@ machine error_judgment(
     }
 }
 
-machine map_kernel_error(
+public machine map_kernel_error(
     kernel_status: u8
 ) -> u8 {
     match kernel_status {

@@ -5,6 +5,7 @@
 // inductive/inductive.rs` 1:1 with zero heap allocation.
 
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use {psi_mathematical_term_arena}/levels.omg as lv;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 
@@ -305,7 +306,7 @@ public machine check_inductive_head(
     decls: @[|tw|::Declaration],
     term: u32,
     head: Head,
-    index_counts: @[u32],
+    members: @[|rules|::Member],
     budget: @mutable |tw|::Budget,
     out_indices: @mutable [u32],
     scratch_args: @mutable [u32],
@@ -345,7 +346,7 @@ public machine check_inductive_head(
                         normal_params
                     );
                     transition {
-                        !wanted || member >= head.num_mutual || m >= index_counts.length -> wrong,
+                        !wanted || member >= head.num_mutual || m >= members.length -> wrong,
                         identity.status != |lv|::LEVEL_OK -> HeadCheckResult {
                                 status: IND_ERR_KERNEL,
                                 kernel_status: |tw|::level_error(identity.status),
@@ -353,10 +354,12 @@ public machine check_inductive_head(
                             },
                         !identity.holds -> wrong,
                         _ -> {
-                            let ni: u64 = index_counts[m] as u64;
+                            let indices: |rules|::Span = members[m].indices;
+                            let ni: u64 = indices.end -| indices.start;
                             let np: u64 = head.num_params as u64;
                             transition {
-                                np > scratch_args.length || ni > scratch_args.length - np || unw.arg_count != np + ni || ni > out_indices.length -> wrong,
+                                indices.start > indices.end || np > unw.arg_count || np > scratch_args.length || ni > scratch_args.length - np || unw.arg_count -| np != ni || ni > out_indices.length ->
+                                    wrong,
                                 _ -> {
                                     let checked: HeadCheckResult = check_params(
                                         arena,

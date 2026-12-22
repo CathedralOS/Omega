@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use typing/delta_congruence.omg as delta;
 use {psi_mathematical_term_arena}/structural_equality.omg as seq_eq;
@@ -128,6 +129,13 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     mutable scratch_frames: [|tc|::JudgmentFrame; 16];
 
     // Record 1: checks [decl0] (1 checked, 0 skipped).
+    mutable block_members: [|rules|::Member; 0];
+    mutable block_constructors: [|rules|::Constructor; 0];
+    mutable block_storage: [u32; 0];
+    mutable block_recursive: [|rules|::RecursiveField; 0];
+    mutable block_args: [u32; 0];
+    mutable block_seen: [bool8; 0];
+    mutable block_pending: [u32; 0];
     let r1: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
         @mutable terms[..],
         4u32,
@@ -141,6 +149,13 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         3u32,
         2u32,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable scratch_ctx[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
@@ -168,6 +183,13 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         3u32,
         2u32,
         r1.budget,
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable scratch_ctx[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
@@ -195,6 +217,13 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         3u32,
         2u32,
         r2.budget,
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable scratch_ctx[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
@@ -223,6 +252,13 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         3,
         2,
         r3.budget,
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable scratch_ctx[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
@@ -247,6 +283,13 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         3,
         2,
         shorter.budget,
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable scratch_ctx[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
@@ -274,6 +317,13 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         3u32,
         2u32,
         again.budget,
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable scratch_ctx[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
@@ -303,6 +353,13 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         3,
         2,
         |tw|::budget_default(),
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
         @mutable scratch_ctx[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
