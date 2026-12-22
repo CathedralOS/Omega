@@ -1,7 +1,7 @@
 // Check named providers before data or alias arguments are lowered.
 // Either declaration can bind its subject at any type parameter position.
 use types/closed_extents.omg;
-use {syntax_trees_text}/expressions/values.omg as exprs;
+use {compiler_foundation}/numerics/integer_carrier.omg as integers;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -153,40 +153,107 @@ machine subject_at(
     }
 }
 
-// Validate even arguments absent from the trait. Use the same literal
-// rule as value_argument so a failed conversion cannot become a unit type.
+// Check independent arguments even when the alias discards the provider.
+// Save the folded value for the postorder application walk.
 machine matches_parameter(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     binder: u32,
-    handle: |spans|::PageHandle
+    handle: |spans|::PageHandle,
+    typed: @mutable |types|::TypedSyntaxSideTable
 ) -> bool8 {
     let id: u64 = binder as u64;
     let index: u64 = handle.arena_index as u64;
     transition {
         id == 0 || id > |symbols|::MAX_SYMBOLS || handle.generation == 0 || handle.generation != tables.text.sources[0].generation -> false,
         index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length -> false,
-        _ -> {
-            let role: u8 = resolved.parameter_role[id - 1];
+        resolved.parameter_role[id - 1] == |symbols|::PARAMETER_VALUE -> {
+            let carrier: |symbols|::ImplementationHead = resolved.implementation_heads[id - 1];
+            let target: u32 = |symbols|::lookup_lexical(resolved, binder, carrier.name, |symbols|::NS_TYPE);
+            let at: u64 = target as u64;
+            let ty: u32 = match carrier.qualifier == 0 && has_kind(resolved, target, |symbols|::KIND_BUILTIN_TYPE) && at > 0 && at <= typed.sym_types.length
+                    && fixed_integer(@resolved.names, carrier.name) {
+                true -> typed.sym_types[at - 1],
+                false -> |types|::TYPE_NONE
+            };
+            retain_value(tables, resolved, handle, ty, typed)
+        },
+        resolved.parameter_role[id - 1] != |symbols|::PARAMETER_TYPE -> false,
+        _ ->
             match tables.type_references.nodes[index - 1] {
-                |refs|::TypeReferenceNode::ConstExpression { expression } -> {
-                    let at: u64 = expression.arena_index as u64;
-                    let carrier: |symbols|::ImplementationHead = resolved.implementation_heads[id - 1];
-                    let target: u32 = |symbols|::lookup_lexical(resolved, binder, carrier.name, |symbols|::NS_TYPE);
-                    transition {
-                        role != |symbols|::PARAMETER_VALUE || carrier.qualifier != 0 || !has_kind(resolved, target, |symbols|::KIND_BUILTIN_TYPE) || !|symbols|::name_equals(@resolved.names, carrier.name, "u64") ->
-                            false,
-                        expression.generation != handle.generation || at == 0 || at > tables.expressions.count || at > tables.expressions.nodes.length -> false,
-                        _ ->
-                            match tables.expressions.nodes[at - 1] {
-                                |exprs|::ExpressionNode::Integer { value,.. } -> |closed_extents|::unsigned_extent(value),
-                                _ -> false
-                            }
-                    }
-                },
+                |refs|::TypeReferenceNode::ConstExpression { .. } -> false,
                 |refs|::TypeReferenceNode::SomeOpening { .. } -> false,
                 |refs|::TypeReferenceNode::StaticSelection { .. } -> false,
-                _ -> role == |symbols|::PARAMETER_TYPE
+                |refs|::TypeReferenceNode::Named { .. } -> !has_kind(resolved, named_symbol(tables, resolved, handle), |symbols|::KIND_CONSTANT),
+                |refs|::TypeReferenceNode::Unit -> true,
+                |refs|::TypeReferenceNode::Callable { .. } -> true,
+                |refs|::TypeReferenceNode::Constrained { .. } -> true,
+                |refs|::TypeReferenceNode::ConstructorCarrier { .. } -> true,
+                |refs|::TypeReferenceNode::Generic { .. } -> true,
+                |refs|::TypeReferenceNode::Reference { .. } -> true,
+                |refs|::TypeReferenceNode::Slice { .. } -> true,
+                |refs|::TypeReferenceNode::FixedArray { .. } -> true
+            }
+    }
+}
+
+// Atomic and character builtins share scalar storage with ordinary
+// integers. Only a declared integer carrier admits integer arguments.
+machine fixed_integer(
+    names: @|symbols|::NamePool,
+    name: u32
+) -> bool8 {
+    let id: u64 = name as u64;
+    transition id > 0 && id <= |symbols|::MAX_NAMES && name <= names.count {
+        false -> false,
+        true -> {
+            let start: u64 = names.starts[id - 1] as u64;
+            let end: u64 = start + (names.lengths[id - 1] as u64);
+            transition start < end && end <= names.bytes.length {
+                true -> {
+                    let parsed: |integers|::OptFixedInteger = |integers|::fixed_int_from_decimal_spelling(@names.bytes[start..end]);
+                    parsed.some
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine retain_value(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    handle: |spans|::PageHandle,
+    ty: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> bool8 {
+    let index: u64 = handle.arena_index as u64;
+    let width: u32 = |types|::type_data_b(@typed.pool, ty);
+    transition {
+        index == 0 || index > tables.type_references.nodes.length -> false,
+        |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_INT || |types|::type_data_a(@typed.pool, ty) != 0 || width == 0 || width > 64 -> false,
+        _ -> {
+            let result: |types|::IndexValue = match tables.type_references.nodes[index - 1] {
+                |refs|::TypeReferenceNode::ConstExpression { expression } if expression.generation == handle.generation ->
+                    |closed_extents|::evaluate_unsigned(@tables.expressions, expression, @mutable typed.expr_types[..], ty, width),
+                |refs|::TypeReferenceNode::Named { .. } if ty == |types|::TYPE_U64 -> {
+                    // The alias worklist seeds only declared u64 constants.
+                    let symbol: u32 = named_symbol(tables, resolved, handle);
+                    let slot: u64 = symbol as u64;
+                    match has_kind(resolved, symbol, |symbols|::KIND_CONSTANT) && slot > 0 && slot <= typed.index_values.length {
+                        true -> typed.index_values[slot - 1],
+                        false -> |types|::IndexValue::Unknown
+                    }
+                },
+                _ -> |types|::IndexValue::Unknown
+            };
+            match result {
+                |types|::IndexValue::Literal { value } -> {
+                    let argument: u32 = |types|::intern_integer_argument(@mutable typed.pool, ty, value);
+                    retain(typed, index - 1, argument);
+                    true
+                },
+                _ -> false
             }
         }
     }
@@ -196,7 +263,8 @@ machine valid_arguments(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     supplied: Selection,
-    remaining: u32
+    remaining: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
 ) -> bool8
     terminates by remaining {
     let first: u64 = supplied.inputs.start.arena_index as u64;
@@ -207,8 +275,8 @@ machine valid_arguments(
         index >= tables.type_references.argument_count || index >= tables.type_references.arguments.length -> false,
         _ -> {
             let parameter: u32 = |symbols|::formal_binder(resolved, supplied.provider, remaining - 1);
-            transition matches_parameter(tables, resolved, parameter, tables.type_references.arguments[index]) {
-                true -> valid_arguments(tables, resolved, supplied, remaining - 1),
+            transition matches_parameter(tables, resolved, parameter, tables.type_references.arguments[index], typed) {
+                true -> valid_arguments(tables, resolved, supplied, remaining - 1, typed),
                 false -> false
             }
         }
@@ -285,7 +353,7 @@ public machine prepare(
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, expected, supplied.inputs.count),
                             supplied.lifetimes != 0 || bound.selected == 0 ->
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
-                            !valid_arguments(tables, resolved, supplied, expected) ->
+                            !valid_arguments(tables, resolved, supplied, expected, typed) ->
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, owner, provider),
                             // The trait supplies no subject. The complete application is the value.
                             bound.unindexed && expected != 0 -> {},
