@@ -9,6 +9,38 @@ use provider_admission::ExecutionEngine;
 use semantic_vocabulary::MachineId;
 use terminal_psi::{TargetMachineCallable, TerminalModule};
 
+pub(super) fn admit_artifact(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    reached: &[MachineId],
+    engine: ExecutionEngine,
+) -> Result<(), Vec<Diagnostic>> {
+    let module = artifact.semantic_module();
+    let root = module
+        .entry
+        .or_else(|| reached.first().copied().map(TargetMachineCallable::Machine));
+    let rejected = match engine {
+        ExecutionEngine::Native => {
+            let native_result = artifact.first_unreviewed_publication_row(root);
+            if native_result.is_none() {
+                // Warm the in-memory preparation admission cache while `TerminalModule`
+                // is hot in memory so native publication avoids re-scanning later.
+                let _ = artifact.admit_psi_preparation();
+            }
+            native_result
+        }
+        ExecutionEngine::Psi => terminal_codec::first_unreviewed_row(module, root),
+    };
+    if let Some((machine, tag)) = rejected {
+        return Err(vec![
+            Diagnostic::error(format!(
+                "native synchronization admission refused machine {machine}, tag {tag}"
+            ))
+            .with_refusal_kind(NativeRefusalKind::NativeInputAdmissionFailed),
+        ]);
+    }
+    Ok(())
+}
+
 pub(super) fn admit(
     module: &TerminalModule,
     reached: &[MachineId],

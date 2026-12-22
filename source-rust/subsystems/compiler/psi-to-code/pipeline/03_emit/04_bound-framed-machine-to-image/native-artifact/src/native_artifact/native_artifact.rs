@@ -924,6 +924,12 @@ impl RetainedNativeArtifact {
         self.identity
     }
 
+    /// Tears down the retained native artifact's large IR, proof-evidence, and
+    /// placed-object tables concurrently across the active worker pool after publication.
+    pub fn parallel_drop(self) {
+        self.parts.parallel_drop();
+    }
+
     pub fn selected_provider_plans(&self) -> &[NativeSelectedProviderPlan] {
         &self.parts.selected_provider_plans
     }
@@ -1029,6 +1035,178 @@ impl NativePhysicalEvidenceScope {
             self,
             Self::UnoptimizedCompleteBoundaryEvidence | Self::ValidatedOptimizedProjection(_)
         )
+    }
+
+    pub(crate) fn parallel_drop(self) {
+        match self {
+            Self::Unavailable | Self::UnoptimizedCompleteBoundaryEvidence => {}
+            Self::ValidatedOptimizedProjection(scope) => scope.parallel_drop(),
+        }
+    }
+}
+
+fn parallel_drop_terminal_module(module: terminal_psi::TerminalModule) {
+    let terminal_psi::TerminalModule {
+        vocabulary_marker: _,
+        identities,
+        entry: _,
+        machines,
+        types,
+        scalars,
+        interfaces,
+        access,
+        execution,
+        proofs,
+        layouts,
+    } = module;
+    use worker_budget::prelude::*;
+    worker_budget::join(
+        || machines.into_par_iter().for_each(drop),
+        || {
+            worker_budget::join(
+                || {
+                    let terminal_psi::ProgramProofs {
+                        theorem_parameters,
+                        theorem_applications,
+                        theorem_citations,
+                        indexed_theorems,
+                        proposition_declarations,
+                        proposition_applications,
+                        evidence_terms,
+                        evidence_contract_lanes,
+                        proof_output_calls,
+                        proof_recursive_components,
+                        scalar_block_invariants,
+                        operation_crash_contracts,
+                        closed_conformance_applications,
+                        assembly_linear_disposals,
+                    } = proofs;
+                    worker_budget::join(
+                        || {
+                            worker_budget::join(
+                                || operation_crash_contracts.into_par_iter().for_each(drop),
+                                || scalar_block_invariants.into_par_iter().for_each(drop),
+                            );
+                        },
+                        || {
+                            worker_budget::join(
+                                || {
+                                    evidence_terms.into_par_iter().for_each(drop);
+                                    proposition_applications.into_par_iter().for_each(drop);
+                                    theorem_applications.into_par_iter().for_each(drop);
+                                },
+                                || {
+                                    drop(theorem_parameters);
+                                    drop(theorem_citations);
+                                    drop(indexed_theorems);
+                                    drop(proposition_declarations);
+                                    drop(evidence_contract_lanes);
+                                    drop(proof_output_calls);
+                                    drop(proof_recursive_components);
+                                    drop(closed_conformance_applications);
+                                    drop(assembly_linear_disposals);
+                                },
+                            );
+                        },
+                    );
+                },
+                || {
+                    worker_budget::join(
+                        || worker_budget::join(|| drop(types), || drop(identities)),
+                        || {
+                            worker_budget::join(
+                                || worker_budget::join(|| drop(interfaces), || drop(execution)),
+                                || {
+                                    worker_budget::join(
+                                        || drop(access),
+                                        || {
+                                            drop(scalars);
+                                            drop(layouts);
+                                        },
+                                    );
+                                },
+                            );
+                        },
+                    );
+                },
+            );
+        },
+    );
+}
+
+impl<Image: Send> NativeArtifactParts<Image> {
+    pub(crate) fn parallel_drop(self) {
+        let Self {
+            target: _,
+            psi_artifact,
+            object,
+            image,
+            selected_provider_closure_report_identity: _,
+            selected_provider_closure_digest: _,
+            selected_provider_plans,
+            provider_executions,
+            native_bindings,
+            native_calling,
+            terminal_authority_policy_identity: _,
+            terminal_authority_permission_policy_identity: _,
+            terminal_authority_closure_review,
+            behavior_exclusion_receipt,
+            boundary_application_coverage,
+            physical_evidence_scope,
+        } = self;
+        if worker_budget::current_workers() <= 1 {
+            drop(object);
+            drop(image);
+            drop(physical_evidence_scope);
+            drop(psi_artifact);
+            drop(selected_provider_plans);
+            drop(provider_executions);
+            drop(native_bindings);
+            drop(native_calling);
+            drop(terminal_authority_closure_review);
+            drop(behavior_exclusion_receipt);
+            drop(boundary_application_coverage);
+            return;
+        }
+        // Release `object` and `image` first so their shared `Arc` handles to
+        // `ObjectPublication` and `PhysicalCallOrigins` drop to strong count 1
+        // before `physical_evidence_scope` tears down the placed tables in parallel.
+        drop(object);
+        drop(image);
+        use worker_budget::prelude::*;
+        worker_budget::join(
+            || {
+                if let Some(artifact) = std::sync::Arc::into_inner(psi_artifact) {
+                    let (module, evidence_seals) = artifact.into_drop_parts();
+                    worker_budget::join(
+                        || {
+                            if let Some(seals) = evidence_seals {
+                                seals.into_par_iter().for_each(drop);
+                            }
+                        },
+                        || {
+                            if let Some(module) = module {
+                                parallel_drop_terminal_module(module);
+                            }
+                        },
+                    );
+                }
+            },
+            || {
+                worker_budget::join(
+                    || physical_evidence_scope.parallel_drop(),
+                    || {
+                        drop(selected_provider_plans);
+                        drop(provider_executions);
+                        drop(native_bindings);
+                        drop(native_calling);
+                        drop(terminal_authority_closure_review);
+                        drop(behavior_exclusion_receipt);
+                        drop(boundary_application_coverage);
+                    },
+                );
+            },
+        );
     }
 }
 

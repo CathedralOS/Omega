@@ -193,6 +193,18 @@ impl ValidatedOptimizedNativePhysicalEvidenceScope {
     ) -> Option<&self::fragment_publication::FragmentPublicationBinding> {
         self.publication.as_ref()
     }
+
+    pub(crate) fn parallel_drop(self) {
+        let Self {
+            projection,
+            publication,
+            ..
+        } = self;
+        drop(projection);
+        if let Some(binding) = publication {
+            binding.parallel_drop();
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

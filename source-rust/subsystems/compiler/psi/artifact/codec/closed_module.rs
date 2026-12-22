@@ -54,6 +54,16 @@ pub fn pre_encode_module(module: &TerminalModule) -> Result<PreEncodedTerminalMo
     })
 }
 
+// Strictly in-memory memoization of synchronization scans over an immutable
+// `ClosedTerminalModule`. Never serialized or trusted from wire bytes: every
+// freshly constructed or decoded module starts empty and computes its verdict
+// directly from `&self.module` on first query.
+#[derive(Debug, Default)]
+struct SynchronizationCache {
+    preparation: std::sync::OnceLock<Result<(), String>>,
+    native_default_entry: std::sync::OnceLock<Option<(u64, u8)>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ClosedTerminalModule {
     module: Arc<TerminalModule>,
@@ -61,6 +71,7 @@ pub struct ClosedTerminalModule {
     bytes: Arc<Vec<u8>>,           // Canonical semantic wire bytes for `module`.
     identity: TerminalPsiIdentity, // Vocabulary marker + fingerprint over `bytes`.
     synchronization: crate::SynchronizationReport, // Computed at close/decode; compatibility data only, never authority.
+    synchronization_cache: Arc<SynchronizationCache>, // In-memory-only memoization of synchronization admission over immutable `module`.
     // A local package review can authorize only its closed, effect-free
     // policy entries. This evidence is never encoded or loaded from bytes.
     package_policies: Option<Arc<[semantic_vocabulary::MachineId]>>, // Sorted for binary search in `admits_package_policy`.
@@ -102,6 +113,7 @@ impl ClosedTerminalModule {
     pub fn from_pre_encoded(module: TerminalModule, pre_encoded: PreEncodedTerminalModule) -> Self {
         Self {
             synchronization: crate::SynchronizationReport::inspect(&module),
+            synchronization_cache: Arc::default(),
             package_policies: None,
             build_waits: None,
             module: Arc::new(module),
@@ -156,6 +168,7 @@ impl ClosedTerminalModule {
         };
         Self {
             synchronization: crate::SynchronizationReport::inspect(&module),
+            synchronization_cache: Arc::default(),
             package_policies: None,
             build_waits: None,
             module: Arc::new(module),
@@ -270,6 +283,42 @@ impl ClosedTerminalModule {
 
     pub fn module(&self) -> &TerminalModule {
         &self.module
+    }
+
+    /// Runs `admit_psi_preparation` directly over the immutable `TerminalModule`,
+    /// memoizing the verdict in memory so repeated checks on the same closed
+    /// module avoid re-scanning every machine and operation.
+    pub fn admit_psi_preparation(&self) -> Result<(), String> {
+        self.synchronization_cache
+            .preparation
+            .get_or_init(|| crate::synchronization::admit_psi_preparation(&self.module))
+            .clone()
+    }
+
+    /// Runs `first_unreviewed_publication_row` directly over the immutable
+    /// `TerminalModule`, memoizing the default-entry verdict in memory while
+    /// computing non-default roots fresh.
+    pub fn first_unreviewed_publication_row(
+        &self,
+        root: Option<terminal_psi::TargetMachineCallable>,
+    ) -> Option<(u64, u8)> {
+        if root == self.module.entry {
+            *self
+                .synchronization_cache
+                .native_default_entry
+                .get_or_init(|| {
+                    crate::synchronization::first_unreviewed_publication_row(&self.module, root)
+                })
+        } else {
+            crate::synchronization::first_unreviewed_publication_row(&self.module, root)
+        }
+    }
+
+    /// Unwraps the owned `TerminalModule` when this closed handle holds the
+    /// final strong reference, enabling callers to drop large IR tables in parallel.
+    pub fn into_unique_module(self) -> Option<TerminalModule> {
+        let Self { module, .. } = self;
+        Arc::into_inner(module)
     }
 
     pub const fn closed_types(&self) -> &ClosedTypeCatalog {
@@ -474,5 +523,61 @@ mod tests {
         let evidence = closed.evidence_seals(original.seals.clone());
         assert_eq!(evidence.module, closed.identity());
         assert_eq!(evidence, original);
+    }
+
+    #[test]
+    fn cached_synchronization_admission_matches_direct_scan_on_valid_and_tampered_modules() {
+        let fixture_bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let decoded = crate::CanonicalTerminalArtifact::from_bytes(fixture_bytes).unwrap();
+        let default_root = decoded.semantic_module().entry;
+        assert_eq!(
+            decoded.admit_psi_preparation(),
+            crate::admit_psi_preparation(decoded.semantic_module())
+        );
+        assert_eq!(decoded.admit_psi_preparation(), Ok(()));
+        assert_eq!(
+            decoded.first_unreviewed_publication_row(default_root),
+            crate::first_unreviewed_publication_row(decoded.semantic_module(), default_root)
+        );
+        assert_eq!(decoded.first_unreviewed_publication_row(default_root), None);
+        // A non-default root bypasses the default-entry cache and fails closed.
+        assert_eq!(
+            decoded.first_unreviewed_publication_row(None),
+            crate::first_unreviewed_publication_row(decoded.semantic_module(), None)
+        );
+
+        let mut tampered_module = decoded.semantic_module().clone();
+        tampered_module
+            .machines
+            .last_mut()
+            .unwrap()
+            .declared_must_block = true;
+        let tampered_closed = ClosedTerminalModule::new(tampered_module).unwrap();
+        let tampered_decoded =
+            ClosedTerminalModule::from_semantic_bytes(tampered_closed.semantic_bytes()).unwrap();
+        let expected_prep = crate::admit_psi_preparation(tampered_decoded.module());
+        let expected_native = crate::first_unreviewed_publication_row(
+            tampered_decoded.module(),
+            tampered_decoded.module().entry,
+        );
+        assert!(expected_prep.is_err());
+        assert!(expected_native.is_some());
+        assert_eq!(tampered_decoded.admit_psi_preparation(), expected_prep);
+        assert_eq!(tampered_decoded.admit_psi_preparation(), expected_prep);
+        assert_eq!(
+            tampered_decoded.first_unreviewed_publication_row(tampered_decoded.module().entry),
+            expected_native
+        );
+    }
+
+    #[test]
+    fn into_unique_module_returns_module_only_when_uniquely_owned() {
+        let module = module(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let closed = ClosedTerminalModule::new(module).unwrap();
+        let shared = closed.clone();
+        assert!(closed.into_unique_module().is_none());
+        assert!(shared.into_unique_module().is_some());
     }
 }

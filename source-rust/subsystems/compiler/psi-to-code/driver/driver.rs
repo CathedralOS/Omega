@@ -373,11 +373,7 @@ fn produce_inner(
     let optimizations = proposal.post_terminal_optimizations().selections();
     // Screen the same retained input for images, cohorts and Psi runtime
     // provisions. Do this before binding or emitting any supplier.
-    synchronization::admit(
-        artifact.semantic_module(),
-        execution.scope().reach().machines(),
-        engine,
-    )?;
+    synchronization::admit_artifact(artifact, execution.scope().reach().machines(), engine)?;
     let exports = image::components::bind(
         proposal,
         artifact.semantic_module(),
