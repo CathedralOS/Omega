@@ -3,6 +3,7 @@
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
+use terminal_semantics::reference_ends::ErrorKind;
 
 use super::RouteVerdict;
 use super::diagnostics::{Roster, UnestablishedUse, fall_back_or_defect, source_of};
@@ -33,11 +34,8 @@ pub(super) fn no_shared_analyses(
 /// Classifies a reference-disposition error from `reference_ends::candidates_in`:
 /// bounded slot-inventory and cyclic-ancestry limits remain `Unsupported`, while
 /// missing declarations, non-dense machine tables, and broken paths are IR defects.
-fn reference_end_refusal_reason(detail: &str) -> RefusalReason {
-    if detail.contains("cyclic descriptor-storage ancestry")
-        || detail.contains("no finite owned slot inventory")
-        || detail.contains("without exact live backing correspondence")
-    {
+fn reference_end_refusal_reason(kind: ErrorKind) -> RefusalReason {
+    if kind.is_analysis_limit() {
         RefusalReason::Unsupported
     } else {
         RefusalReason::ForeignIdentity
@@ -68,7 +66,7 @@ pub(super) fn check_affine(
                 .or_else(|| error.block.map(Construct::Block))
                 .unwrap_or(Construct::Machine);
             let mut located = Roster::of(elaboration).locate(refusal(
-                reference_end_refusal_reason(&error.detail),
+                reference_end_refusal_reason(error.kind),
                 error.machine,
                 concerns,
                 &error.detail,
@@ -339,24 +337,18 @@ mod refusal_tests {
         .expect_err("duplicate machine IDs must refuse as an IR defect");
         assert_eq!(defect.reason, RefusalReason::ForeignIdentity);
 
+        for kind in [
+            ErrorKind::CyclicAncestry,
+            ErrorKind::NonFiniteInventory,
+            ErrorKind::InexactReferenceBacking,
+        ] {
+            assert_eq!(
+                reference_end_refusal_reason(kind),
+                RefusalReason::Unsupported
+            );
+        }
         assert_eq!(
-            reference_end_refusal_reason(
-                "reference disposition has cyclic descriptor-storage ancestry"
-            ),
-            RefusalReason::Unsupported
-        );
-        assert_eq!(
-            reference_end_refusal_reason(
-                "incoming reference disposition has no finite owned slot inventory"
-            ),
-            RefusalReason::Unsupported
-        );
-        assert_eq!(
-            reference_end_refusal_reason("reference disposition lost its root type"),
-            RefusalReason::ForeignIdentity
-        );
-        assert_eq!(
-            reference_end_refusal_reason("reference disposition machines are not dense"),
+            reference_end_refusal_reason(ErrorKind::InvalidIdentity),
             RefusalReason::ForeignIdentity
         );
     }

@@ -278,7 +278,26 @@ impl IntoIterator for Candidates {
     }
 }
 
+/// Semantic cause, independent of the rendered diagnostic and its location.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    InvalidIdentity,
+    CyclicAncestry,
+    NonFiniteInventory,
+    InexactReferenceBacking,
+}
+
+impl ErrorKind {
+    pub const fn is_analysis_limit(self) -> bool {
+        match self {
+            Self::CyclicAncestry | Self::NonFiniteInventory | Self::InexactReferenceBacking => true,
+            Self::InvalidIdentity => false,
+        }
+    }
+}
+
 pub struct Error {
+    pub kind: ErrorKind,
     pub machine: MachineId,
     pub operation: Option<OperationId>,
     pub edge: Option<EdgeId>,
@@ -297,7 +316,20 @@ impl Error {
             operation,
             edge: None,
             block: None,
+            kind: ErrorKind::InvalidIdentity,
             detail: detail.into(),
+        }
+    }
+
+    fn non_finite_inventory(machine: MachineId, operation: Option<OperationId>) -> Self {
+        let detail = if operation.is_some() {
+            "reference disposition has no finite owned slot inventory"
+        } else {
+            "incoming reference disposition has no finite owned slot inventory"
+        };
+        Self {
+            kind: ErrorKind::NonFiniteInventory,
+            ..Self::local(machine, operation, detail)
         }
     }
 
@@ -308,6 +340,7 @@ impl Error {
         machine: &terminal_psi::TerminalMachine,
         position: DescriptorPosition,
         fallback_operation: Option<OperationId>,
+        kind: ErrorKind,
         detail: impl Into<String>,
     ) -> Self {
         let block = machine.block(&position.0);
@@ -324,6 +357,7 @@ impl Error {
                 operation: Some(operation),
                 edge: None,
                 block: Some(position.0),
+                kind,
                 detail: detail.into(),
             };
         }
@@ -335,6 +369,7 @@ impl Error {
             operation,
             edge,
             block: Some(position.0),
+            kind,
             detail: detail.into(),
         }
     }
@@ -348,6 +383,15 @@ impl Error {
             operation: error.operation(module),
             edge: None,
             block: None,
+            kind: match error {
+                crate::descriptor_results::DescriptorGraphError::InexactReferenceBacking {
+                    ..
+                } => ErrorKind::InexactReferenceBacking,
+                crate::descriptor_results::DescriptorGraphError::MissingOrAmbiguousMachine(_)
+                | crate::descriptor_results::DescriptorGraphError::IncompleteMachine { .. } => {
+                    ErrorKind::InvalidIdentity
+                }
+            },
             detail: error.in_module(module),
         }
     }
@@ -627,6 +671,7 @@ fn candidates_with(
                     operation: None,
                     edge: None,
                     block: None,
+                    kind: ErrorKind::InvalidIdentity,
                     detail: "reference disposition machines are not dense".into(),
                 });
             }
@@ -708,6 +753,7 @@ fn candidates_with(
             operation: None,
             edge: None,
             block: None,
+            kind: ErrorKind::InvalidIdentity,
             detail: "reference disposition lost its prepared descriptor graph".into(),
         })?;
         let flow = analysis
@@ -1039,6 +1085,7 @@ fn candidates_with(
                             operation: None,
                             edge: None,
                             block: None,
+                            kind: ErrorKind::InvalidIdentity,
                             detail: "reference disposition lost its prepared descriptor graph"
                                 .into(),
                         }),
@@ -1083,6 +1130,7 @@ fn candidates_with(
                 operation: None,
                 edge: None,
                 block: None,
+                kind: ErrorKind::InvalidIdentity,
                 detail: "reference disposition machines are not dense".into(),
             });
         }
@@ -1827,13 +1875,7 @@ fn machine_candidates(
                 DescriptorSlotKind::BorrowedStorage
                     .owned_inventory_template_indexed(type_index, parameter.structural_type)
                     .map(|template| template.slots.as_slice())
-                    .ok_or_else(|| {
-                        Error::local(
-                            machine.id,
-                            None,
-                            "incoming reference disposition has no finite owned slot inventory",
-                        )
-                    })
+                    .ok_or_else(|| Error::non_finite_inventory(machine.id, None))
             },
         )?;
         // Only known descriptor leaves can receive an individual release.
@@ -1878,13 +1920,7 @@ fn machine_candidates(
                         DescriptorSlotKind::BorrowedStorage
                             .owned_inventory_template_indexed(type_index, parameter.structural_type)
                             .map(|template| template.slots.as_slice())
-                            .ok_or_else(|| {
-                                Error::local(
-                                    machine.id,
-                                    None,
-                                    "incoming reference disposition has no finite owned slot inventory",
-                                )
-                            })
+                            .ok_or_else(|| Error::non_finite_inventory(machine.id, None))
                     },
                 )?;
                 // A branch-joined reference arrives via a block parameter even
@@ -2003,13 +2039,7 @@ fn machine_candidates(
             };
             let template = DescriptorSlotKind::BorrowedStorage
                 .owned_inventory_template_indexed(type_index, output.structural_type)
-                .ok_or_else(|| {
-                    Error::local(
-                        machine.id,
-                        Some(operation.id),
-                        "reference disposition has no finite owned slot inventory",
-                    )
-                })?;
+                .ok_or_else(|| Error::non_finite_inventory(machine.id, Some(operation.id)))?;
             // Forming a reference from the address of a local descriptor cell
             // retains that cell until the new reference ends, just as an
             // explicit structural borrow does. External addresses have no local owner.
@@ -2669,6 +2699,7 @@ fn machine_candidates(
                         machine,
                         at,
                         None,
+                        ErrorKind::InvalidIdentity,
                         "reference disposition lost its root type",
                     )
                 })?;
@@ -2690,6 +2721,7 @@ fn machine_candidates(
                                 machine,
                                 at,
                                 None,
+                                ErrorKind::InvalidIdentity,
                                 "reference disposition has no exact owned path",
                             )
                         })?;
@@ -2707,6 +2739,7 @@ fn machine_candidates(
                             machine,
                             at,
                             None,
+                            ErrorKind::InvalidIdentity,
                             "reference disposition lost its leaf type",
                         ));
                     };
@@ -2765,6 +2798,7 @@ fn machine_candidates(
                 machine,
                 at,
                 fallback_operation,
+                ErrorKind::CyclicAncestry,
                 "reference disposition has cyclic descriptor-storage ancestry",
             ));
         }
@@ -4111,6 +4145,35 @@ mod tests {
     }
 
     #[test]
+    fn reference_end_classification_preserves_the_cause_and_location() {
+        use crate::descriptor_results::FlowLocationError;
+        let module = cyclic_ancestry_module(false, false);
+        let machine = &module.machines[0];
+        let block = machine
+            .blocks
+            .iter()
+            .find(|block| !block.operations.is_empty())
+            .unwrap();
+        let position = (block.id, 0);
+        let backing = Error::from_graph(
+            &module,
+            FlowLocationError::InexactReferenceBacking.at(machine.id, position),
+        );
+        assert_eq!(backing.kind, ErrorKind::InexactReferenceBacking);
+        assert_eq!(backing.operation, Some(block.operations[0].id));
+        let stale = Error::from_graph(
+            &module,
+            FlowLocationError::InvalidStorage("stale storage").at(machine.id, position),
+        );
+        assert_eq!(stale.kind, ErrorKind::InvalidIdentity);
+        for operation in [None, backing.operation] {
+            let inventory = Error::non_finite_inventory(machine.id, operation);
+            assert_eq!(inventory.kind, ErrorKind::NonFiniteInventory);
+            assert_eq!(inventory.operation, operation);
+        }
+    }
+
+    #[test]
     fn cyclic_descriptor_ancestry_reports_real_edge_and_operation_coordinates() {
         let acyclic = cyclic_ancestry_module(false, false);
         assert!(
@@ -4121,11 +4184,7 @@ mod tests {
         let cyclic_at_terminator = cyclic_ancestry_module(true, false);
         let error = candidates(&cyclic_at_terminator)
             .expect_err("cyclic descriptor ancestry at terminator must fail");
-        assert!(
-            error.detail.contains("cyclic descriptor-storage ancestry"),
-            "unexpected detail: {}",
-            error.detail
-        );
+        assert_eq!(error.kind, ErrorKind::CyclicAncestry);
         assert_eq!(error.block, Some(BlockId::new(6).unwrap()));
         assert_eq!(error.edge, Some(EdgeId::new(8).unwrap()));
         assert!(
@@ -4136,13 +4195,7 @@ mod tests {
         let cyclic_at_operation = cyclic_ancestry_module(true, true);
         let op_error = candidates(&cyclic_at_operation)
             .expect_err("cyclic descriptor ancestry before exit operation must fail");
-        assert!(
-            op_error
-                .detail
-                .contains("cyclic descriptor-storage ancestry"),
-            "unexpected detail: {}",
-            op_error.detail
-        );
+        assert_eq!(op_error.kind, ErrorKind::CyclicAncestry);
         assert_eq!(op_error.block, Some(BlockId::new(6).unwrap()));
         assert_eq!(op_error.operation, Some(OperationId::new(4).unwrap()));
         assert_eq!(op_error.edge, None);
@@ -4192,11 +4245,7 @@ mod tests {
         let Err(selected_err) = candidates_for_machines_in(&cyclic_analyses, Some(&[m1])) else {
             panic!("selecting cyclic machine must still report its error");
         };
-        assert!(
-            selected_err
-                .detail
-                .contains("cyclic descriptor-storage ancestry")
-        );
+        assert_eq!(selected_err.kind, ErrorKind::CyclicAncestry);
     }
 
     #[test]

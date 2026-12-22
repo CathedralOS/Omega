@@ -1448,7 +1448,8 @@ pub(in crate::storage) fn descriptor_graph_refusal_reason(
         {
             RefusalReason::ForeignIdentity
         }
-        DescriptorGraphError::IncompleteMachine { .. } => RefusalReason::Unsupported,
+        DescriptorGraphError::IncompleteMachine { .. }
+        | DescriptorGraphError::InexactReferenceBacking { .. } => RefusalReason::Unsupported,
     }
 }
 

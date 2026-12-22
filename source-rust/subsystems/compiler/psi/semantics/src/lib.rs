@@ -226,11 +226,11 @@ pub use references::reference_views::{
     successor_argument_carrier_matches,
 };
 pub use references::representation_geometry::{
-    all_bit_patterns_are_valid, guaranteed_module_storage_alignment, is_proof_gated_boolean_view,
-    reference_byte_window_goal, reference_byte_window_layouts, reference_formation_view_compatible,
-    reference_formation_view_compatible_with_properties, reference_view_compatible,
-    reference_view_offset_is_zero, validate_reference_view_source, validate_reference_view_target,
-    validate_reference_view_target_with_properties,
+    ReferenceViewTargetError, all_bit_patterns_are_valid, guaranteed_module_storage_alignment,
+    is_proof_gated_boolean_view, reference_byte_window_goal, reference_byte_window_layouts,
+    reference_formation_view_compatible, reference_formation_view_compatible_with_properties,
+    reference_view_compatible, reference_view_offset_is_zero, validate_reference_view_source,
+    validate_reference_view_target, validate_reference_view_target_with_properties,
 };
 pub use scalars::float_facts::{
     FLOAT_FACT_FINITE, FLOAT_FACT_NON_NAN, FLOAT_FACT_NON_NEGATIVE, FLOAT_FACT_NON_ZERO,

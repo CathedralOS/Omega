@@ -334,15 +334,15 @@ impl<'a> DescriptorDataflow<'a> {
         state: &State,
         location: &DescriptorLocation,
         resolution: Option<StorageResolution>,
-    ) -> Result<DescriptorLocation, &'static str> {
+    ) -> Result<DescriptorLocation, FlowLocationError> {
         // Loan packets have the address of their generic carrier. Resolve
         // the real storage and verify its binder before naming the packet.
         if location.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
             return self
                 .canonical_contents_packet(machine, state, location)
-                .ok_or(INEXACT_REFERENCE_BACKING);
+                .ok_or(FlowLocationError::InexactReferenceBacking);
         }
-        let resolution = resolution.ok_or(INEXACT_REFERENCE_BACKING)?;
+        let resolution = resolution.ok_or(FlowLocationError::InexactReferenceBacking)?;
         let origins = match resolution {
             StorageResolution::Unique(location)
             | StorageResolution::CapturedEntry { location, .. }
@@ -350,14 +350,17 @@ impl<'a> DescriptorDataflow<'a> {
             // Unknown contents still have a local variable whose uses keep
             // its possible input loans live. This grants no address authority.
             StorageResolution::OpaqueProjection(..) => return Ok(location.clone()),
-            StorageResolution::OpaqueAlternatives(_, reason) => return Err(reason),
+            StorageResolution::OpaqueAlternatives(_, reason) => {
+                return Err(FlowLocationError::InvalidStorage(reason));
+            }
             StorageResolution::Projected(ref origin) => std::slice::from_ref(origin),
             StorageResolution::Alternatives(ref origins) => origins.as_slice(),
         };
         if origins.is_empty() {
-            return Err(EMPTY_STORAGE_FAMILY);
+            return Err(FlowLocationError::InvalidStorage(EMPTY_STORAGE_FAMILY));
         }
-        self.validate_storage_origins(machine, origins)?;
+        self.validate_storage_origins(machine, origins)
+            .map_err(FlowLocationError::InvalidStorage)?;
         // Track the variable's own lifetime. A valid address family cannot
         // establish that another variable holds the same reference.
         Ok(location.clone())

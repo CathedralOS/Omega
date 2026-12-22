@@ -3402,6 +3402,10 @@ fn flow_location_checks_every_projected_origin() {
         DescriptorSlotKind::BorrowedStorage,
     );
     let state = State::default();
+    assert_eq!(
+        dataflow.flow_location(&machine, &state, &variable, None),
+        Err(FlowLocationError::InexactReferenceBacking)
+    );
     let flow = |resolution| dataflow.flow_location(&machine, &state, &variable, Some(resolution));
     let argument = |source| DescriptorCallOrigin::Argument {
         source,
@@ -3419,7 +3423,9 @@ fn flow_location_checks_every_projected_origin() {
         ])),
         Ok(variable.clone())
     );
-    let refused = Err("captured storage source is absent or stale");
+    let refused = Err(FlowLocationError::InvalidStorage(
+        "captured storage source is absent or stale",
+    ));
     assert_eq!(flow(StorageResolution::Projected(argument(stale))), refused);
     assert_eq!(
         flow(StorageResolution::Alternatives(vec![
@@ -3430,7 +3436,9 @@ fn flow_location_checks_every_projected_origin() {
     );
     assert_eq!(
         flow(StorageResolution::Alternatives(Vec::new())),
-        Err("captured storage family is empty")
+        Err(FlowLocationError::InvalidStorage(
+            "captured storage family is empty"
+        ))
     );
     assert_eq!(
         dataflow.checked_storage_family_if_active(
@@ -3445,7 +3453,7 @@ fn flow_location_checks_every_projected_origin() {
             vec![argument(source), argument(stale)],
             "opaque"
         )),
-        Err("opaque")
+        Err(FlowLocationError::InvalidStorage("opaque"))
     );
     assert_eq!(
         flow(StorageResolution::OpaqueProjection(

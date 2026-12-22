@@ -32,12 +32,7 @@ impl<'a> DescriptorAnalysis<'a> {
                     location,
                     resolution.or_else(|| Self::local_input_home(location, package_homes)),
                 )
-                .map_err(|detail| DescriptorGraphError::IncompleteMachine {
-                    machine: machine.id,
-                    position: Some(position),
-                    successor: None,
-                    detail: Some(detail),
-                })
+                .map_err(|error| error.at(machine.id, position))
         };
         let general = self
             .dataflow

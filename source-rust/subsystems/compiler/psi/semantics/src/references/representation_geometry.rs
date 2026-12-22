@@ -526,7 +526,8 @@ fn check_view_layouts(
     if *access == terminal_psi::StructuralAccess::Owned {
         return Err("a reference view cannot own its backing");
     }
-    validate_reference_view_target_indexed(module, types, properties, reference, stored)?;
+    validate_reference_view_target_indexed(module, types, properties, reference, stored)
+        .map_err(ReferenceViewTargetError::detail)?;
     if *access != terminal_psi::StructuralAccess::SharedBorrow
         && !viewed_source_is_total(module, types, properties, source, path)?
     {
@@ -614,6 +615,24 @@ pub fn validate_reference_view_target(
 ) -> Result<(), &'static str> {
     let types = StructuralTypeIndex::new(&module.types.structural_types);
     validate_reference_view_target_indexed(module, &types, None, reference, stored)
+        .map_err(ReferenceViewTargetError::detail)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReferenceViewTargetError {
+    MissingDeclaration,
+    UnestablishedValidity,
+}
+
+impl ReferenceViewTargetError {
+    pub const fn detail(self) -> &'static str {
+        match self {
+            Self::MissingDeclaration => "representation validity lost its declaration",
+            Self::UnestablishedValidity => {
+                "reference view requires target validity not established by its source bits"
+            }
+        }
+    }
 }
 
 /// Same as [`validate_reference_view_target`], reusing the module's prepared
@@ -625,7 +644,7 @@ pub fn validate_reference_view_target_with_properties(
     properties: &StructuralLayoutProperties,
     reference: StructuralTypeId,
     stored: Option<ScalarType>,
-) -> Result<(), &'static str> {
+) -> Result<(), ReferenceViewTargetError> {
     validate_reference_view_target_indexed(module, types, Some(properties), reference, stored)
 }
 
@@ -635,7 +654,7 @@ fn validate_reference_view_target_indexed(
     properties: Option<&StructuralLayoutProperties>,
     reference: StructuralTypeId,
     stored: Option<ScalarType>,
-) -> Result<(), &'static str> {
+) -> Result<(), ReferenceViewTargetError> {
     let Some(StructuralTypeShape::Reference { referent, access }) =
         types.find(reference).map(|row| &row.shape)
     else {
@@ -653,14 +672,16 @@ fn validate_reference_view_target_indexed(
             types,
             &module.types.scalar_qualifications,
             *referent,
-        )?;
+        )
+        .map_err(|_| ReferenceViewTargetError::MissingDeclaration)?;
     let target_all_bits_valid = if let Some(properties) = properties {
-        properties.all_bits_valid(types, *referent)?
+        properties.all_bits_valid(types, *referent)
     } else {
-        all_bit_patterns_are_valid_indexed(types, &module.types.scalar_qualifications, *referent)?
-    };
+        all_bit_patterns_are_valid_indexed(types, &module.types.scalar_qualifications, *referent)
+    }
+    .map_err(|_| ReferenceViewTargetError::MissingDeclaration)?;
     if !proof_gated_boolean && !deferred_target && !target_all_bits_valid {
-        return Err("reference view requires target validity not established by its source bits");
+        return Err(ReferenceViewTargetError::UnestablishedValidity);
     }
     Ok(())
 }
@@ -1526,6 +1547,32 @@ mod tests {
                 realizations,
             });
         module
+    }
+
+    #[test]
+    fn prepared_view_distinguishes_missing_declarations_from_invalid_bits() {
+        let mut module = two_target_record_module();
+        for (element, expected) in [
+            (ty(2), ReferenceViewTargetError::UnestablishedValidity),
+            (ty(99), ReferenceViewTargetError::MissingDeclaration),
+        ] {
+            module.types.structural_types[3].shape = StructuralTypeShape::FixedArray {
+                element,
+                length: ArrayExtent::Literal(16),
+            };
+            let types = StructuralTypeIndex::new(&module.types.structural_types);
+            let properties = StructuralLayoutProperties::precompute(&module, &types);
+            assert_eq!(
+                validate_reference_view_target_with_properties(
+                    &module,
+                    &types,
+                    &properties,
+                    ty(5),
+                    None
+                ),
+                Err(expected)
+            );
+        }
     }
 
     #[test]
