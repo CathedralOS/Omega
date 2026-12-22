@@ -556,3 +556,32 @@ public machine test_stage07_promote_multiplicity_and_linear_composite_twins()
     require_ok(|call_arguments|::owned_argument(composite_linear, true));
     require_ok(!|call_arguments|::owned_argument(composite_linear, false));
 }
+
+public machine test_stage07_erased_data_type_and_plain_linear_retire_twins()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    mutable typed: |facts|::LoweredTypes = |facts|::LoweredTypes { .. };
+    let tok_sym: u32 = 41u32;
+    let plain_sym: u32 = 42u32;
+    typed.pool.kind[0] = |facts|::TY_KIND_DATA;
+    typed.pool.data_a[0] = tok_sym;
+    typed.pool.kind[1] = |facts|::TY_KIND_DATA;
+    typed.pool.data_a[1] = plain_sym;
+    typed.pool.kind[2] = |facts|::TY_KIND_GENERIC_INSTANCE;
+    typed.pool.data_a[2] = tok_sym;
+    typed.pool.kind[3] = |facts|::TY_KIND_MATHEMATICAL_INTEGER;
+    typed.pool.count = 4u32;
+    typed.erased_data[0] = tok_sym;
+    typed.erased_data_count = 1u64;
+
+    // Positive twins: erased nominal data, generic instance of erased data, and math integer.
+    require_ok(|facts|::is_erased_data_symbol(@typed, tok_sym));
+    require_ok(|facts|::is_erased_data_type(@typed, 1u32));
+    require_ok(|facts|::is_erased_data_type(@typed, 3u32));
+    require_ok(|facts|::is_erased_data_type(@typed, 4u32));
+    // Negative twins: non-erased nominal data and zero symbol/type fail closed.
+    require_ok(!|facts|::is_erased_data_symbol(@typed, plain_sym));
+    require_ok(!|facts|::is_erased_data_symbol(@typed, 0u32));
+    require_ok(!|facts|::is_erased_data_type(@typed, 2u32));
+    require_ok(!|facts|::is_erased_data_type(@typed, 0u32));
+}

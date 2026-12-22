@@ -29,6 +29,33 @@ use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
+machine erased_data_inst(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    local_start: u64,
+    local_count: u64
+) -> bool8 {
+    let opcode: u8 = instruction.op;
+    match {
+        opcode == |lowered_ir|::OP_STORE_LOCAL -> {
+            let local_id: u64 = instruction.arg_a as u64;
+            local_id > local_start && local_id <= local_start +| local_count && local_id <= program.locals.length && |typed_table|::is_erased_data_type(
+                typed,
+                program.locals[local_id - 1].type_id
+            )
+        },
+        opcode == |lowered_ir|::OP_PARAM || opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_STRUCT_INIT || opcode == |lowered_ir|::OP_CASE_INIT || opcode == |lowered_ir|::OP_CAST || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_DEREF || opcode == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+            |typed_table|::is_erased_data_type(typed, instruction.type_id),
+        opcode == |lowered_ir|::OP_CALL && |typed_table|::is_erased_data_type(typed, instruction.type_id) -> {
+            let callee: u64 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a) as u64;
+            let effects: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, callee, 0, |crash_routes|::DeclaredCrashes { .. });
+            callee > 0 && callee <= program.machines.length && !effects.invalid && effects.mask == 0u8 && program.reach.counts[callee - 1] == 0
+        },
+        _ -> false
+    }
+}
+
 machine emit_block_ops(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
@@ -106,6 +133,8 @@ machine emit_block_ops(
                 false -> 0u8
             };
             match {
+                erased_data_inst(typed, program, instruction, local_start, local_count) ->
+                    emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, state, workspace),
                 (opcode == |lowered_ir|::OP_MACHINE_VALUE || opcode == |lowered_ir|::OP_PARAM || opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL) && |callbacks|::signature(typed, instruction.type_id) != 0 -> {
                     transition |callbacks|::erased_operand(program, @workspace.callbacks, instruction, local_start, local_count) {
                         true -> emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, state, workspace),

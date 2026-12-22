@@ -82,6 +82,7 @@ public machine append(
             transition {
                 value == 0 || value > rows.instruction || slot >= program.insts.length || slot >= carriers.length || slot >= values.length || slot >= places.length ->
                     false,
+                |types|::is_erased_data_type(typed, ty) -> append(typed, program, values, carriers, places, moves, input, rows, index + 1),
                 // The private callee drops this formal only after all actuals agree.
                 rows.formals in Formals::Parameters && |callbacks|::signature(typed, ty) != 0 ->
                     append(typed, program, values, carriers, places, moves, input, rows, index + 1),

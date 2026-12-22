@@ -198,7 +198,9 @@ machine translate_machine_blocks(
                                                 ops_state.next_op_id,
                                                 @mutable workspace.input
                                             ),
-                                        unit -> source == |lowered_ir|::VALUE_NONE || |value_bindings|::is_unit_scalar(ty),
+                                        unit ->
+                                            source == |lowered_ir|::VALUE_NONE || |value_bindings|::is_unit_scalar(ty) || ((source as u64) <= program.insts.length
+                                                && |typed_table|::is_erased_data_type(typed, program.insts[(source as u64) -| 1].type_id)),
                                         _ -> value != 0 && |scalar_body|::same_type(ty, shape.carrier)
                                     };
                                     transition valid && |cleanup|::return_discards(

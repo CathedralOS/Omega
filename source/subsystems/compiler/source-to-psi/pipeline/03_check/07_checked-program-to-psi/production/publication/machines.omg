@@ -465,11 +465,12 @@ machine emit_params(
     let at: u64 = workspace.input.param_count;
     transition {
         offset == count && workspace.input.structural_param_count == first_storage -> |publisher|::CANONICAL_PUB_OK,
-        offset == count -> emit_order(base, 0, count, workspace),
+        offset == count -> emit_order(typed, program, base, 0, count, workspace),
         _ -> {
             let local: |lowered_ir|::LoweredLocal = program.locals[slot];
             let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, local.type_id);
             let error: u8 = match {
+                |typed_table|::is_erased_data_type(typed, local.type_id) -> |publisher|::CANONICAL_PUB_OK,
                 |callbacks|::signature(typed, local.type_id) != 0 ->
                     match workspace.callbacks.target [slot] != 0 && |callbacks|::private_owner(resolved, program, @workspace.callbacks, machine_slot) {
                         true -> |publisher|::CANONICAL_PUB_OK,
@@ -498,6 +499,8 @@ machine emit_params(
 }
 
 machine emit_order(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
     base: u64,
     offset: u64,
     count: u64,
@@ -508,9 +511,11 @@ machine emit_order(
     transition {
         offset == count -> |publisher|::CANONICAL_PUB_OK,
         _ -> {
-            let storage: bool8 = workspace.local_places[base + offset].id != 0;
-            transition workspace.callbacks.target [base + offset] != 0 || |canonical_publish|::push_parameter_order(@mutable workspace.input, storage) {
-                true -> emit_order(base, offset + 1, count, workspace),
+            let slot: u64 = base + offset;
+            let erased_data: bool8 = |typed_table|::is_erased_data_type(typed, program.locals[slot].type_id);
+            let storage: bool8 = workspace.local_places[slot].id != 0;
+            transition erased_data || workspace.callbacks.target [slot] != 0 || |canonical_publish|::push_parameter_order(@mutable workspace.input, storage) {
+                true -> emit_order(typed, program, base, offset + 1, count, workspace),
                 false -> |publisher|::CANONICAL_PUB_CAPACITY
             }
         }

@@ -1025,7 +1025,7 @@ public machine publish_reach(
     terminates by |ir|::MAX_LOWERED_MACHINES - slot {
     let source: u64 = |machine_order|::original(numbering, slot +| 1) -| 1;
     transition {
-        slot == input.machine_count -> declare_services(program, resolved, catalog, input, program.service_closure_count),
+        slot == input.machine_count -> publish_parents(program, resolved, catalog, input, 0),
         source >= |ir|::MAX_LOWERED_MACHINES || slot >= |ir|::MAX_LOWERED_MACHINES || slot >= input.machines.length -> false,
         _ -> {
             let first: u64 = input.machine_service_id_count;
@@ -1146,30 +1146,6 @@ machine append_services(
                 false -> {}
             };
             append_services(selected, root, input, at + 1)
-        }
-    }
-}
-
-// Service IDs follow publication order. Keep the IDs already assigned
-// to used services, then intern uncalled declarations and their parents.
-machine declare_services(
-    program: @|ir|::LoweredProgram,
-    resolved: @|symbols|::Publication,
-    catalog: @mutable Catalog,
-    input: @mutable |codec|::CanonicalPublishInput,
-    n: u64
-) -> bool8
-    terminates by n {
-    transition {
-        n == 0 -> publish_parents(program, resolved, catalog, input, 0),
-        n > program.service_closures.length -> false,
-        _ -> {
-            let owner: u64 = program.service_closures[n - 1].owner;
-            transition {
-                owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.symbol_kind.length -> false,
-                service(resolved, owner as u32, 0u32, catalog, input) == 0 -> false,
-                _ -> declare_services(program, resolved, catalog, input, n - 1)
-            }
         }
     }
 }
