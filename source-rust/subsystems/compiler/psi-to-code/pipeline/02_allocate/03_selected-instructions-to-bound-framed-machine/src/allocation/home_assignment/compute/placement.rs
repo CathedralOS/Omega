@@ -168,6 +168,8 @@ pub(crate) struct PlacementScratch {
     selection_tree_u128: PackedSelectionTree<u128>,
     used_preserved: Vec<bool>,
     pub(crate) post_coloring_coalescing: bool,
+    pub(crate) reuse_single_function_depths: bool,
+    loop_depths_machine: Option<(semantic_vocabulary::MachineId, usize)>,
 }
 
 pub(crate) fn compute_function(
@@ -258,8 +260,16 @@ fn assign_with_scratch(
                 | target::Architecture::Wasm64
         );
     if !ranges.copy_affinities.is_empty() || needs_two_address_depths {
-        compute_loop_depths_into(ranges, selected, &mut scratch.loop_topology);
-    } else {
+        let block_count = selected.map_or(ranges.block_domains.len(), |body| body.blocks.len());
+        let depths_ready = scratch.reuse_single_function_depths
+            && scratch.loop_depths_machine == Some((legality.machine, block_count));
+        if !depths_ready {
+            compute_loop_depths_into(ranges, selected, &mut scratch.loop_topology);
+            if scratch.reuse_single_function_depths {
+                scratch.loop_depths_machine = Some((legality.machine, block_count));
+            }
+        }
+    } else if !scratch.reuse_single_function_depths {
         scratch.loop_topology.depths.clear();
     }
     scratch.affinities.reset_weighted(

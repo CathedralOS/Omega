@@ -316,6 +316,26 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
     dominance: &BlockDominance,
     options: RuntimeSpillOptions<'_>,
 ) -> Result<RuntimeSpillDerivation<'env>, RuntimeSpillError> {
+    derive_runtime_spill_with_scratch(
+        source,
+        function_index,
+        register,
+        environment,
+        dominance,
+        options,
+        None,
+    )
+}
+
+pub(crate) fn derive_runtime_spill_with_scratch<'env>(
+    source: &impl crate::allocation::ValidatedSelectedAnalysis,
+    function_index: usize,
+    register: VirtualRegisterId,
+    environment: &'env ValidatedTargetRegisterEnvironment,
+    dominance: &BlockDominance,
+    options: RuntimeSpillOptions<'_>,
+    slot_scratch: Option<&mut slot::BatchSlotReuseScratch>,
+) -> Result<RuntimeSpillDerivation<'env>, RuntimeSpillError> {
     let RuntimeSpillOptions {
         span_policy,
         budget,
@@ -572,8 +592,10 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         && call_boundary.retained_end_of_block.is_empty()
         && scanned.resident_bindings.is_empty()
         && scanned.self_pass_edges.is_empty();
+    let function_arc = plan.functions.shared_at(function_index);
     let assignment = slot::assign(slot::SlotAssignmentRequest {
         function,
+        function_arc: function_arc.as_ref(),
         victim: register,
         definitions: &scanned.definitions,
         uses: &scanned.use_positions,
@@ -583,6 +605,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         victim_dead_after_spill,
         reuse_slots,
         excluded_slots,
+        slot_scratch,
     });
     // A scalar ValueId belongs to its defining machine. Recreate just the
     // inline context on reloads, without duplicating work or proof obligations.

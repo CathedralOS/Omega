@@ -17,3 +17,4 @@ target-x86_64 = { path = "../../../targets/target-x86_64" }
 target-aarch64 = { path = "../../../targets/target-aarch64" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+worker-budget = { path = "../../../../foundation/worker-budget" }

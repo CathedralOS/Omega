@@ -305,61 +305,98 @@ pub fn call_site_stack_contract(
     })
 }
 
-fn function_writes_units(
+fn scan_function_frame_facts(
     function: &post_allocation_machine::PostAllocationMachineFunction,
-    units: &[RegisterUnitId],
-) -> bool {
-    function
-        .instructions()
-        .flat_map(|instruction| {
-            instruction
+    selected_function: Option<&selected_instructions::SelectedFunction>,
+    selected_plan: &selected_instructions::SelectedInstructionPlan,
+    stack_pointer_units: Option<&[RegisterUnitId]>,
+    link_units: Option<&[RegisterUnitId]>,
+) -> (Option<u16>, bool, bool, Vec<LocalStorageSlotId>) {
+    let is_windows_x64 = selected_plan.target == NativeTarget::windows_x64();
+    let mut has_call = false;
+    let mut needs_windows_shadow = false;
+    let mut writes_link_register = false;
+    let mut uncommitted_stack = false;
+    let mut loans = Vec::new();
+    for instruction in function.instructions() {
+        if matches!(
+            instruction.alternative.key.family,
+            MachineAlternativeFamily::CallScalar
+                | MachineAlternativeFamily::InvokeNoNormal
+                | MachineAlternativeFamily::CallUnit
+                | MachineAlternativeFamily::CallAggregate
+                | MachineAlternativeFamily::NormalizedForeignCall
+        ) {
+            has_call = true;
+            if is_windows_x64 && !needs_windows_shadow {
+                let is_private_call = selected_function
+                    .and_then(|caller| caller.call(instruction.instruction))
+                    .is_some_and(|contract| {
+                        contract.call.call_plan.shadow_bytes == 0
+                            && contract.call.target.machine().is_some_and(|callee| {
+                                selected_plan.uses_private_windows_x64(callee)
+                            })
+                    });
+                if !is_private_call {
+                    needs_windows_shadow = true;
+                }
+            }
+        }
+        if !writes_link_register
+            && let Some(units) = link_units
+            && instruction
                 .unit_defs
                 .iter()
                 .chain(&instruction.unit_clobbers)
-        })
-        .any(|unit| units.contains(unit))
-}
-
-fn call_shadow_bytes(
-    function: &post_allocation_machine::PostAllocationMachineFunction,
-    selected: &selected_instructions::SelectedInstructionPlan,
-) -> Option<u16> {
-    let mut calls = function
-        .instructions()
-        .filter(|instruction| {
-            matches!(
-                instruction.alternative.key.family,
-                MachineAlternativeFamily::CallScalar
-                    | MachineAlternativeFamily::InvokeNoNormal
-                    | MachineAlternativeFamily::CallUnit
-                    | MachineAlternativeFamily::CallAggregate
-                    | MachineAlternativeFamily::NormalizedForeignCall
-            )
-        })
-        .peekable();
-    calls.peek()?;
-    if selected.target != NativeTarget::windows_x64() {
-        return Some(0);
-    }
-    // Missing contracts, indirect calls and foreign calls all need Win64
-    // home space. A private call can reuse that same area for stack arguments.
-    let caller = selected.function(function.machine);
-    for instruction in calls {
-        let private = caller
-            .and_then(|caller| caller.call(instruction.instruction))
-            .is_some_and(|contract| {
-                contract.call.call_plan.shadow_bytes == 0
-                    && contract
-                        .call
-                        .target
-                        .machine()
-                        .is_some_and(|callee| selected.uses_private_windows_x64(callee))
-            });
-        if !private {
-            return Some(32);
+                .any(|unit| units.contains(unit))
+        {
+            writes_link_register = true;
+        }
+        if !uncommitted_stack && let Some(units) = stack_pointer_units {
+            let instruction_uses_uncommitted = match instruction.alternative.encoded.stack {
+                selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 { .. }
+                | selected_instructions::MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
+                    ..
+                } => true,
+                selected_instructions::MachineEncodedStackEffect::PopBytesV1 { .. } => false,
+                selected_instructions::MachineEncodedStackEffect::UnchangedV1 => instruction
+                    .unit_defs
+                    .iter()
+                    .chain(&instruction.unit_clobbers)
+                    .any(|unit| units.contains(unit)),
+            };
+            if instruction_uses_uncommitted {
+                uncommitted_stack = true;
+            }
+        }
+        if let Some(post_allocation_machine::PhysicalAddressOperation::Frame(
+            selected_instructions::FrameSlotAccess {
+                access: selected_instructions::FrameSlotAccessKind::Address,
+                slot: FrameStorageSlotId::Local(slot),
+                ..
+            },
+        )) = instruction.address()
+            && !matches!(slot, LocalStorageSlotId::Spill { .. })
+        {
+            loans.push(slot);
         }
     }
-    Some(0)
+    if loans.len() > 1 {
+        if !loans.is_sorted() {
+            loans.sort_unstable();
+        }
+        loans.dedup();
+    }
+    let call_shadow = if !has_call {
+        None
+    } else if !is_windows_x64 {
+        Some(0)
+    } else if needs_windows_shadow {
+        Some(32)
+    } else {
+        Some(0)
+    };
+    (call_shadow, writes_link_register, uncommitted_stack, loans)
 }
 
 pub fn uses_uncommitted_stack(
@@ -800,6 +837,58 @@ pub fn prepare_frame_demands(
             };
             (Some(stack_pointer_units), link_units)
         };
+    let build_demands = |function_index: usize| -> FunctionFrameDemands {
+        let function = &machine.functions[function_index];
+        let selected_function = machine
+            .selected
+            .functions
+            .get(function_index)
+            .filter(|selected_fn| selected_fn.machine == function.machine)
+            .or_else(|| machine.selected.function(function.machine));
+        let (call_shadow_bytes, writes_link_register, uses_uncommitted_stack, stable_address_loans) =
+            scan_function_frame_facts(
+                function,
+                selected_function,
+                &machine.selected,
+                stack_pointer_units,
+                link_units,
+            );
+        let private_windows_x64 = machine.selected.uses_private_windows_x64(function.machine);
+        let local_overlays = local_storage_overlays(function, selected_function);
+        FunctionFrameDemands {
+            machine: function.machine,
+            call_shadow_bytes,
+            private_windows_x64,
+            writes_link_register,
+            uses_uncommitted_stack,
+            stable_address_loans,
+            local_overlays,
+            local_storage_slots: function.local_storage_slots.clone(),
+            outgoing_arguments: function.outgoing_arguments.clone(),
+        }
+    };
+    let function_count = machine.functions.len();
+    let functions: Vec<FunctionFrameDemands> =
+        if worker_budget::current_workers() > 1 && function_count >= 2 {
+            use worker_budget::prelude::*;
+            // Schedule functions with the largest local-storage overlay work first
+            // (LPT) so heavy functions start immediately, then restore roster order.
+            let mut order: Vec<usize> = (0..function_count).collect();
+            order.sort_unstable_by(|&left, &right| {
+                let left_weight = machine.functions[left].local_storage_slots.len();
+                let right_weight = machine.functions[right].local_storage_slots.len();
+                (right_weight, left).cmp(&(left_weight, right))
+            });
+            let mut pairs: Vec<(usize, FunctionFrameDemands)> = order
+                .into_par_iter()
+                .with_max_len(1)
+                .map(|function_index| (function_index, build_demands(function_index)))
+                .collect();
+            pairs.sort_unstable_by_key(|(function_index, _)| *function_index);
+            pairs.into_iter().map(|(_, demands)| demands).collect()
+        } else {
+            (0..function_count).map(build_demands).collect()
+        };
     Ok(MachineFrameDemands {
         plan: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
         selected: selected_instructions::SelectedInstructionPlanHandle::of(&machine.selected),
@@ -808,30 +897,7 @@ pub fn prepare_frame_demands(
         target: machine.target,
         register_environment: machine.register_environment,
         physical_register_model: machine.physical_register_model,
-        functions: machine
-            .functions
-            .iter()
-            .map(|function| {
-                Ok(FunctionFrameDemands {
-                    machine: function.machine,
-                    call_shadow_bytes: call_shadow_bytes(function, &machine.selected),
-                    private_windows_x64: machine
-                        .selected
-                        .uses_private_windows_x64(function.machine),
-                    writes_link_register: link_units
-                        .is_some_and(|units| function_writes_units(function, units)),
-                    uses_uncommitted_stack: stack_pointer_units
-                        .is_some_and(|units| uses_uncommitted_stack(function, units)),
-                    stable_address_loans: stable_address_loans(function),
-                    local_overlays: local_storage_overlays(
-                        function,
-                        machine.selected.function(function.machine),
-                    ),
-                    local_storage_slots: function.local_storage_slots.clone(),
-                    outgoing_arguments: function.outgoing_arguments.clone(),
-                })
-            })
-            .collect::<Result<Vec<_>, TargetFrameLayoutError>>()?,
+        functions,
     })
 }
 
