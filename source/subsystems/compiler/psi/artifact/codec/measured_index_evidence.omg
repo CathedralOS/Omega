@@ -155,8 +155,7 @@ machine from_guard(
     |integer|::count(payload, 1);
     relation(payload, true, index, 0, length, 0);
     |integer|::count(payload, 0);
-    |integer|::word(payload, identity);
-    |integer|::short(payload, 11);
+    |integer|::begin_proof(payload, identity);
     |integer|::count(payload, 1);
     |integer|::tag(payload, 4); // Assumption
     |integer|::word(payload, 0);
@@ -208,8 +207,7 @@ machine encode(
             |integer|::count(payload, 0);
         }
     };
-    |integer|::word(payload, identity);
-    |integer|::short(payload, 11);
+    |integer|::begin_proof(payload, identity);
     |integer|::count(payload, 5);
 
     // Prove index < minimum by equality transport for a definition,

@@ -1,5 +1,6 @@
 // Fixed-integer evidence. Encode the selected proof against the
 // whole reconstructed goal, including alternatives the proof did not use.
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as proof_catalog;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
@@ -100,6 +101,14 @@ machine count(
         },
         false -> {}
     };
+}
+
+machine begin_proof(
+    writer: @mutable Payload,
+    identity: u64
+) {
+    word(writer, identity);
+    short(writer, |proof_catalog|::PROOF_SYSTEM_MARKER_CURRENT);
 }
 
 machine word(
@@ -660,8 +669,7 @@ public machine encode(
                 question(writer, goal_question);
                 premises(writer, part, arithmetic_spec, bounds_spec, false);
                 premises(writer, part, arithmetic_spec, bounds_spec, true);
-                word(writer, identity);
-                short(writer, 11);
+                begin_proof(writer, identity);
                 let root: u32 = match part.pair {
                     true -> 6,
                     false -> 2
@@ -1096,8 +1104,7 @@ machine correlated_arithmetic(
     count(writer, 1);
     premise(writer, arithmetic_spec);
     count(writer, 0);
-    word(writer, identity);
-    short(writer, 11);
+    begin_proof(writer, identity);
     count(writer, 2);
     tag(writer, 4); // Assumption
     word(writer, 0);
@@ -1242,8 +1249,7 @@ machine bounded_arithmetic(
         false -> {}
     };
     count(writer, 0);
-    word(writer, identity);
-    short(writer, 11);
+    begin_proof(writer, identity);
     count(
         writer,
         match both {
@@ -1302,8 +1308,7 @@ machine arithmetic(
             arithmetic_goal(writer, Arithmetic { shape: shape,.. });
             count(writer, 0);
             count(writer, 0);
-            word(writer, identity);
-            short(writer, 11);
+            begin_proof(writer, identity);
             count(writer, 1);
             tag(writer, 2);
             tag(writer, 0);
@@ -1338,8 +1343,7 @@ machine arithmetic(
             count(writer, 0);
             count(writer, arithmetic_spec.definitions);
             definitions(writer, arithmetic_spec, false);
-            word(writer, identity);
-            short(writer, 11);
+            begin_proof(writer, identity);
             let stride: u32 = arithmetic_spec.definitions +% 2;
             let both: bool8 = shape == |goal|::PROP_BOTH_BOUNDS;
             count(
@@ -1624,8 +1628,7 @@ machine encode_bounded_shift_left(
             };
             writer.carrier = count_type;
             count(writer, 0);
-            word(writer, identity);
-            short(writer, 11);
+            begin_proof(writer, identity);
             count(
                 writer,
                 match conjunct_count == 1 {
@@ -1905,8 +1908,7 @@ machine encode_range(
                     count(writer, 0);
                 }
             };
-            word(writer, identity);
-            short(writer, 11);
+            begin_proof(writer, identity);
             let base: u32 = range_spec.scalar_count *% 3;
             let stride: u32 = 2 +% range_spec.shifted.definitions;
             let rows: u32 = base +% stride *% range_spec.math_count;
@@ -2023,8 +2025,7 @@ public machine encode_cast(
             arithmetic_goal(writer, Arithmetic { shape: shape,.. });
             count(writer, 0);
             count(writer, 0);
-            word(writer, identity);
-            short(writer, 11);
+            begin_proof(writer, identity);
             count(writer, 1);
             tag(writer, 2);
             tag(writer, 0);
@@ -2074,8 +2075,7 @@ public machine encode_cast(
                             count(writer, 0);
                         }
                     };
-                    word(writer, identity);
-                    short(writer, 11);
+                    begin_proof(writer, identity);
                     count(
                         writer,
                         match both {

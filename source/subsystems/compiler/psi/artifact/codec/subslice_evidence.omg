@@ -373,8 +373,7 @@ machine encode_guarded_suffix(
     |integer|::count(payload, 1);
     comparison(payload, start, length, false);
     |integer|::count(payload, 0);
-    |integer|::word(payload, identity);
-    |integer|::short(payload, 11);
+    |integer|::begin_proof(payload, identity);
     |integer|::count(payload, 4);
     // Node 0: assumption start <= length.
     |integer|::tag(payload, 4);
@@ -409,8 +408,7 @@ machine encode_guarded_empty_range(
     |integer|::count(payload, 1);
     comparison(payload, start, length, false);
     |integer|::count(payload, 0);
-    |integer|::word(payload, identity);
-    |integer|::short(payload, 11);
+    |integer|::begin_proof(payload, identity);
     |integer|::count(payload, 4);
     // Nodes 0..1: start == start -> start <= start.
     |integer|::tag(payload, 2);
@@ -450,8 +448,7 @@ machine encode_guarded_range(
     |integer|::count(payload, 1);
     comparison(payload, end, length, false);
     |integer|::count(payload, 0);
-    |integer|::word(payload, identity);
-    |integer|::short(payload, 11);
+    |integer|::begin_proof(payload, identity);
     |integer|::count(payload, 3);
     // Node 0: assumption start <= end.
     |integer|::tag(payload, 4);
@@ -530,8 +527,7 @@ machine encode(
             |integer|::count(payload, 0);
         }
     };
-    |integer|::word(payload, identity);
-    |integer|::short(payload, 11);
+    |integer|::begin_proof(payload, identity);
     |integer|::count(payload, 8);
     // Nodes 0..4 derive start <= minimum <= length.
     |integer|::prove(payload, offset, upper, 0, 0);
@@ -590,8 +586,7 @@ machine encode_empty_range(
             |integer|::count(payload, 0);
         }
     };
-    |integer|::word(payload, identity);
-    |integer|::short(payload, 11);
+    |integer|::begin_proof(payload, identity);
     |integer|::count(payload, 8);
     // Nodes 0..1 derive start <= start from reflexive equality.
     |integer|::tag(payload, 2);
@@ -722,8 +717,7 @@ machine encode_range(
         false -> {}
     };
 
-    |integer|::word(payload, identity);
-    |integer|::short(payload, 11);
+    |integer|::begin_proof(payload, identity);
     |integer|::count(payload, 13);
 
     // Nodes 0..6 derive start <= end_lower.endpoint <= end.
