@@ -63,6 +63,10 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
 
     fn get(&self, key: &K) -> Option<&V> {
         let key_hash = Self::key_hash(key);
+        self.get_by(key_hash, |existing_key| existing_key == key)
+    }
+
+    fn get_by(&self, key_hash: u64, matches: impl Fn(&K) -> bool) -> Option<&V> {
         if let Some(slots) = &self.slots {
             let mask = slots.len() - 1;
             let mut slot_index = (key_hash as usize) & mask;
@@ -72,7 +76,7 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
                     return None;
                 }
                 let (existing_hash, existing_key, existing_value) = &self.rows[slot_value as usize];
-                if *existing_hash == key_hash && existing_key == key {
+                if *existing_hash == key_hash && matches(existing_key) {
                     return Some(existing_value);
                 }
                 slot_index = (slot_index + 1) & mask;
@@ -81,7 +85,7 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
         self.rows
             .iter()
             .find_map(|(existing_hash, existing_key, existing_value)| {
-                (*existing_hash == key_hash && existing_key == key).then_some(existing_value)
+                (*existing_hash == key_hash && matches(existing_key)).then_some(existing_value)
             })
     }
 
@@ -140,6 +144,11 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
                 .max(FLAT_MAP_INLINE_LIMIT * 4);
             self.rebuild_slots(initial_slot_count);
         }
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.rows.is_empty()
     }
 
     fn clear(&mut self) {
@@ -405,19 +414,52 @@ impl CallerShard {
 // Only declared, unqualified inputs with no producing instruction can
 // share a path judgment across call sites. Keep the same uniqueness and
 // carrier checks as terminal_payload_contract, query and requirements.
+const WHOLE_ARG_READ_OK: u8 = 1 << 0;
+const WHOLE_ARG_WRITE_OK: u8 = 1 << 1;
+const WHOLE_ARG_READ_BLOCKED: u8 = 1 << 2;
+const WHOLE_ARG_WRITE_BLOCKED: u8 = 1 << 3;
+const WHOLE_INCOMING_READ_OK: u8 = 1 << 4;
+const WHOLE_INCOMING_WRITE_OK: u8 = 1 << 5;
+const WHOLE_INCOMING_READ_BLOCKED: u8 = 1 << 6;
+const WHOLE_INCOMING_WRITE_BLOCKED: u8 = 1 << 7;
+
+#[inline]
+fn whole_bits(is_incoming: bool, may_write: bool) -> (u8, u8, u8) {
+    match (is_incoming, may_write) {
+        (false, false) => (WHOLE_ARG_READ_OK, WHOLE_ARG_READ_BLOCKED, WHOLE_ARG_READ_OK),
+        (false, true) => (
+            WHOLE_ARG_WRITE_OK,
+            WHOLE_ARG_WRITE_BLOCKED,
+            WHOLE_ARG_WRITE_OK | WHOLE_ARG_READ_OK,
+        ),
+        (true, false) => (
+            WHOLE_INCOMING_READ_OK,
+            WHOLE_INCOMING_READ_BLOCKED,
+            WHOLE_INCOMING_READ_OK,
+        ),
+        (true, true) => (
+            WHOLE_INCOMING_WRITE_OK,
+            WHOLE_INCOMING_WRITE_BLOCKED,
+            WHOLE_INCOMING_WRITE_OK | WHOLE_INCOMING_READ_OK,
+        ),
+    }
+}
+
 #[derive(Default)]
 struct BareParameters {
     machines: Vec<BareInputs>,
+    whole_states: Box<[std::sync::atomic::AtomicU8]>,
 }
 
 struct BareInputs {
     machine: MachineId,
     entry: BlockId,
-    inputs: Vec<(PlaceId, StructuralTypeId)>,
+    inputs: Vec<(PlaceId, StructuralTypeId, u32)>,
 }
 
 impl BareParameters {
     fn new(context: &PermissionsContext<'_>) -> Self {
+        let mut next_slot: u32 = 0;
         let machines = context
             .by_id
             .iter()
@@ -436,7 +478,9 @@ impl BareParameters {
                         && crate::arrival_parameter(body, root)
                             .is_some_and(|declared| std::ptr::eq(declared, formal))
                     {
-                        inputs.push((root, formal.structural_type));
+                        let slot = next_slot;
+                        next_slot = next_slot.saturating_add(1);
+                        inputs.push((root, formal.structural_type, slot));
                     }
                 }
                 Some(BareInputs {
@@ -446,7 +490,24 @@ impl BareParameters {
                 })
             })
             .collect();
-        Self { machines }
+        let whole_states = (0..next_slot as usize)
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect();
+        Self {
+            machines,
+            whole_states,
+        }
+    }
+
+    fn whole_slot(
+        &self,
+        machine: MachineId,
+        root: PlaceId,
+    ) -> Option<(BlockId, StructuralTypeId, usize)> {
+        let index = sorted_index_by_u64_id(&self.machines, machine.get(), |row| row.machine.get())?;
+        let BareInputs { entry, inputs, .. } = &self.machines[index];
+        let &(_, carrier, slot) = inputs.iter().find(|(place, _, _)| *place == root)?;
+        Some((*entry, carrier, slot as usize))
     }
 
     fn get(&self, subject: &Subject) -> Option<(BlockId, StructuralTypeId)> {
@@ -463,12 +524,8 @@ impl BareParameters {
             | DescriptorSourceOrigin::OwnerBacking(_)
             | DescriptorSourceOrigin::Provider(_) => return None,
         };
-        let index = sorted_index_by_u64_id(&self.machines, subject.machine.get(), |row| {
-            row.machine.get()
-        })?;
-        let BareInputs { entry, inputs, .. } = &self.machines[index];
-        let (_, carrier) = inputs.iter().find(|(place, _)| *place == root)?;
-        Some((*entry, *carrier))
+        let (entry, carrier, _) = self.whole_slot(subject.machine, root)?;
+        Some((entry, carrier))
     }
 }
 
@@ -476,6 +533,7 @@ impl BareParameters {
 // the same type and scalar policies in every machine in this validation.
 // Retain only paths which produced no requirements. Caller substitution,
 // principal checks and the DFS still use the original source and position.
+#[derive(PartialEq, Eq, Hash)]
 struct UnrestrictedBinding {
     carrier: StructuralTypeId,
     contents: Option<Vec<DescriptorContentsStep>>,
@@ -519,7 +577,7 @@ struct PermissionsContext<'a> {
 struct Permissions<'ctx, 'a> {
     ctx: &'ctx PermissionsContext<'a>,
     analysis: DescriptorAnalysis<'a>,
-    unrestricted_bindings: Vec<UnrestrictedBinding>,
+    unrestricted_bindings: FlatMap<UnrestrictedBinding, ()>,
     subject_callers: FlatMap<Subject, std::sync::Arc<SubjectCallers>>,
 }
 
@@ -536,7 +594,7 @@ impl<'ctx, 'a> Permissions<'ctx, 'a> {
         Self {
             ctx,
             analysis,
-            unrestricted_bindings: Vec::new(),
+            unrestricted_bindings: FlatMap::default(),
             subject_callers: FlatMap::default(),
         }
     }
@@ -918,15 +976,52 @@ impl<'a> Permissions<'_, 'a> {
                 };
                 Some((carrier, root, contents, projection))
             });
-        if let Some((carrier, root, contents, projection)) = candidate
-            && self.unrestricted_bindings.iter().rev().any(|known| {
-                known.carrier == carrier
-                    && known.include_contents == include_contents
-                    && known.contents.as_deref() == contents
-                    && known.projection == *projection
-            })
-        {
-            return Ok(root);
+        if let Some((carrier, root, contents, projection)) = candidate {
+            let binding_hash = {
+                use std::hash::Hasher;
+                let mut hasher = arena::BuildIndexHasher.build_hasher();
+                carrier.hash(&mut hasher);
+                contents.hash(&mut hasher);
+                projection.hash(&mut hasher);
+                include_contents.hash(&mut hasher);
+                hasher.finish()
+            };
+            if self
+                .unrestricted_bindings
+                .get_by(binding_hash, |known| {
+                    known.carrier == carrier
+                        && known.include_contents == include_contents
+                        && known.contents.as_deref() == contents
+                        && known.projection == *projection
+                })
+                .is_some()
+            {
+                return Ok(root);
+            }
+            let mut used_position = false;
+            let query = self.bind_query(subject.machine, &subject.source, &mut used_position)?;
+            self.requirements(
+                subject.machine,
+                subject.position,
+                &query,
+                include_contents,
+                requirements,
+            )?;
+            if !used_position && requirements.is_empty() {
+                if self.unrestricted_bindings.rows.len() >= 1024 {
+                    self.unrestricted_bindings.clear();
+                }
+                self.unrestricted_bindings.insert(
+                    UnrestrictedBinding {
+                        carrier,
+                        contents: contents.map(<[_]>::to_vec),
+                        projection: projection.clone(),
+                        include_contents,
+                    },
+                    (),
+                );
+            }
+            return Ok(query.root);
         }
         let mut used_position = false;
         let query = self.bind_query(subject.machine, &subject.source, &mut used_position)?;
@@ -937,20 +1032,6 @@ impl<'a> Permissions<'_, 'a> {
             include_contents,
             requirements,
         )?;
-        if !used_position
-            && requirements.is_empty()
-            && let Some((carrier, _, contents, projection)) = candidate
-        {
-            if self.unrestricted_bindings.len() == FLAT_MAP_INLINE_LIMIT {
-                self.unrestricted_bindings.clear();
-            }
-            self.unrestricted_bindings.push(UnrestrictedBinding {
-                carrier,
-                contents: contents.map(<[_]>::to_vec),
-                projection: projection.clone(),
-                include_contents,
-            });
-        }
         Ok(query.root)
     }
 
@@ -1991,6 +2072,374 @@ impl<'a> Permissions<'_, 'a> {
         }
         Ok(())
     }
+    fn is_whole_walk_contents_steps(steps: &[DescriptorContentsStep]) -> bool {
+        use crate::descriptor_lifetimes::DescriptorPathSegment;
+        steps.iter().all(|step| match step {
+            DescriptorContentsStep::Address(segment) => match segment {
+                DescriptorPathSegment::Field(_)
+                | DescriptorPathSegment::FixedIndex(_)
+                | DescriptorPathSegment::FixedRange { .. }
+                | DescriptorPathSegment::RuntimeIndex { .. }
+                | DescriptorPathSegment::Case(_)
+                | DescriptorPathSegment::AnyElement
+                | DescriptorPathSegment::Extent => true,
+                DescriptorPathSegment::Referent
+                | DescriptorPathSegment::RepresentationView { .. }
+                | DescriptorPathSegment::UnknownContents => false,
+            },
+            DescriptorContentsStep::Element { .. } => true,
+        })
+    }
+
+    fn is_inline_only_contents_steps(steps: &[DescriptorContentsStep]) -> bool {
+        use crate::descriptor_lifetimes::DescriptorPathSegment;
+        steps.iter().all(|step| match step {
+            DescriptorContentsStep::Address(segment) => match segment {
+                DescriptorPathSegment::Field(_)
+                | DescriptorPathSegment::FixedIndex(_)
+                | DescriptorPathSegment::FixedRange { .. }
+                | DescriptorPathSegment::RuntimeIndex { .. }
+                | DescriptorPathSegment::Case(_)
+                | DescriptorPathSegment::AnyElement
+                | DescriptorPathSegment::Extent => true,
+                DescriptorPathSegment::Referent
+                | DescriptorPathSegment::RepresentationView { .. }
+                | DescriptorPathSegment::UnknownContents => false,
+            },
+            DescriptorContentsStep::Element { .. } => false,
+        })
+    }
+
+    fn is_inline_only_projection(projection: &Projection) -> bool {
+        projection.captured_at.is_none()
+            && !projection.upgraded_mutability
+            && !projection.is_native_enclosing_storage()
+            && !projection
+                .path
+                .iter()
+                .any(|segment| matches!(segment, StructuralPathSegment::Referent))
+    }
+
+    // If the whole bare parameter and every reachable inline caller backing carry
+    // no structural or scalar access rules (and no write-prohibited backings),
+    // then every inline sub-projection of that parameter is automatically allowed.
+    fn whole_param_is_unrestricted(
+        &mut self,
+        machine: MachineId,
+        root: PlaceId,
+        is_incoming: bool,
+        may_write: bool,
+    ) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let Some((entry, carrier, root_slot)) =
+            self.ctx.unrestricted.parameters.whole_slot(machine, root)
+        else {
+            return false;
+        };
+        let (root_ok_bit, root_blocked_bit, _) = whole_bits(is_incoming, may_write);
+        let state = self.ctx.unrestricted.parameters.whole_states[root_slot].load(Relaxed);
+        if state & root_ok_bit != 0 {
+            return true;
+        }
+        if state & root_blocked_bit != 0 {
+            return false;
+        }
+        if self.any_scalar_rules && self.governed_scalars.contains(carrier) {
+            self.ctx.unrestricted.parameters.whole_states[root_slot]
+                .fetch_or(root_blocked_bit, Relaxed);
+            return false;
+        }
+        let start = Subject {
+            machine,
+            position: (entry, 0),
+            source: if is_incoming {
+                DescriptorSourceOrigin::IncomingContents {
+                    query: DescriptorContentsQuery {
+                        root,
+                        steps: Vec::new(),
+                    },
+                    projection: Projection::new(&[]),
+                }
+            } else {
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                    source: root,
+                    projection: Projection::new(&[]),
+                })
+            },
+            active_principal: true,
+            public_input: None,
+        };
+        let mut pending = vec![start];
+        let mut visited: FlatMap<Subject, ()> = FlatMap::default();
+        let mut visited_bare_slots: Vec<(usize, bool)> = Vec::new();
+        let mut requirements = Vec::new();
+        while let Some(current) = pending.pop() {
+            if current.public_input.is_some() || !current.active_principal {
+                self.ctx.unrestricted.parameters.whole_states[root_slot]
+                    .fetch_or(root_blocked_bit, Relaxed);
+                return false;
+            }
+            let whole_bare = match &current.source {
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                    source,
+                    projection,
+                }) if projection.path.is_empty() && Self::is_inline_only_projection(projection) => {
+                    Some((*source, false))
+                }
+                DescriptorSourceOrigin::IncomingContents { query, projection }
+                    if query.steps.is_empty()
+                        && projection.path.is_empty()
+                        && Self::is_inline_only_projection(projection) =>
+                {
+                    Some((query.root, true))
+                }
+                _ => None,
+            };
+            if let Some((source, current_incoming)) = whole_bare
+                && let Some((_, current_carrier, current_slot)) = self
+                    .ctx
+                    .unrestricted
+                    .parameters
+                    .whole_slot(current.machine, source)
+            {
+                let (cur_ok, cur_blocked, _) = whole_bits(current_incoming, may_write);
+                let current_state =
+                    self.ctx.unrestricted.parameters.whole_states[current_slot].load(Relaxed);
+                if current_state & cur_ok != 0 {
+                    continue;
+                }
+                if current_state & cur_blocked != 0
+                    || (self.any_scalar_rules && self.governed_scalars.contains(current_carrier))
+                {
+                    self.ctx.unrestricted.parameters.whole_states[root_slot]
+                        .fetch_or(root_blocked_bit, Relaxed);
+                    return false;
+                }
+                visited_bare_slots.push((current_slot, current_incoming));
+            }
+            if visited.get(&current).is_some() {
+                continue;
+            }
+            visited.insert(current.clone(), ());
+            requirements.clear();
+            match &current.source {
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty) => continue,
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
+                    machine: literal_machine,
+                    place,
+                }) => {
+                    if may_write {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                    let Ok(desc) = self.descriptor(*literal_machine) else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    if !matches!(
+                        desc.place_definition(*place),
+                        Some(DescriptorDefinition::Literal)
+                    ) {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                    let Some(contract) = self
+                        .machine(*literal_machine)
+                        .ok()
+                        .and_then(|body| terminal_payload_contract(body, *place))
+                    else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    if self
+                        .policy_requirements(
+                            *literal_machine,
+                            &[],
+                            &contract.qualifications,
+                            contract.projected_qualifications.iter(),
+                            true,
+                            &mut requirements,
+                        )
+                        .is_err()
+                        || !requirements.is_empty()
+                    {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                }
+                DescriptorSourceOrigin::Provider(provider) => {
+                    let Some(access) = self.borrowed_provider_access(provider.boundary) else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    if access == terminal_psi::StructuralAccess::SharedBorrow && may_write {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                    let Some(boundary) = self.module.boundary_machine(provider.boundary) else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    if let terminal_psi::BoundaryMachineResult::Structural(result) =
+                        &boundary.result
+                        && (self
+                            .policy_requirements(
+                                current.machine,
+                                &[],
+                                &result.qualifications,
+                                result.projected_qualifications.iter(),
+                                true,
+                                &mut requirements,
+                            )
+                            .is_err()
+                            || (self.any_scalar_rules
+                                && self.governed_scalars.contains(result.structural_type))
+                            || !requirements.is_empty())
+                    {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                }
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::NativeAddress { .. }) => {
+                    if may_write || !self.local_native_slice(current.machine, &current.source) {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                    let Ok(checked_root) =
+                        self.backing_requirements(&current, true, &mut requirements)
+                    else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    let Some(ty) = self
+                        .descriptor(current.machine)
+                        .ok()
+                        .and_then(|d| d.place_types.get(&checked_root).copied())
+                    else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    if !requirements.is_empty()
+                        || (self.any_scalar_rules && self.governed_scalars.contains(ty))
+                    {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                }
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                    source,
+                    projection,
+                }) => {
+                    if !Self::is_inline_only_projection(projection) {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                    let source = *source;
+                    let Some(ty) = self
+                        .descriptor(current.machine)
+                        .ok()
+                        .and_then(|d| d.place_types.get(&source).copied())
+                    else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    if self.any_scalar_rules && self.governed_scalars.contains(ty) {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                    let Ok(checked_root) =
+                        self.backing_requirements(&current, true, &mut requirements)
+                    else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    if !requirements.is_empty() {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                    let Ok(callers) = self.callers_with_root(&current, Some(checked_root)) else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    pending.extend(callers.subjects);
+                }
+                DescriptorSourceOrigin::IncomingContents { query, projection } => {
+                    if !Self::is_whole_walk_contents_steps(&query.steps)
+                        || !Self::is_inline_only_projection(projection)
+                    {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                    let source = query.root;
+                    let Some(ty) = self
+                        .descriptor(current.machine)
+                        .ok()
+                        .and_then(|d| d.place_types.get(&source).copied())
+                    else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    if self.any_scalar_rules && self.governed_scalars.contains(ty) {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                    let Ok(checked_root) =
+                        self.backing_requirements(&current, true, &mut requirements)
+                    else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    if !requirements.is_empty() {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    }
+                    let Ok(callers) = self.callers_with_root(&current, Some(checked_root)) else {
+                        self.ctx.unrestricted.parameters.whole_states[root_slot]
+                            .fetch_or(root_blocked_bit, Relaxed);
+                        return false;
+                    };
+                    pending.extend(callers.subjects);
+                }
+                DescriptorSourceOrigin::Backing(_)
+                | DescriptorSourceOrigin::IncomingSlot(_)
+                | DescriptorSourceOrigin::OwnerBacking(_) => {
+                    self.ctx.unrestricted.parameters.whole_states[root_slot]
+                        .fetch_or(root_blocked_bit, Relaxed);
+                    return false;
+                }
+            }
+        }
+        for (slot, current_incoming) in visited_bare_slots {
+            let (_, _, grant_bits) = whole_bits(current_incoming, may_write);
+            self.ctx.unrestricted.parameters.whole_states[slot].fetch_or(grant_bits, Relaxed);
+        }
+        true
+    }
+
     fn subject(
         &mut self,
         original: Subject,
@@ -2002,6 +2451,35 @@ impl<'a> Permissions<'_, 'a> {
         // backing. Further owners add independent restrictions; neither
         // alternative intersection nor a bare formal can erase them.
         self.rules(&original, &original, operation, requirements)?;
+        if original.active_principal && original.public_input.is_none() {
+            let whole_target = match &original.source {
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                    source,
+                    projection,
+                }) if Self::is_inline_only_projection(projection) => Some((*source, false)),
+                DescriptorSourceOrigin::IncomingContents { query, projection }
+                    if Self::is_inline_only_contents_steps(&query.steps)
+                        && Self::is_inline_only_projection(projection) =>
+                {
+                    Some((query.root, true))
+                }
+                _ => None,
+            };
+            if let Some((source, is_incoming)) = whole_target
+                && self.whole_param_is_unrestricted(
+                    original.machine,
+                    source,
+                    is_incoming,
+                    operation.reads_and_writes().1,
+                )
+            {
+                let mut local_requirements = Vec::new();
+                self.backing_requirements(&original, include_contents, &mut local_requirements)?;
+                if local_requirements.is_empty() {
+                    return Ok(());
+                }
+            }
+        }
         let mut walk = CallerWalk::new(
             &self.ctx.unrestricted,
             Check::Access(operation, include_contents),
@@ -2123,6 +2601,39 @@ impl<'a> Permissions<'_, 'a> {
             }
             let has_requirements = !requirements.is_empty();
             self.rules(&original, &subject, operation, requirements)?;
+            // If this node is an inline sub-projection of a bare parameter whose
+            // whole value (and all its caller backings) is already proven
+            // unrestricted, skip caller expansion for this entire subtree.
+            if !has_requirements
+                && !retained
+                && subject.active_principal
+                && subject.public_input.is_none()
+            {
+                let whole_target = match &subject.source {
+                    DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                        source,
+                        projection,
+                    }) if Self::is_inline_only_projection(projection) => Some((*source, false)),
+                    DescriptorSourceOrigin::IncomingContents { query, projection }
+                        if Self::is_inline_only_contents_steps(&query.steps)
+                            && Self::is_inline_only_projection(projection) =>
+                    {
+                        Some((query.root, true))
+                    }
+                    _ => None,
+                };
+                if let Some((source, is_incoming)) = whole_target
+                    && self.whole_param_is_unrestricted(
+                        subject.machine,
+                        source,
+                        is_incoming,
+                        operation.reads_and_writes().1,
+                    )
+                {
+                    walk.follow(false, SubjectCallers::default());
+                    continue;
+                }
+            }
             let callers = self.callers_with_root(&subject, checked_root)?;
             // Every possible owner must reach the preparation that supplied
             // the bytes. Its own address cannot settle the backing policy.
@@ -3807,6 +4318,108 @@ fn closed_callers(
                 .map(|row| row.machine),
         )
         .chain(addresses);
+    let has_dynamic_call = if worker_budget::current_workers() > 1 && module.machines.len() >= 256 {
+        use worker_budget::prelude::*;
+        module.machines.par_iter().any(|machine| {
+            machine
+                .operations()
+                .any(|op| matches!(op.kind, OperationKind::CallMachine { .. }))
+        })
+    } else {
+        module.machines.iter().any(|machine| {
+            machine
+                .operations()
+                .any(|op| matches!(op.kind, OperationKind::CallMachine { .. }))
+        })
+    };
+    if !has_dynamic_call {
+        let analyses = rows.analyses().ok()?;
+        let machine_slots = analyses.machine_slots();
+        let mut visited = vec![false; module.machines.len()];
+        let mut worklist = Vec::new();
+        for root in roots {
+            let slot = machine_slots.slot(root)?;
+            if !visited[slot] {
+                visited[slot] = true;
+                worklist.push(slot);
+            }
+        }
+        let mut block_visited = Vec::new();
+        let mut block_queue = Vec::new();
+        while let Some(slot) = worklist.pop() {
+            let machine = &module.machines[slot];
+            if machine.blocks.is_empty() {
+                continue;
+            }
+            let find_block = |target_block: BlockId| -> Option<usize> {
+                let dense = usize::try_from(target_block.get().wrapping_sub(1)).ok();
+                if let Some(idx) = dense
+                    && machine
+                        .blocks
+                        .get(idx)
+                        .is_some_and(|b| b.id == target_block)
+                {
+                    return Some(idx);
+                }
+                machine.blocks.iter().position(|b| b.id == target_block)
+            };
+            let entry_index = find_block(machine.entry)?;
+            block_visited.clear();
+            block_visited.resize(machine.blocks.len(), false);
+            block_queue.clear();
+            block_visited[entry_index] = true;
+            block_queue.push(entry_index);
+            while let Some(block_idx) = block_queue.pop() {
+                let block = &machine.blocks[block_idx];
+                for op in &block.operations {
+                    if let Some(call) = op.module_invocation() {
+                        let callee_slot = machine_slots.slot(call.callee)?;
+                        if !visited[callee_slot] {
+                            visited[callee_slot] = true;
+                            worklist.push(callee_slot);
+                        }
+                    }
+                }
+                if let Some(call) = block.terminator.module_invocation() {
+                    let callee_slot = machine_slots.slot(call.callee)?;
+                    if !visited[callee_slot] {
+                        visited[callee_slot] = true;
+                        worklist.push(callee_slot);
+                    }
+                }
+                for (_, actions) in block.terminator.cleanup_rosters() {
+                    for action in actions {
+                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
+                            action
+                        {
+                            let callee_slot = machine_slots.slot(cleanup.cleanup_machine)?;
+                            if !visited[callee_slot] {
+                                visited[callee_slot] = true;
+                                worklist.push(callee_slot);
+                            }
+                        }
+                    }
+                }
+                for (_, target_block) in block.terminator.successor_edges() {
+                    if let Some(next_idx) = find_block(target_block)
+                        && !block_visited[next_idx]
+                    {
+                        block_visited[next_idx] = true;
+                        block_queue.push(next_idx);
+                    }
+                }
+            }
+        }
+        let mut reached: Vec<MachineId> = visited
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &seen)| seen.then_some(module.machines[slot].id))
+            .collect();
+        if !reached.is_sorted() {
+            reached.sort_unstable();
+        }
+        return Some(reached);
+    }
     let values = rows.analyses().ok()?.callable_values().ok()?;
     let summary = crate::callable_values::reachable_callable_invocations(values, roots).ok()?;
     if summary

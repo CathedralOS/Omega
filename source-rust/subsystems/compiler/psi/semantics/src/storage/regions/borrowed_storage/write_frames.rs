@@ -499,6 +499,18 @@ fn derive_write_frames(
             }
         }
     }
+    if worker_budget::current_workers() > 1 && graph.len() >= 256 {
+        use worker_budget::prelude::*;
+        worker_budget::join(
+            || graph.into_par_iter().for_each(drop),
+            || {
+                worker_budget::join(
+                    || completed.into_par_iter().for_each(drop),
+                    || validated_graphs.into_par_iter().for_each(drop),
+                );
+            },
+        );
+    }
     Ok(frames)
 }
 

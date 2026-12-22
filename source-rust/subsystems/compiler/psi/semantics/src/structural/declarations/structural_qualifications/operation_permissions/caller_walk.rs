@@ -10,12 +10,47 @@ pub(super) enum Check {
     Outside(bool),
 }
 
-type Branches = FlatMap<(Subject, Check), ()>;
+// When a completed branch has zero policy requirements on every reachable node,
+// `AccessOperation` only affects the four `may_write` checks (`reads_and_writes().1`).
+// Collapsing distinct write-like operations onto one key eliminates duplicate
+// walks and shard pressure without weakening any soundness check.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum CheckKey {
+    Access {
+        may_write: bool,
+        include_contents: bool,
+    },
+    Outside(bool),
+}
+
+impl From<Check> for CheckKey {
+    fn from(check: Check) -> Self {
+        match check {
+            Check::Access(operation, include_contents) => Self::Access {
+                may_write: operation.reads_and_writes().1,
+                include_contents,
+            },
+            Check::Outside(may_write) => Self::Outside(may_write),
+        }
+    }
+}
+
+type Branches = FlatMap<(Subject, CheckKey), ()>;
 
 pub(super) struct UnrestrictedBranches {
     shards: Box<[Mutex<Branches>]>,
     shard_limit: usize,
     pub(super) parameters: super::BareParameters,
+}
+
+impl Drop for UnrestrictedBranches {
+    fn drop(&mut self) {
+        if worker_budget::current_workers() > 1 && self.shards.len() >= 16 {
+            use worker_budget::prelude::*;
+            let shards = std::mem::take(&mut self.shards);
+            shards.into_vec().into_par_iter().for_each(drop);
+        }
+    }
 }
 
 impl UnrestrictedBranches {
@@ -26,7 +61,7 @@ impl UnrestrictedBranches {
         const SHARDS: usize = 256;
         Self {
             shards: (0..SHARDS).map(|_| Mutex::default()).collect(),
-            shard_limit: 256.max(machine_count.saturating_mul(12) / SHARDS),
+            shard_limit: 256.max(machine_count.saturating_mul(128) / SHARDS),
             parameters: super::BareParameters::default(),
         }
     }
@@ -35,14 +70,14 @@ impl UnrestrictedBranches {
     // instruction. Its substitution visits the same incoming calls at
     // every use. Only the completed proof key uses the entry position;
     // the active walk and all rule routes retain the actual instruction.
-    fn key(&self, mut subject: Subject, check: Check) -> (Subject, Check) {
+    fn key(&self, mut subject: Subject, check: Check) -> (Subject, CheckKey) {
         if let Some((entry, _)) = self.parameters.get(&subject) {
             subject.position = (entry, 0);
         }
-        (subject, check)
+        (subject, CheckKey::from(check))
     }
 
-    fn shard(&self, key: &(Subject, Check)) -> std::sync::MutexGuard<'_, Branches> {
+    fn shard(&self, key: &(Subject, CheckKey)) -> std::sync::MutexGuard<'_, Branches> {
         let index = (Branches::key_hash(key) >> 32) as usize % self.shards.len();
         self.shards[index]
             .lock()
@@ -115,6 +150,15 @@ impl<'a> CallerWalk<'a> {
                 None => {}
             }
             if self.visited.rows.is_empty() {
+                if self.branches.parameters.get(&subject).is_some() {
+                    let position = subject.position;
+                    let mut key = self.branches.key(subject, self.check);
+                    if self.branches.shard(&key).get(&key).is_some() {
+                        continue;
+                    }
+                    key.0.position = position;
+                    return Ok(Some(key.0));
+                }
                 return Ok(Some(subject));
             }
             let position = subject.position;
@@ -162,7 +206,7 @@ impl<'a> CallerWalk<'a> {
         while let Some(member) = self.active.pop() {
             let (_, subject, state) = &mut self.visited.rows[member];
             *state = State::Complete { unrestricted };
-            if unrestricted && member != 0 {
+            if unrestricted && (member != 0 || self.branches.parameters.get(subject).is_some()) {
                 let key = self.branches.key(subject.clone(), self.check);
                 let mut shard = self.branches.shard(&key);
                 if shard.rows.len() == self.branches.shard_limit {

@@ -47,13 +47,43 @@ use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
 /// family. That table serves only rows the family shares: the bundle adapted
 /// them from the module it borrows, which nothing can edit while the bundle
 /// exists.
-pub(crate) struct ReusableSummaries {
-    machines: Vec<MachineId>, // Sorted unique machine IDs; index is the dense rank into all parallel `OnceLock` tables below.
-    dynamic: Vec<MachineId>, // Sorted machine IDs containing dynamic calls; excluded from cross-closure sharing.
+struct SummaryTables {
     published: Vec<OnceLock<PublishedSummary>>,
     validated_graphs: Vec<OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>>,
     precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
     prepared_flows: Vec<OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>>,
+}
+
+impl Drop for SummaryTables {
+    fn drop(&mut self) {
+        if self.published.len() >= 256 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            let published = std::mem::take(&mut self.published);
+            let validated_graphs = std::mem::take(&mut self.validated_graphs);
+            let precise_write_frames = std::mem::take(&mut self.precise_write_frames);
+            let prepared_flows = std::mem::take(&mut self.prepared_flows);
+            worker_budget::join(
+                || {
+                    worker_budget::join(
+                        || published.into_par_iter().for_each(drop),
+                        || validated_graphs.into_par_iter().for_each(drop),
+                    );
+                },
+                || {
+                    worker_budget::join(
+                        || precise_write_frames.into_par_iter().for_each(drop),
+                        || prepared_flows.into_par_iter().for_each(drop),
+                    );
+                },
+            );
+        }
+    }
+}
+
+pub(crate) struct ReusableSummaries {
+    machines: Vec<MachineId>, // Sorted unique machine IDs; index is the dense rank into all parallel `OnceLock` tables below.
+    dynamic: Vec<MachineId>, // Sorted machine IDs containing dynamic calls; excluded from cross-closure sharing.
+    tables: SummaryTables,
 }
 
 pub struct ModuleSummaries<'m> {
@@ -66,15 +96,7 @@ pub struct ModuleSummaries<'m> {
     machines: Vec<MachineId>,
     /// Sorted: machines whose bodies make a dynamic call.
     dynamic: Vec<MachineId>,
-    published: Vec<OnceLock<PublishedSummary>>,
-    validated_graphs: Vec<OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>>,
-    /// Completed acyclic transitive write frames (`prepare_precise_write_frame`),
-    /// shared across every caller's analysis instead of recomputed per machine.
-    precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
-    /// Completed per-machine borrowed-storage flow graphs (`prepare_flow`),
-    /// shared across passes on the same bundle row family (such as
-    /// `reference_ends`, `check_affine`, and `finish_discharge`).
-    prepared_flows: Vec<OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>>,
+    tables: SummaryTables,
 }
 
 pub(crate) struct PublishedSummary {
@@ -134,20 +156,21 @@ impl<'m> ModuleSummaries<'m> {
             family: None,
             machines,
             dynamic,
-            published,
-            validated_graphs,
-            precise_write_frames,
-            prepared_flows,
+            tables: SummaryTables {
+                published,
+                validated_graphs,
+                precise_write_frames,
+                prepared_flows,
+            },
         }
     }
 
     /// The table for a bundle's borrowed-storage row family, which adapts
     /// its rows with no nominal calls.
     pub(crate) fn for_family(module: &'m TerminalModule, family: RowFamilyIdentity) -> Self {
-        Self {
-            family: Some(family),
-            ..Self::borrowed_storage(module, &[])
-        }
+        let mut summaries = Self::borrowed_storage(module, &[]);
+        summaries.family = Some(family);
+        summaries
     }
 
     /// Detach the lifetime-free summary cache before editing specific machine
@@ -156,10 +179,7 @@ impl<'m> ModuleSummaries<'m> {
         ReusableSummaries {
             machines: self.machines,
             dynamic: self.dynamic,
-            published: self.published,
-            validated_graphs: self.validated_graphs,
-            precise_write_frames: self.precise_write_frames,
-            prepared_flows: self.prepared_flows,
+            tables: self.tables,
         }
     }
 
@@ -189,7 +209,7 @@ impl<'m> ModuleSummaries<'m> {
             }
             if any_invalidated {
                 let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
-                for (caller_rank, slot) in carried.published.iter().enumerate() {
+                for (caller_rank, slot) in carried.tables.published.iter().enumerate() {
                     if invalidated[caller_rank] {
                         continue;
                     }
@@ -206,20 +226,65 @@ impl<'m> ModuleSummaries<'m> {
                     &reverse_edges,
                     &mut invalidated,
                 );
-                for (rank, slot) in carried.published.iter_mut().enumerate() {
-                    if invalidated[rank] {
-                        *slot = OnceLock::new();
-                        carried.validated_graphs[rank] = OnceLock::new();
+                if worker_budget::current_workers() > 1 && carried.machines.len() >= 256 {
+                    use worker_budget::prelude::*;
+                    let mut evicted_published = Vec::new();
+                    let mut evicted_graphs = Vec::new();
+                    for (rank, slot) in carried.tables.published.iter_mut().enumerate() {
+                        if invalidated[rank] {
+                            if slot.get().is_some() {
+                                evicted_published.push(std::mem::replace(slot, OnceLock::new()));
+                            }
+                            if carried.tables.validated_graphs[rank].get().is_some() {
+                                evicted_graphs.push(std::mem::replace(
+                                    &mut carried.tables.validated_graphs[rank],
+                                    OnceLock::new(),
+                                ));
+                            }
+                        }
                     }
-                }
-                // Precise write frames and prepared flows depend transitively on
-                // direct callees, which may differ from dataflow callees, so
-                // drop them on any module mutation.
-                for slot in &mut carried.precise_write_frames {
-                    *slot = OnceLock::new();
-                }
-                for slot in &mut carried.prepared_flows {
-                    *slot = OnceLock::new();
+                    let old_write_frames = std::mem::replace(
+                        &mut carried.tables.precise_write_frames,
+                        (0..carried.machines.len())
+                            .map(|_| OnceLock::new())
+                            .collect(),
+                    );
+                    let old_prepared_flows = std::mem::replace(
+                        &mut carried.tables.prepared_flows,
+                        (0..carried.machines.len())
+                            .map(|_| OnceLock::new())
+                            .collect(),
+                    );
+                    worker_budget::join(
+                        || {
+                            worker_budget::join(
+                                || evicted_published.into_par_iter().for_each(drop),
+                                || evicted_graphs.into_par_iter().for_each(drop),
+                            );
+                        },
+                        || {
+                            worker_budget::join(
+                                || old_write_frames.into_par_iter().for_each(drop),
+                                || old_prepared_flows.into_par_iter().for_each(drop),
+                            );
+                        },
+                    );
+                } else {
+                    for (rank, slot) in carried.tables.published.iter_mut().enumerate() {
+                        if invalidated[rank] {
+                            *slot = OnceLock::new();
+                            carried.tables.validated_graphs[rank] = OnceLock::new();
+                        }
+                    }
+                    // Precise write frames and prepared flows depend transitively on
+                    // direct callees, which may differ from dataflow callees, so
+                    // drop them on any module mutation.
+                    for slot in &mut carried.tables.precise_write_frames {
+                        *slot = OnceLock::new();
+                    }
+                    for slot in &mut carried.tables.prepared_flows {
+                        *slot = OnceLock::new();
+                    }
                 }
             }
         }
@@ -229,10 +294,7 @@ impl<'m> ModuleSummaries<'m> {
             family: Some(family),
             machines: carried.machines,
             dynamic: carried.dynamic,
-            published: carried.published,
-            validated_graphs: carried.validated_graphs,
-            precise_write_frames: carried.precise_write_frames,
-            prepared_flows: carried.prepared_flows,
+            tables: carried.tables,
         }
     }
 
@@ -283,13 +345,16 @@ impl<'m> ModuleSummaries<'m> {
     }
 
     pub(crate) fn get(&self, machine: MachineId) -> Option<&PublishedSummary> {
-        self.published.get(self.rank(machine)?)?.get()
+        self.tables.published.get(self.rank(machine)?)?.get()
     }
 
     /// Every analysis that publishes a machine computes the same entry, so
     /// the first one kept is the only one.
     pub(crate) fn publish(&self, machine: MachineId, entry: PublishedSummary) {
-        if let Some(slot) = self.rank(machine).and_then(|rank| self.published.get(rank)) {
+        if let Some(slot) = self
+            .rank(machine)
+            .and_then(|rank| self.tables.published.get(rank))
+        {
             let _ = slot.set(entry);
         }
     }
@@ -298,7 +363,8 @@ impl<'m> ModuleSummaries<'m> {
         &self,
         machine: MachineId,
     ) -> Option<Arc<Option<Vec<StorageWriteTarget>>>> {
-        self.precise_write_frames
+        self.tables
+            .precise_write_frames
             .get(self.rank(machine)?)?
             .get()
             .cloned()
@@ -311,7 +377,7 @@ impl<'m> ModuleSummaries<'m> {
     ) {
         if let Some(slot) = self
             .rank(machine)
-            .and_then(|rank| self.precise_write_frames.get(rank))
+            .and_then(|rank| self.tables.precise_write_frames.get(rank))
         {
             let _ = slot.set(writes);
         }
@@ -325,7 +391,11 @@ impl<'m> ModuleSummaries<'m> {
         machine: MachineId,
     ) -> Option<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>> {
         self.family?;
-        self.prepared_flows.get(self.rank(machine)?)?.get().cloned()
+        self.tables
+            .prepared_flows
+            .get(self.rank(machine)?)?
+            .get()
+            .cloned()
     }
 
     pub(crate) fn publish_prepared_flow(
@@ -338,7 +408,7 @@ impl<'m> ModuleSummaries<'m> {
         }
         if let Some(slot) = self
             .rank(machine)
-            .and_then(|rank| self.prepared_flows.get(rank))
+            .and_then(|rank| self.tables.prepared_flows.get(rank))
         {
             let _ = slot.set(flow);
         }
@@ -351,7 +421,7 @@ impl<'m> ModuleSummaries<'m> {
     ) -> Option<Arc<super::case_flow::ValidatedGraph>> {
         let slot = self
             .rank(machine)
-            .and_then(|rank| self.validated_graphs.get(rank));
+            .and_then(|rank| self.tables.validated_graphs.get(rank));
         match slot {
             Some(cell) => cell.get_or_init(|| compute().map(Arc::new)).clone(),
             None => compute().map(Arc::new),
