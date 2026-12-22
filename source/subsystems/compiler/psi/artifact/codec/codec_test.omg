@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as proof_catalog;
 use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use integer_evidence.omg as evidence;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
@@ -2147,7 +2148,8 @@ machine check_unowned_seal(
             // Truth goal, empty hypotheses and axioms, Primitive(Truth).
             require_ok(|bytes|::write_bytes(@mutable bufs.artifact[..], size + 16, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
             require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], size + 29, 3).ok);
-            require_ok(|bytes|::write_bytes(@mutable bufs.artifact[..], size + 37, "\x0b\0\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
+            require_ok(|bytes|::write_u16(@mutable bufs.artifact[..], size + 37, |proof_catalog|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+            require_ok(|bytes|::write_bytes(@mutable bufs.artifact[..], size + 39, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
             mutable enc: |de|::DomainDigestEncoder;
             |de|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
             |de|::dde_bytes(@mutable enc, @bufs.artifact[size..size + 50]);
@@ -8856,7 +8858,7 @@ public machine test_checked_interval_arithmetic_evidence(
     }
 }
 
-// Rust omega --emit-psi on let r = 7u64 (or -7i64), let a = 23,
+// Rust omega --emit-psi (proof marker 12) on let r = 7u64 (or -7i64), let a = 23,
 // then a+r, a-r, a*r, a-a and a+a. Each FNV-1a covers the complete
 // PSIOEVD payload from the goal through the proof root, excluding the
 // machine and obligation IDs and the trailing 32-byte seal digest.
@@ -8873,17 +8875,17 @@ public machine test_arithmetic_evidence_matches_rust(
     let max: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 18446744073709551615u64, .. };
     let min: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 9223372036854775808u64, .. };
     |canon|::reset_publish_input(@mutable bufs.input);
-    check(@mutable bufs.input, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, u, 1, a, seven, 451, 1918983675694759883u64);
-    check(@mutable bufs.input, 2, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, a, seven, 451, 8250376028953457483u64);
-    check(@mutable bufs.input, 3, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, u, 1, a, seven, 451, 9963467990211028007u64);
-    check(@mutable bufs.input, 4, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 2, a, a, 34, 4510648217532945025u64);
-    check(@mutable bufs.input, 5, |sop_enc|::OP_EXACT_INTEGER_ADD, u, 2, a, a, 344, 12097171629147734306u64);
+    check(@mutable bufs.input, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, u, 1, a, seven, 451, 9223276448136823146u64);
+    check(@mutable bufs.input, 2, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, a, seven, 451, 12524901959296900990u64);
+    check(@mutable bufs.input, 3, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, u, 1, a, seven, 451, 2583538498360938426u64);
+    check(@mutable bufs.input, 4, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 2, a, a, 34, 15047535961475917236u64);
+    check(@mutable bufs.input, 5, |sop_enc|::OP_EXACT_INTEGER_ADD, u, 2, a, a, 344, 11553421212183148423u64);
     |canon|::reset_publish_input(@mutable bufs.input);
-    check(@mutable bufs.input, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, i, 1, a, negative, 945, 1341464432039064625u64);
-    check(@mutable bufs.input, 2, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, i, 1, a, negative, 945, 409907065264500574u64);
-    check(@mutable bufs.input, 3, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, i, 1, a, negative, 945, 6305155239590801483u64);
-    check(@mutable bufs.input, 4, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, i, 2, a, a, 34, 4510648217532945025u64);
-    check(@mutable bufs.input, 5, |sop_enc|::OP_EXACT_INTEGER_ADD, i, 2, a, a, 778, 12461815869399363646u64);
+    check(@mutable bufs.input, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, i, 1, a, negative, 945, 9762898700873984586u64);
+    check(@mutable bufs.input, 2, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, i, 1, a, negative, 945, 6147383507487784349u64);
+    check(@mutable bufs.input, 3, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, i, 1, a, negative, 945, 9155546062212073440u64);
+    check(@mutable bufs.input, 4, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, i, 2, a, a, 34, 15047535961475917236u64);
+    check(@mutable bufs.input, 5, |sop_enc|::OP_EXACT_INTEGER_ADD, i, 2, a, a, 778, 11203397153196544913u64);
     |canon|::reset_publish_input(@mutable bufs.input);
 
     require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, 2, 1, u, u, max, seven));
@@ -9455,7 +9457,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     mutable payload: [u8; 34];
     payload[0] = 1;
     payload[13] = 17;
-    payload[21] = 11;
+    require_ok(|bytes|::write_u16(@mutable payload[..], 21, |proof_catalog|::PROOF_SYSTEM_MARKER_CURRENT).ok);
     payload[23] = 1;
     payload[27] = 2;
     payload[29] = 1;

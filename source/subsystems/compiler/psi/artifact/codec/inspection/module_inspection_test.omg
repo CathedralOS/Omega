@@ -590,11 +590,13 @@ machine write_sealed_entry(
     require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], start + 16u64, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
     // Proof identity = 3 (8 bytes)
     require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], start + 29u64, 3u64).ok);
-    // Proof envelope: valid marker 11 vs corrupted marker 12 (13 bytes)
-    match corrupt_proof_payload {
-        true -> require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], start + 37u64, "\x0c\0\x01\0\0\0\x02\0\x01\0\0\0\x01").ok),
-        false -> require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], start + 37u64, "\x0b\0\x01\0\0\0\x02\0\x01\0\0\0\x01").ok)
+    // The wire reader must reject the retired proof marker even with a fresh digest.
+    let marker: u16 = match corrupt_proof_payload {
+        true -> 11u16,
+        false -> |callable_contract|::PROOF_SYSTEM_MARKER_CURRENT
     };
+    require_ok(|bytes|::write_u16(@mutable bufs.evidence_buf[..], start + 37u64, marker).ok);
+    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], start + 39u64, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
     |de|::dde_init(@mutable bufs.enc, "psi-obligation-evidence-fingerprint\0");
     |de|::dde_bytes(@mutable bufs.enc, @bufs.evidence_buf[start..start + 50u64]);
     let digest: [u8; 32] = |de|::dde_finish(@bufs.enc);
