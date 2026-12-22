@@ -1,6 +1,9 @@
 use {lowered_program_names}/lowered_types.omg as facts;
 use {lowered_program_names}/publication_facts.omg as declarations;
 use applied_storage.omg as applications;
+use production/storage_types.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use production/build_requests.omg as requests;
 use {stage07_accepted_production}/accepted_production.omg as s7_ap;
 use {stage07_production_and_build}/build_custody.omg as s7_bc;
@@ -401,4 +404,101 @@ public machine test_multi_arg_generic_and_address_storage_twins()
     require_ok(!|applications|::direct_argument(@types.publication, @types, 22u32, 24u32, 20u32));
     require_ok(|applications|::direct_argument(@types.publication, @types, 22u32, 25u32, 26u32));
     require_ok(!|applications|::direct_argument(@types.publication, @types, 22u32, 25u32, 27u32));
+}
+
+public machine test_erased_field_and_independent_structural_twins()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    let rname: u64 = |codec|::push_name_bytes(@mutable input, "root::ErasedRec");
+    let efname: u64 = |codec|::push_name_bytes(@mutable input, "proof");
+    let etyname: u64 = |codec|::push_name_bytes(@mutable input, "named(name(u64))");
+    let rfname: u64 = |codec|::push_name_bytes(@mutable input, "len");
+    let sname: u64 = |codec|::push_name_bytes(@mutable input, "root::OutSum");
+    let cname0: u64 = |codec|::push_name_bytes(@mutable input, "None");
+    let cname1: u64 = |codec|::push_name_bytes(@mutable input, "Some");
+    let pfname: u64 = |codec|::push_name_bytes(@mutable input, "value");
+    let bname: u64 = |codec|::push_name_bytes(@mutable input, "root::BorrowedRec");
+    let u64_wire: |sfield|::FieldType = |codec|::field_type_scalar(|codec|::PublishedScalarSpec { kind: |codec|::SCALAR_KIND_UNSIGNED, width: 64u16 });
+    input.structural_fields[0u64] = |codec|::PublishedStructuralField {
+        id: 1u64,
+        name_start: efname,
+        name_len: 5u64,
+        relevance: |sfield|::TAG_RELEVANCE_ERASED,
+        inline_carrier: 0u64,
+        field_type: |sfield|::FieldType::Erased { identity: 0u32 }
+    };
+    input.structural_field_erased_type_starts[0u64] = etyname;
+    input.structural_field_erased_type_lens[0u64] = 16u64;
+    input.structural_fields[1u64] = |codec|::PublishedStructuralField {
+        id: 2u64,
+        name_start: rfname,
+        name_len: 3u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        inline_carrier: 0u64,
+        field_type: u64_wire
+    };
+    input.structural_fields[2u64] = |codec|::PublishedStructuralField {
+        id: 3u64,
+        name_start: pfname,
+        name_len: 5u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        inline_carrier: 0u64,
+        field_type: |sfield|::FieldType::Structural { type_id: 1u64 }
+    };
+    input.structural_field_count = 3u64;
+
+    input.structural_cases[0u64] = |codec|::PublishedStructuralCase {
+        id: 1u64,
+        name_start: cname0,
+        name_len: 4u64,
+        first_field: 0u64,
+        field_count: 0u64
+    };
+    input.structural_cases[1u64] = |codec|::PublishedStructuralCase {
+        id: 2u64,
+        name_start: cname1,
+        name_len: 4u64,
+        first_field: 2u64,
+        field_count: 1u64
+    };
+    input.structural_case_count = 2u64;
+
+    input.structural_types[0u64] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: rname,
+        name_len: 15u64,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 2u64,
+        ..
+    };
+    input.structural_types[1u64] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        name_start: sname,
+        name_len: 12u64,
+        shape_tag: |stype|::TAG_SUM,
+        first_case: 0u64,
+        case_count: 2u64,
+        ..
+    };
+    // Negative twin: record with has_erased_lifetimes = true must be refused by independent_structural.
+    input.structural_types[2u64] = |codec|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        name_start: bname,
+        name_len: 17u64,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        has_erased_lifetimes: true,
+        first_field: 1u64,
+        field_count: 1u64,
+        ..
+    };
+    input.structural_type_count = 3u64;
+
+    // Positive twins: erased-field scalar record & sum wrapping it are both lifetime-independent.
+    require_ok(|storage_types|::scalar_record(@input, 1u64));
+    require_ok(|storage_types|::independent_structural(@input, 1u64));
+    require_ok(|storage_types|::independent_structural(@input, 2u64));
+    // Negative twin: lifetime-bearing record is refused.
+    require_ok(!|storage_types|::independent_structural(@input, 3u64));
 }

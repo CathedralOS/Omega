@@ -666,13 +666,13 @@ machine direct_field(
     context: FieldUse
 ) -> bool8 {
     let ref: u64 = field.type_reference.arena_index as u64;
-    transition !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && ref > 0 && ref <= tables.type_references.count
-            && ref <= tables.type_references.nodes.length && ref <= typed.type_ref_types.length {
-        false -> false,
-        true -> {
+    transition {
+        !(context in FieldUse::Default) && field.is_erased -> true,
+        !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && ref > 0 && ref <= tables.type_references.count && ref <= tables.type_references.nodes.length && ref <= typed.type_ref_types.length -> {
             let ty: u32 = typed.type_ref_types[ref - 1];
             supported(policy_enabled, tables, resolved, typed, ref, ty, context, typed.pool.count)
-        }
+        },
+        _ -> false
     }
 
     // Check every written dimension against its resolved extent. A nested

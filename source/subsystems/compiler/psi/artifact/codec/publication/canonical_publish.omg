@@ -688,6 +688,8 @@ public data CanonicalPublishInput {
     requirement_bytes: [u8; CANONICAL_MAX_STRUCTURAL_REQUIREMENT_BYTES];
     structural_field_count: u64;
     structural_fields: [PublishedStructuralField; CANONICAL_MAX_STRUCTURAL_FIELDS];
+    structural_field_erased_type_starts: [u64; CANONICAL_MAX_STRUCTURAL_FIELDS];
+    structural_field_erased_type_lens: [u64; CANONICAL_MAX_STRUCTURAL_FIELDS];
     structural_case_count: u64;
     structural_cases: [PublishedStructuralCase; CANONICAL_MAX_STRUCTURAL_CASES];
     structural_referent_count: u64;
@@ -853,6 +855,7 @@ public data CanonicalPublishScratch {
     param_type_idx: [u32; CANONICAL_MAX_PARAMS];
     structural_type_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_TYPES];
     structural_field_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_FIELDS];
+    structural_field_erased_type_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_FIELDS];
     structural_case_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_CASES];
     structural_referent_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_REFERENTS];
     structural_domain_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_DOMAINS];
@@ -3038,6 +3041,22 @@ public machine push_zeroed_storage(
 
 // A case without a payload uses the scalar case encoding. A nonempty
 // payload has the same ordered initializer representation as a record.
+
+machine relevant_field_count(
+    input: @CanonicalPublishInput,
+    first: u64,
+    remaining: u64,
+    acc: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        remaining == 0u64 -> acc,
+        first >= input.structural_field_count || first >= input.structural_fields.length -> acc,
+        input.structural_fields[first].relevance == |sfield|::TAG_RELEVANCE_ERASED -> relevant_field_count(input, first + 1u64, remaining - 1u64, acc),
+        _ -> relevant_field_count(input, first + 1u64, remaining - 1u64, acc +| 1u64)
+    }
+}
+
 public machine push_constructor(
     input: @mutable CanonicalPublishInput,
     producer: u64,
@@ -3060,7 +3079,8 @@ public machine push_constructor(
             };
             transition {
                 row.id != storage -> 0,
-                variant == 0 && (row.shape_tag != |stype|::TAG_RECORD_PACKED || count != row.field_count) -> 0,
+                variant == 0 && (row.shape_tag != |stype|::TAG_RECORD_PACKED || count != relevant_field_count(input, row.first_field, row.field_count, 0u64)) ->
+                    0,
                 variant != 0 && row.shape_tag != |stype|::TAG_SUM -> 0,
                 _ -> push_structural_home(input, producer, storage, row.multiplicity, tag, variant, first as u32, count as u32)
             }
