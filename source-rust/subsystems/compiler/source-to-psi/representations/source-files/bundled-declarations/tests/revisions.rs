@@ -231,6 +231,8 @@ fn foundation_import_digests_match_the_authenticated_library() {
         ("BF_CORE_NAT", BundledFile::CoreNat),
         ("BF_CORE_INTEGER", BundledFile::CoreInteger),
         ("BF_CORE_NUMERIC_POLICY", BundledFile::CoreNumericPolicy),
+        ("BF_CORE_RUN", BundledFile::CoreRun),
+        ("BF_CORE_RESIDENT", BundledFile::CoreResident),
     ] {
         let marker = format!("|core_files|::{variant} -> {{");
         let (_, section) = foundation

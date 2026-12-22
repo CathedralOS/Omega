@@ -86,7 +86,8 @@ machine requested(
             candidate == |core_files|::BF_CORE_LAYOUT || candidate == |core_files|::BF_CORE_REFLECT || candidate == |core_files|::BF_CORE_EXTERNAL_BINDING
                 || candidate == |core_files|::BF_CORE_UNSAFE || candidate == |core_files|::BF_CORE_INTEGER || candidate == |core_files|::BF_CORE_PROCESS_EXIT
                 || candidate == |core_files|::BF_CORE_PROCESS_EXIT_NATIVE || candidate == |core_files|::BF_CORE_NUMERIC_POLICY || candidate == |core_files|::BF_CORE_NAT
-                || candidate == |core_files|::BF_CORE_PROCESS_AUTHORITY || candidate == |core_files|::BF_CORE_ALPHA_PRIMITIVES
+                || candidate == |core_files|::BF_CORE_PROCESS_AUTHORITY || candidate == |core_files|::BF_CORE_ALPHA_PRIMITIVES || candidate == |core_files|::BF_CORE_RUN
+                || candidate == |core_files|::BF_CORE_RESIDENT
     }
 }
 
@@ -462,6 +463,82 @@ machine recognize(
             |core_files|::BF_CORE_PROCESS_AUTHORITY -> |bundled|::recognize_core_file(relative, source, |bundled|::process_authority_bytes()),
             |core_files|::BF_CORE_PROCESS_EXIT -> |bundled|::recognize_core_file(relative, source, |bundled|::process_exit_bytes()),
             |core_files|::BF_CORE_PROCESS_EXIT_NATIVE -> |bundled|::recognize_core_file(relative, source, |bundled|::process_exit_native_bytes()),
+            |core_files|::BF_CORE_RUN -> {
+                // source_content_digest of source/library/core/memory/run.omg.
+                let digest: [u8; 32] = [
+                    42u8,
+                    142u8,
+                    108u8,
+                    25u8,
+                    180u8,
+                    186u8,
+                    192u8,
+                    50u8,
+                    204u8,
+                    215u8,
+                    92u8,
+                    59u8,
+                    43u8,
+                    98u8,
+                    14u8,
+                    44u8,
+                    201u8,
+                    20u8,
+                    74u8,
+                    35u8,
+                    33u8,
+                    154u8,
+                    173u8,
+                    71u8,
+                    219u8,
+                    209u8,
+                    224u8,
+                    43u8,
+                    11u8,
+                    184u8,
+                    67u8,
+                    124u8
+                ];
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 14003, digest)
+            },
+            |core_files|::BF_CORE_RESIDENT -> {
+                // source_content_digest of source/library/core/memory/resident.omg.
+                let digest: [u8; 32] = [
+                    174u8,
+                    37u8,
+                    87u8,
+                    126u8,
+                    18u8,
+                    18u8,
+                    219u8,
+                    51u8,
+                    24u8,
+                    70u8,
+                    236u8,
+                    62u8,
+                    163u8,
+                    91u8,
+                    156u8,
+                    110u8,
+                    42u8,
+                    62u8,
+                    153u8,
+                    90u8,
+                    71u8,
+                    176u8,
+                    11u8,
+                    8u8,
+                    216u8,
+                    213u8,
+                    206u8,
+                    155u8,
+                    32u8,
+                    153u8,
+                    23u8,
+                    133u8
+                ];
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 28658, digest)
+            },
             _ -> |core_files|::BundledFileResult { found: false, file: 0u8 }
         }
     }
