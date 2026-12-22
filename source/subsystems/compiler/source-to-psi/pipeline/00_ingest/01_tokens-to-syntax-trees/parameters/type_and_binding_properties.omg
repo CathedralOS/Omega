@@ -10,6 +10,7 @@ public const TYPE_PROPERTY_RETIRED_ZERO_INIT: u32 = 3u32;
 public const TYPE_PROPERTY_RETIRED_CARRY: u32 = 4u32;
 public const TYPE_PROPERTY_RETIRED_SEND: u32 = 5u32;
 public const TYPE_PROPERTY_COMPUTED_SIZED: u32 = 6u32;
+public const TYPE_PROPERTY_ERASED: u32 = 7u32;
 
 public const MULTIPLICITY_UNSET: u32 = 0u32;
 public const MULTIPLICITY_COPY: u32 = 1u32;
@@ -32,6 +33,7 @@ public machine classify_type_property_word(
         |keywords|::lexeme_equals(word_bytes, "carry") -> TYPE_PROPERTY_RETIRED_CARRY,
         |keywords|::lexeme_equals(word_bytes, "send") -> TYPE_PROPERTY_RETIRED_SEND,
         |keywords|::lexeme_equals(word_bytes, "sized") -> TYPE_PROPERTY_COMPUTED_SIZED,
+        |keywords|::lexeme_equals(word_bytes, "erased") -> TYPE_PROPERTY_ERASED,
         _ -> TYPE_PROPERTY_UNKNOWN
     }
 }

@@ -22,6 +22,7 @@ const MACHINE: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
 
 public data Syntax [copy] {
     case DataDeclaration;
+    case DomainDeclaration;
     case StaticBinders;
     case MachineDeclaration;
     case TraitRequirements;
@@ -263,7 +264,7 @@ machine parse_binder(
                     transition {
                         code == MACHINE -> refuse(cursor, Issue::RetiredMachine { name: name, in_trait: syntax in Syntax::TraitRequirements }),
                         is_const && !colon -> Binder::Refused { error: expected(COLON), site: rest },
-                        is_const -> annotated(source, stream, after, generation, member, true, repeated, tables, stack),
+                        is_const -> annotated(source, stream, after, generation, syntax, member, true, repeated, tables, stack),
                         repeated -> refuse(rest, Issue::Duplicate { name: name }),
                         code == TICK -> {
                             let slot: u32 = tables.generics.lifetime_count;
@@ -293,7 +294,7 @@ machine parse_binder(
                         },
                         // Trait colon binders use mathematical arrow domains, never a value type.
                         syntax in Syntax::TraitRequirements -> relation(source, stream, after, generation, member, tables, stack),
-                        _ -> annotated(source, stream, after, generation, member, false, false, tables, stack)
+                        _ -> annotated(source, stream, after, generation, syntax, member, false, false, tables, stack)
                     }
                 }
             }
@@ -332,6 +333,7 @@ machine annotated(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
+    syntax: Syntax,
     name: |ids|::Identifier,
     is_const: bool8,
     repeated: bool8,
@@ -339,7 +341,7 @@ machine annotated(
     stack: @mutable |refs|::Stack
 ) -> Binder
     crashes? Trap {
-    transition is_const && |input|::cursor_code(stream, cursor) == MACHINE {
+    transition is_const && !(syntax in Syntax::DomainDeclaration) && |input|::cursor_code(stream, cursor) == MACHINE {
         true -> {
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let code: u8 = |input|::cursor_code(stream, next);

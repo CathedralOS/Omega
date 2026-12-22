@@ -715,7 +715,10 @@ public machine test_prepare_data_layout_and_specs()
         @tables,
         @resolved,
         |decl|::DataDefinition {
-            properties: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED },
+            properties: |decl|::DataProperties {
+                multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED,
+                erased: false
+            },
             members: make_span(0u64, 2u64),
             ..
         },
@@ -1079,22 +1082,34 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
     tables.generics.types[0] = |decl|::TypeParameter {
         name: |ids|::ident_missing(),
         kind: |decl|::TypeParameterKind::Type,
-        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED }
+        bounds: |decl|::DataProperties {
+            multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED,
+            erased: false
+        }
     };
     // Generic param 1: const K: u64 (non-type child binder for negative nested scope check)
     tables.generics.types[1] = |decl|::TypeParameter {
         name: |ids|::ident_missing(),
         kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
-        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE }
+        bounds: |decl|::DataProperties {
+            multiplicity: |semantics|::MULTIPLICITY_AFFINE,
+            erased: false
+        }
     };
     tables.generics.type_count = 2u32;
 
     let copy_data_decl: |decl|::DataDefinition = |decl|::DataDefinition {
-        properties: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED },
+        properties: |decl|::DataProperties {
+            multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED,
+            erased: false
+        },
         ..
     };
     let affine_data_decl: |decl|::DataDefinition = |decl|::DataDefinition {
-        properties: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE },
+        properties: |decl|::DataProperties {
+            multiplicity: |semantics|::MULTIPLICITY_AFFINE,
+            erased: false
+        },
         ..
     };
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -1359,7 +1374,10 @@ public machine test_conformance_and_requirement_applications()
     tables.generics.types[0] = |decl|::TypeParameter {
         name: |ids|::ident_missing(),
         kind: |decl|::TypeParameterKind::Type,
-        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE }
+        bounds: |decl|::DataProperties {
+            multiplicity: |semantics|::MULTIPLICITY_AFFINE,
+            erased: false
+        }
     };
     tables.generics.type_count = 1u32;
 
@@ -1808,7 +1826,10 @@ public machine test_generic_binders_at_page_end()
     tables.generics.types[last] = |decl|::TypeParameter {
         name: |ids|::ident_missing(),
         kind: |decl|::TypeParameterKind::Type,
-        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED }
+        bounds: |decl|::DataProperties {
+            multiplicity: |semantics|::MULTIPLICITY_UNRESTRICTED,
+            erased: false
+        }
     };
     tables.generics.type_count = tables.generics.types.length as u32;
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
@@ -4691,7 +4712,10 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
     tables.generics.types[0] = |decl|::TypeParameter {
         name: |ids|::ident_missing(),
         kind: |decl|::TypeParameterKind::Type,
-        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE }
+        bounds: |decl|::DataProperties {
+            multiplicity: |semantics|::MULTIPLICITY_AFFINE,
+            erased: false
+        }
     };
     tables.generics.type_count = 1u32;
     let conf_item: |machines|::ConformanceItem = |machines|::ConformanceItem {

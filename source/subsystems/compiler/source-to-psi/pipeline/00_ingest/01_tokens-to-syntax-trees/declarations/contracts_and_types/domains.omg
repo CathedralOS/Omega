@@ -36,7 +36,7 @@ public machine parse_domain_definition(
     stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap {
-    transition |generics|::parse_generic_parameters_with_stack(source, stream, cursor, generation, |generics|::Syntax::StaticBinders, tables, stack) {
+    transition |generics|::parse_generic_parameters_with_stack(source, stream, cursor, generation, |generics|::Syntax::DomainDeclaration, tables, stack) {
         |generics|::Result::Incomplete -> Result::Incomplete,
         |generics|::Result::Refused { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
         |generics|::Result::Parsed { binders, after_header } -> {

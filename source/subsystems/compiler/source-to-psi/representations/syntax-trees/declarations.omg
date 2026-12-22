@@ -24,6 +24,7 @@ public data MeasureDefinition [copy] {
 // expansion's multiplicity, which the parser does not know.
 public data DataProperties [copy] {
     multiplicity: u8;
+    erased: bool8;
 }
 
 public data MultiplicityAssertion [copy] {
