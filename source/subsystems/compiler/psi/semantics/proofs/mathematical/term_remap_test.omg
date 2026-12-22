@@ -1,6 +1,6 @@
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use {psi_mathematical_term_arena}/levels.omg as lv;
-use term/term_summaries.omg as summary;
+use {psi_mathematical_term_arena}/term_summaries.omg as summary;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 
 public trait TermRemapTests {
@@ -954,7 +954,7 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
     require_true(var_node.tag == |tw|::TERM_VARIABLE && var_node.payload == 4u32);
 }
 
-public machine test_has_constants_summary_and_relocate_constants_dag()
+public machine test_declaration_prefix_summary_and_relocation()
     satisfies TermRemapTests::run
     crashes? Trap {
     mutable nodes: [|tw|::TermNode; 32];
@@ -1028,11 +1028,11 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
 
     let built: u64 = |summary|::term_summaries_build(@nodes[..], 7u32, @mutable summaries[..]);
     require_true(built == 7u64);
-    require_true(!summaries[0].has_constants);
-    require_true(!summaries[1].has_constants);
-    require_true(!summaries[2].has_constants);
-    require_true(summaries[3].has_constants);
-    require_true(summaries[4].has_constants && summaries[5].has_constants && summaries[6].has_constants);
+    require_true(summaries[0].required_declarations == 0);
+    require_true(summaries[1].required_declarations == 0);
+    require_true(summaries[2].required_declarations == 0);
+    require_true(summaries[3].required_declarations == 3);
+    require_true(summaries[4].required_declarations == 3 && summaries[5].required_declarations == 3 && summaries[6].required_declarations == (|lv|::U32_MAX as u64));
 
     let skip_res: |tw|::TermOpResult = |tw|::remap_term(
         @summaries[0..7],
@@ -1336,4 +1336,33 @@ public machine beta_preserves_waiting_projection()
         100
     );
     require_true(result.status == |tw|::KERNEL_OK && result.handle == 1);
+}
+
+public machine test_declarations_only_see_their_own_prefix()
+    satisfies TermRemapTests::run
+    crashes? Trap {
+    mutable nodes: [|tw|::TermNode; 5];
+    mutable declarations: [|tw|::Declaration; 2];
+    mutable scratch: [|tw|::TermSummary; 5];
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
+    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
+    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 2, c1: 2, .. };
+    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 1, .. };
+    declarations[0] = |tw|::Declaration { ty: 0, body: 1, has_body: true, .. };
+    declarations[1] = |tw|::Declaration { ty: 0, body: 2, has_body: true, .. };
+    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_OK);
+    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..4]) == |tw|::KERNEL_ERR_ARENA_FULL);
+    declarations[0].body = 3;
+    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
+    declarations[0].body = 1;
+    declarations[0].ty = 4;
+    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
+    declarations[0].ty = 0;
+    nodes[4].payload = 2;
+    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_UNKNOWN_DECL);
+    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 4, .. };
+    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    nodes[4] = |tw|::TermNode { tag: 255, .. };
+    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_HANDLE);
 }
