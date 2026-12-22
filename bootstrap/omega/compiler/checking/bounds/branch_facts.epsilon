@@ -2414,7 +2414,7 @@ machine OmegaScalarCompiler::active_guard_with_arm_goal(
     }
     machine check_guard(cond: i32) {
         transition (cond >= 0) && (self.value_states[cond] == state) &&
-            (self.stable_predicate(state, cond) == 1) &&
+            (self.pure_value(cond) == 1) &&
             (self.predicate_implies_in_scope(goal, cond, self.value_guard.truth, cond, self.value_guard.truth,
                 self.guard_goal_depth(goal), 1, 1) == 1) {
             true -> 1
@@ -2429,7 +2429,7 @@ machine OmegaScalarCompiler::active_guard_with_arm_goal(
     }
     machine check_fact(idx: i32, row: OmegaBranchFact) {
         transition (row.condition >= 0) && (self.value_states[row.condition] == state) &&
-            (self.stable_predicate(state, row.condition) == 1) &&
+            (self.pure_value(row.condition) == 1) &&
             (self.predicate_implies_in_scope(goal, row.condition, row.truth, row.condition, row.truth,
                 self.guard_goal_depth(goal), 1, 1) == 1) {
             true -> 1
