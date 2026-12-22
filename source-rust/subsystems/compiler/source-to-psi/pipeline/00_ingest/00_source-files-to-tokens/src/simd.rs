@@ -388,7 +388,9 @@ pub(crate) fn classify_chunk64(chunk: &[u8; 64]) -> ChunkMasks {
         target_arch = "x86_64"
     )))]
     {
-        scalar_impl::classify_chunk64(chunk)
+        compile_error!(
+            "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+        )
     }
 }
 
@@ -409,7 +411,9 @@ pub(crate) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
         target_arch = "x86_64"
     )))]
     {
-        scalar_impl::classify_chunk64_sol(chunk)
+        compile_error!(
+            "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+        )
     }
 }
 
@@ -481,7 +485,11 @@ pub(crate) fn prefix_xor_u64(mask: u64) -> u64 {
 /// the previous chunk was an unescaped `'\\'`), returns a 64-bit mask where bit `i` is `1` iff
 /// byte `i` is escaped by an immediately preceding odd run of backslashes, and updates
 /// `escape_carry` for the next chunk.
-#[cfg(any(test, all(target_arch = "aarch64", target_endian = "little")))]
+#[cfg(any(
+    test,
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 #[inline(always)]
 pub(crate) fn find_escaped(backslash_mask: u64, escape_carry: &mut u64) -> u64 {
     const EVEN_BITS: u64 = 0x5555_5555_5555_5555;
@@ -496,7 +504,8 @@ pub(crate) fn find_escaped(backslash_mask: u64, escape_carry: &mut u64) -> u64 {
     escaped
 }
 
-// Wave 5 exact 128-byte ASCII class table for single-pass `vqtbl4q_u8` Stage-1 classification.
+// Wave 5 exact 128-byte ASCII class table for single-pass Stage-1 classification
+// (`vqtbl4q_u8` on AArch64 NEON, `vpermi2b` on x86-64 AVX-512 VBMI, hoisted nibble LUTs on AVX2).
 //
 // Bit assignments (signed `i8` > 0 iff normal valid ASCII, < 0 iff `"`, `/`, `#`, == 0 iff invalid/non-ASCII):
 //   0x01 (bit 0): ws           (' ', '\t', '\r', '\n')
@@ -507,26 +516,53 @@ pub(crate) fn find_escaped(backslash_mask: u64, escape_carry: &mut u64) -> u64 {
 //   0x20 (bit 5): simple_punct ('$', '\'', '(', ')', ',', ';', '?', '@', '[', '\\', ']', '^', '{', '}', '~')
 //   0x40 (bit 6): float_punct  ('.', '+', '-') — combined with maybe_multi -> 0x48 (0x40 >> 2 == 0x10!)
 //   0x80 (bit 7): special      ('"', '/', '#')
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 pub(crate) const CLS_WS: u8 = 0x01;
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 pub(crate) const CLS_IDENT: u8 = 0x02;
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 pub(crate) const CLS_COLON: u8 = 0x04;
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 pub(crate) const CLS_MM: u8 = 0x08;
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 pub(crate) const CLS_FLOAT_ADJ: u8 = 0x10;
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 pub(crate) const CLS_SIMPLE: u8 = 0x20;
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 pub(crate) const CLS_FLOAT_PUNCT: u8 = 0x40;
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 pub(crate) const CLS_SPECIAL: u8 = 0x80;
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-pub(crate) const fn ascii_class_byte(b: u8) -> u8 {
-    match b {
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
+pub(crate) const fn ascii_class_byte(byte: u8) -> u8 {
+    match byte {
         b' ' | b'\t' | b'\r' | b'\n' => CLS_WS,
         b'0'..=b'9' | b'_' => CLS_IDENT | CLS_FLOAT_ADJ,
         b'a'..=b'z' | b'A'..=b'Z' => CLS_IDENT,
@@ -540,7 +576,10 @@ pub(crate) const fn ascii_class_byte(b: u8) -> u8 {
     }
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 const fn build_ascii_class_tables() -> ([u8; 64], [u8; 64]) {
     let mut lower_ascii_classes = [0u8; 64];
     let mut upper_ascii_classes = [0u8; 64];
@@ -557,18 +596,30 @@ const fn build_ascii_class_tables() -> ([u8; 64], [u8; 64]) {
     (lower_ascii_classes, upper_ascii_classes)
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 #[repr(align(64))]
 struct AlignedTable64([u8; 64]);
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 static ASCII_CLASS_LO: AlignedTable64 = AlignedTable64(build_ascii_class_tables().0);
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 static ASCII_CLASS_HI: AlignedTable64 = AlignedTable64(build_ascii_class_tables().1);
 
-/// Cross-chunk carry state for the Wave 5 AArch64 Stage-1 fast scanner.
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+/// Cross-chunk carry state for the Wave 5 Stage-1 fast scanner (AArch64 NEON & x86-64 AVX-512/AVX2).
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FastScanState {
     pub chunk_idx: usize,          // Next 64-byte chunk to scan.
@@ -580,6 +631,36 @@ pub(crate) struct FastScanState {
     pub open_string_start: usize, // Absolute byte offset of the opening `"` when `prev_in_string != 0`.
     pub prev_in_line_comment: u64, // `0` or `u64::MAX` when a `//` comment crosses into `chunk_idx`.
     pub prev_slash: u64, // `0` or `1` when byte `chunk_idx * 64 - 1` was an unresolved `/`.
+}
+
+#[cfg(target_arch = "x86_64")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum X86SimdTier {
+    Avx512Vbmi,
+    Avx2,
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+pub(crate) fn resolve_x86_simd_tier() -> X86SimdTier {
+    x86_64_impl::resolve_simd_tier()
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+pub(crate) fn scan_run_x86_64(
+    tier: X86SimdTier,
+    source: &str,
+    full_chunks: usize,
+    starts_masks: &mut Vec<u64>,
+    state: &mut FastScanState,
+) -> bool {
+    assert!(full_chunks * 64 <= source.len());
+    assert!(full_chunks <= starts_masks.capacity());
+    let out_ptr = starts_masks.as_mut_ptr();
+    // SAFETY: `full_chunks * 64 <= source.len()`, `starts_masks` has capacity for at least
+    // `full_chunks` `u64`s, and `tier` was verified by `resolve_x86_simd_tier()`.
+    unsafe { x86_64_impl::scan_run(tier, source, full_chunks, out_ptr, state) }
 }
 
 /// Runs the AArch64 Stage-1 clean-chunk loop starting at
@@ -628,20 +709,18 @@ pub(crate) fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
         // SAFETY: NEON is mandatory on AArch64. All loads fit in the window.
         unsafe { aarch64_impl::short_radix_prefix_mask(bytes) }
     }
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[cfg(target_arch = "x86_64")]
     {
         x86_64_impl::short_radix_prefix_mask(bytes)
     }
     #[cfg(not(any(
         all(target_arch = "aarch64", target_endian = "little"),
-        all(target_arch = "x86_64", target_feature = "avx2"),
+        target_arch = "x86_64",
     )))]
     {
-        let mut mask = 0;
-        for (i, pair) in bytes.windows(2).enumerate() {
-            mask |= u64::from(is_short_radix_prefix(pair[0], pair[1])) << i;
-        }
-        mask
+        compile_error!(
+            "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+        )
     }
 }
 
@@ -668,7 +747,9 @@ pub(crate) fn complex_mask64(chunk: &[u8; 64]) -> u64 {
         target_arch = "x86_64"
     )))]
     {
-        scalar_impl::complex_mask64(chunk)
+        compile_error!(
+            "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+        )
     }
 }
 
@@ -711,8 +792,9 @@ unsafe fn compact_mask64_raw(mask: u64, chunk_base: u32, out: *mut u32) -> usize
         target_arch = "x86_64"
     )))]
     {
-        // SAFETY: Caller reserved `popcnt(mask) + 8` slots.
-        unsafe { scalar_impl::compact_mask64_raw(mask, chunk_base, out) }
+        compile_error!(
+            "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+        )
     }
 }
 
@@ -733,7 +815,9 @@ pub(crate) fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
         target_arch = "x86_64"
     )))]
     {
-        scalar_impl::find_byte(needle, bytes)
+        compile_error!(
+            "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+        )
     }
 }
 
@@ -754,7 +838,9 @@ pub(crate) fn find_byte2(a: u8, b: u8, bytes: &[u8]) -> Option<usize> {
         target_arch = "x86_64"
     )))]
     {
-        scalar_impl::find_byte2(a, b, bytes)
+        compile_error!(
+            "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+        )
     }
 }
 
@@ -775,7 +861,9 @@ pub(crate) fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Option<usi
         target_arch = "x86_64"
     )))]
     {
-        scalar_impl::find_byte4(a, b, c, d, bytes)
+        compile_error!(
+            "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+        )
     }
 }
 
@@ -2126,18 +2214,1750 @@ mod aarch64_impl {
 #[cfg(target_arch = "x86_64")]
 mod x86_64_impl {
     use super::{
-        AMP_BITS, COLON_BITS, COMPACT_SHUFFLE_LUT, ChunkMasks, DIGIT_BITS, HI_TABLE, HI2_TABLE,
-        IDENT_CONT_BITS, LO_TABLE, LO2_TABLE, MAYBE_MULTI_BITS, POPCNT_LUT, SIMPLE_PUNCT_BITS,
-        SOL_LO2_TABLE, SolChunkMasks, WS_BITS,
+        AMP_BITS, ASCII_CLASS_HI, ASCII_CLASS_LO, AlignedTable64, CLS_COLON, CLS_FLOAT_ADJ,
+        CLS_FLOAT_PUNCT, CLS_IDENT, CLS_MM, CLS_WS, COLON_BITS, COMPACT_SHUFFLE_LUT, ChunkMasks,
+        DIGIT_BITS, FastScanState, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS, LO_TABLE, LO2_TABLE,
+        MAYBE_MULTI_BITS, POPCNT_LUT, SIMPLE_PUNCT_BITS, SOL_LO2_TABLE, SolChunkMasks, WS_BITS,
+        ascii_class_byte, find_escaped,
     };
     use std::arch::x86_64::{
-        __m128i, __m256i, _mm_add_epi32, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadl_epi64,
-        _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128, _mm_set_epi8, _mm_set1_epi8,
-        _mm_set1_epi32, _mm_setzero_si128, _mm_shuffle_epi8, _mm_srli_epi16, _mm_storeu_si128,
-        _mm256_and_si256, _mm256_broadcastsi128_si256, _mm256_cmpeq_epi8, _mm256_loadu_si256,
-        _mm256_movemask_epi8, _mm256_or_si256, _mm256_set1_epi8, _mm256_setzero_si256,
-        _mm256_shuffle_epi8, _mm256_srli_epi16,
+        __m128i, __m256i, __m512i, _mm_add_epi32, _mm_and_si128, _mm_clmulepi64_si128,
+        _mm_cmpeq_epi8, _mm_cvtsi128_si64, _mm_loadl_epi64, _mm_loadu_si128, _mm_movemask_epi8,
+        _mm_or_si128, _mm_set_epi8, _mm_set_epi64x, _mm_set1_epi8, _mm_set1_epi32,
+        _mm_setzero_si128, _mm_shuffle_epi8, _mm_srli_epi16, _mm_storeu_si128, _mm256_and_si256,
+        _mm256_broadcastsi128_si256, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8,
+        _mm256_or_si256, _mm256_set1_epi8, _mm256_setzero_si256, _mm256_shuffle_epi8,
+        _mm256_srli_epi16, _mm256_sub_epi8, _mm512_add_epi32, _mm512_and_si512,
+        _mm512_cmpeq_epi8_mask, _mm512_cmpgt_epi8_mask, _mm512_loadu_si512,
+        _mm512_mask_compressstoreu_epi32, _mm512_maskz_permutex2var_epi8,
+        _mm512_maskz_permutexvar_epi8, _mm512_movepi8_mask, _mm512_or_si512,
+        _mm512_permutex2var_epi8, _mm512_set_epi32, _mm512_set_epi64, _mm512_set1_epi8,
+        _mm512_set1_epi32, _mm512_setzero_si512, _mm512_sub_epi8, _mm512_test_epi8_mask,
     };
+
+    const OP_POLICY: u8 = 1 << 0;
+    const OP_EQUAL: u8 = 1 << 1;
+    const OP_ARROW: u8 = 1 << 2;
+    const OP_COLON: u8 = 1 << 3;
+    const OP_RANGE: u8 = 1 << 4;
+    const OP_SHIFT: u8 = 1 << 5;
+    const OP_AND: u8 = 1 << 6;
+    const OP_OR: u8 = 1 << 7;
+
+    const fn op_first_byte(byte: u8) -> u8 {
+        match byte {
+            b'+' | b'*' | b'/' | b'%' => OP_POLICY | OP_EQUAL,
+            b'-' => OP_POLICY | OP_EQUAL | OP_ARROW,
+            b'=' | b'!' | b'>' => OP_EQUAL,
+            b'<' => OP_EQUAL | OP_SHIFT,
+            b':' => OP_COLON,
+            b'.' => OP_RANGE,
+            b'&' => OP_AND,
+            b'|' => OP_OR,
+            _ => 0,
+        }
+    }
+
+    const fn op_second_byte(byte: u8) -> u8 {
+        match byte {
+            b'%' | b'!' => OP_POLICY,
+            b'=' => OP_EQUAL,
+            b'>' => OP_ARROW,
+            b':' => OP_COLON,
+            b'.' => OP_RANGE,
+            b'<' => OP_SHIFT,
+            b'&' => OP_AND,
+            b'|' => OP_POLICY | OP_OR,
+            _ => 0,
+        }
+    }
+
+    const fn build_op_tables(is_first: bool) -> ([u8; 64], [u8; 64]) {
+        let mut lower = [0u8; 64];
+        let mut upper = [0u8; 64];
+        let mut idx = 0usize;
+        while idx < 128 {
+            let class = if is_first {
+                op_first_byte(idx as u8)
+            } else {
+                op_second_byte(idx as u8)
+            };
+            if idx < 64 {
+                lower[idx] = class;
+            } else {
+                upper[idx - 64] = class;
+            }
+            idx += 1;
+        }
+        (lower, upper)
+    }
+
+    const fn build_shift_left_indices(shift: u8) -> [u8; 64] {
+        let mut indices = [0u8; 64];
+        let mut lane = 0usize;
+        while lane < 64 {
+            indices[lane] = lane as u8 + shift;
+            lane += 1;
+        }
+        indices
+    }
+
+    static OP_FIRST_LO: AlignedTable64 = AlignedTable64(build_op_tables(true).0);
+    static OP_FIRST_HI: AlignedTable64 = AlignedTable64(build_op_tables(true).1);
+    static OP_SECOND_LO: AlignedTable64 = AlignedTable64(build_op_tables(false).0);
+    static OP_SECOND_HI: AlignedTable64 = AlignedTable64(build_op_tables(false).1);
+    static SHIFT_LEFT_1: AlignedTable64 = AlignedTable64(build_shift_left_indices(1));
+    static SHIFT_LEFT_2: AlignedTable64 = AlignedTable64(build_shift_left_indices(2));
+
+    const fn build_ascii_class_256() -> [u8; 256] {
+        let mut table = [0u8; 256];
+        let mut idx = 0usize;
+        while idx < 256 {
+            table[idx] = ascii_class_byte(idx as u8);
+            idx += 1;
+        }
+        table
+    }
+
+    static ASCII_CLASS_256: [u8; 256] = build_ascii_class_256();
+
+    const fn build_op_second_256() -> [u8; 256] {
+        let mut table = [0u8; 256];
+        let mut idx = 0usize;
+        while idx < 256 {
+            table[idx] = op_second_byte(idx as u8);
+            idx += 1;
+        }
+        table
+    }
+
+    static OP_SECOND_256: [u8; 256] = build_op_second_256();
+
+    const fn build_op_first_256() -> [u8; 256] {
+        let mut table = [0u8; 256];
+        let mut idx = 0usize;
+        while idx < 256 {
+            table[idx] = op_first_byte(idx as u8);
+            idx += 1;
+        }
+        table
+    }
+
+    static OP_FIRST_256: [u8; 256] = build_op_first_256();
+
+    #[cold]
+    #[inline(never)]
+    fn unsupported_x86_simd(required: &str) -> ! {
+        panic!(
+            "source-lexer requires x86-64 {required} SIMD (silent scalar fallback is forbidden)"
+        );
+    }
+
+    #[inline(always)]
+    pub(super) fn resolve_simd_tier() -> super::X86SimdTier {
+        if std::is_x86_feature_detected!("avx512bw")
+            && std::is_x86_feature_detected!("avx512vl")
+            && std::is_x86_feature_detected!("avx512vbmi")
+            && std::is_x86_feature_detected!("pclmulqdq")
+            && std::is_x86_feature_detected!("bmi2")
+        {
+            super::X86SimdTier::Avx512Vbmi
+        } else if std::is_x86_feature_detected!("avx2")
+            && std::is_x86_feature_detected!("pclmulqdq")
+            && std::is_x86_feature_detected!("bmi2")
+        {
+            super::X86SimdTier::Avx2
+        } else {
+            unsupported_x86_simd("AVX2 + PCLMULQDQ + BMI2")
+        }
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn scan_run(
+        tier: super::X86SimdTier,
+        source: &str,
+        full_chunks: usize,
+        out_ptr: *mut u64,
+        state: &mut FastScanState,
+    ) -> bool {
+        match tier {
+            super::X86SimdTier::Avx512Vbmi => {
+                // SAFETY: `Avx512Vbmi` verified by `resolve_simd_tier()`.
+                unsafe { scan_run_avx512(source, full_chunks, out_ptr, state) }
+            }
+            super::X86SimdTier::Avx2 => {
+                // SAFETY: `Avx2` verified by `resolve_simd_tier()`.
+                unsafe { scan_run_avx2(source, full_chunks, out_ptr, state) }
+            }
+        }
+    }
+
+    #[target_feature(enable = "pclmulqdq")]
+    #[inline]
+    unsafe fn prefix_xor_pclmul(mask: u64) -> u64 {
+        let vector = _mm_set_epi64x(0, mask as i64);
+        let all_ones = _mm_set_epi64x(0, -1i64);
+        _mm_cvtsi128_si64(_mm_clmulepi64_si128::<0x00>(vector, all_ones)) as u64
+    }
+
+    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi")]
+    #[inline]
+    unsafe fn operator_continuations_avx512(
+        chunk_bytes: __m512i,
+        active_mask: u64,
+        bytes: &[u8],
+        chunk_end: usize,
+        op_first_lo: __m512i,
+        op_first_hi: __m512i,
+        op_second_lo: __m512i,
+        op_second_hi: __m512i,
+        shift_left_1: __m512i,
+        shift_left_2: __m512i,
+    ) -> Option<u64> {
+        unsafe {
+            let first =
+                _mm512_maskz_permutex2var_epi8(active_mask, op_first_lo, chunk_bytes, op_first_hi);
+            let second = _mm512_maskz_permutex2var_epi8(
+                active_mask,
+                op_second_lo,
+                chunk_bytes,
+                op_second_hi,
+            );
+            let lookahead_0 = if chunk_end < bytes.len() {
+                *OP_SECOND_256.get_unchecked(*bytes.as_ptr().add(chunk_end) as usize)
+            } else {
+                0
+            };
+            let lookahead_1 = if chunk_end + 1 < bytes.len() {
+                *OP_SECOND_256.get_unchecked(*bytes.as_ptr().add(chunk_end + 1) as usize)
+            } else {
+                0
+            };
+            let lookahead_vec = _mm512_set_epi64(
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                ((lookahead_1 as i64) << 8) | (lookahead_0 as i64),
+            );
+            let second_shift_1 = _mm512_permutex2var_epi8(second, shift_left_1, lookahead_vec);
+            let second_shift_2 = _mm512_permutex2var_epi8(second, shift_left_2, lookahead_vec);
+
+            let classes = _mm512_and_si512(first, second_shift_1);
+            let pair_mask = _mm512_test_epi8_mask(classes, classes);
+            let range_mask = _mm512_test_epi8_mask(classes, _mm512_set1_epi8(OP_RANGE as i8))
+                & _mm512_test_epi8_mask(second_shift_2, _mm512_set1_epi8(OP_EQUAL as i8));
+            let shift_mask = _mm512_test_epi8_mask(classes, _mm512_set1_epi8(OP_SHIFT as i8))
+                & _mm512_test_epi8_mask(second_shift_2, _mm512_set1_epi8(OP_POLICY as i8));
+            let triple_mask = range_mask | shift_mask;
+
+            if (triple_mask >> 62) != 0 {
+                return None;
+            }
+            let continuations = (pair_mask << 1) | (triple_mask << 2);
+            if (pair_mask & continuations) != 0 {
+                return None;
+            }
+            Some(continuations)
+        }
+    }
+
+    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi")]
+    #[inline]
+    unsafe fn has_short_radix_prefix_avx512(
+        chunk_bytes: __m512i,
+        bytes: &[u8],
+        chunk_start: usize,
+        starts_mask: u64,
+    ) -> bool {
+        unsafe {
+            let zero_char_mask = _mm512_cmpeq_epi8_mask(chunk_bytes, _mm512_set1_epi8(b'0' as i8));
+            let candidate_zeros = starts_mask & zero_char_mask;
+            if candidate_zeros == 0 {
+                return false;
+            }
+            if chunk_start + 65 <= bytes.len() {
+                let next_bytes = _mm512_loadu_si512(bytes.as_ptr().add(chunk_start + 1).cast());
+                let lower_next = _mm512_or_si512(next_bytes, _mm512_set1_epi8(0x20));
+                let radix_next = _mm512_cmpeq_epi8_mask(lower_next, _mm512_set1_epi8(b'b' as i8))
+                    | _mm512_cmpeq_epi8_mask(lower_next, _mm512_set1_epi8(b'o' as i8));
+                (candidate_zeros & radix_next) != 0
+            } else {
+                true
+            }
+        }
+    }
+
+    /// Cold exact float-boundary check (per `literals/numbers.rs`):
+    /// Returns `true` only if this 64-byte chunk genuinely has a float/exponent boundary
+    /// (`.5`, `1.`, `1.5`, `...`, or `e+`/`e-`) that needs the scalar bridge; returns `false`
+    /// for false positives like `0..64`, `v0.field`, `i+1`, `n-1`, `-1u64`.
+    #[cold]
+    #[inline(never)]
+    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi")]
+    unsafe fn has_real_float_boundary_avx512(
+        chunk_bytes: __m512i,
+        byte_classes: __m512i,
+        bytes_ptr: *const u8,
+        source_len: usize,
+        chunk_start: usize,
+        float_adj_mask: u64,
+        float_punct_mask: u64,
+        previous_byte_class: u8,
+    ) -> bool {
+        unsafe {
+            let zero = _mm512_setzero_si512();
+            let prev_float_adj = ((previous_byte_class & CLS_FLOAT_ADJ) >> 4) as u64;
+            let prev_float_punct = ((previous_byte_class & CLS_FLOAT_PUNCT) >> 6) as u64;
+            let dot_mask = _mm512_cmpeq_epi8_mask(chunk_bytes, _mm512_set1_epi8(b'.' as i8));
+            let prev_dot = u64::from(
+                prev_float_punct != 0 && chunk_start > 0 && *bytes_ptr.add(chunk_start - 1) == b'.',
+            );
+            if (dot_mask | prev_dot) != 0 {
+                let digit_mask = float_adj_mask
+                    & !_mm512_cmpeq_epi8_mask(chunk_bytes, _mm512_set1_epi8(b'_' as i8));
+                if (prev_dot & (digit_mask & 1)) != 0 {
+                    return true;
+                }
+                if dot_mask != 0 {
+                    let next_byte = if chunk_start + 64 < source_len {
+                        *bytes_ptr.add(chunk_start + 64)
+                    } else {
+                        0
+                    };
+                    let next_is_digit = u64::from(next_byte.is_ascii_digit()) << 63;
+                    let next_is_dot = u64::from(next_byte == b'.') << 63;
+                    let next_is_ident_start =
+                        u64::from(next_byte.is_ascii_alphabetic() || next_byte == b'_') << 63;
+                    let ident_mask =
+                        _mm512_test_epi8_mask(byte_classes, _mm512_set1_epi8(CLS_IDENT as i8));
+                    let ident_start_mask = ident_mask & !digit_mask;
+
+                    let adjacent_dots = dot_mask & ((dot_mask << 1) | prev_dot);
+                    let triple_dots = adjacent_dots & ((dot_mask << 2) | (prev_dot << 1));
+                    if triple_dots != 0 {
+                        return true;
+                    }
+                    let leading_dot_float =
+                        (dot_mask & !adjacent_dots) & ((digit_mask >> 1) | next_is_digit);
+                    let after_dot_non_float = (dot_mask >> 1)
+                        | next_is_dot
+                        | (ident_start_mask >> 1)
+                        | next_is_ident_start;
+                    let trailing_dot_float =
+                        dot_mask & ((float_adj_mask << 1) | prev_float_adj) & !after_dot_non_float;
+                    if (leading_dot_float | trailing_dot_float) != 0 {
+                        return true;
+                    }
+                }
+            }
+            if float_punct_mask != 0 && (float_adj_mask | prev_float_adj) != 0 {
+                let sign_mask = _mm512_cmpeq_epi8_mask(
+                    _mm512_and_si512(
+                        _mm512_sub_epi8(chunk_bytes, _mm512_set1_epi8(b'+' as i8)),
+                        _mm512_set1_epi8(0xFDu8 as i8),
+                    ),
+                    zero,
+                );
+                if sign_mask != 0 {
+                    let exp_mask = _mm512_cmpeq_epi8_mask(
+                        _mm512_or_si512(chunk_bytes, _mm512_set1_epi8(0x20)),
+                        _mm512_set1_epi8(b'e' as i8),
+                    );
+                    let prev_exp = u64::from(
+                        chunk_start > 0 && (*bytes_ptr.add(chunk_start - 1) | 0x20) == b'e',
+                    );
+                    if (sign_mask & ((exp_mask << 1) | prev_exp)) != 0 {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+    }
+
+    /// Zen 4 / Ice Lake+ AVX-512 VBMI single-register 64-byte Stage-1 scanner.
+    /// Runs clean chunks in a razor-lean inner loop and handles `//` comments and `"..."` strings
+    /// in a sibling loop inside the same `#[target_feature]` frame so clean <-> special transitions
+    /// pay zero Windows x64 `xmm6..xmm15` ABI save/restore, zero `vzeroupper`, and zero feature
+    /// re-checks.
+    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi,pclmulqdq,bmi2")]
+    unsafe fn scan_run_avx512(
+        source: &str,
+        full_chunks: usize,
+        out_ptr: *mut u64,
+        state: &mut FastScanState,
+    ) -> bool {
+        unsafe {
+            let bytes = source.as_bytes();
+            let bytes_ptr = bytes.as_ptr();
+            let source_len = bytes.len();
+
+            let table_lo = _mm512_loadu_si512(ASCII_CLASS_LO.0.as_ptr().cast());
+            let table_hi = _mm512_loadu_si512(ASCII_CLASS_HI.0.as_ptr().cast());
+            let op_first_lo = _mm512_loadu_si512(OP_FIRST_LO.0.as_ptr().cast());
+            let op_first_hi = _mm512_loadu_si512(OP_FIRST_HI.0.as_ptr().cast());
+            let op_second_lo = _mm512_loadu_si512(OP_SECOND_LO.0.as_ptr().cast());
+            let op_second_hi = _mm512_loadu_si512(OP_SECOND_HI.0.as_ptr().cast());
+            let shift_left_1 = _mm512_loadu_si512(SHIFT_LEFT_1.0.as_ptr().cast());
+            let shift_left_2 = _mm512_loadu_si512(SHIFT_LEFT_2.0.as_ptr().cast());
+
+            let zero = _mm512_setzero_si512();
+            let ws_vec = _mm512_set1_epi8(CLS_WS as i8);
+            let ident_vec = _mm512_set1_epi8(CLS_IDENT as i8);
+            let op_triple_vec = _mm512_set1_epi8((OP_RANGE | OP_SHIFT) as i8);
+            let float_adj_vec = _mm512_set1_epi8(CLS_FLOAT_ADJ as i8);
+            let float_punct_vec = _mm512_set1_epi8(CLS_FLOAT_PUNCT as i8);
+            let zero_char_vec = _mm512_set1_epi8(b'0' as i8);
+            let case_bit_vec = _mm512_set1_epi8(0x20);
+            let b_char_vec = _mm512_set1_epi8(b'b' as i8);
+            let o_char_vec = _mm512_set1_epi8(b'o' as i8);
+
+            let mut chunk_idx = state.chunk_idx;
+            let mut token_count = state.token_count;
+            let mut previous_byte_class = state.previous_byte_class;
+            let mut prev_in_string = state.prev_in_string;
+            let mut prev_escaped = state.prev_escaped;
+            let mut open_string_start = state.open_string_start;
+            let mut prev_in_line_comment = state.prev_in_line_comment;
+            let mut prev_slash = state.prev_slash;
+
+            'outer: while chunk_idx < full_chunks {
+                if (prev_in_string | prev_in_line_comment | prev_slash) == 0 {
+                    while chunk_idx < full_chunks {
+                        let chunk_start = chunk_idx * 64;
+                        let ptr = bytes_ptr.add(chunk_start);
+                        let chunk_bytes = _mm512_loadu_si512(ptr.cast());
+
+                        let non_ascii_mask = _mm512_movepi8_mask(chunk_bytes);
+                        let byte_classes = _mm512_maskz_permutex2var_epi8(
+                            !non_ascii_mask,
+                            table_lo,
+                            chunk_bytes,
+                            table_hi,
+                        );
+
+                        // Signed `> 0` iff every byte is normal valid ASCII (no `"`, `/`, `#`, control, non-ASCII).
+                        if _mm512_cmpgt_epi8_mask(byte_classes, zero) != u64::MAX {
+                            break;
+                        }
+
+                        // Handle cross-chunk 2-byte operator boundary (`::`, `->`, `==`, `<=`,
+                        // `&&`, `||`, etc.) in-register; bail only on 3-byte candidates (`..=`, `<<%`).
+                        let mut boundary_op_cont = 0u64;
+                        if (previous_byte_class & (CLS_MM | CLS_COLON)) != 0 {
+                            let first_byte = *ptr;
+                            let first_cls = *ASCII_CLASS_256.get_unchecked(first_byte as usize);
+                            if (first_cls & (CLS_MM | CLS_COLON)) != 0 {
+                                let prev_byte = *bytes_ptr.add(chunk_start - 1);
+                                let matched = *OP_FIRST_256.get_unchecked(prev_byte as usize)
+                                    & *OP_SECOND_256.get_unchecked(first_byte as usize);
+                                if matched != 0 {
+                                    if (matched & (OP_RANGE | OP_SHIFT)) != 0 {
+                                        break 'outer;
+                                    }
+                                    boundary_op_cont = 1u64;
+                                }
+                            }
+                        }
+
+                        let ws_mask = _mm512_test_epi8_mask(byte_classes, ws_vec);
+                        let ident_mask = _mm512_test_epi8_mask(byte_classes, ident_vec);
+                        let float_adj_mask = _mm512_test_epi8_mask(byte_classes, float_adj_vec);
+                        let float_punct_mask = _mm512_test_epi8_mask(byte_classes, float_punct_vec);
+
+                        let prev_ident = ((previous_byte_class & CLS_IDENT) >> 1) as u64;
+                        let prev_float_adj = ((previous_byte_class & CLS_FLOAT_ADJ) >> 4) as u64;
+                        let prev_float_punct =
+                            ((previous_byte_class & CLS_FLOAT_PUNCT) >> 6) as u64;
+                        // 0-zmm exact pre-filter covering `.5`, `1.`, `1_.5`, `1e+`, `1E-5` and
+                        // every 64-byte chunk boundary split (`...1|e+`, `...1e|+`, `...1|.5`, `...|.5`).
+                        let float_cand = (float_punct_mask
+                            & ((float_adj_mask << 1) | prev_float_adj))
+                            | (float_adj_mask & ((float_punct_mask << 1) | prev_float_punct))
+                            | (float_punct_mask
+                                & (ident_mask << 1)
+                                & ((float_adj_mask << 2) | (prev_float_adj << 1)))
+                            | (float_punct_mask & prev_ident);
+                        if float_cand != 0
+                            && has_real_float_boundary_avx512(
+                                chunk_bytes,
+                                byte_classes,
+                                bytes_ptr,
+                                source_len,
+                                chunk_start,
+                                float_adj_mask,
+                                float_punct_mask,
+                                previous_byte_class,
+                            )
+                        {
+                            break 'outer;
+                        }
+
+                        // Branchless 2-byte operator resolution for ALL multi-byte operators
+                        // (`::`, `->`, `==`, `!=`, `<=`, `>=`, `&&`, `||`, `+=`, `+%`, etc.)
+                        // in 5 AVX-512 instructions — eliminates the ~36% unpredictable branch!
+                        let op_active = !boundary_op_cont;
+                        let op_first = _mm512_maskz_permutex2var_epi8(
+                            op_active,
+                            op_first_lo,
+                            chunk_bytes,
+                            op_first_hi,
+                        );
+                        let op_second = _mm512_maskz_permutex2var_epi8(
+                            op_active,
+                            op_second_lo,
+                            chunk_bytes,
+                            op_second_hi,
+                        );
+                        let op_second_s1 = _mm512_maskz_permutexvar_epi8(
+                            0x7FFF_FFFF_FFFF_FFFFu64,
+                            shift_left_1,
+                            op_second,
+                        );
+                        let op_classes = _mm512_and_si512(op_first, op_second_s1);
+                        let pair_mask = _mm512_test_epi8_mask(op_classes, op_classes);
+                        let triple_candidates = _mm512_test_epi8_mask(op_classes, op_triple_vec);
+
+                        let op_continuations = if (triple_candidates
+                            | (pair_mask & (pair_mask << 1)))
+                            == 0
+                        {
+                            (pair_mask << 1) | boundary_op_cont
+                        } else {
+                            let op_second_s2 = if (triple_candidates >> 62) == 0 {
+                                _mm512_maskz_permutexvar_epi8(
+                                    0x3FFF_FFFF_FFFF_FFFFu64,
+                                    shift_left_2,
+                                    op_second,
+                                )
+                            } else {
+                                let lookahead_0 = if chunk_start + 64 < source_len {
+                                    *OP_SECOND_256
+                                        .get_unchecked(*bytes_ptr.add(chunk_start + 64) as usize)
+                                } else {
+                                    0
+                                };
+                                let lookahead_1 = if chunk_start + 65 < source_len {
+                                    *OP_SECOND_256
+                                        .get_unchecked(*bytes_ptr.add(chunk_start + 65) as usize)
+                                } else {
+                                    0
+                                };
+                                let lookahead_vec = _mm512_set_epi64(
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    ((lookahead_1 as i64) << 8) | (lookahead_0 as i64),
+                                );
+                                _mm512_permutex2var_epi8(op_second, shift_left_2, lookahead_vec)
+                            };
+                            let range_mask =
+                                _mm512_test_epi8_mask(op_classes, _mm512_set1_epi8(OP_RANGE as i8))
+                                    & _mm512_test_epi8_mask(
+                                        op_second_s2,
+                                        _mm512_set1_epi8(OP_EQUAL as i8),
+                                    );
+                            let shift_mask =
+                                _mm512_test_epi8_mask(op_classes, _mm512_set1_epi8(OP_SHIFT as i8))
+                                    & _mm512_test_epi8_mask(
+                                        op_second_s2,
+                                        _mm512_set1_epi8(OP_POLICY as i8),
+                                    );
+                            let triple_mask = range_mask | shift_mask;
+                            let continuations = (pair_mask << 1) | (triple_mask << 2);
+                            if (triple_mask >> 62) != 0 || (pair_mask & continuations) != 0 {
+                                break 'outer;
+                            }
+                            continuations | boundary_op_cont
+                        };
+
+                        let prev_ws = (previous_byte_class & CLS_WS) as u64;
+                        let same_run = (ws_mask & ((ws_mask << 1) | prev_ws))
+                            | (ident_mask & ((ident_mask << 1) | prev_ident));
+                        let starts_mask = !(same_run | op_continuations);
+
+                        // Branchless filter for binary/octal radix prefixes (`0b`/`0B`/`0o`/`0O`):
+                        // ignores `0u64`/`0u8`/`0` without branching (<0.1% taken!).
+                        let zero_starts =
+                            starts_mask & _mm512_cmpeq_epi8_mask(chunk_bytes, zero_char_vec);
+                        let lower_bytes = _mm512_or_si512(chunk_bytes, case_bit_vec);
+                        let bo_mask = _mm512_cmpeq_epi8_mask(lower_bytes, b_char_vec)
+                            | _mm512_cmpeq_epi8_mask(lower_bytes, o_char_vec);
+                        if (zero_starts & ((bo_mask >> 1) | (1u64 << 63))) != 0
+                            && has_short_radix_prefix_avx512(
+                                chunk_bytes,
+                                bytes,
+                                chunk_start,
+                                zero_starts,
+                            )
+                            && crate::bitmask_index::has_split_radix_in_chunk(
+                                source,
+                                chunk_start,
+                                starts_mask,
+                            )
+                        {
+                            return true;
+                        }
+
+                        *out_ptr.add(chunk_idx) = starts_mask;
+                        token_count += starts_mask.count_ones() as usize;
+                        let last_class = *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
+                        previous_byte_class = if (starts_mask as i64) < 0 {
+                            last_class
+                        } else {
+                            last_class & (CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ)
+                        };
+                        chunk_idx += 1;
+                    }
+                    if chunk_idx >= full_chunks {
+                        break 'outer;
+                    }
+                }
+
+                // Special loop: handles `//` line comments and `"..."` strings with hardware
+                // `pclmulqdq` in the exact same AVX-512 frame; jumps directly back to the clean
+                // inner loop via `continue 'outer` on the next clean chunk.
+                while chunk_idx < full_chunks {
+                    let chunk_start = chunk_idx * 64;
+                    let ptr = bytes_ptr.add(chunk_start);
+                    let chunk_bytes = _mm512_loadu_si512(ptr.cast());
+                    let nl_mask =
+                        _mm512_cmpeq_epi8_mask(chunk_bytes, _mm512_set1_epi8(b'\n' as i8));
+
+                    if prev_in_line_comment != 0 && nl_mask == 0 {
+                        *out_ptr.add(chunk_idx) = 0;
+                        previous_byte_class = 0;
+                        chunk_idx += 1;
+                        continue;
+                    }
+
+                    let non_ascii_mask = _mm512_movepi8_mask(chunk_bytes);
+                    let byte_classes = _mm512_maskz_permutex2var_epi8(
+                        !non_ascii_mask,
+                        table_lo,
+                        chunk_bytes,
+                        table_hi,
+                    );
+
+                    if _mm512_cmpgt_epi8_mask(byte_classes, zero) == u64::MAX
+                        && (prev_in_string | prev_in_line_comment | prev_slash) == 0
+                    {
+                        continue 'outer;
+                    }
+
+                    if _mm512_cmpeq_epi8_mask(chunk_bytes, _mm512_set1_epi8(b'#' as i8)) != 0 {
+                        break 'outer;
+                    }
+
+                    let quote_mask =
+                        _mm512_cmpeq_epi8_mask(chunk_bytes, _mm512_set1_epi8(b'"' as i8));
+                    let slash_mask =
+                        _mm512_cmpeq_epi8_mask(chunk_bytes, _mm512_set1_epi8(b'/' as i8));
+
+                    // Sub-path A: Pure `"..."` string chunk via hardware `pclmulqdq`.
+                    if slash_mask == 0 && (prev_in_line_comment | prev_slash) == 0 {
+                        let bs_mask =
+                            _mm512_cmpeq_epi8_mask(chunk_bytes, _mm512_set1_epi8(b'\\' as i8));
+                        let mut next_prev_escaped = prev_escaped;
+                        let escaped = if (bs_mask | prev_escaped) != 0 {
+                            find_escaped(bs_mask, &mut next_prev_escaped)
+                        } else {
+                            0
+                        };
+                        let unescaped_quotes = quote_mask & !escaped;
+                        let in_string = prefix_xor_pclmul(unescaped_quotes) ^ prev_in_string;
+                        let string_interior = in_string | unescaped_quotes;
+                        let string_starts = unescaped_quotes & in_string;
+
+                        if ((bs_mask & in_string) != 0)
+                            || prev_escaped != 0
+                            || ((bs_mask & !in_string & (quote_mask >> 1)) != 0)
+                        {
+                            break 'outer;
+                        }
+
+                        let nl_cr_mask = nl_mask
+                            | _mm512_cmpeq_epi8_mask(chunk_bytes, _mm512_set1_epi8(b'\r' as i8));
+                        if (in_string & nl_cr_mask) != 0 {
+                            break 'outer;
+                        }
+
+                        let invalid_mask = _mm512_cmpeq_epi8_mask(byte_classes, zero);
+                        if (invalid_mask & !string_interior) != 0 {
+                            break 'outer;
+                        }
+
+                        let active = !string_interior;
+                        if active == 0 {
+                            if (in_string as i64) < 0 && string_starts != 0 {
+                                open_string_start =
+                                    chunk_start + (63 - string_starts.leading_zeros() as usize);
+                            }
+                            prev_in_string = ((in_string as i64) >> 63) as u64;
+                            prev_escaped = next_prev_escaped;
+                            previous_byte_class = 0;
+                            *out_ptr.add(chunk_idx) = string_starts;
+                            token_count += string_starts.count_ones() as usize;
+                            chunk_idx += 1;
+                            continue;
+                        }
+
+                        let ws_raw = _mm512_test_epi8_mask(byte_classes, ws_vec);
+                        let id_raw = _mm512_test_epi8_mask(byte_classes, ident_vec);
+                        let prev_id_raw = ((previous_byte_class & CLS_IDENT) >> 1) as u64;
+                        if (string_starts & (((id_raw & active) << 1) | prev_id_raw)) != 0 {
+                            break 'outer;
+                        }
+                        let ws = ws_raw & active;
+                        let id = id_raw & active;
+                        if (active & 1) != 0 {
+                            let first_cls = *ASCII_CLASS_256.get_unchecked(*ptr as usize);
+                            if ((previous_byte_class & CLS_MM) != 0
+                                && (first_cls & (CLS_MM | CLS_IDENT)) != 0)
+                                || (previous_byte_class & first_cls & CLS_COLON) != 0
+                                || ((previous_byte_class & CLS_IDENT) != 0
+                                    && (first_cls & CLS_FLOAT_PUNCT) != 0)
+                            {
+                                break 'outer;
+                            }
+                        }
+                        let prev_ws = (previous_byte_class & CLS_WS) as u64;
+                        let ws_starts = ws & !((ws << 1) | prev_ws);
+                        let id_starts = id & !((id << 1) | prev_id_raw);
+
+                        let Some(continuations) = operator_continuations_avx512(
+                            chunk_bytes,
+                            active,
+                            bytes,
+                            chunk_start + 64,
+                            op_first_lo,
+                            op_first_hi,
+                            op_second_lo,
+                            op_second_hi,
+                            shift_left_1,
+                            shift_left_2,
+                        ) else {
+                            break 'outer;
+                        };
+                        let starts =
+                            ((ws_starts | id_starts | !(ws | id)) & active & !continuations)
+                                | string_starts;
+
+                        let float_adj_mask =
+                            _mm512_test_epi8_mask(byte_classes, float_adj_vec) & active;
+                        let float_punct_mask =
+                            _mm512_test_epi8_mask(byte_classes, float_punct_vec) & active;
+                        let prev_float_adj = ((previous_byte_class & CLS_FLOAT_ADJ) >> 4) as u64;
+                        let prev_float_punct =
+                            ((previous_byte_class & CLS_FLOAT_PUNCT) >> 6) as u64;
+                        let prev_ident_active =
+                            (((previous_byte_class & CLS_IDENT) >> 1) as u64) & active;
+                        let float_cand = (float_punct_mask
+                            & ((float_adj_mask << 1) | prev_float_adj))
+                            | (float_adj_mask & ((float_punct_mask << 1) | prev_float_punct))
+                            | (float_punct_mask
+                                & (id << 1)
+                                & ((float_adj_mask << 2) | (prev_float_adj << 1)))
+                            | (float_punct_mask & prev_ident_active);
+                        if float_cand != 0
+                            && has_real_float_boundary_avx512(
+                                chunk_bytes,
+                                byte_classes,
+                                bytes_ptr,
+                                source_len,
+                                chunk_start,
+                                float_adj_mask,
+                                float_punct_mask,
+                                previous_byte_class,
+                            )
+                        {
+                            break 'outer;
+                        }
+
+                        if (in_string as i64) < 0 && string_starts != 0 {
+                            open_string_start =
+                                chunk_start + (63 - string_starts.leading_zeros() as usize);
+                        }
+                        prev_in_string = ((in_string as i64) >> 63) as u64;
+                        prev_escaped = next_prev_escaped;
+                        let last_class = *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
+                        previous_byte_class = if (active as i64) >= 0 {
+                            0
+                        } else if (starts as i64) < 0 {
+                            last_class
+                        } else {
+                            last_class & (CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ)
+                        };
+
+                        let zero_starts =
+                            starts & active & _mm512_cmpeq_epi8_mask(chunk_bytes, zero_char_vec);
+                        if zero_starts != 0
+                            && has_short_radix_prefix_avx512(
+                                chunk_bytes,
+                                bytes,
+                                chunk_start,
+                                zero_starts,
+                            )
+                            && crate::bitmask_index::has_split_radix_in_chunk(
+                                source,
+                                chunk_start,
+                                starts,
+                            )
+                        {
+                            return true;
+                        }
+
+                        *out_ptr.add(chunk_idx) = starts;
+                        token_count += starts.count_ones() as usize;
+                        chunk_idx += 1;
+                        continue;
+                    }
+
+                    // Sub-path B: Pure `// ... \n` line-comment / `/` chunk (no `"` and not in a string).
+                    if quote_mask == 0 && prev_in_string == 0 {
+                        let mut in_lc = prev_in_line_comment;
+                        let mut in_comment = 0u64;
+                        let mut comment_starts = 0u64;
+                        let mut next_prev_slash = 0u64;
+                        let mut bail = false;
+
+                        if prev_slash != 0 {
+                            if (slash_mask & 1) != 0 {
+                                in_lc = u64::MAX;
+                            } else if matches!(*ptr, b'*' | b'%' | b'|' | b'!' | b'=') {
+                                bail = true;
+                            }
+                        }
+
+                        if !bail {
+                            if in_lc != 0 {
+                                if nl_mask == 0 {
+                                    in_comment = u64::MAX;
+                                } else {
+                                    in_comment = nl_mask.isolate_lowest_one().wrapping_sub(1);
+                                    in_lc = 0;
+                                }
+                            }
+
+                            let mut rem_slash = slash_mask & !in_comment;
+                            while rem_slash != 0 {
+                                let slash_offset = rem_slash.trailing_zeros() as usize;
+                                if slash_offset < 63
+                                    && ((slash_mask >> (slash_offset + 1)) & 1) != 0
+                                {
+                                    comment_starts |= 1u64 << slash_offset;
+                                    let after_nl = nl_mask & (u64::MAX << (slash_offset + 1));
+                                    if after_nl == 0 {
+                                        in_comment |= u64::MAX << slash_offset;
+                                        in_lc = u64::MAX;
+                                        break;
+                                    } else {
+                                        let end = after_nl.trailing_zeros() as usize;
+                                        in_comment |=
+                                            ((1u64 << end) - 1) & (u64::MAX << slash_offset);
+                                        rem_slash &= u64::MAX << end;
+                                    }
+                                } else if slash_offset == 63 {
+                                    comment_starts |= 1u64 << 63;
+                                    in_comment |= 1u64 << 63;
+                                    next_prev_slash = 1;
+                                    break;
+                                } else {
+                                    let next_byte = *ptr.add(slash_offset + 1);
+                                    if next_byte == b'*' {
+                                        bail = true;
+                                        break;
+                                    }
+                                    rem_slash &= rem_slash - 1;
+                                }
+                            }
+                        }
+
+                        if bail {
+                            break 'outer;
+                        }
+
+                        let invalid_mask = _mm512_cmpeq_epi8_mask(byte_classes, zero);
+                        if (invalid_mask & !in_comment) != 0 {
+                            break 'outer;
+                        }
+
+                        let active = !in_comment;
+                        if active == 0 {
+                            prev_in_line_comment = in_lc;
+                            prev_slash = next_prev_slash;
+                            previous_byte_class = 0;
+                            *out_ptr.add(chunk_idx) = comment_starts;
+                            token_count += comment_starts.count_ones() as usize;
+                            chunk_idx += 1;
+                            continue;
+                        }
+
+                        let ws = _mm512_test_epi8_mask(byte_classes, ws_vec) & active;
+                        // Fast path for full-line comments (`    // ...\n`): active bytes are only
+                        // leading/trailing whitespace — skip operator, float, and radix checks!
+                        if ws == active {
+                            let prev_ws = (previous_byte_class & CLS_WS) as u64;
+                            let starts = (ws & !((ws << 1) | prev_ws)) | comment_starts;
+                            prev_in_line_comment = in_lc;
+                            prev_slash = next_prev_slash;
+                            previous_byte_class = if (active as i64) < 0 { CLS_WS } else { 0 };
+                            *out_ptr.add(chunk_idx) = starts;
+                            token_count += starts.count_ones() as usize;
+                            chunk_idx += 1;
+                            continue;
+                        }
+
+                        let id = _mm512_test_epi8_mask(byte_classes, ident_vec) & active;
+                        if (active & 1) != 0 {
+                            let first_cls = *ASCII_CLASS_256.get_unchecked(*ptr as usize);
+                            if ((previous_byte_class & CLS_MM) != 0
+                                && (first_cls & (CLS_MM | CLS_IDENT)) != 0)
+                                || (previous_byte_class & first_cls & CLS_COLON) != 0
+                                || ((previous_byte_class & CLS_IDENT) != 0
+                                    && (first_cls & CLS_FLOAT_PUNCT) != 0)
+                            {
+                                break 'outer;
+                            }
+                        }
+                        let prev_ws = (previous_byte_class & CLS_WS) as u64;
+                        let prev_id = ((previous_byte_class & CLS_IDENT) >> 1) as u64;
+                        let ws_starts = ws & !((ws << 1) | prev_ws);
+                        let id_starts = id & !((id << 1) | prev_id);
+
+                        let Some(continuations) = operator_continuations_avx512(
+                            chunk_bytes,
+                            active,
+                            bytes,
+                            chunk_start + 64,
+                            op_first_lo,
+                            op_first_hi,
+                            op_second_lo,
+                            op_second_hi,
+                            shift_left_1,
+                            shift_left_2,
+                        ) else {
+                            break 'outer;
+                        };
+                        let starts =
+                            ((ws_starts | id_starts | !(ws | id)) & active & !continuations)
+                                | comment_starts;
+
+                        let float_adj_mask =
+                            _mm512_test_epi8_mask(byte_classes, float_adj_vec) & active;
+                        let float_punct_mask =
+                            _mm512_test_epi8_mask(byte_classes, float_punct_vec) & active;
+                        let prev_float_adj = ((previous_byte_class & CLS_FLOAT_ADJ) >> 4) as u64;
+                        let prev_float_punct =
+                            ((previous_byte_class & CLS_FLOAT_PUNCT) >> 6) as u64;
+                        let prev_ident_active =
+                            (((previous_byte_class & CLS_IDENT) >> 1) as u64) & active;
+                        let float_cand = (float_punct_mask
+                            & ((float_adj_mask << 1) | prev_float_adj))
+                            | (float_adj_mask & ((float_punct_mask << 1) | prev_float_punct))
+                            | (float_punct_mask
+                                & (id << 1)
+                                & ((float_adj_mask << 2) | (prev_float_adj << 1)))
+                            | (float_punct_mask & prev_ident_active);
+                        if float_cand != 0
+                            && has_real_float_boundary_avx512(
+                                chunk_bytes,
+                                byte_classes,
+                                bytes_ptr,
+                                source_len,
+                                chunk_start,
+                                float_adj_mask,
+                                float_punct_mask,
+                                previous_byte_class,
+                            )
+                        {
+                            break 'outer;
+                        }
+
+                        prev_in_line_comment = in_lc;
+                        prev_slash = next_prev_slash;
+                        let last_class = *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
+                        previous_byte_class = if (active as i64) >= 0 {
+                            0
+                        } else if (starts as i64) < 0 {
+                            last_class
+                        } else {
+                            last_class & (CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ)
+                        };
+
+                        let zero_starts =
+                            starts & active & _mm512_cmpeq_epi8_mask(chunk_bytes, zero_char_vec);
+                        if zero_starts != 0
+                            && has_short_radix_prefix_avx512(
+                                chunk_bytes,
+                                bytes,
+                                chunk_start,
+                                zero_starts,
+                            )
+                            && crate::bitmask_index::has_split_radix_in_chunk(
+                                source,
+                                chunk_start,
+                                starts,
+                            )
+                        {
+                            return true;
+                        }
+
+                        *out_ptr.add(chunk_idx) = starts;
+                        token_count += starts.count_ones() as usize;
+                        chunk_idx += 1;
+                        continue;
+                    }
+
+                    break 'outer;
+                }
+            }
+
+            state.chunk_idx = chunk_idx;
+            state.token_count = token_count;
+            state.previous_byte_class = previous_byte_class;
+            state.prev_byte = if chunk_idx > 0 {
+                *bytes_ptr.add(chunk_idx * 64 - 1)
+            } else {
+                0
+            };
+            state.prev_in_string = prev_in_string;
+            state.prev_escaped = prev_escaped;
+            state.open_string_start = open_string_start;
+            state.prev_in_line_comment = prev_in_line_comment;
+            state.prev_slash = prev_slash;
+            false
+        }
+    }
+
+    #[target_feature(enable = "avx2,pclmulqdq,bmi2")]
+    unsafe fn scan_run_avx2(
+        source: &str,
+        full_chunks: usize,
+        out_ptr: *mut u64,
+        state: &mut FastScanState,
+    ) -> bool {
+        unsafe {
+            loop {
+                if (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0 {
+                    if scan_fast_run_avx2(source, full_chunks, out_ptr, state) {
+                        return true;
+                    }
+                    if state.chunk_idx >= full_chunks {
+                        return false;
+                    }
+                }
+                let before_special = state.chunk_idx;
+                if scan_special_run_avx2(source, full_chunks, out_ptr, state) {
+                    return true;
+                }
+                if state.chunk_idx >= full_chunks {
+                    return false;
+                }
+                if state.chunk_idx > before_special
+                    && (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0
+                {
+                    continue;
+                }
+                return false;
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn operator_continuations_scalar_sparse(
+        ptr: *const u8,
+        active_mask: u64,
+        candidate_mask: u64,
+        bytes: &[u8],
+        chunk_start: usize,
+    ) -> Option<u64> {
+        unsafe {
+            let mut rem = candidate_mask & active_mask;
+            let mut pair_mask = 0u64;
+            let mut triple_mask = 0u64;
+            while rem != 0 {
+                let offset = rem.trailing_zeros() as usize;
+                rem &= rem - 1;
+                let first_cls = *OP_FIRST_256.get_unchecked(*ptr.add(offset) as usize);
+                if first_cls == 0 {
+                    continue;
+                }
+                let second_cls = if offset < 63 {
+                    if ((active_mask >> (offset + 1)) & 1) == 0 {
+                        0
+                    } else {
+                        *OP_SECOND_256.get_unchecked(*ptr.add(offset + 1) as usize)
+                    }
+                } else if chunk_start + 64 < bytes.len() {
+                    *OP_SECOND_256.get_unchecked(*bytes.as_ptr().add(chunk_start + 64) as usize)
+                } else {
+                    0
+                };
+                let matched = first_cls & second_cls;
+                if matched != 0 {
+                    pair_mask |= 1u64 << offset;
+                    if (matched & (OP_RANGE | OP_SHIFT)) != 0 {
+                        let third_cls = if offset < 62 {
+                            if ((active_mask >> (offset + 2)) & 1) == 0 {
+                                0
+                            } else {
+                                *OP_SECOND_256.get_unchecked(*ptr.add(offset + 2) as usize)
+                            }
+                        } else if chunk_start + offset + 2 < bytes.len() {
+                            *OP_SECOND_256.get_unchecked(
+                                *bytes.as_ptr().add(chunk_start + offset + 2) as usize,
+                            )
+                        } else {
+                            0
+                        };
+                        if ((matched & OP_RANGE) != 0 && (third_cls & OP_EQUAL) != 0)
+                            || ((matched & OP_SHIFT) != 0 && (third_cls & OP_POLICY) != 0)
+                        {
+                            triple_mask |= 1u64 << offset;
+                        }
+                    }
+                }
+            }
+            if (triple_mask >> 62) != 0 {
+                return None;
+            }
+            let continuations = (pair_mask << 1) | (triple_mask << 2);
+            if (pair_mask & continuations) != 0 {
+                return None;
+            }
+            Some(continuations)
+        }
+    }
+
+    /// Hoisted-register AVX2 + `pclmulqdq` Stage-1 clean-chunk scanner for non-AVX-512 x86-64 CPUs.
+    #[target_feature(enable = "avx2,pclmulqdq,bmi2")]
+    unsafe fn scan_fast_run_avx2(
+        source: &str,
+        full_chunks: usize,
+        out_ptr: *mut u64,
+        state: &mut FastScanState,
+    ) -> bool {
+        unsafe {
+            let bytes = source.as_bytes();
+            let bytes_ptr = bytes.as_ptr();
+
+            let lo_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(LO_TABLE.as_ptr().cast::<__m128i>()));
+            let hi_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(HI_TABLE.as_ptr().cast::<__m128i>()));
+            let lo2_tbl = _mm256_broadcastsi128_si256(_mm_loadu_si128(
+                SOL_LO2_TABLE.as_ptr().cast::<__m128i>(),
+            ));
+            let hi2_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(HI2_TABLE.as_ptr().cast::<__m128i>()));
+            let nibble_mask = _mm256_set1_epi8(0x0F);
+            let ws_bits = _mm256_set1_epi8(WS_BITS as i8);
+            let id_bits = _mm256_set1_epi8(IDENT_CONT_BITS as i8);
+            let dig_bits = _mm256_set1_epi8(DIGIT_BITS as i8);
+            let mm_bits = _mm256_set1_epi8(MAYBE_MULTI_BITS as i8);
+            let col_bits = _mm256_set1_epi8(COLON_BITS as i8);
+            let zero = _mm256_setzero_si256();
+            let v_dot = _mm256_set1_epi8(b'.' as i8);
+            let v_plus = _mm256_set1_epi8(b'+' as i8);
+            let v_minus = _mm256_set1_epi8(b'-' as i8);
+
+            let mut chunk_idx = state.chunk_idx;
+            let mut token_count = state.token_count;
+            let mut previous_byte_class = state.previous_byte_class;
+
+            while chunk_idx < full_chunks {
+                let chunk_start = chunk_idx * 64;
+                let ptr = bytes_ptr.add(chunk_start);
+                let v0 = _mm256_loadu_si256(ptr.cast::<__m256i>());
+                let v1 = _mm256_loadu_si256(ptr.add(32).cast::<__m256i>());
+
+                let lo0 = _mm256_and_si256(v0, nibble_mask);
+                let lo1 = _mm256_and_si256(v1, nibble_mask);
+                let hi0 = _mm256_and_si256(_mm256_srli_epi16::<4>(v0), nibble_mask);
+                let hi1 = _mm256_and_si256(_mm256_srli_epi16::<4>(v1), nibble_mask);
+
+                let c0 = _mm256_and_si256(
+                    _mm256_shuffle_epi8(lo_tbl, lo0),
+                    _mm256_shuffle_epi8(hi_tbl, hi0),
+                );
+                let c1 = _mm256_and_si256(
+                    _mm256_shuffle_epi8(lo_tbl, lo1),
+                    _mm256_shuffle_epi8(hi_tbl, hi1),
+                );
+                let p0 = _mm256_and_si256(
+                    _mm256_shuffle_epi8(lo2_tbl, lo0),
+                    _mm256_shuffle_epi8(hi2_tbl, hi0),
+                );
+                let p1 = _mm256_and_si256(
+                    _mm256_shuffle_epi8(lo2_tbl, lo1),
+                    _mm256_shuffle_epi8(hi2_tbl, hi1),
+                );
+
+                let k0 = _mm256_cmpeq_epi8(_mm256_or_si256(c0, p0), zero);
+                let k1 = _mm256_cmpeq_epi8(_mm256_or_si256(c1, p1), zero);
+                if _mm256_movemask_epi8(_mm256_or_si256(k0, k1)) != 0 {
+                    break;
+                }
+
+                if (previous_byte_class & (CLS_COLON | CLS_MM)) != 0
+                    && (previous_byte_class
+                        & *ASCII_CLASS_256.get_unchecked(*ptr as usize)
+                        & (CLS_COLON | CLS_MM))
+                        != 0
+                {
+                    break;
+                }
+
+                let mask2 = |a, b, bits| -> u64 {
+                    let m0 =
+                        !(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_and_si256(a, bits), zero))
+                            as u32);
+                    let m1 =
+                        !(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_and_si256(b, bits), zero))
+                            as u32);
+                    (m0 as u64) | ((m1 as u64) << 32)
+                };
+
+                let ws_mask = mask2(c0, c1, ws_bits);
+                let ident_mask = mask2(c0, c1, id_bits);
+                let mm_mask = mask2(p0, p1, mm_bits);
+                let colon_mask = mask2(c0, c1, col_bits);
+                let has_digit = _mm256_movemask_epi8(_mm256_cmpeq_epi8(
+                    _mm256_and_si256(_mm256_or_si256(c0, c1), dig_bits),
+                    zero,
+                )) as u32
+                    != u32::MAX;
+
+                let prev_ident = ((previous_byte_class & CLS_IDENT) >> 1) as u64;
+                let prev_fp = ((previous_byte_class & CLS_FLOAT_PUNCT) >> 6) as u64;
+                if mm_mask != 0 || prev_fp != 0 {
+                    let fp0 = _mm256_or_si256(
+                        _mm256_cmpeq_epi8(v0, v_dot),
+                        _mm256_or_si256(
+                            _mm256_cmpeq_epi8(v0, v_plus),
+                            _mm256_cmpeq_epi8(v0, v_minus),
+                        ),
+                    );
+                    let fp1 = _mm256_or_si256(
+                        _mm256_cmpeq_epi8(v1, v_dot),
+                        _mm256_or_si256(
+                            _mm256_cmpeq_epi8(v1, v_plus),
+                            _mm256_cmpeq_epi8(v1, v_minus),
+                        ),
+                    );
+                    let fp_mask = (_mm256_movemask_epi8(fp0) as u32 as u64)
+                        | ((_mm256_movemask_epi8(fp1) as u32 as u64) << 32);
+                    if ((fp_mask & ((ident_mask << 1) | prev_ident))
+                        | (ident_mask & ((fp_mask << 1) | prev_fp)))
+                        != 0
+                    {
+                        break;
+                    }
+                    if has_digit && fp_mask != 0 {
+                        let sign_mask = ((_mm256_movemask_epi8(_mm256_cmpeq_epi8(
+                            _mm256_and_si256(
+                                _mm256_sub_epi8(v0, v_plus),
+                                _mm256_set1_epi8(0xFDu8 as i8),
+                            ),
+                            zero,
+                        )) as u32) as u64)
+                            | (((_mm256_movemask_epi8(_mm256_cmpeq_epi8(
+                                _mm256_and_si256(
+                                    _mm256_sub_epi8(v1, v_plus),
+                                    _mm256_set1_epi8(0xFDu8 as i8),
+                                ),
+                                zero,
+                            )) as u32) as u64)
+                                << 32);
+                        if sign_mask != 0 {
+                            let v_20 = _mm256_set1_epi8(0x20);
+                            let v_e = _mm256_set1_epi8(b'e' as i8);
+                            let exp_mask = ((_mm256_movemask_epi8(_mm256_cmpeq_epi8(
+                                _mm256_or_si256(v0, v_20),
+                                v_e,
+                            )) as u32) as u64)
+                                | (((_mm256_movemask_epi8(_mm256_cmpeq_epi8(
+                                    _mm256_or_si256(v1, v_20),
+                                    v_e,
+                                )) as u32) as u64)
+                                    << 32);
+                            let prev_exp = u64::from(
+                                chunk_start > 0 && (*bytes_ptr.add(chunk_start - 1) | 0x20) == b'e',
+                            );
+                            if (sign_mask & ((exp_mask << 1) | prev_exp)) != 0 {
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                let op_cls_mask = mm_mask | colon_mask;
+                let adj_ops = op_cls_mask & (op_cls_mask >> 1);
+                let op_continuations = if adj_ops == 0 {
+                    0u64
+                } else if let Some(continuations) = operator_continuations_scalar_sparse(
+                    ptr,
+                    u64::MAX,
+                    op_cls_mask,
+                    bytes,
+                    chunk_start,
+                ) {
+                    continuations
+                } else {
+                    break;
+                };
+
+                let prev_ws = (previous_byte_class & CLS_WS) as u64;
+                let same_run = (ws_mask & ((ws_mask << 1) | prev_ws))
+                    | (ident_mask & ((ident_mask << 1) | prev_ident));
+                let starts_mask = !(same_run | op_continuations);
+
+                if has_digit
+                    && crate::bitmask_index::has_split_radix_in_chunk(
+                        source,
+                        chunk_start,
+                        starts_mask,
+                    )
+                {
+                    return true;
+                }
+
+                *out_ptr.add(chunk_idx) = starts_mask;
+                token_count += starts_mask.count_ones() as usize;
+                let last_class = *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
+                previous_byte_class = if (starts_mask as i64) < 0 {
+                    last_class
+                } else {
+                    last_class & (CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ)
+                };
+                chunk_idx += 1;
+            }
+
+            state.chunk_idx = chunk_idx;
+            state.token_count = token_count;
+            state.previous_byte_class = previous_byte_class;
+            state.prev_byte = if chunk_idx > 0 {
+                *bytes_ptr.add(chunk_idx * 64 - 1)
+            } else {
+                0
+            };
+            false
+        }
+    }
+
+    /// Hoisted-register AVX2 + `pclmulqdq` string & `//` line-comment Stage-1 scanner.
+    #[target_feature(enable = "avx2,pclmulqdq,bmi2")]
+    unsafe fn scan_special_run_avx2(
+        source: &str,
+        full_chunks: usize,
+        out_ptr: *mut u64,
+        state: &mut FastScanState,
+    ) -> bool {
+        unsafe {
+            let bytes = source.as_bytes();
+            let bytes_ptr = bytes.as_ptr();
+
+            let lo_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(LO_TABLE.as_ptr().cast::<__m128i>()));
+            let hi_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(HI_TABLE.as_ptr().cast::<__m128i>()));
+            let lo2_tbl = _mm256_broadcastsi128_si256(_mm_loadu_si128(
+                SOL_LO2_TABLE.as_ptr().cast::<__m128i>(),
+            ));
+            let hi2_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(HI2_TABLE.as_ptr().cast::<__m128i>()));
+            let nibble_mask = _mm256_set1_epi8(0x0F);
+            let ws_bits = _mm256_set1_epi8(WS_BITS as i8);
+            let id_bits = _mm256_set1_epi8(IDENT_CONT_BITS as i8);
+            let dig_bits = _mm256_set1_epi8(DIGIT_BITS as i8);
+            let mm_bits = _mm256_set1_epi8(MAYBE_MULTI_BITS as i8);
+            let col_bits = _mm256_set1_epi8(COLON_BITS as i8);
+            let zero = _mm256_setzero_si256();
+            let v_nl = _mm256_set1_epi8(b'\n' as i8);
+            let v_cr = _mm256_set1_epi8(b'\r' as i8);
+            let v_quote = _mm256_set1_epi8(b'"' as i8);
+            let v_slash = _mm256_set1_epi8(b'/' as i8);
+            let v_hash = _mm256_set1_epi8(b'#' as i8);
+            let v_bs = _mm256_set1_epi8(b'\\' as i8);
+            let v_dot = _mm256_set1_epi8(b'.' as i8);
+            let v_plus = _mm256_set1_epi8(b'+' as i8);
+            let v_minus = _mm256_set1_epi8(b'-' as i8);
+
+            let mut chunk_idx = state.chunk_idx;
+            let mut token_count = state.token_count;
+            let mut previous_byte_class = state.previous_byte_class;
+            let mut prev_in_string = state.prev_in_string;
+            let mut prev_escaped = state.prev_escaped;
+            let mut open_string_start = state.open_string_start;
+            let mut prev_in_line_comment = state.prev_in_line_comment;
+            let mut prev_slash = state.prev_slash;
+
+            let eq_mask = |v0, v1, target| -> u64 {
+                let m0 = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v0, target)) as u32 as u64;
+                let m1 = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v1, target)) as u32 as u64;
+                m0 | (m1 << 32)
+            };
+
+            while chunk_idx < full_chunks {
+                let chunk_start = chunk_idx * 64;
+                let ptr = bytes_ptr.add(chunk_start);
+                let v0 = _mm256_loadu_si256(ptr.cast::<__m256i>());
+                let v1 = _mm256_loadu_si256(ptr.add(32).cast::<__m256i>());
+                let nl_mask = eq_mask(v0, v1, v_nl);
+
+                if prev_in_line_comment != 0 && nl_mask == 0 {
+                    *out_ptr.add(chunk_idx) = 0;
+                    previous_byte_class = 0;
+                    chunk_idx += 1;
+                    continue;
+                }
+
+                let lo0 = _mm256_and_si256(v0, nibble_mask);
+                let lo1 = _mm256_and_si256(v1, nibble_mask);
+                let hi0 = _mm256_and_si256(_mm256_srli_epi16::<4>(v0), nibble_mask);
+                let hi1 = _mm256_and_si256(_mm256_srli_epi16::<4>(v1), nibble_mask);
+
+                let c0 = _mm256_and_si256(
+                    _mm256_shuffle_epi8(lo_tbl, lo0),
+                    _mm256_shuffle_epi8(hi_tbl, hi0),
+                );
+                let c1 = _mm256_and_si256(
+                    _mm256_shuffle_epi8(lo_tbl, lo1),
+                    _mm256_shuffle_epi8(hi_tbl, hi1),
+                );
+                let p0 = _mm256_and_si256(
+                    _mm256_shuffle_epi8(lo2_tbl, lo0),
+                    _mm256_shuffle_epi8(hi2_tbl, hi0),
+                );
+                let p1 = _mm256_and_si256(
+                    _mm256_shuffle_epi8(lo2_tbl, lo1),
+                    _mm256_shuffle_epi8(hi2_tbl, hi1),
+                );
+
+                let k0 = _mm256_cmpeq_epi8(_mm256_or_si256(c0, p0), zero);
+                let k1 = _mm256_cmpeq_epi8(_mm256_or_si256(c1, p1), zero);
+                let complex_mask = (_mm256_movemask_epi8(k0) as u32 as u64)
+                    | ((_mm256_movemask_epi8(k1) as u32 as u64) << 32);
+
+                if complex_mask == 0 && (prev_in_string | prev_in_line_comment | prev_slash) == 0 {
+                    break;
+                }
+                if eq_mask(v0, v1, v_hash) != 0 {
+                    break;
+                }
+
+                let quote_mask = eq_mask(v0, v1, v_quote);
+                let slash_mask = eq_mask(v0, v1, v_slash);
+                let invalid_mask = complex_mask & !(quote_mask | slash_mask);
+
+                let mask2 = |a, b, bits| -> u64 {
+                    let m0 =
+                        !(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_and_si256(a, bits), zero))
+                            as u32);
+                    let m1 =
+                        !(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_and_si256(b, bits), zero))
+                            as u32);
+                    (m0 as u64) | ((m1 as u64) << 32)
+                };
+
+                // Sub-path A: Pure `"..."` string chunk.
+                if slash_mask == 0 && (prev_in_line_comment | prev_slash) == 0 {
+                    let bs_mask = eq_mask(v0, v1, v_bs);
+                    let mut next_prev_escaped = prev_escaped;
+                    let escaped = if (bs_mask | prev_escaped) != 0 {
+                        find_escaped(bs_mask, &mut next_prev_escaped)
+                    } else {
+                        0
+                    };
+                    let unescaped_quotes = quote_mask & !escaped;
+                    let in_string = prefix_xor_pclmul(unescaped_quotes) ^ prev_in_string;
+                    let string_interior = in_string | unescaped_quotes;
+                    let string_starts = unescaped_quotes & in_string;
+
+                    if ((bs_mask & in_string) != 0)
+                        || prev_escaped != 0
+                        || ((bs_mask & !in_string & (quote_mask >> 1)) != 0)
+                    {
+                        break;
+                    }
+                    let nl_cr_mask = nl_mask | eq_mask(v0, v1, v_cr);
+                    if (in_string & nl_cr_mask) != 0 {
+                        break;
+                    }
+                    if (invalid_mask & !string_interior) != 0 {
+                        break;
+                    }
+
+                    let active = !string_interior;
+                    if active == 0 {
+                        if (in_string as i64) < 0 && string_starts != 0 {
+                            open_string_start =
+                                chunk_start + (63 - string_starts.leading_zeros() as usize);
+                        }
+                        prev_in_string = ((in_string as i64) >> 63) as u64;
+                        prev_escaped = next_prev_escaped;
+                        previous_byte_class = 0;
+                        *out_ptr.add(chunk_idx) = string_starts;
+                        token_count += string_starts.count_ones() as usize;
+                        chunk_idx += 1;
+                        continue;
+                    }
+
+                    let ws_raw = mask2(c0, c1, ws_bits);
+                    let id_raw = mask2(c0, c1, id_bits);
+                    let prev_id_raw = ((previous_byte_class & CLS_IDENT) >> 1) as u64;
+                    if (string_starts & (((id_raw & active) << 1) | prev_id_raw)) != 0 {
+                        break;
+                    }
+                    let ws = ws_raw & active;
+                    let id = id_raw & active;
+                    if (active & 1) != 0 {
+                        let first_cls = *ASCII_CLASS_256.get_unchecked(*ptr as usize);
+                        if ((previous_byte_class & CLS_MM) != 0
+                            && (first_cls & (CLS_MM | CLS_IDENT)) != 0)
+                            || (previous_byte_class & first_cls & CLS_COLON) != 0
+                            || ((previous_byte_class & CLS_IDENT) != 0
+                                && (first_cls & CLS_FLOAT_PUNCT) != 0)
+                        {
+                            break;
+                        }
+                    }
+                    let prev_ws = (previous_byte_class & CLS_WS) as u64;
+                    let ws_starts = ws & !((ws << 1) | prev_ws);
+                    let id_starts = id & !((id << 1) | prev_id_raw);
+                    let op_candidates = (mask2(p0, p1, mm_bits) | mask2(c0, c1, col_bits)) & active;
+                    let Some(continuations) = operator_continuations_scalar_sparse(
+                        ptr,
+                        active,
+                        op_candidates,
+                        bytes,
+                        chunk_start,
+                    ) else {
+                        break;
+                    };
+                    let starts = ((ws_starts | id_starts | !(ws | id)) & active & !continuations)
+                        | string_starts;
+
+                    let has_digit = _mm256_movemask_epi8(_mm256_cmpeq_epi8(
+                        _mm256_and_si256(_mm256_or_si256(c0, c1), dig_bits),
+                        zero,
+                    )) as u32
+                        != u32::MAX;
+                    if has_digit {
+                        let fp_mask = (eq_mask(v0, v1, v_dot)
+                            | eq_mask(v0, v1, v_plus)
+                            | eq_mask(v0, v1, v_minus))
+                            & active;
+                        if (fp_mask & ((id >> 1) | (id << 1))) != 0 {
+                            break;
+                        }
+                    }
+
+                    if (in_string as i64) < 0 && string_starts != 0 {
+                        open_string_start =
+                            chunk_start + (63 - string_starts.leading_zeros() as usize);
+                    }
+                    prev_in_string = ((in_string as i64) >> 63) as u64;
+                    prev_escaped = next_prev_escaped;
+                    let last_class = *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
+                    previous_byte_class = if (active as i64) >= 0 {
+                        0
+                    } else if (starts as i64) < 0 {
+                        last_class
+                    } else {
+                        last_class & (CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ)
+                    };
+                    if has_digit
+                        && crate::bitmask_index::has_split_radix_in_chunk(
+                            source,
+                            chunk_start,
+                            starts,
+                        )
+                    {
+                        return true;
+                    }
+
+                    *out_ptr.add(chunk_idx) = starts;
+                    token_count += starts.count_ones() as usize;
+                    chunk_idx += 1;
+                    continue;
+                }
+
+                // Sub-path B: Pure `// ... \n` line-comment / `/` chunk.
+                if quote_mask == 0 && prev_in_string == 0 {
+                    let mut in_lc = prev_in_line_comment;
+                    let mut in_comment = 0u64;
+                    let mut comment_starts = 0u64;
+                    let mut next_prev_slash = 0u64;
+                    let mut bail = false;
+
+                    if prev_slash != 0 {
+                        if (slash_mask & 1) != 0 {
+                            in_lc = u64::MAX;
+                        } else if matches!(*ptr, b'*' | b'%' | b'|' | b'!' | b'=') {
+                            bail = true;
+                        }
+                    }
+
+                    if !bail {
+                        if in_lc != 0 {
+                            if nl_mask == 0 {
+                                in_comment = u64::MAX;
+                            } else {
+                                in_comment = nl_mask.isolate_lowest_one().wrapping_sub(1);
+                                in_lc = 0;
+                            }
+                        }
+
+                        let mut rem_slash = slash_mask & !in_comment;
+                        while rem_slash != 0 {
+                            let slash_offset = rem_slash.trailing_zeros() as usize;
+                            if slash_offset < 63 && ((slash_mask >> (slash_offset + 1)) & 1) != 0 {
+                                comment_starts |= 1u64 << slash_offset;
+                                let after_nl = nl_mask & (u64::MAX << (slash_offset + 1));
+                                if after_nl == 0 {
+                                    in_comment |= u64::MAX << slash_offset;
+                                    in_lc = u64::MAX;
+                                    break;
+                                } else {
+                                    let end = after_nl.trailing_zeros() as usize;
+                                    in_comment |= ((1u64 << end) - 1) & (u64::MAX << slash_offset);
+                                    rem_slash &= u64::MAX << end;
+                                }
+                            } else if slash_offset == 63 {
+                                comment_starts |= 1u64 << 63;
+                                in_comment |= 1u64 << 63;
+                                next_prev_slash = 1;
+                                break;
+                            } else {
+                                let next_byte = *ptr.add(slash_offset + 1);
+                                if next_byte == b'*' {
+                                    bail = true;
+                                    break;
+                                }
+                                rem_slash &= rem_slash - 1;
+                            }
+                        }
+                    }
+
+                    if bail {
+                        break;
+                    }
+                    if (invalid_mask & !in_comment) != 0 {
+                        break;
+                    }
+
+                    let active = !in_comment;
+                    if active == 0 {
+                        prev_in_line_comment = in_lc;
+                        prev_slash = next_prev_slash;
+                        previous_byte_class = 0;
+                        *out_ptr.add(chunk_idx) = comment_starts;
+                        token_count += comment_starts.count_ones() as usize;
+                        chunk_idx += 1;
+                        continue;
+                    }
+
+                    let ws = mask2(c0, c1, ws_bits) & active;
+                    let id = mask2(c0, c1, id_bits) & active;
+                    if (active & 1) != 0 {
+                        let first_cls = *ASCII_CLASS_256.get_unchecked(*ptr as usize);
+                        if ((previous_byte_class & CLS_MM) != 0
+                            && (first_cls & (CLS_MM | CLS_IDENT)) != 0)
+                            || (previous_byte_class & first_cls & CLS_COLON) != 0
+                            || ((previous_byte_class & CLS_IDENT) != 0
+                                && (first_cls & CLS_FLOAT_PUNCT) != 0)
+                        {
+                            break;
+                        }
+                    }
+                    let prev_ws = (previous_byte_class & CLS_WS) as u64;
+                    let prev_id = ((previous_byte_class & CLS_IDENT) >> 1) as u64;
+                    let ws_starts = ws & !((ws << 1) | prev_ws);
+                    let id_starts = id & !((id << 1) | prev_id);
+                    let op_candidates =
+                        (mask2(p0, p1, mm_bits) | mask2(c0, c1, col_bits) | slash_mask) & active;
+                    let Some(continuations) = operator_continuations_scalar_sparse(
+                        ptr,
+                        active,
+                        op_candidates,
+                        bytes,
+                        chunk_start,
+                    ) else {
+                        break;
+                    };
+                    let starts = ((ws_starts | id_starts | !(ws | id)) & active & !continuations)
+                        | comment_starts;
+
+                    let has_digit = _mm256_movemask_epi8(_mm256_cmpeq_epi8(
+                        _mm256_and_si256(_mm256_or_si256(c0, c1), dig_bits),
+                        zero,
+                    )) as u32
+                        != u32::MAX;
+                    if has_digit {
+                        let fp_mask = (eq_mask(v0, v1, v_dot)
+                            | eq_mask(v0, v1, v_plus)
+                            | eq_mask(v0, v1, v_minus))
+                            & active;
+                        if (fp_mask & ((id >> 1) | (id << 1))) != 0 {
+                            break;
+                        }
+                    }
+
+                    prev_in_line_comment = in_lc;
+                    prev_slash = next_prev_slash;
+                    let last_class = *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
+                    previous_byte_class = if (active as i64) >= 0 {
+                        0
+                    } else if (starts as i64) < 0 {
+                        last_class
+                    } else {
+                        last_class & (CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ)
+                    };
+                    if has_digit
+                        && crate::bitmask_index::has_split_radix_in_chunk(
+                            source,
+                            chunk_start,
+                            starts,
+                        )
+                    {
+                        return true;
+                    }
+
+                    *out_ptr.add(chunk_idx) = starts;
+                    token_count += starts.count_ones() as usize;
+                    chunk_idx += 1;
+                    continue;
+                }
+
+                break;
+            }
+
+            state.chunk_idx = chunk_idx;
+            state.token_count = token_count;
+            state.previous_byte_class = previous_byte_class;
+            state.prev_byte = if chunk_idx > 0 {
+                *bytes_ptr.add(chunk_idx * 64 - 1)
+            } else {
+                0
+            };
+            state.prev_in_string = prev_in_string;
+            state.prev_escaped = prev_escaped;
+            state.open_string_start = open_string_start;
+            state.prev_in_line_comment = prev_in_line_comment;
+            state.prev_slash = prev_slash;
+            false
+        }
+    }
 
     #[inline(always)]
     pub(super) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
@@ -2148,7 +3968,7 @@ mod x86_64_impl {
             // SAFETY: SSSE3 checked at runtime; `chunk` is 64 bytes.
             unsafe { classify_chunk64_sol_ssse3(chunk) }
         } else {
-            super::scalar_impl::classify_chunk64_sol(chunk)
+            unsupported_x86_simd("SSSE3 or AVX2")
         }
     }
 
@@ -2288,17 +4108,130 @@ mod x86_64_impl {
 
     #[inline(always)]
     pub(super) fn complex_mask64(chunk: &[u8; 64]) -> u64 {
-        super::scalar_impl::complex_mask64(chunk)
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 checked at runtime; `chunk` is 64 bytes.
+            unsafe { complex_mask64_avx2(chunk) }
+        } else if std::is_x86_feature_detected!("ssse3") {
+            // SAFETY: SSSE3 checked at runtime; `chunk` is 64 bytes.
+            unsafe { complex_mask64_ssse3(chunk) }
+        } else {
+            unsupported_x86_simd("SSSE3 or AVX2")
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn complex_mask64_avx2(chunk: &[u8; 64]) -> u64 {
+        unsafe {
+            let ptr = chunk.as_ptr();
+            let lo_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(LO_TABLE.as_ptr().cast::<__m128i>()));
+            let hi_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(HI_TABLE.as_ptr().cast::<__m128i>()));
+            let lo2_tbl = _mm256_broadcastsi128_si256(_mm_loadu_si128(
+                SOL_LO2_TABLE.as_ptr().cast::<__m128i>(),
+            ));
+            let hi2_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(HI2_TABLE.as_ptr().cast::<__m128i>()));
+            let nibble_mask = _mm256_set1_epi8(0x0F);
+            let zero = _mm256_setzero_si256();
+            let v0 = _mm256_loadu_si256(ptr.cast::<__m256i>());
+            let v1 = _mm256_loadu_si256(ptr.add(32).cast::<__m256i>());
+            let lo0 = _mm256_and_si256(v0, nibble_mask);
+            let lo1 = _mm256_and_si256(v1, nibble_mask);
+            let hi0 = _mm256_and_si256(_mm256_srli_epi16::<4>(v0), nibble_mask);
+            let hi1 = _mm256_and_si256(_mm256_srli_epi16::<4>(v1), nibble_mask);
+            let k0 = _mm256_cmpeq_epi8(
+                _mm256_or_si256(
+                    _mm256_and_si256(
+                        _mm256_shuffle_epi8(lo_tbl, lo0),
+                        _mm256_shuffle_epi8(hi_tbl, hi0),
+                    ),
+                    _mm256_and_si256(
+                        _mm256_shuffle_epi8(lo2_tbl, lo0),
+                        _mm256_shuffle_epi8(hi2_tbl, hi0),
+                    ),
+                ),
+                zero,
+            );
+            let k1 = _mm256_cmpeq_epi8(
+                _mm256_or_si256(
+                    _mm256_and_si256(
+                        _mm256_shuffle_epi8(lo_tbl, lo1),
+                        _mm256_shuffle_epi8(hi_tbl, hi1),
+                    ),
+                    _mm256_and_si256(
+                        _mm256_shuffle_epi8(lo2_tbl, lo1),
+                        _mm256_shuffle_epi8(hi2_tbl, hi1),
+                    ),
+                ),
+                zero,
+            );
+            (_mm256_movemask_epi8(k0) as u32 as u64)
+                | ((_mm256_movemask_epi8(k1) as u32 as u64) << 32)
+        }
+    }
+
+    #[target_feature(enable = "ssse3")]
+    unsafe fn complex_mask64_ssse3(chunk: &[u8; 64]) -> u64 {
+        unsafe {
+            let ptr = chunk.as_ptr();
+            let lo_tbl = _mm_loadu_si128(LO_TABLE.as_ptr().cast::<__m128i>());
+            let hi_tbl = _mm_loadu_si128(HI_TABLE.as_ptr().cast::<__m128i>());
+            let lo2_tbl = _mm_loadu_si128(SOL_LO2_TABLE.as_ptr().cast::<__m128i>());
+            let hi2_tbl = _mm_loadu_si128(HI2_TABLE.as_ptr().cast::<__m128i>());
+            let nibble_mask = _mm_set1_epi8(0x0F);
+            let zero = _mm_setzero_si128();
+            let mut mask = 0u64;
+            for lane in 0..4usize {
+                let v = _mm_loadu_si128(ptr.add(lane * 16).cast::<__m128i>());
+                let lo = _mm_and_si128(v, nibble_mask);
+                let hi = _mm_and_si128(_mm_srli_epi16::<4>(v), nibble_mask);
+                let k = _mm_cmpeq_epi8(
+                    _mm_or_si128(
+                        _mm_and_si128(_mm_shuffle_epi8(lo_tbl, lo), _mm_shuffle_epi8(hi_tbl, hi)),
+                        _mm_and_si128(_mm_shuffle_epi8(lo2_tbl, lo), _mm_shuffle_epi8(hi2_tbl, hi)),
+                    ),
+                    zero,
+                );
+                mask |= (_mm_movemask_epi8(k) as u16 as u64) << (lane * 16);
+            }
+            mask
+        }
     }
 
     #[inline(always)]
     pub(super) unsafe fn compact_mask64_raw(mask: u64, chunk_base: u32, out: *mut u32) -> usize {
-        if std::is_x86_feature_detected!("ssse3") {
+        if std::is_x86_feature_detected!("avx512f") {
+            // SAFETY: AVX-512F verified at runtime; caller reserved `popcnt(mask) + 8` slots.
+            unsafe { compact_mask64_raw_avx512(mask, chunk_base, out) }
+        } else if std::is_x86_feature_detected!("ssse3") {
             // SAFETY: SSSE3 checked at runtime; caller reserved `popcnt(mask) + 8` slots.
             unsafe { compact_mask64_raw_ssse3(mask, chunk_base, out) }
         } else {
-            // SAFETY: Caller reserved `popcnt(mask) + 8` slots.
-            unsafe { super::scalar_impl::compact_mask64_raw(mask, chunk_base, out) }
+            unsupported_x86_simd("SSSE3 or AVX-512F")
+        }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    unsafe fn compact_mask64_raw_avx512(mask: u64, chunk_base: u32, mut out: *mut u32) -> usize {
+        unsafe {
+            let start = out;
+            let mut offsets = _mm512_add_epi32(
+                _mm512_set1_epi32(chunk_base as i32),
+                _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0),
+            );
+            let step = _mm512_set1_epi32(16);
+            let mut remaining = mask;
+            for _ in 0..4 {
+                let lane_mask = remaining as u16;
+                if lane_mask != 0 {
+                    _mm512_mask_compressstoreu_epi32(out.cast(), lane_mask, offsets);
+                    out = out.add(lane_mask.count_ones() as usize);
+                }
+                remaining >>= 16;
+                offsets = _mm512_add_epi32(offsets, step);
+            }
+            out.offset_from(start) as usize
         }
     }
 
@@ -2341,7 +4274,7 @@ mod x86_64_impl {
             // SAFETY: SSSE3 checked at runtime; `chunk` is 64 bytes.
             unsafe { classify_chunk64_ssse3(chunk) }
         } else {
-            super::scalar_impl::classify_chunk64(chunk)
+            unsupported_x86_simd("SSSE3 or AVX2")
         }
     }
 
@@ -2481,11 +4414,19 @@ mod x86_64_impl {
         }
     }
 
-    #[cfg(target_feature = "avx2")]
     #[inline(always)]
     pub(super) fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
-        // SAFETY: AVX2 is a compile-time target feature and the 65-byte window
-        // contains both overlapping loads for each of the two vectors.
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 verified at runtime; 65-byte window supports overlapping 32-byte loads.
+            unsafe { short_radix_prefix_mask_avx2(bytes) }
+        } else {
+            // SAFETY: SSE2 is mandatory on x86_64; 65-byte window supports overlapping 16-byte loads.
+            unsafe { short_radix_prefix_mask_sse2(bytes) }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn short_radix_prefix_mask_avx2(bytes: &[u8; 65]) -> u64 {
         unsafe {
             let ptr = bytes.as_ptr();
             let zero = _mm256_set1_epi8(b'0' as i8);
@@ -2505,6 +4446,30 @@ mod x86_64_impl {
                 _mm256_movemask_epi8(starts) as u32 as u64
             };
             pair(0) | (pair(32) << 32)
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn short_radix_prefix_mask_sse2(bytes: &[u8; 65]) -> u64 {
+        unsafe {
+            let ptr = bytes.as_ptr();
+            let zero = _mm_set1_epi8(b'0' as i8);
+            let case = _mm_set1_epi8(0x20);
+            let binary = _mm_set1_epi8(b'b' as i8);
+            let octal = _mm_set1_epi8(b'o' as i8);
+            let mut mask = 0u64;
+            for lane in 0..4usize {
+                let offset = lane * 16;
+                let first = _mm_loadu_si128(ptr.add(offset).cast::<__m128i>());
+                let next =
+                    _mm_or_si128(_mm_loadu_si128(ptr.add(offset + 1).cast::<__m128i>()), case);
+                let starts = _mm_and_si128(
+                    _mm_cmpeq_epi8(first, zero),
+                    _mm_or_si128(_mm_cmpeq_epi8(next, binary), _mm_cmpeq_epi8(next, octal)),
+                );
+                mask |= (_mm_movemask_epi8(starts) as u16 as u64) << offset;
+            }
+            mask
         }
     }
 
@@ -2598,14 +4563,7 @@ mod x86_64_impl {
     }
 }
 
-#[cfg(any(
-    test,
-    target_arch = "x86_64",
-    not(any(
-        all(target_arch = "aarch64", target_endian = "little"),
-        target_arch = "x86_64"
-    ))
-))]
+#[cfg(test)]
 pub(crate) mod scalar_impl {
     use super::{COMPACT_SHUFFLE_LUT, ChunkMasks, POPCNT_LUT, SolChunkMasks};
 
