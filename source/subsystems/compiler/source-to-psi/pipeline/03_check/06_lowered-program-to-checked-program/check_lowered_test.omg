@@ -11393,3 +11393,174 @@ public machine test_check_lowered_program_in_refuses_reused_scratch()
     require_ok(!|checker|::is_admitted(@verdict));
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY);
 }
+
+machine seed_rvalue_sum_lower_bound_program(
+    program: @mutable |lpir|::LoweredProgram
+) -> u32
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 61u32, 0u32, 0u32);
+    let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 62u32, 0u32, 0u32);
+    |lpir|::init_lowered_program(program);
+    program.affine_records[60u64] = true;
+    program.records[60u64] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    program.fields[0u64] = |lpir|::SourceField { symbol: 63u32, type_id: |lowered_types|::TYPE_U64, .. };
+    program.fields[1u64] = |lpir|::SourceField { symbol: 66u32, type_id: box_ty, .. };
+    program.types.sym_types[62u64] = |lowered_types|::TYPE_U64;
+    program.types.sym_types[65u64] = box_ty;
+    program.types.sym_types[63u64] = sum_ty;
+    program.types.sym_types[64u64] = sum_ty;
+    program.types.variant_owner[63u64] = 62u32;
+    program.types.variant_owner[64u64] = 62u32;
+    program.types.symbol_count = 80u64;
+    program.types.publication.symbol_count = 80u32;
+    program.field_count = 2u64;
+    program.records[61u64] = |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 };
+    program.cases[0u64] = |lpir|::SourceCase { symbol: 64u32, first: 1u32, count: 1u32, .. };
+    program.cases[1u64] = |lpir|::SourceCase { symbol: 65u32, first: 0u32, count: 0u32, .. };
+    program.case_count = 2u64;
+
+    let param: u32 = |lpir|::append_local(program, 70u32, |lowered_types|::TYPE_U64, true, false);
+    let seed_param: u32 = |lpir|::append_local(program, 72u32, sum_ty, true, false);
+    let make_param: u32 = |lpir|::append_local(program, 73u32, sum_ty, true, false);
+    let drop_param: u32 = |lpir|::append_local(program, 71u32, box_ty, true, false);
+    let b_entry: u32 = |lpir|::append_block(program);
+    let b_ok: u32 = |lpir|::append_block(program);
+    let b_true: u32 = |lpir|::append_block(program);
+    let b_drop: u32 = |lpir|::append_block(program);
+    let b_join: u32 = |lpir|::append_block(program);
+    let b_fail: u32 = |lpir|::append_block(program);
+    let load_seed: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_LOAD_LOCAL, sum_ty, seed_param, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(program, load_seed));
+    let call_make: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_CALL, sum_ty, 2u32, 0u32, 1u64);
+    let case_ok: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_CASE_TEST, |lowered_types|::TYPE_BOOL, call_make, 0u32, 64u64);
+    |lpir|::set_block_terminator(program, b_entry, |lpir|::TERM_BRANCH, case_ok, 0u32, b_ok, b_fail);
+
+    |lpir|::begin_block_insts(program, b_ok);
+    let payload: u32 = |lpir|::append_inst(program, b_ok, |lpir|::OP_FIELD_READ, box_ty, call_make, 0u32, 64u64);
+    let len_val: u32 = |lpir|::append_inst(program, b_ok, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, payload, 0u32, 0u64);
+    let p_val: u32 = |lpir|::append_inst(program, b_ok, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, param, 0u32, 0u64);
+    let cmp_ge: u32 = |lpir|::append_inst(program, b_ok, |lpir|::OP_GE, |lowered_types|::TYPE_BOOL, len_val, p_val, 0u64);
+    |lpir|::set_block_terminator(program, b_ok, |lpir|::TERM_BRANCH, cmp_ge, 0u32, b_true, b_drop);
+
+    |lpir|::begin_block_insts(program, b_true);
+    let ret_payload: u32 = |lpir|::append_inst(program, b_true, |lpir|::OP_FIELD_READ, box_ty, call_make, 0u32, 64u64);
+    |lpir|::set_block_terminator(program, b_true, |lpir|::TERM_JUMP, ret_payload, 0u32, b_join, 0u32);
+
+    |lpir|::begin_block_insts(program, b_drop);
+    require_ok(|lpir|::append_arg(program, payload));
+    _ = |lpir|::append_inst(program, b_drop, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 3u32, 1u32, 1u64);
+    |lpir|::set_block_terminator(program, b_drop, |lpir|::TERM_CRASH, |lpir|::CRASH_TRAP, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(program, b_join);
+    let joined: u32 = |lpir|::append_inst(program, b_join, |lpir|::OP_BLOCK_PARAM, box_ty, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b_join, |lpir|::TERM_RETURN, joined, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(program, b_fail);
+    |lpir|::set_block_terminator(program, b_fail, |lpir|::TERM_CRASH, |lpir|::CRASH_TRAP, 0u32, 0u32, 0u32);
+
+    let b_make: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_make);
+    let ret_seed: u32 = |lpir|::append_inst(program, b_make, |lpir|::OP_LOAD_LOCAL, sum_ty, make_param, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b_make, |lpir|::TERM_RETURN, ret_seed, 0u32, 0u32, 0u32);
+
+    let b_drop_callee: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_drop_callee);
+    |lpir|::set_block_terminator(program, b_drop_callee, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: box_ty,
+        entry_block: b_entry,
+        block_start: 0u32,
+        block_count: 6u32,
+        ..
+    };
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 2u32,
+        param_count: 1u32,
+        local_start: 2u32,
+        local_count: 1u32,
+        return_type: sum_ty,
+        entry_block: b_make,
+        block_start: 6u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[2] = |lpir|::LoweredMachine {
+        sym_id: 3u32,
+        spec_id: 3u32,
+        param_start: 3u32,
+        param_count: 1u32,
+        local_start: 3u32,
+        local_count: 1u32,
+        return_type: |lowered_types|::TYPE_UNIT,
+        entry_block: b_drop_callee,
+        block_start: 7u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 3u32;
+    program.crash_routes[0] = |lpir|::LoweredCrashRoute {
+        machine_id: 1u32,
+        cause: |lpir|::CRASH_TRAP,
+        unconditional: true,
+        guaranteed: false
+    };
+    program.crash_route_count = 1u64;
+    let _dp: u32 = drop_param;
+
+    program.ensures_field_bounds[0] = |lpir|::EnsuresFieldBound {
+        owner: 0u64,
+        prefix_depth: 1u64,
+        lower: true,
+        upper: false,
+        strict: false,
+        value_param: param,
+        ..
+    };
+    program.ensures_field_bound_count = 1u64;
+    payload
+}
+
+public machine test_rvalue_sum_payload_move_and_guarded_lower_field_bound()
+    satisfies CheckLoweredTests::publication_domain
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    let payload: u32 = seed_rvalue_sum_lower_bound_program(@mutable program);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    require_ok(payload == 4u32 && verdict.moved_into_argument[3u64] == 2u32);
+}
+
+public machine test_guarded_lower_field_bound_rejects_strict_gt()
+    satisfies CheckLoweredTests::publication_domain
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    _ = seed_rvalue_sum_lower_bound_program(@mutable program);
+    program.ensures_field_bounds[0].strict = true;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_rvalue_sum_payload_move_rejects_unproved_variant()
+    satisfies CheckLoweredTests::publication_domain
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    _ = seed_rvalue_sum_lower_bound_program(@mutable program);
+    program.insts[3u64].imm_u64 = 65u64;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}
