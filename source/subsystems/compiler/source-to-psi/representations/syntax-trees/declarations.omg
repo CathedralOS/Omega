@@ -64,7 +64,7 @@ public data GenericParameters [copy] {
 }
 
 // All declarations in a syntax page share these type parameter slots.
-public const TYPE_PARAMETER_CAPACITY: u64 = 320;
+public const TYPE_PARAMETER_CAPACITY: u64 = 1024;
 
 public data GenericParameterPage {
     // The packed-integer contracts share 530 lifetime parameters.
