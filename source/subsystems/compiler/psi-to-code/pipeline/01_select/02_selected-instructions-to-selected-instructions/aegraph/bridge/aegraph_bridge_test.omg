@@ -24,7 +24,26 @@ use audit/sealed_invocations_audit.omg as sa;
 use bytes/byte_matrix_and_report.omg as bmr;
 use bytes/byte_capture_and_dag_profile.omg as bcp;
 use bytes/byte_sites_and_invocations.omg as bsi;
-use bridge.omg as abe;
+
+data RegionFixture {
+    terms: [|prr|::PackedTerm; 64];
+    inputs: [|prr|::PackedRegBinding; 64];
+    orig_state: [|prr|::PackedRegBinding; 64];
+    ret_state: [|prr|::PackedRegBinding; 64];
+    outputs: [|prr|::PackedOutputEntry; 64];
+    assigned_term: [u32; 64];
+    pending: [|prr|::PendingAssignment; 64];
+    seen_terms: [u32; 64];
+    direct: [|prr|::PackedPremiseLiteral; 64];
+    tclasses: [|prr|::PackedTransferClass; 64];
+    tclass_roots: [u32; 64];
+    gen_leaves: [u32; 64];
+    gen_cutoffs: [u64; 64];
+    gen_picks: [u32; 64];
+    gen_form_starts: [u32; 64];
+    gen_form_lens: [u32; 64];
+    gen_forms: [|prr|::PackedGraphForm; 64];
+}
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -33,7 +52,7 @@ public data TestBufs {
     xfer_ws: |ctr|::TransferWorkspace;
     alg_ws: |av|::AlgebraWorkspace;
     mix_ws: |pir|::MixedWorkspace;
-    preg_ws: |prr|::PackedRegionWorkspace;
+    preg_ws: RegionFixture;
     bind_ws: |ba|::BindingsWorkspace;
     visit_ws: |va|::VisitsWorkspace;
     sealed_ws: |sa|::SealedAuditWorkspace;
@@ -4071,7 +4090,23 @@ public machine test_packed_regions_and_literal_transfers_replay(
         @z_roots[..],
         @no_leaves[..],
         @no_cutoffs[..],
-        @mutable bufs.preg_ws
+        @mutable bufs.preg_ws.terms[..],
+        @mutable bufs.preg_ws.inputs[..],
+        @mutable bufs.preg_ws.orig_state[..],
+        @mutable bufs.preg_ws.ret_state[..],
+        @mutable bufs.preg_ws.outputs[..],
+        @mutable bufs.preg_ws.assigned_term[..],
+        @mutable bufs.preg_ws.pending[..],
+        @mutable bufs.preg_ws.seen_terms[..],
+        @mutable bufs.preg_ws.direct[..],
+        @mutable bufs.preg_ws.tclasses[..],
+        @mutable bufs.preg_ws.tclass_roots[..],
+        @mutable bufs.preg_ws.gen_leaves[..],
+        @mutable bufs.preg_ws.gen_cutoffs[..],
+        @mutable bufs.preg_ws.gen_picks[..],
+        @mutable bufs.preg_ws.gen_form_starts[..],
+        @mutable bufs.preg_ws.gen_form_lens[..],
+        @mutable bufs.preg_ws.gen_forms[..]
     ) == |prr|::PREG_STATUS_OK);
 
     // Copying vector zero r2 into scalar r3 rejects (`CHANGED_BANK`).
@@ -4091,7 +4126,23 @@ public machine test_packed_regions_and_literal_transfers_replay(
         @z_roots[..],
         @no_leaves[..],
         @no_cutoffs[..],
-        @mutable bufs.preg_ws
+        @mutable bufs.preg_ws.terms[..],
+        @mutable bufs.preg_ws.inputs[..],
+        @mutable bufs.preg_ws.orig_state[..],
+        @mutable bufs.preg_ws.ret_state[..],
+        @mutable bufs.preg_ws.outputs[..],
+        @mutable bufs.preg_ws.assigned_term[..],
+        @mutable bufs.preg_ws.pending[..],
+        @mutable bufs.preg_ws.seen_terms[..],
+        @mutable bufs.preg_ws.direct[..],
+        @mutable bufs.preg_ws.tclasses[..],
+        @mutable bufs.preg_ws.tclass_roots[..],
+        @mutable bufs.preg_ws.gen_leaves[..],
+        @mutable bufs.preg_ws.gen_cutoffs[..],
+        @mutable bufs.preg_ws.gen_picks[..],
+        @mutable bufs.preg_ws.gen_form_starts[..],
+        @mutable bufs.preg_ws.gen_form_lens[..],
+        @mutable bufs.preg_ws.gen_forms[..]
     ) == |prr|::PREG_STATUS_CHANGED_BANK);
 
     // 2. `a_scratch_definition_cannot_change_the_original_bank` (`regions.rs:417`):
@@ -4128,7 +4179,23 @@ public machine test_packed_regions_and_literal_transfers_replay(
         @s_roots[..],
         @s_leaves[..],
         @s_cutoffs[..],
-        @mutable bufs.preg_ws
+        @mutable bufs.preg_ws.terms[..],
+        @mutable bufs.preg_ws.inputs[..],
+        @mutable bufs.preg_ws.orig_state[..],
+        @mutable bufs.preg_ws.ret_state[..],
+        @mutable bufs.preg_ws.outputs[..],
+        @mutable bufs.preg_ws.assigned_term[..],
+        @mutable bufs.preg_ws.pending[..],
+        @mutable bufs.preg_ws.seen_terms[..],
+        @mutable bufs.preg_ws.direct[..],
+        @mutable bufs.preg_ws.tclasses[..],
+        @mutable bufs.preg_ws.tclass_roots[..],
+        @mutable bufs.preg_ws.gen_leaves[..],
+        @mutable bufs.preg_ws.gen_cutoffs[..],
+        @mutable bufs.preg_ws.gen_picks[..],
+        @mutable bufs.preg_ws.gen_form_starts[..],
+        @mutable bufs.preg_ws.gen_form_lens[..],
+        @mutable bufs.preg_ws.gen_forms[..]
     ) == |prr|::PREG_STATUS_OK);
 
     // Scratch reusing original reg r1 (scalar bank) as packed zero rejects (`CHANGED_INST_OR_BANK`).
@@ -4149,7 +4216,23 @@ public machine test_packed_regions_and_literal_transfers_replay(
         @s_roots[..],
         @s_leaves[..],
         @s_cutoffs[..],
-        @mutable bufs.preg_ws
+        @mutable bufs.preg_ws.terms[..],
+        @mutable bufs.preg_ws.inputs[..],
+        @mutable bufs.preg_ws.orig_state[..],
+        @mutable bufs.preg_ws.ret_state[..],
+        @mutable bufs.preg_ws.outputs[..],
+        @mutable bufs.preg_ws.assigned_term[..],
+        @mutable bufs.preg_ws.pending[..],
+        @mutable bufs.preg_ws.seen_terms[..],
+        @mutable bufs.preg_ws.direct[..],
+        @mutable bufs.preg_ws.tclasses[..],
+        @mutable bufs.preg_ws.tclass_roots[..],
+        @mutable bufs.preg_ws.gen_leaves[..],
+        @mutable bufs.preg_ws.gen_cutoffs[..],
+        @mutable bufs.preg_ws.gen_picks[..],
+        @mutable bufs.preg_ws.gen_form_starts[..],
+        @mutable bufs.preg_ws.gen_form_lens[..],
+        @mutable bufs.preg_ws.gen_forms[..]
     ) == |prr|::PREG_STATUS_CHANGED_INST_OR_BANK);
 
     // 3. `equal_external_bits_still_require_the_latest_input_and_its_primary_copy` (`literal_transfers/tests.rs:106`):
@@ -4199,7 +4282,23 @@ public machine test_packed_regions_and_literal_transfers_replay(
         @lt_roots[..],
         @lt_leaves[..],
         @lt_cutoffs[..],
-        @mutable bufs.preg_ws
+        @mutable bufs.preg_ws.terms[..],
+        @mutable bufs.preg_ws.inputs[..],
+        @mutable bufs.preg_ws.orig_state[..],
+        @mutable bufs.preg_ws.ret_state[..],
+        @mutable bufs.preg_ws.outputs[..],
+        @mutable bufs.preg_ws.assigned_term[..],
+        @mutable bufs.preg_ws.pending[..],
+        @mutable bufs.preg_ws.seen_terms[..],
+        @mutable bufs.preg_ws.direct[..],
+        @mutable bufs.preg_ws.tclasses[..],
+        @mutable bufs.preg_ws.tclass_roots[..],
+        @mutable bufs.preg_ws.gen_leaves[..],
+        @mutable bufs.preg_ws.gen_cutoffs[..],
+        @mutable bufs.preg_ws.gen_picks[..],
+        @mutable bufs.preg_ws.gen_form_starts[..],
+        @mutable bufs.preg_ws.gen_form_lens[..],
+        @mutable bufs.preg_ws.gen_forms[..]
     ) == |prr|::PREG_STATUS_OK);
 
     // Primary copying older r0 instead of latest survivor r1 rejects (`WRONG_OPERAND_TRANSFER`).
@@ -4219,7 +4318,23 @@ public machine test_packed_regions_and_literal_transfers_replay(
         @lt_roots[..],
         @lt_leaves[..],
         @lt_cutoffs[..],
-        @mutable bufs.preg_ws
+        @mutable bufs.preg_ws.terms[..],
+        @mutable bufs.preg_ws.inputs[..],
+        @mutable bufs.preg_ws.orig_state[..],
+        @mutable bufs.preg_ws.ret_state[..],
+        @mutable bufs.preg_ws.outputs[..],
+        @mutable bufs.preg_ws.assigned_term[..],
+        @mutable bufs.preg_ws.pending[..],
+        @mutable bufs.preg_ws.seen_terms[..],
+        @mutable bufs.preg_ws.direct[..],
+        @mutable bufs.preg_ws.tclasses[..],
+        @mutable bufs.preg_ws.tclass_roots[..],
+        @mutable bufs.preg_ws.gen_leaves[..],
+        @mutable bufs.preg_ws.gen_cutoffs[..],
+        @mutable bufs.preg_ws.gen_picks[..],
+        @mutable bufs.preg_ws.gen_form_starts[..],
+        @mutable bufs.preg_ws.gen_form_lens[..],
+        @mutable bufs.preg_ws.gen_forms[..]
     ) == |prr|::PREG_STATUS_WRONG_OPERAND_TRANSFER);
 
     // Secondary copying r1 directly instead of primary r5 rejects (`WRONG_OPERAND_TRANSFER`).
@@ -4239,7 +4354,23 @@ public machine test_packed_regions_and_literal_transfers_replay(
         @lt_roots[..],
         @lt_leaves[..],
         @lt_cutoffs[..],
-        @mutable bufs.preg_ws
+        @mutable bufs.preg_ws.terms[..],
+        @mutable bufs.preg_ws.inputs[..],
+        @mutable bufs.preg_ws.orig_state[..],
+        @mutable bufs.preg_ws.ret_state[..],
+        @mutable bufs.preg_ws.outputs[..],
+        @mutable bufs.preg_ws.assigned_term[..],
+        @mutable bufs.preg_ws.pending[..],
+        @mutable bufs.preg_ws.seen_terms[..],
+        @mutable bufs.preg_ws.direct[..],
+        @mutable bufs.preg_ws.tclasses[..],
+        @mutable bufs.preg_ws.tclass_roots[..],
+        @mutable bufs.preg_ws.gen_leaves[..],
+        @mutable bufs.preg_ws.gen_cutoffs[..],
+        @mutable bufs.preg_ws.gen_picks[..],
+        @mutable bufs.preg_ws.gen_form_starts[..],
+        @mutable bufs.preg_ws.gen_form_lens[..],
+        @mutable bufs.preg_ws.gen_forms[..]
     ) == |prr|::PREG_STATUS_WRONG_OPERAND_TRANSFER);
 
     // 4. Commutative U32x4 lane op rewrite on x86_64 (bank 5):
@@ -4274,7 +4405,23 @@ public machine test_packed_regions_and_literal_transfers_replay(
         @lane_roots[..],
         @lane_leaves[..],
         @lane_cutoffs[..],
-        @mutable bufs.preg_ws
+        @mutable bufs.preg_ws.terms[..],
+        @mutable bufs.preg_ws.inputs[..],
+        @mutable bufs.preg_ws.orig_state[..],
+        @mutable bufs.preg_ws.ret_state[..],
+        @mutable bufs.preg_ws.outputs[..],
+        @mutable bufs.preg_ws.assigned_term[..],
+        @mutable bufs.preg_ws.pending[..],
+        @mutable bufs.preg_ws.seen_terms[..],
+        @mutable bufs.preg_ws.direct[..],
+        @mutable bufs.preg_ws.tclasses[..],
+        @mutable bufs.preg_ws.tclass_roots[..],
+        @mutable bufs.preg_ws.gen_leaves[..],
+        @mutable bufs.preg_ws.gen_cutoffs[..],
+        @mutable bufs.preg_ws.gen_picks[..],
+        @mutable bufs.preg_ws.gen_form_starts[..],
+        @mutable bufs.preg_ws.gen_form_lens[..],
+        @mutable bufs.preg_ws.gen_forms[..]
     ) == |prr|::PREG_STATUS_OK);
 }
 
@@ -7537,11 +7684,11 @@ public machine test_byte_sites_and_invocations(
             single_value_id: 0u64
         }
     ];
-    let entry_hit: |bsi|::EntryUseAnchor = |abe|::ab_match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 201u64);
+    let entry_hit: |bsi|::EntryUseAnchor = |bsi|::match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 201u64);
     require_true(entry_hit.matched && entry_hit.copy_prefix_count == 2u64 && entry_hit.copy_ordinal == 1u64 && entry_hit.compare_opcode_class == |bsi|::OPCODE_COMPARE_I64_IMMEDIATE);
-    require_true(!|abe|::ab_match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 200u64).matched);
-    require_true(!|abe|::ab_match_entry_use_prefix_slice(@entry_rows[..], 3u64, 2u64, 300u64).matched);
-    require_true(!|abe|::ab_match_entry_use_prefix_slice(@entry_rows[..], 4u64, 3u64, 201u64).matched);
+    require_true(!|bsi|::match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 200u64).matched);
+    require_true(!|bsi|::match_entry_use_prefix_slice(@entry_rows[..], 3u64, 2u64, 300u64).matched);
+    require_true(!|bsi|::match_entry_use_prefix_slice(@entry_rows[..], 4u64, 3u64, 201u64).matched);
 
     let all_scalar_args: [u64; 5] = [100u64, 101u64, 100u64, 100u64, 999u64];
     let all_params: [|bsi|::ParameterAbiEntry; 7] = [
@@ -7560,9 +7707,9 @@ public machine test_byte_sites_and_invocations(
     ];
     let sorted_callers: [u64; 3] = [10u64, 20u64, 30u64];
     let dup_callers: [u64; 2] = [10u64, 10u64];
-    require_true(|abe|::ab_is_strictly_ascending_u64_slice(@sorted_callers[..], 0u64, 3u64));
-    require_true(!|abe|::ab_is_strictly_ascending_u64_slice(@dup_callers[..], 0u64, 2u64));
-    require_true(!|abe|::ab_is_strictly_ascending_u64_slice(@sorted_callers[..], 2u64, 2u64));
+    require_true(|sa|::is_strictly_ascending_u64_slice(@sorted_callers[..], 0u64, 3u64));
+    require_true(!|sa|::is_strictly_ascending_u64_slice(@dup_callers[..], 0u64, 2u64));
+    require_true(!|sa|::is_strictly_ascending_u64_slice(@sorted_callers[..], 2u64, 2u64));
     let invocations: [|bsi|::CallableInvocationInput; 4] = [
         |bsi|::CallableInvocationInput {
             caller_machine_id: 10u64,
@@ -8907,21 +9054,21 @@ public machine test_known_bits_projection_width_contract_parity(
     require_true(|kb|::known_bits_equal(collected_facts[5u64], |kb|::known_bits_unknown()));
 }
 
-public machine test_wired_all_aegraph_bridge_entrypoints(
+public machine test_aegraph_schedule_audit_and_replay(
     bufs: @mutable TestBufs
 )
     crashes? Trap {
     // 1. placement
-    require_true(|abe|::ab_slot_mask_is_empty(|abe|::ab_slot_mask_zero()));
-    require_true(!|abe|::ab_slot_mask_is_empty(|abe|::ab_slot_mask_bit(5u64)));
+    require_true(|pl|::slot_mask_is_empty(|pl|::slot_mask_zero()));
+    require_true(!|pl|::slot_mask_is_empty(|pl|::slot_mask_bit(5u64)));
 
     // 2. pressure_and_accept
-    require_true(|abe|::ab_is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
-    require_true(!|abe|::ab_is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
+    require_true(|pa|::is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
+    require_true(!|pa|::is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
 
     // 3. analysis/algebra_values
-    let z: |av|::Signed128 = |abe|::ab_s128_zero();
-    let v42: |av|::Signed128 = |abe|::ab_s128_from_u64(42u64);
+    let z: |av|::Signed128 = |av|::s128_zero();
+    let v42: |av|::Signed128 = |av|::s128_from_u64(42u64);
     require_true(z.high == 0u64 && z.low == 0u64 && v42.high == 0u64 && v42.low == 42u64);
 
     // 4. analysis/flow_dominance
@@ -8948,61 +9095,61 @@ public machine test_wired_all_aegraph_bridge_entrypoints(
     require_true(!|kb|::known_bits_equal(kb_c, kb_u));
 
     // 6. analysis/region_partition
-    require_true(|abe|::ab_row_safe_for_live_units(0x1u64, 0x2u64));
-    require_true(!|abe|::ab_row_safe_for_live_units(0x3u64, 0x2u64));
+    require_true(|rp|::row_safe_for_live_units(0x1u64, 0x2u64));
+    require_true(!|rp|::row_safe_for_live_units(0x3u64, 0x2u64));
 
     // 7. analysis/shared_literal_group
-    require_true(|abe|::ab_target_literal_price(true, 42u64) == 5u32);
-    require_true(|abe|::ab_target_literal_price(false, 42u64) == 4u32);
-    require_true(|abe|::ab_target_literal_price(false, 70000u64) == 0u32);
+    require_true(|slg|::target_literal_price(true, 42u64) == 5u32);
+    require_true(|slg|::target_literal_price(false, 42u64) == 4u32);
+    require_true(|slg|::target_literal_price(false, 70000u64) == 0u32);
 
     // 8. analysis/shift_catalog_and_call_literal
     let empty_shift_regs: [|sc|::ShiftRegisterInfo; 0] = [];
-    require_true(!|abe|::ab_is_typed_scalar_single_def(@empty_shift_regs[..], 0u64));
+    require_true(!|sc|::is_typed_scalar_single_def(@empty_shift_regs[..], 0u64));
 
     // 9. analysis/visibility
-    require_true(|abe|::ab_is_foldable_producer_kind(|vis|::PROD_COPY_I64));
-    require_true(!|abe|::ab_is_foldable_producer_kind(255u8));
-    require_true(|abe|::ab_is_safe_separator_kind(|vis|::SEP_LOAD8));
-    require_true(!|abe|::ab_is_safe_separator_kind(255u8));
+    require_true(|vis|::is_foldable_producer_kind(|vis|::PROD_COPY_I64));
+    require_true(!|vis|::is_foldable_producer_kind(255u8));
+    require_true(|vis|::is_safe_separator_kind(|vis|::SEP_LOAD8));
+    require_true(!|vis|::is_safe_separator_kind(255u8));
 
     // 10. audit/bindings_and_arguments_audit
-    require_true(|abe|::ab_masked_store_guard_threshold(false, 4u8) == 1u8);
-    require_true(|abe|::ab_masked_store_guard_threshold(true, 4u8) == 15u8);
-    require_true(|abe|::ab_masked_store_guard_threshold(true, 0u8) == 0u8);
-    require_true(|abe|::ab_displacement_interval_overlaps_field(4i64, 8u64, 8u64, 16u64));
-    require_true(!|abe|::ab_displacement_interval_overlaps_field(0i64, 4u64, 8u64, 16u64));
+    require_true(|ba|::masked_store_guard_threshold(false, 4u8) == 1u8);
+    require_true(|ba|::masked_store_guard_threshold(true, 4u8) == 15u8);
+    require_true(|ba|::masked_store_guard_threshold(true, 0u8) == 0u8);
+    require_true(|ba|::displacement_interval_overlaps_field(4i64, 8u64, 8u64, 16u64));
+    require_true(!|ba|::displacement_interval_overlaps_field(0i64, 4u64, 8u64, 16u64));
 
     // 11. audit/replay_audit
-    let totals: |ra|::FinalAuditTotals = |abe|::ab_empty_final_totals();
+    let totals: |ra|::FinalAuditTotals = |ra|::empty_final_totals();
     require_true(totals.checked == 0u64 && !totals.word_mismatch);
 
     // 12. audit/sealed_invocations_audit
-    require_true(|abe|::ab_is_valid_hosted_target(|sa|::SEALED_TARGET_ARCH_X86_64, |sa|::SEALED_TARGET_FORMAT_ELF, 8u8, 8u8, |sa|::SEALED_TARGET_ARCH_X86_64));
-    require_true(!|abe|::ab_is_valid_hosted_target(|sa|::SEALED_TARGET_ARCH_X86_64, |sa|::SEALED_TARGET_FORMAT_ELF, 4u8, 8u8, |sa|::SEALED_TARGET_ARCH_X86_64));
-    require_true(|abe|::ab_decode_ascii_hex_nibble(97u8) == 10u8);
-    require_true(|abe|::ab_decode_ascii_hex_nibble(122u8) == 255u8);
+    require_true(|sa|::is_valid_hosted_target(|sa|::SEALED_TARGET_ARCH_X86_64, |sa|::SEALED_TARGET_FORMAT_ELF, 8u8, 8u8, |sa|::SEALED_TARGET_ARCH_X86_64));
+    require_true(!|sa|::is_valid_hosted_target(|sa|::SEALED_TARGET_ARCH_X86_64, |sa|::SEALED_TARGET_FORMAT_ELF, 4u8, 8u8, |sa|::SEALED_TARGET_ARCH_X86_64));
+    require_true(|sa|::decode_ascii_hex_nibble(97u8) == 10u8);
+    require_true(|sa|::decode_ascii_hex_nibble(122u8) == 255u8);
 
     // 13. audit/visits_and_arm_inputs_audit
     let empty_calls: [|va|::VisitCall; 0] = [];
     let empty_contracts: [|va|::VisitContract; 0] = [];
-    require_true(|abe|::ab_seal_visit(@empty_calls[..], @empty_contracts[..], 0u64, 0u64) == |va|::VISIT_STATUS_OK);
-    require_true(|abe|::ab_seal_visit(@empty_calls[..], @empty_contracts[..], 1u64, 0u64) == |va|::VISIT_STATUS_WRONG_CALL_COUNT);
+    require_true(|va|::seal_visit(@empty_calls[..], @empty_contracts[..], 0u64, 0u64) == |va|::VISIT_STATUS_OK);
+    require_true(|va|::seal_visit(@empty_calls[..], @empty_contracts[..], 1u64, 0u64) == |va|::VISIT_STATUS_WRONG_CALL_COUNT);
 
     // 14. bytes/byte_capture_and_dag_profile
-    require_true(|abe|::ab_classify_capture_row_mode(true, false) == |bcp|::CAPTURE_MODE_JOINED);
-    require_true(|abe|::ab_classify_capture_row_mode(false, true) == |bcp|::CAPTURE_MODE_REWRITE);
-    require_true(|abe|::ab_classify_capture_row_mode(false, false) == |bcp|::CAPTURE_MODE_KEEP);
+    require_true(|bcp|::classify_capture_row_mode(true, false) == |bcp|::CAPTURE_MODE_JOINED);
+    require_true(|bcp|::classify_capture_row_mode(false, true) == |bcp|::CAPTURE_MODE_REWRITE);
+    require_true(|bcp|::classify_capture_row_mode(false, false) == |bcp|::CAPTURE_MODE_KEEP);
 
     // 15. bytes/byte_matrix_and_report
-    let base128: |bmr|::Unsigned128 = |abe|::ab_u128_from_u64(10u64);
-    let sum128: |bmr|::Unsigned128 = |abe|::ab_u128_add_u64(base128, 5u64);
-    require_true(|abe|::ab_u128_ge(sum128, base128) && !|abe|::ab_u128_ge(base128, sum128));
+    let base128: |bmr|::Unsigned128 = |bmr|::u128_from_u64(10u64);
+    let sum128: |bmr|::Unsigned128 = |bmr|::u128_add_u64(base128, 5u64);
+    require_true(|bmr|::u128_ge(sum128, base128) && !|bmr|::u128_ge(base128, sum128));
 
     // 16. bytes/byte_sites_and_invocations
-    require_true(|abe|::ab_should_record_opcode(|bsi|::SITE_PURE_NO_CLOBBER, |bsi|::OPCODE_OTHER, false, false));
-    require_true(!|abe|::ab_should_record_opcode(|bsi|::SITE_EXCLUDED_BODY, |bsi|::OPCODE_CALL, false, false));
-    require_true(|abe|::ab_classify_instruction_site(true, false, false, false, true) == |bsi|::SITE_TERMINATOR);
+    require_true(|bsi|::should_record_opcode(|bsi|::SITE_PURE_NO_CLOBBER, |bsi|::OPCODE_OTHER, false, false));
+    require_true(!|bsi|::should_record_opcode(|bsi|::SITE_EXCLUDED_BODY, |bsi|::OPCODE_CALL, false, false));
+    require_true(|bsi|::classify_instruction_site(true, false, false, false, true) == |bsi|::SITE_TERMINATOR);
 
     // 17. bytes/copy_transfer_replay
     let xfer_ok: |ctr|::TransferInstRow = |ctr|::TransferInstRow {
@@ -9033,18 +9180,18 @@ public machine test_wired_all_aegraph_bridge_entrypoints(
         encoded_bytes: 9u32,
         clobbers_flags: false
     };
-    let xp_ok: |ctr|::TransferPriceResult = |abe|::ab_transfer_price_row(xfer_ok, true);
-    let xp_bad: |ctr|::TransferPriceResult = |abe|::ab_transfer_price_row(xfer_bad, true);
+    let xp_ok: |ctr|::TransferPriceResult = |ctr|::transfer_price_row(xfer_ok, true);
+    let xp_bad: |ctr|::TransferPriceResult = |ctr|::transfer_price_row(xfer_bad, true);
     require_true(xp_ok.status == |ctr|::XFER_STATUS_OK && xp_ok.total_bytes == 5u32);
     require_true(xp_bad.status == |ctr|::XFER_STATUS_WRONG_PRICE);
 
     // 18. bytes/correspondence_checks
-    require_true(|abe|::ab_check_binary_effects(|cc|::BIN_OP_ADD, 96u32, false, 0u32) == |cc|::CORR_STATUS_OK);
-    require_true(|abe|::ab_check_binary_effects(|cc|::BIN_OP_ADD, 96u32, true, 96u32) == |cc|::CORR_STATUS_WRONG_BINARY_CLOBBERS);
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_ADD, 96u32, false, 0u32) == |cc|::CORR_STATUS_OK);
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_ADD, 96u32, true, 96u32) == |cc|::CORR_STATUS_WRONG_BINARY_CLOBBERS);
 
     // 19. bytes/packed_isolated_replay
-    let arm_pcopy: |pir|::MixedCostResult = |abe|::ab_mixed_op_cost(|pir|::MIX_OP_PACKED_COPY, 0u64, false, true);
-    let x86_pcopy: |pir|::MixedCostResult = |abe|::ab_mixed_op_cost(|pir|::MIX_OP_PACKED_COPY, 0u64, false, false);
+    let arm_pcopy: |pir|::MixedCostResult = |pir|::mixed_op_cost(|pir|::MIX_OP_PACKED_COPY, 0u64, false, true);
+    let x86_pcopy: |pir|::MixedCostResult = |pir|::mixed_op_cost(|pir|::MIX_OP_PACKED_COPY, 0u64, false, false);
     require_true(arm_pcopy.supported && arm_pcopy.bytes == 4u32 && !x86_pcopy.supported);
 
     // 20. bytes/packed_regions_replay: unsupported vector bank fails closed.
@@ -9054,7 +9201,7 @@ public machine test_wired_all_aegraph_bridge_entrypoints(
     let empty_forms: [|prr|::PackedGraphForm; 0] = [];
     let empty_u32: [u32; 0] = [];
     let empty_u64: [u64; 0] = [];
-    let preg_bad: u8 = |abe|::ab_verify_packed_region(
+    let preg_bad: u8 = |prr|::verify_packed_region(
         99u16,
         false,
         0u32,
@@ -9068,7 +9215,23 @@ public machine test_wired_all_aegraph_bridge_entrypoints(
         @empty_u32[..],
         @empty_u32[..],
         @empty_u64[..],
-        @mutable bufs.preg_ws
+        @mutable bufs.preg_ws.terms[..],
+        @mutable bufs.preg_ws.inputs[..],
+        @mutable bufs.preg_ws.orig_state[..],
+        @mutable bufs.preg_ws.ret_state[..],
+        @mutable bufs.preg_ws.outputs[..],
+        @mutable bufs.preg_ws.assigned_term[..],
+        @mutable bufs.preg_ws.pending[..],
+        @mutable bufs.preg_ws.seen_terms[..],
+        @mutable bufs.preg_ws.direct[..],
+        @mutable bufs.preg_ws.tclasses[..],
+        @mutable bufs.preg_ws.tclass_roots[..],
+        @mutable bufs.preg_ws.gen_leaves[..],
+        @mutable bufs.preg_ws.gen_cutoffs[..],
+        @mutable bufs.preg_ws.gen_picks[..],
+        @mutable bufs.preg_ws.gen_form_starts[..],
+        @mutable bufs.preg_ws.gen_form_lens[..],
+        @mutable bufs.preg_ws.gen_forms[..]
     );
     require_true(preg_bad == |prr|::PREG_STATUS_UNSUPPORTED);
 }
@@ -9412,7 +9575,7 @@ public machine test_aegraph_bridge_cases(
     with_bufs::<test_known_bits_contradictory_masks_fail_closed>();
     with_bufs::<test_known_bits_projection_width_contract_parity>();
     with_bufs::<test_flow_dominance_across_eighty_blocks>();
-    with_bufs::<test_wired_all_aegraph_bridge_entrypoints>();
+    with_bufs::<test_aegraph_schedule_audit_and_replay>();
 }
 
 public machine test_byte_capture_and_packed_zero_heapsorts(
@@ -9851,7 +10014,7 @@ public machine test_copy_transfer_replay_unbounded_slices(
     mutable expected_actions: [|ctr|::TransferExpectedAction; 16];
     mutable written_mask: [bool8; 80];
 
-    let ok_res: |ctr|::TransferVerifyResult = |abe|::ab_verify_copy_propagation_transfer_slice(
+    let ok_res: |ctr|::TransferVerifyResult = |ctr|::verify_copy_propagation_transfer_slice(
         @orig[..],
         @ret[..],
         @premises[..],
@@ -9958,14 +10121,14 @@ public machine test_copy_transfer_replay_unbounded_slices(
 
     // Unbounded identity verifier (> 64 retained rows) + fail-closed twin.
     mutable seen_ids: [u32; 72];
-    require_true(|abe|::ab_verify_transfer_identities_slice(@orig[..], @ret[..], @mutable seen_ids[..]) == |ctr|::XFER_STATUS_OK);
-    require_true(|abe|::ab_verify_transfer_identities_slice(@orig[..], @ret[..], @mutable seen_ids[0u64..70u64]) == |ctr|::XFER_STATUS_CAPACITY_EXCEEDED);
+    require_true(|ctr|::verify_transfer_identities_slice(@orig[..], @ret[..], @mutable seen_ids[..]) == |ctr|::XFER_STATUS_OK);
+    require_true(|ctr|::verify_transfer_identities_slice(@orig[..], @ret[..], @mutable seen_ids[0u64..70u64]) == |ctr|::XFER_STATUS_CAPACITY_EXCEEDED);
 
     // Unbounded copy-program verifier (> 64-step chain reduced to 1 copy).
     mutable chain70: [|ctr|::TransferInstRow; 70];
     fill_copy_chain70(@mutable chain70[..], 0u64);
     let reduced70: [|ctr|::TransferInstRow; 1] = [mk_xfer_inst(70u32, |ctr|::XINST_COPY_I64, 1u8, 0u32, 0u32, 70u32, 0u32, 0u64, 0u8, 3u32, false)];
-    require_true(|abe|::ab_verify_copy_program_unbounded(@chain70[..], @reduced70[..], true));
+    require_true(|ctr|::verify_copy_program_unbounded(@chain70[..], @reduced70[..], true));
     require_true(!|ctr|::verify_copy_program(@chain70[..], @reduced70[..], true));
 
     machine fill_orig_copies(
@@ -10058,7 +10221,7 @@ public machine test_shared_literal_group_unbounded_slices(
     mutable members: [u32; 8];
     mutable group_outputs: [u32; 80];
 
-    let ok_res: |slg|::GroupProveResult = |abe|::ab_prove_shared_literal_group_slice(
+    let ok_res: |slg|::GroupProveResult = |slg|::prove_shared_literal_group_slice(
         true,
         @orig[..],
         @prems[..],
@@ -10267,7 +10430,7 @@ public machine test_replay_audit_unbounded_slices(
     mutable output_order: [u64; 72];
     mutable visit_order: [u64; 72];
 
-    let fin_ok: |ra|::FinalAuditResult = |abe|::ab_reconcile_final_outputs_slice(
+    let fin_ok: |ra|::FinalAuditResult = |ra|::reconcile_final_outputs_slice(
         @plans[..],
         @visits[..],
         @visit_vals[..],
@@ -10349,7 +10512,7 @@ public machine test_replay_audit_unbounded_slices(
     mutable out_ord: [u64; 72];
     mutable pass_ord: [u64; 72];
 
-    let orig_ok: |ra|::OriginAuditResult = |abe|::ab_reconcile_visit_and_output_contracts_slice(
+    let orig_ok: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts_slice(
         @pair_plans[..],
         @passes[..],
         @c_inputs[..],
@@ -10893,7 +11056,7 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
     mutable roster_ids: [u32; 144];
     mutable seen_blocks: [u32; 72];
 
-    let ok_res: |va|::VisitBindResult = |abe|::ab_bind_visit_slice(
+    let ok_res: |va|::VisitBindResult = |va|::bind_visit_slice(
         true,
         false,
         false,
@@ -10977,7 +11140,7 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
 
     // Fail-closed twin 4: undersized integers slice (0 slots < 1 X0 arg) returns VISIT_STATUS_CAPACITY.
     mutable direct_sc: u64 = 0u64;
-    require_true(|abe|::ab_check_arm64_direct_inputs_slice(
+    require_true(|va|::check_arm64_direct_inputs_slice(
         false,
         @call_inputs[..],
         0u64,
@@ -11123,7 +11286,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
     mutable scratch: [|ba|::ScratchAllocation; 72];
     mutable scratch_count: u64 = 0u64;
 
-    let st1: u8 = |abe|::ab_check_placement_slice(
+    let st1: u8 = |ba|::check_placement_slice(
         @region[..],
         @region_ops[..],
         @retained1[..],
@@ -11141,7 +11304,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
     // Second placement call appending 35 more fresh scratch allocations -> 70 total (> 64).
     mutable retained2: [|ba|::RetainedPlacementRow; 70] = retained1;
     bump_scratch_rows(@mutable retained2[..], 35u64);
-    let st2: u8 = |abe|::ab_check_placement_slice(
+    let st2: u8 = |ba|::check_placement_slice(
         @region[..],
         @region_ops[..],
         @retained2[..],
@@ -11221,7 +11384,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
     fill_carrier_chain_71(@mutable c_regs[..], @mutable c_rows[..], 0u64);
 
     mutable frames72: [|ba|::CarrierFrame; 72];
-    let exact_res: |ba|::CarrierBoundsResult = |abe|::ab_carrier_bounds_slice(70u32, 72u64, false, @c_regs[..], @c_rows[..], @mutable frames72[..]);
+    let exact_res: |ba|::CarrierBoundsResult = |ba|::carrier_bounds_slice(70u32, 72u64, false, @c_regs[..], @c_rows[..], @mutable frames72[..]);
     require_true(exact_res.found && exact_res.low.high == 0i64 && exact_res.low.low == 0x34u64 && exact_res.high.high == 0i64 && exact_res.high.low == 0x34u64);
 
     // With 64-slot frame buffer, descent stops before reaching r0 and clamps to [0, 255].
@@ -11438,7 +11601,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
     mutable leaf_vregs: [u32; 40];
     mutable sorted_alts: [u64; 52];
 
-    let cap: |bcp|::CaptureRecordSummary = |abe|::ab_record_capture_graph_slice(
+    let cap: |bcp|::CaptureRecordSummary = |bcp|::record_capture_graph_slice(
         @roots[..],
         @schedule[..],
         @nodes[..],
@@ -11599,7 +11762,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
     mutable class_depths: [u64; 70];
     mutable class_mat: [u8; 70];
     mutable class_uses: [u64; 70];
-    let prof: |bcp|::DagScheduleProfile = |abe|::ab_profile_dag_schedule_slice(
+    let prof: |bcp|::DagScheduleProfile = |bcp|::profile_dag_schedule_slice(
         70u64,
         @roots[..],
         @schedule[..],
@@ -11632,7 +11795,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
     mutable c_sep: [u64; 70];
     mutable c_excl: [u64; 70];
 
-    let bprof: |bcp|::BlockProfileSummary = |abe|::ab_profile_block_regions_slice(
+    let bprof: |bcp|::BlockProfileSummary = |bcp|::profile_block_regions_slice(
         @insts[..],
         @regions[..],
         2u64,
@@ -11877,7 +12040,7 @@ public machine test_packed_isolated_replay_unbounded_slices(
     mutable orig_zeros: [u32; 70];
     mutable ret_zeros: [u32; 70];
 
-    require_true(|abe|::ab_verify_packed_isolated_slice(
+    require_true(|pir|::verify_packed_isolated_slice(
         @c_orig[..],
         @c_ret[..],
         @c_demands[..],
@@ -11892,7 +12055,7 @@ public machine test_packed_isolated_replay_unbounded_slices(
         @mutable orig_zeros[..],
         @mutable ret_zeros[..]
     ) == |pir|::MIX_STATUS_OK);
-    require_true(|abe|::ab_verify_packed_minimum_slice(
+    require_true(|pir|::verify_packed_minimum_slice(
         @c_orig[..],
         @c_ret[..],
         @c_demands[..],
@@ -11973,7 +12136,7 @@ public machine test_packed_isolated_replay_unbounded_slices(
     ];
     let z_picks: [u32; 2] = [0u32, 0u32];
 
-    require_true(|abe|::ab_verify_packed_isolated_slice(
+    require_true(|pir|::verify_packed_isolated_slice(
         @z_orig[..],
         @z_ret[..],
         @z_demands[..],
@@ -12157,11 +12320,9 @@ public machine test_packed_regions_replay_unbounded_slices(
     mutable ret_state: [|prr|::PackedRegBinding; 72];
     mutable outputs: [|prr|::PackedOutputEntry; 72];
     mutable assigned_term: [u32; 72];
-    mutable pending_class: [u32; 144];
-    mutable pending_term: [u32; 144];
+    mutable pending: [|prr|::PendingAssignment; 144];
     mutable seen_terms: [u32; 72];
-    mutable direct_regs: [u32; 72];
-    mutable direct_bits: [u16; 72];
+    mutable direct: [|prr|::PackedPremiseLiteral; 72];
     mutable tclasses: [|prr|::PackedTransferClass; 72];
     mutable tclass_roots: [u32; 72];
     mutable gen_leaves: [u32; 72];
@@ -12192,7 +12353,7 @@ public machine test_packed_regions_replay_unbounded_slices(
     let d_leaves: [u32; 1] = [0u32];
     let d_cutoffs: [u64; 1] = [69u64];
 
-    require_true(|abe|::ab_verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         5u16,
         true,
         280u32,
@@ -12212,11 +12373,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[..],
         @mutable assigned_term[..],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12228,7 +12387,7 @@ public machine test_packed_regions_replay_unbounded_slices(
     ) == |prr|::PREG_STATUS_OK);
 
     // 6 fail-closed capacity twins on the direct graph path.
-    require_true(|prr|::verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         5u16,
         true,
         280u32,
@@ -12248,11 +12407,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[..],
         @mutable assigned_term[..],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12262,7 +12419,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable gen_form_lens[..],
         @mutable gen_forms[..]
     ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
-    require_true(|prr|::verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         5u16,
         true,
         280u32,
@@ -12282,11 +12439,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[..],
         @mutable assigned_term[..],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12296,7 +12451,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable gen_form_lens[..],
         @mutable gen_forms[..]
     ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
-    require_true(|prr|::verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         5u16,
         true,
         280u32,
@@ -12316,11 +12471,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[0u64..69u64],
         @mutable outputs[..],
         @mutable assigned_term[..],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12330,7 +12483,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable gen_form_lens[..],
         @mutable gen_forms[..]
     ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
-    require_true(|prr|::verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         5u16,
         true,
         280u32,
@@ -12350,11 +12503,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[0u64..69u64],
         @mutable assigned_term[..],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12364,7 +12515,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable gen_form_lens[..],
         @mutable gen_forms[..]
     ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
-    require_true(|prr|::verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         5u16,
         true,
         280u32,
@@ -12384,11 +12535,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[..],
         @mutable assigned_term[0u64..70u64],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12398,7 +12547,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable gen_form_lens[..],
         @mutable gen_forms[..]
     ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
-    require_true(|prr|::verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         5u16,
         true,
         280u32,
@@ -12418,11 +12567,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[..],
         @mutable assigned_term[..],
-        @mutable pending_class[0u64..139u64],
-        @mutable pending_term[..],
+        @mutable pending[0u64..139u64],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12457,7 +12604,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         0u64
     );
 
-    require_true(|abe|::ab_verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         2u16,
         true,
         280u32,
@@ -12477,11 +12624,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[..],
         @mutable assigned_term[..],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12493,7 +12638,7 @@ public machine test_packed_regions_replay_unbounded_slices(
     ) == |prr|::PREG_STATUS_OK);
 
     // 4 fail-closed capacity twins on the literal-transfer path.
-    require_true(|prr|::verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         2u16,
         true,
         280u32,
@@ -12513,11 +12658,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[..],
         @mutable assigned_term[..],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[0u64..69u64],
-        @mutable direct_bits[..],
+        @mutable direct[0u64..69u64],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12527,7 +12670,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable gen_form_lens[..],
         @mutable gen_forms[..]
     ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
-    require_true(|prr|::verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         2u16,
         true,
         280u32,
@@ -12547,11 +12690,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[..],
         @mutable assigned_term[..],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[0u64..69u64],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12561,7 +12702,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable gen_form_lens[..],
         @mutable gen_forms[..]
     ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
-    require_true(|prr|::verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         2u16,
         true,
         280u32,
@@ -12581,11 +12722,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[..],
         @mutable assigned_term[..],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[0u64..69u64],
@@ -12595,7 +12734,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable gen_form_lens[..],
         @mutable gen_forms[..]
     ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
-    require_true(|prr|::verify_packed_region_slice(
+    require_true(|prr|::verify_packed_region(
         2u16,
         true,
         280u32,
@@ -12615,11 +12754,9 @@ public machine test_packed_regions_replay_unbounded_slices(
         @mutable ret_state[..],
         @mutable outputs[..],
         @mutable assigned_term[..],
-        @mutable pending_class[..],
-        @mutable pending_term[..],
+        @mutable pending[..],
         @mutable seen_terms[..],
-        @mutable direct_regs[..],
-        @mutable direct_bits[..],
+        @mutable direct[..],
         @mutable tclasses[..],
         @mutable tclass_roots[..],
         @mutable gen_leaves[..],
@@ -12750,9 +12887,9 @@ public machine test_algebra_values_bitops_heapsort_and_bounds(
     crashes? Trap {
     // Part 1: Verify O(1) binary-search `trailing_zeros_u64`, `trailing_ones_u64`, `leading_zeros_u64`
     // across all 64 single-bit / mask positions plus 0 and u64::MAX.
-    require_true(|abe|::ab_trailing_zeros_u64(0u64) == 64u64 && |abe|::ab_trailing_zeros_u64(0xFFFFFFFFFFFFFFFFu64) == 0u64);
-    require_true(|abe|::ab_trailing_ones_u64(0u64) == 0u64 && |abe|::ab_trailing_ones_u64(0xFFFFFFFFFFFFFFFFu64) == 64u64);
-    require_true(|abe|::ab_leading_zeros_u64(0u64) == 64u64 && |abe|::ab_leading_zeros_u64(0xFFFFFFFFFFFFFFFFu64) == 0u64);
+    require_true(|av|::trailing_zeros_u64(0u64) == 64u64 && |av|::trailing_zeros_u64(0xFFFFFFFFFFFFFFFFu64) == 0u64);
+    require_true(|av|::trailing_ones_u64(0u64) == 0u64 && |av|::trailing_ones_u64(0xFFFFFFFFFFFFFFFFu64) == 64u64);
+    require_true(|av|::leading_zeros_u64(0u64) == 64u64 && |av|::leading_zeros_u64(0xFFFFFFFFFFFFFFFFu64) == 0u64);
     check_bitops_all_64(0u64);
 
     // Part 2: O(N log N) term heapsort on a 12-term reverse-ordered polynomial sum and exact cancellation.
@@ -12824,9 +12961,9 @@ public machine test_algebra_values_bitops_heapsort_and_bounds(
             true -> {
                 let single: u64 = 1u64 <<% bit;
                 let low_ones: u64 = single -% 1u64;
-                require_true(|abe|::ab_trailing_zeros_u64(single) == bit);
-                require_true(|abe|::ab_leading_zeros_u64(single) == 63u64 - bit);
-                require_true(|abe|::ab_trailing_ones_u64(low_ones) == bit);
+                require_true(|av|::trailing_zeros_u64(single) == bit);
+                require_true(|av|::leading_zeros_u64(single) == 63u64 - bit);
+                require_true(|av|::trailing_ones_u64(low_ones) == bit);
                 check_bitops_all_64(bit + 1u64)
             }
         }

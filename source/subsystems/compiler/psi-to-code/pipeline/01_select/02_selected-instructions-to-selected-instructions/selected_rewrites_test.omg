@@ -38,7 +38,11 @@ use {selected_address_cse}/large_offset_split.omg as address_cse;
 use {selected_address_fold_and_state}/address_fold.omg;
 use {selected_aegraph_bridge}/analysis/algebra_values.omg as algebra;
 use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as ab_kb;
-use {selected_aegraph_bridge}/bridge.omg;
+use {selected_aegraph_bridge}/analysis/region_partition.omg as ab_rp;
+use {selected_aegraph_bridge}/analysis/shared_literal_group.omg as ab_slg;
+use {selected_aegraph_bridge}/audit/sealed_invocations_audit.omg as ab_sa;
+use {selected_aegraph_bridge}/schedule/placement.omg as ab_pl;
+use {selected_aegraph_bridge}/schedule/pressure_and_accept.omg as ab_pa;
 use {selected_aegraph_bridge}/bytes/byte_matrix_and_report.omg as ab_bmr;
 use {selected_aegraph_bridge}/bytes/packed_isolated_replay.omg as ab_pir;
 use {selected_aegraph_dp_extract}/bytes/byte_placement.omg as dpe_bp;
@@ -318,7 +322,7 @@ machine check_acse_empty_inst(
 
 machine check_ab_zero_s128(
 ) -> bool8 {
-    let z: |algebra|::Signed128 = |bridge|::ab_s128_zero();
+    let z: |algebra|::Signed128 = |algebra|::s128_zero();
     z.high == 0u64 && z.low == 0u64
 }
 
@@ -675,31 +679,31 @@ public machine test_aegraph_dp_extract()
 
 public machine test_aegraph_bridge()
     crashes? Trap {
-    require_ok(|bridge|::ab_slot_mask_is_empty(|bridge|::ab_slot_mask_zero()));
-    require_ok(!|bridge|::ab_slot_mask_is_empty(|bridge|::ab_slot_mask_bit(3u64)));
-    require_ok(|bridge|::ab_is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
-    require_ok(!|bridge|::ab_is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
+    require_ok(|ab_pl|::slot_mask_is_empty(|ab_pl|::slot_mask_zero()));
+    require_ok(!|ab_pl|::slot_mask_is_empty(|ab_pl|::slot_mask_bit(3u64)));
+    require_ok(|ab_pa|::is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
+    require_ok(!|ab_pa|::is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
 
-    let kb_const: |ab_kb|::KnownBits = |bridge|::ab_known_bits_constant(0xFFu64);
-    require_ok(|bridge|::ab_known_bits_equal(kb_const, |bridge|::ab_known_bits_constant(0xFFu64)));
-    require_ok(!|bridge|::ab_known_bits_equal(kb_const, |bridge|::ab_known_bits_unknown()));
+    let kb_const: |ab_kb|::KnownBits = |ab_kb|::known_bits_constant(0xFFu64);
+    require_ok(|ab_kb|::known_bits_equal(kb_const, |ab_kb|::known_bits_constant(0xFFu64)));
+    require_ok(!|ab_kb|::known_bits_equal(kb_const, |ab_kb|::known_bits_unknown()));
 
-    require_ok(|bridge|::ab_row_safe_for_live_units(0x1u64, 0x2u64));
-    require_ok(!|bridge|::ab_row_safe_for_live_units(0x2u64, 0x2u64));
-    require_ok(|bridge|::ab_target_literal_price(true, 42u64) == 5u32);
+    require_ok(|ab_rp|::row_safe_for_live_units(0x1u64, 0x2u64));
+    require_ok(!|ab_rp|::row_safe_for_live_units(0x2u64, 0x2u64));
+    require_ok(|ab_slg|::target_literal_price(true, 42u64) == 5u32);
     // Negative twin: out-of-range AArch64 literal fails closed with 0 bytes.
-    require_ok(|bridge|::ab_target_literal_price(false, 70000u64) == 0u32);
+    require_ok(|ab_slg|::target_literal_price(false, 70000u64) == 0u32);
 
-    require_ok(|bridge|::ab_decode_ascii_hex_nibble(65u8) == 10u8);
+    require_ok(|ab_sa|::decode_ascii_hex_nibble(65u8) == 10u8);
     // Negative twin: non-hex ASCII byte fails closed with 255u8.
-    require_ok(|bridge|::ab_decode_ascii_hex_nibble(122u8) == 255u8);
+    require_ok(|ab_sa|::decode_ascii_hex_nibble(122u8) == 255u8);
 
-    let u10: |ab_bmr|::Unsigned128 = |bridge|::ab_u128_from_u64(10u64);
-    let u15: |ab_bmr|::Unsigned128 = |bridge|::ab_u128_add_u64(u10, 5u64);
-    require_ok(|bridge|::ab_u128_ge(u15, u10) && !|bridge|::ab_u128_ge(u10, u15));
+    let u10: |ab_bmr|::Unsigned128 = |ab_bmr|::u128_from_u64(10u64);
+    let u15: |ab_bmr|::Unsigned128 = |ab_bmr|::u128_add_u64(u10, 5u64);
+    require_ok(|ab_bmr|::u128_ge(u15, u10) && !|ab_bmr|::u128_ge(u10, u15));
 
-    let arm_pcopy: |ab_pir|::MixedCostResult = |bridge|::ab_mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, true);
-    let x86_pcopy: |ab_pir|::MixedCostResult = |bridge|::ab_mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, false);
+    let arm_pcopy: |ab_pir|::MixedCostResult = |ab_pir|::mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, true);
+    let x86_pcopy: |ab_pir|::MixedCostResult = |ab_pir|::mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, false);
     require_ok(arm_pcopy.supported && arm_pcopy.bytes == 4u32 && !x86_pcopy.supported);
 }
 
