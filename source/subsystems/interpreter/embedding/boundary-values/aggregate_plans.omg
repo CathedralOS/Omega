@@ -913,15 +913,44 @@ machine find_decl_by_id_loop(
 ) -> DeclLookup
     requires decl_count <= declarations.length
     requires index <= decl_count
-    ensures !result.found || result.decl_index < decl_count
-    terminates by decl_count - index {
-    match index < decl_count {
-        false -> DeclLookup { found: false, decl_index: 0u64 },
-        true ->
-            match declarations[index].structural_type_id == target_id {
-                true -> DeclLookup { found: true, decl_index: index },
-                false -> find_decl_by_id_loop(declarations, decl_count, target_id, index + 1u64)
+    ensures !result.found || result.decl_index < decl_count {
+    transition index == 0u64 && decl_count > 0u64 {
+        true -> {
+            let first_id: u64 = declarations[0u64].structural_type_id;
+            transition {
+                target_id > 0u64 && target_id <= decl_count && declarations[target_id - 1u64].structural_type_id == target_id ->
+                    DeclLookup { found: true, decl_index: target_id - 1u64 },
+                target_id >= first_id -> {
+                    let delta: u64 = target_id - first_id;
+                    transition delta < decl_count && declarations[delta].structural_type_id == target_id {
+                        true -> DeclLookup { found: true, decl_index: delta },
+                        false -> scan(declarations, decl_count, target_id, 0u64)
+                    }
+                },
+                _ -> scan(declarations, decl_count, target_id, 0u64)
             }
+        },
+        false -> scan(declarations, decl_count, target_id, index)
+    }
+
+    machine scan(
+        declarations: @[AggregateTypeDecl],
+        decl_count: u64,
+        target_id: u64,
+        cursor: u64
+    ) -> DeclLookup
+        requires decl_count <= declarations.length
+        requires cursor <= decl_count
+        ensures !result.found || result.decl_index < decl_count
+        terminates by decl_count - cursor {
+        transition cursor < decl_count {
+            false -> DeclLookup { found: false, decl_index: 0u64 },
+            true ->
+                match declarations[cursor].structural_type_id == target_id {
+                    true -> DeclLookup { found: true, decl_index: cursor },
+                    false -> scan(declarations, decl_count, target_id, cursor + 1u64)
+                }
+        }
     }
 }
 
@@ -2658,15 +2687,50 @@ machine find_case_by_id_loop(
     requires case_start <= cases.length
     requires case_count <= cases.length - case_start
     requires case_offset <= case_count
-    ensures !result.found || result.case_index < cases.length
-    terminates by case_count - case_offset {
-    match case_offset < case_count {
-        false -> CaseLookup { found: false, case_index: 0u64 },
+    ensures !result.found || result.case_index < cases.length {
+    transition case_offset == 0u64 && case_count > 0u64 && case_start < cases.length {
         true -> {
-            let idx: u64 = case_start + case_offset;
-            match cases[idx].case_id == target_case_id {
-                true -> CaseLookup { found: true, case_index: idx },
-                false -> find_case_by_id_loop(cases, case_start, case_count, case_offset + 1u64, target_case_id)
+            let first_id: u64 = cases[case_start].case_id;
+            transition target_case_id >= first_id {
+                true -> {
+                    let delta: u64 = target_case_id - first_id;
+                    transition delta < case_count && delta < cases.length - case_start {
+                        true -> {
+                            let idx: u64 = case_start + delta;
+                            transition idx < cases.length && cases[idx].case_id == target_case_id {
+                                true -> CaseLookup { found: true, case_index: idx },
+                                false -> scan(cases, case_start, case_count, 0u64, target_case_id)
+                            }
+                        },
+                        false -> scan(cases, case_start, case_count, 0u64, target_case_id)
+                    }
+                },
+                false -> scan(cases, case_start, case_count, 0u64, target_case_id)
+            }
+        },
+        false -> scan(cases, case_start, case_count, case_offset, target_case_id)
+    }
+
+    machine scan(
+        cases: @[AggregateCaseDecl],
+        case_start: u64,
+        case_count: u64,
+        cursor: u64,
+        target_case_id: u64
+    ) -> CaseLookup
+        requires case_start <= cases.length
+        requires case_count <= cases.length - case_start
+        requires cursor <= case_count
+        ensures !result.found || result.case_index < cases.length
+        terminates by case_count - cursor {
+        transition cursor < case_count {
+            false -> CaseLookup { found: false, case_index: 0u64 },
+            true -> {
+                let idx: u64 = case_start + cursor;
+                match cases[idx].case_id == target_case_id {
+                    true -> CaseLookup { found: true, case_index: idx },
+                    false -> scan(cases, case_start, case_count, cursor + 1u64, target_case_id)
+                }
             }
         }
     }
