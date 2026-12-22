@@ -1,0 +1,5 @@
+use {lib}/limits.omg;
+
+machine make() -> |limits|::Frame { |limits|::Frame::Directory { handle: 0 } }
+
+machine main() -> u8 { |limits|::test() }

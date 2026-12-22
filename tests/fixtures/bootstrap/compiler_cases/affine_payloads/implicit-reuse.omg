@@ -1,0 +1,16 @@
+data Item { value: u8; }
+
+data Choice {
+    case Empty;
+    case Stored(item: Item, code: u8);
+}
+
+machine main() -> u8 {
+    let owned: Item = Item { value: 3 };
+    let choice: Choice = Choice::Stored { item: owned, code: 42 };
+    let after: u8 = owned.value;
+    transition choice {
+        Choice::Stored { item as _, code } -> code,
+        _ -> after
+    }
+}

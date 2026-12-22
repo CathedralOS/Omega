@@ -10013,6 +10013,39 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
         _ -> 0
     }
     machine inspect_ref(row: OmegaTypeReferenceSyntax) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Unrestricted -> supplier_case(row)
+            _ -> loan_field(row)
+        }
+    }
+    // A supplier may copy its own qualified word. The dependent can only
+    // measure its enclosing sum. It never receives a plain payload kind.
+    machine supplier_case(row: OmegaTypeReferenceSyntax) {
+        transition (self.parser.data_items[owner].case_count > 0) &&
+            (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, owner)) == 0) {
+            true -> protected_word(row)
+            _ -> 0
+        }
+    }
+    machine protected_word(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Constrained -> carrier(self.parser.type_references[row.payload0], row.payload1)
+            _ -> 0
+        }
+    }
+    machine carrier(row: OmegaTypeReferenceSyntax, domain: i32) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Named -> scalar(self.integer_carrier(source, row.payload0, row.payload1), domain)
+            _ -> 0
+        }
+    }
+    machine scalar(kind: i32, domain: i32) {
+        transition kind > 0 {
+            true -> domain_shape(OmegaLoanCarrier::Word(kind), domain, 0)
+            _ -> 0
+        }
+    }
+    machine loan_field(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Reference -> view(row)
             OmegaTypeReferenceKind::Constrained -> unwrap_base(row.payload0, row.payload1, 0)
@@ -10729,11 +10762,11 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
     }
     machine qualified_linear_mult(slot: i32, limit: i32, size: i32) {
         transition self.parser.data_items[owner].multiplicity {
-            OmegaDataMultiplicity::Affine -> qualified_linear_extent(
+            OmegaDataMultiplicity::Linear -> unsupported(slot)
+            _ -> qualified_linear_extent(
                 slot, limit, size,
                 self.qualified_linear_ref_extent(source, owner, self.parser.data_payload_fields[slot].type_reference)
             )
-            _ -> unsupported(slot)
         }
     }
     machine qualified_linear_extent(slot: i32, limit: i32, size: i32, extent: i32) {
@@ -11031,15 +11064,15 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     }
     machine sum_multiplicity() {
         transition self.parser.data_items[index].multiplicity {
-            OmegaDataMultiplicity::Unrestricted -> complete_sum(1)
-            OmegaDataMultiplicity::Affine -> affine_sum()
+            OmegaDataMultiplicity::Unrestricted -> finish_sum(1)
+            OmegaDataMultiplicity::Affine -> finish_sum(0)
             _ -> unsupported()
         }
     }
-    machine affine_sum() {
+    machine finish_sum(copyable: i32) {
         transition self.data_layouts[index] {
             OmegaDataLayoutStatus::VisitingBorrowOnly -> borrow_only()
-            _ -> complete_sum(0)
+            _ -> complete_sum(copyable)
         }
     }
     machine complete_sum(copyable: i32) {
