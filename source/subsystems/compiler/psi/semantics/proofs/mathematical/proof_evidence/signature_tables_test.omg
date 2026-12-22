@@ -598,14 +598,12 @@ public machine test_evidence_context_and_signature_prefix_storage()
 
     mutable verified: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable prefix_nodes: [|prefixes|::PrefixTrieNode; 3];
-    let no_meta: [|prefixes|::InductiveBlockMeta; 0] = [];
     let ok_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
         @mutable terms_v[..],
         3u32,
         @mutable levels_v[..],
         0u32,
         @decls_empty[..],
-        @no_meta[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -632,7 +630,6 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable levels_v[..],
         0u32,
         @decls_empty[..],
-        @no_meta[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -659,7 +656,6 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable levels_v[..],
         0u32,
         @decls_empty[..],
-        @no_meta[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -704,11 +700,9 @@ public machine test_evidence_context_and_signature_prefix_storage()
         ty: 1u32,
         has_body: false,
         body: 0u32,
-        kind: |tw|::DECL_ORDINARY
+        kind: |tw|::DeclarationKind::Ordinary
     };
     let decls4: [|tw|::Declaration; 4] = [d_two, d_two, d_two, d_two];
-    let meta0: |prefixes|::InductiveBlockMeta = |prefixes|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 };
-    let ind_meta4: [|prefixes|::InductiveBlockMeta; 4] = [meta0, meta0, meta0, meta0];
 
     mutable ctx70: [u32; 70];
     fill_u32_const(@mutable ctx70[..], 1u32, 0u64);
@@ -719,7 +713,6 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @terms300[..],
         300u32,
         @decls4[..],
-        @ind_meta4[..],
         @ctx70[..],
         299u32,
         @mutable pending[..],
@@ -727,12 +720,61 @@ public machine test_evidence_context_and_signature_prefix_storage()
     );
     assert_check(trim_ok.status == |spe|::PROOF_EVIDENCE_OK && trim_ok.required_prefix == 3u64);
 
+    // The referenced declaration at index 2 is the second of two mutual
+    // heads. Include the two recursors even if no other term names them.
+    mutable block_rows: [|tw|::Declaration; 5] = [d_two, d_two, d_two, d_two, d_two];
+    block_rows[1].kind = |tw|::DeclarationKind::Inductive { block: |tw|::Inductive { num_mutual: 2, mutual_index: 0,.. } };
+    block_rows[2].kind = |tw|::DeclarationKind::Inductive { block: |tw|::Inductive { num_mutual: 2, mutual_index: 1,.. } };
+    block_rows[3].kind = |tw|::DeclarationKind::Recursor { inductive: 1 };
+    block_rows[4].kind = |tw|::DeclarationKind::Recursor { inductive: 2 };
+    let full: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+        @terms300[..],
+        300,
+        @block_rows[..],
+        @ctx70[..],
+        0,
+        @mutable pending[..],
+        @mutable visited5[..]
+    );
+    assert_check(full.status == |spe|::PROOF_EVIDENCE_OK && full.required_prefix == 5);
+    let truncated: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+        @terms300[..],
+        300,
+        @block_rows[..4],
+        @ctx70[..],
+        0,
+        @mutable pending[..],
+        @mutable visited5[..]
+    );
+    assert_check(truncated.status == |spe|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE);
+    block_rows[2].kind = |tw|::DeclarationKind::Inductive { block: |tw|::Inductive { num_mutual: 4, mutual_index: 3,.. } };
+    let underflow: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+        @terms300[..],
+        300,
+        @block_rows[..],
+        @ctx70[..],
+        0,
+        @mutable pending[..],
+        @mutable visited5[..]
+    );
+    assert_check(underflow.status == |spe|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE);
+    block_rows[2].kind = |tw|::DeclarationKind::Inductive { block: |tw|::Inductive { .. } };
+    let zero_heads: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+        @terms300[..],
+        300,
+        @block_rows[..],
+        @ctx70[..],
+        0,
+        @mutable pending[..],
+        @mutable visited5[..]
+    );
+    assert_check(zero_heads.status == |spe|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE);
+
     // Negative twin: 4-word visited bitset (256 bits) fails closed for a 300-term arena.
     let trim_small_vis: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300u32,
         @decls4[..],
-        @ind_meta4[..],
         @ctx70[..],
         299u32,
         @mutable pending[..],
@@ -745,7 +787,6 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @terms300[..],
         300u32,
         @decls4[..],
-        @ind_meta4[..],
         @ctx70[..],
         299u32,
         @mutable pending[0u64..70u64],

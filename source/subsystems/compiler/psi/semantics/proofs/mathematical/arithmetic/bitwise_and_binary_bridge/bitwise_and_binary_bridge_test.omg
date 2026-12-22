@@ -170,7 +170,7 @@ public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
                     ty: int_term,
                     has_body: false,
                     body: 0u32,
-                    kind: |tw|::DECL_ORDINARY
+                    kind: |tw|::DeclarationKind::Ordinary
                 },
                 binders: (0u8 as u64),
                 conclusion: |shape|::Conclusion::Value
@@ -343,7 +343,7 @@ public machine test_bridge_builder_storage_and_deep_signature(
                 ty: pi_300,
                 has_body: true,
                 body: closed_root,
-                kind: |tw|::DECL_ORDINARY
+                kind: |tw|::DeclarationKind::Ordinary
             },
             binders: (300u64 as u64),
             conclusion: |shape|::Conclusion::Value

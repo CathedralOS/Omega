@@ -125,7 +125,7 @@ machine check_entry(
     steps: u64
 ) -> u8 {
     let decl: |tw|::Declaration = entry.declaration;
-    let bad_kind: bool8 = decl.kind > |tw|::DECL_RECURSOR || (decl.kind == |tw|::DECL_ORDINARY && !decl.has_body);
+    let bad_kind: bool8 = |tw|::declaration_is_assumption(decl) || (decl.has_body && !(decl.kind in |tw|::DeclarationKind::Ordinary));
     let ty: u8 = |prefix|::verify_term_closed_before(terms, terms.length, decl.ty, index, work, steps);
     transition {
         bad_kind -> SHAPE_MISMATCH,

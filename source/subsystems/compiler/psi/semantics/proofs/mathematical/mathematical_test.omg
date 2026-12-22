@@ -486,21 +486,21 @@ public machine test_assumption_closure_and_binding_position()
             ty: two.handle,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: two.handle,
             has_body: true,
             body: c0.handle,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: two.handle,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         }
     ];
 
@@ -1182,28 +1182,28 @@ public machine test_batch_sharing_import_and_abstraction()
             ty: ty0.handle,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: c0.handle,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: c0.handle,
             has_body: true,
             body: c1.handle,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: ty0.handle,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         }
     ];
     let sel_both: [u32; 2] = [0u32, 1u32];
@@ -1638,28 +1638,28 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
             ty: r_pi_tt.handle,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: r_sg_tt.handle,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: r_two.handle,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: r_two.handle,
             has_body: true,
             body: r_c_base.handle,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         }
     ];
     let empty_ctx: [u32; 0] = [];
@@ -2466,30 +2466,25 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
             ty: r_two.handle,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: r_pi_tt.handle,
             has_body: true,
             body: r_id_lam.handle,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: r_two.handle,
             has_body: true,
             body: r_app_id_c0.handle,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         }
     ];
     mutable verified: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable prefix_nodes: [|prefixes|::PrefixTrieNode; 3];
-    let ind_meta: [|prefixes|::InductiveBlockMeta; 3] = [
-        |prefixes|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
-        |prefixes|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
-        |prefixes|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 }
-    ];
     mutable signature_ctx: [u32; 8];
     mutable applications: [|delta|::Application; 96];
     mutable visits: [|seq_eq|::PairVisit; 96];
@@ -2523,14 +2518,14 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
             ty: r_two.handle,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: r_pi_tt.handle,
             has_body: true,
             body: r_z0.handle,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         }
     ];
     let sig_bad: |evidence|::SignatureCheckResult = |evidence|::check_signature(
@@ -2556,7 +2551,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     llen = sig_bad.next_level_len;
 
     // Stray constructor outside an inductive block fails with PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE.
-    let stray_decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DECL_CONSTRUCTOR }];
+    let stray_decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DeclarationKind::Constructor { slot: |tw|::Constructor { inductive: 0, constructor_index: 0 } } }];
     let sig_stray: |evidence|::SignatureCheckResult = |evidence|::check_signature(
         @mutable terms[..],
         tlen,
@@ -2585,7 +2580,6 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
-        @ind_meta[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -2613,7 +2607,6 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
-        @ind_meta[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -2642,7 +2635,6 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
-        @ind_meta[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -2685,7 +2677,6 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @terms[..],
         tlen,
         @good_decls[..],
-        @ind_meta[..],
         @empty_ctx[..],
         r_id_c0.handle,
         @mutable pending_terms[..],
@@ -2910,9 +2901,9 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
             ty: r_two.handle,
             has_body: true,
             body: alias.handle,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
-        |tw|::Declaration { ty: r_two.handle, kind: |tw|::DECL_ORDINARY, .. }
+        |tw|::Declaration { ty: r_two.handle, kind: |tw|::DeclarationKind::Ordinary, .. }
     ];
     let mismatch: |delta|::Result = |delta|::compare(
         @terms[..],
@@ -2930,7 +2921,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     );
     require_true(mismatch.outcome in |delta|::Outcome::NoMatch && mismatch.budget.remaining_steps == 2);
 
-    let decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DECL_ORDINARY }];
+    let decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DeclarationKind::Ordinary }];
     let empty_ctx: [u32; 0] = [];
 
     // `check_inferred_sort` and `infer_leaf_type` reject malformed `TERM_SORT` payload > 1.
@@ -3209,7 +3200,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     require_true(rel_idx < 32u64 && arena[rel_idx].tag == |tw|::TERM_CONSTANT && arena[rel_idx].payload == 3u32 && arena[rel_idx].c0 == 7u32 && arena[rel_idx].c1 == 11u32);
 
     // 3. `assumption_closure_count` fails closed with `ASSUMPTION_CLOSURE_ERR` on OOB root, dummy, unknown tag, and unknown decl.
-    let decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DECL_ORDINARY }];
+    let decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DeclarationKind::Ordinary }];
     let root_oob: [u32; 1] = [29u32];
     let root_dummy: [u32; 1] = [r_dummy.handle];
     let root_bad_tag: [u32; 1] = [r_bad_tag.handle];
@@ -4217,7 +4208,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
         ty: r0.handle,
         has_body: true,
         body: r_c68.handle,
-        kind: |tw|::DECL_ORDINARY
+        kind: |tw|::DeclarationKind::Ordinary
     };
     let sel_one: [u32; 1] = [68u32];
     mutable out_bindings: [|ba|::AbsBinding; 70];
@@ -4370,7 +4361,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
                     ty: ty,
                     has_body: false,
                     body: 0u32,
-                    kind: |tw|::DECL_ORDINARY
+                    kind: |tw|::DeclarationKind::Ordinary
                 };
                 init_assumptions_ba(decls, ty, idx + 1u64)
             }
@@ -4784,14 +4775,14 @@ public machine test_unbounded_typing_and_conversion_slices()
             ty: 0u32,
             has_body: true,
             body: 5u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         },
         |tw|::Declaration {
             level_arity: 0u32,
             ty: 0u32,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DECL_ORDINARY
+            kind: |tw|::DeclarationKind::Ordinary
         }
     ];
 

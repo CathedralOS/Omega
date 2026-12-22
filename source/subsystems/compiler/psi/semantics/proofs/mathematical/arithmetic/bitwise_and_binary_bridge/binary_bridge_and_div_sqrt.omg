@@ -430,7 +430,14 @@ public machine ensure_binary_div_sqrt_ops(
                                 ty: type_zero,
                                 has_body: false,
                                 body: 0u32,
-                                kind: |tw|::DECL_INDUCTIVE
+                                kind: |tw|::DeclarationKind::Inductive {
+                                    block: |tw|::Inductive {
+                                        num_mutual: 1,
+                                        mutual_index: 0,
+                                        num_params: 0,
+                                        num_constructors: 1
+                                    }
+                                }
                             },
                             binders: (0u8 as u64),
                             conclusion: |shape|::Conclusion::Value
@@ -448,7 +455,9 @@ public machine ensure_binary_div_sqrt_ops(
                                 ty: bdr_mk_ty,
                                 has_body: false,
                                 body: 0u32,
-                                kind: |tw|::DECL_CONSTRUCTOR
+                                kind: |tw|::DeclarationKind::Constructor {
+                                    slot: |tw|::Constructor { inductive: bdr_ty_decl, constructor_index: 0 }
+                                }
                             },
                             binders: (2u8 as u64),
                             conclusion: |shape|::Conclusion::Value
@@ -463,7 +472,7 @@ public machine ensure_binary_div_sqrt_ops(
                                 ty: type_zero,
                                 has_body: false,
                                 body: 0u32,
-                                kind: |tw|::DECL_RECURSOR
+                                kind: |tw|::DeclarationKind::Recursor { inductive: bdr_ty_decl }
                             },
                             binders: (0u8 as u64),
                             conclusion: |shape|::Conclusion::Value
