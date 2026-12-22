@@ -1,4 +1,5 @@
-// build/companions.rs::classify_native_locator and classify_native_export_locator.
+// A native binding must match both the selected application and the
+// host-readable storage published for the commit boundary.
 // A closed type application fixes byte widths independently of the active
 // case. The host still has to decode the value and resolve its Product name.
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
@@ -83,12 +84,9 @@ public machine declared_storage(
     let id: u64 = |storage|::boundary_parameter(input, boundary, map, ty, |tags|::ACCESS_OWNED);
     transition {
         id == 0 || id > input.structural_types.length || locator in Locator::Invalid -> 0,
-        locator in Locator::FunctionField ->
-            match input.structural_types[id - 1].shape_tag == |wire|::TAG_RECORD_PACKED {
-                true -> id,
-                false -> 0
-            },
-        input.structural_types[id - 1].shape_tag == |wire|::TAG_SUM -> id,
+        locator in Locator::FunctionField && input.structural_types[id - 1].shape_tag != |wire|::TAG_RECORD_PACKED -> 0,
+        !(locator in Locator::FunctionField) && input.structural_types[id - 1].shape_tag != |wire|::TAG_SUM -> 0,
+        |storage|::admits_storage(input, id, |storage|::BoundaryStorage::NativeLocator) -> id,
         _ -> 0
     }
 }
