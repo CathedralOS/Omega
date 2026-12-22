@@ -115,9 +115,11 @@ public machine test_scoped_nominees_and_provider_grants(
     ];
     let g1: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 10u32, true, 100u32, false, false, true, 7u32);
     require_true(g1.status == |pg|::GRANT_OK && g1.plan_index == 5);
-    // Fallback to (app, app) = (20, 20) when (99, 20) absent
+    // A self-named application still requires its own declaration.
     let g2: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 99u32, true, 20u32, false, false, true, 9u32);
-    require_true(g2.status == |pg|::GRANT_OK && g2.plan_index == 2);
+    require_true(g2.status == |pg|::GRANT_NOT_UNIQUE && g2.match_count == 0);
+    let same: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 20u32, true, 20u32, false, false, true, 9u32);
+    require_true(same.status == |pg|::GRANT_OK && same.plan_index == 2);
     // Package mismatch rejected
     let g3: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 10u32, true, 100u32, false, false, true, 8u32);
     require_true(g3.status == |pg|::GRANT_PACKAGE_MISMATCH);
@@ -580,12 +582,11 @@ public machine test_provider_grants_48_unsorted_and_range_lookup(
     require_true(g_pri.status == |pg|::GRANT_OK);
     require_true(g_pri.plan_index == 35u64);
 
-    // Fallback (app, app) match on unsorted 48 plans (k=17 sits at index 30 with tid=1017, aid=1017).
-    let g_fb: |pg|::GrantMatchResult = |pg|::match_provider_grant(@rev_plans[..], 999u32, true, 1017u32, false, false, true, 55u32);
-    require_true(g_fb.status == |pg|::GRANT_OK);
-    require_true(g_fb.plan_index == 30u64);
+    let wrong: |pg|::GrantMatchResult = |pg|::match_provider_grant(@rev_plans[..], 999u32, true, 1017u32, false, false, true, 55u32);
+    require_true(wrong.status == |pg|::GRANT_NOT_UNIQUE && wrong.match_count == 0u64);
+    let exact: |pg|::GrantMatchResult = |pg|::match_provider_grant(@rev_plans[..], 1017u32, true, 1017u32, false, false, true, 55u32);
+    require_true(exact.status == |pg|::GRANT_OK && exact.plan_index == 30u64);
 
-    // Sorted 48 plans range lookup with 64-step fuel.
     mutable sorted_plans: [|pg|::SelectedPlanKey; 48];
     fill_plans_48(@mutable sorted_plans[..], 0u64, false);
     sorted_plans[17u64].provider_type_id = 117u32;

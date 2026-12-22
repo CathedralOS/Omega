@@ -135,7 +135,7 @@ fn reviewed_provider_grants_require_the_selected_application_and_physical_owner(
 }
 
 #[test]
-fn direct_scan_and_indexed_provider_grants_agree_with_fallback_and_many_plans() {
+fn direct_and_indexed_grants_require_the_exact_declaration_and_application() {
     use build_providers::plans::{ProviderPlan, ServiceReceiverApplication};
     use build_providers::selections::SelectedProviderPlanFacts;
     use semantic_vocabulary::PackageKeyIdentity;
@@ -176,21 +176,28 @@ fn direct_scan_and_indexed_provider_grants_agree_with_fallback_and_many_plans() 
         declaration: "Decl3".into(),
         application: Some("App3".into()),
     };
-    let mut g_fallback = claim(2, "g_fallback");
-    g_fallback.subject_package = Some(owner);
-    g_fallback.subject = RootGrantSubject::Provider {
+    let mut same_name = claim(2, "same_name");
+    same_name.subject_package = Some(owner);
+    same_name.subject = RootGrantSubject::Provider {
+        declaration: "App7".into(),
+        application: Some("App7".into()),
+    };
+    let mut grants = [g_primary, same_name];
+    let direct = review_grants(&selected, &grants[..1]).unwrap();
+    let named = review_grants(&selected, &grants[1..]).unwrap();
+    let both = review_grants(&selected, &grants).unwrap();
+    assert_eq!(both, vec![direct[0], named[0]]);
+    assert_eq!(both[0].1, Some("App3"));
+    assert_eq!(selected.plans()[both[0].0].name, "Plan3");
+    assert_eq!(both[1].1, Some("App7"));
+    assert_eq!(selected.plans()[both[1].0].name, "Plan7");
+
+    grants[1].subject = RootGrantSubject::Provider {
         declaration: "DifferentDecl".into(),
         application: Some("App7".into()),
     };
-    let grants = [g_primary, g_fallback];
-    // Direct-scan fast path (1 grant, 12 plans)
-    let r_primary = review_grants(&selected, &grants[0..1]).unwrap();
-    let r_fallback = review_grants(&selected, &grants[1..2]).unwrap();
-    // Indexed path (2 grants, 12 plans)
-    let r_both = review_grants(&selected, &grants).unwrap();
-    assert_eq!(r_both, vec![r_primary[0], r_fallback[0]]);
-    assert_eq!(r_both[0].1, Some("App3"));
-    assert_eq!(selected.plans()[r_both[0].0].name, "Plan3");
-    assert_eq!(r_both[1].1, Some("App7"));
-    assert_eq!(selected.plans()[r_both[1].0].name, "Plan7");
+    for rows in [&grants[1..], &grants[..]] {
+        let error = review_grants(&selected, rows).unwrap_err();
+        assert!(error.message.contains("0 selected plans"));
+    }
 }

@@ -170,55 +170,20 @@ pub fn selected_provider_grants<'grant, 'native>(
                 ));
             }
         };
-        // Try `(declaration, application)` first; fall back to `(application, application)`
-        // only when no primary match exists so self-named applications still resolve.
-        let primary_key = (declaration.as_str(), application.as_deref().unwrap_or(""));
-        let fallback_key = application.as_deref().map(|app| (app, app));
+        let key = (declaration.as_str(), application.as_deref().unwrap_or(""));
         let (match_count, matched_plan) = if let Some(rows) = selected_rows.as_deref() {
-            let lookup = |key: (&str, &str)| {
-                let first = rows.partition_point(|(_, plan)| application_key(plan) < key);
-                let width = rows[first..].partition_point(|(_, plan)| application_key(plan) <= key);
-                &rows[first..first + width]
-            };
-            let mut matches = lookup(primary_key);
-            if matches.is_empty()
-                && let Some(fallback) = fallback_key
-            {
-                matches = lookup(fallback);
-            }
-            (matches.len(), (matches.len() == 1).then(|| matches[0]))
+            let first = rows.partition_point(|(_, plan)| application_key(plan) < key);
+            let matches = &rows[first..];
+            let width = matches.partition_point(|(_, plan)| application_key(plan) <= key);
+            (width, (width == 1).then(|| matches[0]))
         } else {
-            let mut primary_count = 0usize;
-            let mut primary_first = None;
-            let mut fallback_count = 0usize;
-            let mut fallback_first = None;
-            for (index, plan) in plans.iter().enumerate() {
-                let key = application_key(plan);
-                if key == primary_key {
-                    primary_count += 1;
-                    if primary_count == 1 {
-                        primary_first = Some((index, plan));
-                    }
-                } else if fallback_key == Some(key) {
-                    fallback_count += 1;
-                    if fallback_count == 1 {
-                        fallback_first = Some((index, plan));
-                    }
-                }
-            }
-            if primary_count > 0 {
-                (
-                    primary_count,
-                    (primary_count == 1).then_some(primary_first).flatten(),
-                )
-            } else if fallback_key.is_some() {
-                (
-                    fallback_count,
-                    (fallback_count == 1).then_some(fallback_first).flatten(),
-                )
-            } else {
-                (0, None)
-            }
+            let mut matches = plans
+                .iter()
+                .enumerate()
+                .filter(|(_, plan)| application_key(plan) == key);
+            let first = matches.next();
+            let count = usize::from(first.is_some()) + matches.count();
+            (count, first.filter(|_| count == 1))
         };
         // A Build row that explicitly selects other targets names no plan on this host.
         if match_count == 0
