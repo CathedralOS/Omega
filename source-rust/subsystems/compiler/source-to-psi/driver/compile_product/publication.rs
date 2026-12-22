@@ -21,14 +21,18 @@ impl SideTableCompiledProduct {
             return Ok(());
         }
         let module = self.summary.module();
-        let identity = terminal_codec::terminal_psi_identity(module).map_err(|error| {
-            vec![
-                Diagnostic::error(format!(
-                    "provider closure lost its canonical identity: {error}"
-                ))
-                .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
-            ]
-        })?;
+        let identity = self
+            .summary
+            .closure()
+            .canonical_identity()
+            .map_err(|error| {
+                vec![
+                    Diagnostic::error(format!(
+                        "provider closure lost its canonical identity: {error}"
+                    ))
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+                ]
+            })?;
         if targets.is_empty() {
             let provider_reach =
                 psi_provider_selections::logical_reach::ProviderReach::with_identity(
@@ -316,7 +320,7 @@ impl CompletedProductSource {
         }
         let summary = &self.summary;
         let module = summary.module();
-        let identity = terminal_codec::terminal_psi_identity(module).map_err(|error| {
+        let identity = summary.closure().canonical_identity().map_err(|error| {
             vec![
                 Diagnostic::error(format!(
                     "provider closure lost its canonical identity: {error}"

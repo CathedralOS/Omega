@@ -225,6 +225,7 @@ fn judge_publication_inner<Input: CompilationForPublication>(
     );
     let mut accepted = accept_compilation_judgment(judgment, reuse.as_mut())?;
     let mut original_advisories = None;
+    let mut pre_encoded_output = None;
     if let Some(candidate_closure) = candidate_closure {
         // Each examination owns its watcher. Account for the work between
         // them without reporting it as time spent checking either closure.
@@ -246,7 +247,7 @@ fn judge_publication_inner<Input: CompilationForPublication>(
         #[cfg(feature = "publication-profile")]
         crate::reports::profile::boundary("advisories_ready");
         let mut additional = accepted.additional;
-        drop(accepted.closure);
+        drop_accepted_closure_parallel(accepted.closure);
         let reuse = reuse.ok_or_else(|| {
             PublicationRejection::non_witness(vec![route_defect(
                 "accepted compilation lost Pass 1 reuse metadata",
@@ -283,8 +284,11 @@ fn judge_publication_inner<Input: CompilationForPublication>(
             mathematics::publish(&mut closure.elaboration.module, signature)
                 .map_err(|detail| PublicationRejection::non_witness(vec![route_defect(detail)]))?;
         }
-        let output = accepted_optimization_identity(&closure.elaboration.module)
+        let encoded_output = terminal_codec::pre_encode_module(&closure.elaboration.module)
+            .map_err(optimization_publication_failure)
             .map_err(PublicationRejection::non_witness)?;
+        let output = encoded_output.identity();
+        pre_encoded_output = Some(encoded_output);
         closure.optimization = Some(
             terminal_codec::PsiOptimizationExecutionRecord::new(selections, input, output)
                 .map_err(|err| {
@@ -308,16 +312,18 @@ fn judge_publication_inner<Input: CompilationForPublication>(
         semantic_facts,
     } = *closure;
     if original_advisories.is_some() {
+        drop_discharge_parallel(discharge);
         discharge = crate::Discharge::default();
     } else {
         discharge.release_accepted_proofs();
     }
-    let program = Arc::new(CheckedProgram::from_judgment_with_facts(
+    let program = Arc::new(CheckedProgram::from_judgment_with_facts_and_pre_encoded(
         CHECKER,
         elaboration,
         seals,
         executed,
         semantic_facts.map(Arc::new),
+        pre_encoded_output,
     ));
     let additional: Vec<_> = additional
         .into_iter()
@@ -595,6 +601,41 @@ fn goal_form_provision(
         exceeded_provision: Some(provision),
         ..diagnostic
     }
+}
+
+fn drop_accepted_closure_parallel(closure: Box<AcceptedClosure>) {
+    if worker_budget::current_workers() <= 1 || closure.elaboration.module.machines.len() < 64 {
+        drop(closure);
+        return;
+    }
+    use worker_budget::prelude::*;
+    let AcceptedClosure {
+        mut elaboration,
+        discharge,
+        seals,
+        optimization,
+        semantic_facts,
+    } = *closure;
+    let machines = std::mem::take(&mut elaboration.module.machines);
+    let tables = std::mem::take(&mut elaboration.tables.machines).into_values();
+    let discharge_machines = discharge.machines.into_values();
+    machines.into_par_iter().for_each(drop);
+    tables.into_par_iter().for_each(drop);
+    discharge_machines.into_par_iter().for_each(drop);
+    drop((elaboration, seals, optimization, semantic_facts));
+}
+
+fn drop_discharge_parallel(discharge: crate::Discharge) {
+    if worker_budget::current_workers() <= 1 || discharge.machines.len() < 64 {
+        drop(discharge);
+        return;
+    }
+    use worker_budget::prelude::*;
+    discharge
+        .machines
+        .into_values()
+        .into_par_iter()
+        .for_each(drop);
 }
 
 fn accepted_optimization_identity(

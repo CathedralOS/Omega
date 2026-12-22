@@ -45,59 +45,96 @@ pub(super) fn apply_closure(
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
     let scalar_qualifications = &closure.module.types.scalar_qualifications;
-    for &pass in selections.as_slice() {
-        let _phase = monitor.phase(pass.name());
-        for machine in &mut closure.module.machines {
-            let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
-                vec![
-                    Diagnostic::error("compiler defect: checked machine lost its value table")
-                        .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
-                ]
-            })?;
-            match pass {
-                PsiOptimization::ControlFlowCleanup => {
-                    cleanup_control_flow(machine, tables);
-                }
-                PsiOptimization::SparseConditionalConstantPropagation => {
-                    propagate_constants(machine, tables, scalar_qualifications);
-                }
-                PsiOptimization::CopyPropagation => {
-                    propagate_copies(machine, tables, scalar_qualifications);
-                }
-                PsiOptimization::GlobalValueNumbering => {
-                    number_global_values(machine, tables, scalar_qualifications);
-                }
-                PsiOptimization::DeadPureScalarElimination => {
-                    eliminate_dead_pure_scalars(machine, tables, scalar_qualifications);
-                }
-                PsiOptimization::ProofCheckElision => {
-                    elide_proof_checks(machine, tables, scalar_qualifications);
-                }
-                PsiOptimization::LoopInvariantScalarMotion => {
-                    hoist_loop_invariant_scalars(machine, tables, scalar_qualifications);
-                }
-                PsiOptimization::StateSpecialization => {
-                    specialization::apply(
-                        machine,
-                        tables,
-                        scalar_qualifications,
-                        specialization::Mode::State,
-                    );
-                }
-                PsiOptimization::RepresentationSpecialization => {
-                    specialization::apply(
-                        machine,
-                        tables,
-                        scalar_qualifications,
-                        specialization::Mode::Representation,
-                    );
-                }
+    let passes = selections.as_slice();
+    let workers = worker_budget::current_workers();
+    let aligned_dense = workers > 1
+        && closure.module.machines.len() >= 16
+        && closure.module.machines.len() == closure.tables.machines.len()
+        && closure
+            .module
+            .machines
+            .iter()
+            .zip(closure.tables.machines.keys())
+            .all(|(machine, table_id)| machine.id == table_id);
+
+    if aligned_dense {
+        use worker_budget::prelude::*;
+        let _phase = monitor.phase("apply_passes");
+        let mut paired: Vec<(&mut TerminalMachine, &mut MachineTables)> = closure
+            .module
+            .machines
+            .iter_mut()
+            .zip(closure.tables.machines.iter_mut().map(|(_, tables)| tables))
+            .collect();
+        paired.par_iter_mut().for_each(|(machine, tables)| {
+            for &pass in passes {
+                apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
+            }
+        });
+    } else {
+        for &pass in passes {
+            let _phase = monitor.phase(pass.name());
+            for machine in &mut closure.module.machines {
+                let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
+                    vec![
+                        Diagnostic::error("compiler defect: checked machine lost its value table")
+                            .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
+                    ]
+                })?;
+                apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
             }
         }
     }
     let _phase = monitor.phase("refresh_suspension_frontiers");
     refresh_suspension_frontiers(&mut closure.module)?;
     Ok(closure)
+}
+
+fn apply_pass_to_machine(
+    pass: PsiOptimization,
+    machine: &mut TerminalMachine,
+    tables: &mut MachineTables,
+    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+) {
+    match pass {
+        PsiOptimization::ControlFlowCleanup => {
+            cleanup_control_flow(machine, tables);
+        }
+        PsiOptimization::SparseConditionalConstantPropagation => {
+            propagate_constants(machine, tables, scalar_qualifications);
+        }
+        PsiOptimization::CopyPropagation => {
+            propagate_copies(machine, tables, scalar_qualifications);
+        }
+        PsiOptimization::GlobalValueNumbering => {
+            number_global_values(machine, tables, scalar_qualifications);
+        }
+        PsiOptimization::DeadPureScalarElimination => {
+            eliminate_dead_pure_scalars(machine, tables, scalar_qualifications);
+        }
+        PsiOptimization::ProofCheckElision => {
+            elide_proof_checks(machine, tables, scalar_qualifications);
+        }
+        PsiOptimization::LoopInvariantScalarMotion => {
+            hoist_loop_invariant_scalars(machine, tables, scalar_qualifications);
+        }
+        PsiOptimization::StateSpecialization => {
+            specialization::apply(
+                machine,
+                tables,
+                scalar_qualifications,
+                specialization::Mode::State,
+            );
+        }
+        PsiOptimization::RepresentationSpecialization => {
+            specialization::apply(
+                machine,
+                tables,
+                scalar_qualifications,
+                specialization::Mode::Representation,
+            );
+        }
+    }
 }
 
 /// Rewriting uses changes the values live across an existing suspension.

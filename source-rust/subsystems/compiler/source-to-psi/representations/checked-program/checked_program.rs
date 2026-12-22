@@ -54,6 +54,8 @@ pub struct CheckedProgram {
     seals: EvidenceSealList, // One proof seal per checked operation in `elaboration`.
     optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>, // Present only when Psi optimizations ran and were rechecked.
     semantic_facts: Option<Arc<CheckedSemanticFacts>>, // `None` in default compilation; populated only under opt-in accounting.
+    pre_encoded: std::sync::Mutex<Option<terminal_codec::PreEncodedTerminalModule>>, // Optional canonical wire bytes already computed for `elaboration.module` at Stage 06.
+    cached_identity: std::sync::OnceLock<terminal_psi::TerminalPsiIdentity>, // Cached canonical identity of `elaboration.module`.
 }
 
 impl CheckedProgram {
@@ -71,18 +73,61 @@ impl CheckedProgram {
     /// Wraps a checker-accepted program together with its opt-in Stage 06
     /// semantic facts. Only Stage 06 can supply `CheckerIssuer`.
     pub fn from_judgment_with_facts(
-        _issuer: CheckerIssuer,
+        issuer: CheckerIssuer,
         elaboration: Elaboration,
         seals: Vec<ObligationEvidenceSeal>,
         optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
         semantic_facts: Option<Arc<CheckedSemanticFacts>>,
     ) -> Self {
+        Self::from_judgment_with_facts_and_pre_encoded(
+            issuer,
+            elaboration,
+            seals,
+            optimization,
+            semantic_facts,
+            None,
+        )
+    }
+
+    /// Wraps a checker-accepted program together with its opt-in Stage 06
+    /// semantic facts and optional canonical wire bytes already computed for
+    /// `elaboration.module`. Only Stage 06 can supply `CheckerIssuer`.
+    pub fn from_judgment_with_facts_and_pre_encoded(
+        _issuer: CheckerIssuer,
+        elaboration: Elaboration,
+        seals: Vec<ObligationEvidenceSeal>,
+        optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
+        semantic_facts: Option<Arc<CheckedSemanticFacts>>,
+        pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
+    ) -> Self {
+        let cached_identity = std::sync::OnceLock::new();
+        if let Some(encoded) = &pre_encoded {
+            let _ = cached_identity.set(encoded.identity());
+        } else if let Some(record) = &optimization {
+            let _ = cached_identity.set(record.output_semantic());
+        }
         Self {
             elaboration,
             seals: EvidenceSealList::new(seals),
             optimization,
             semantic_facts,
+            pre_encoded: std::sync::Mutex::new(pre_encoded),
+            cached_identity,
         }
+    }
+
+    /// Returns the canonical `TerminalPsiIdentity` of `self.elaboration().module`,
+    /// reusing the identity already computed during Stage 06 optimization or a
+    /// prior call on this program.
+    pub fn canonical_identity(
+        &self,
+    ) -> Result<terminal_psi::TerminalPsiIdentity, terminal_codec::CodecError> {
+        if let Some(&identity) = self.cached_identity.get() {
+            return Ok(identity);
+        }
+        let identity = terminal_codec::terminal_psi_identity(&self.elaboration.module)?;
+        let _ = self.cached_identity.set(identity);
+        Ok(identity)
     }
 
     pub fn elaboration(&self) -> &Elaboration {
@@ -122,14 +167,24 @@ impl CheckedProgram {
         purpose: PublicationPurpose,
         waits: &[terminal_codec::BuildTransfer],
     ) -> Result<CheckedPublicationModule, PublicationError> {
-        prepare(
+        let pre_encoded = self
+            .pre_encoded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let result = prepare(
             purpose,
             waits,
             &self.elaboration,
             self.seals.clone(),
             self.optimization.as_ref(),
             self.semantic_facts.as_ref(),
-        )
+            pre_encoded,
+        );
+        if let Ok(prepared) = &result {
+            let _ = self.cached_identity.set(prepared.module.identity());
+        }
+        result
     }
 
     pub fn publish(&self) -> Result<RoutePublication, PublicationError> {
@@ -146,7 +201,7 @@ impl CheckedProgram {
             return CheckedSemanticFacts::default().account_publication_boundary(published);
         };
         let mut module = self.elaboration.module.clone();
-        let withheld = withhold_unpublishable_guarantees(&mut module, true);
+        let (withheld, _) = withhold_unpublishable_guarantees(&mut module, true);
         if withheld.is_empty() {
             return existing.account_publication_boundary(published);
         }
@@ -171,6 +226,7 @@ pub fn prepare_accepted_publication(
         elaboration,
         EvidenceSealList::new(seals.to_vec()),
         optimization,
+        None,
         None,
     )
 }
@@ -343,6 +399,7 @@ fn prepare(
     seals: EvidenceSealList,
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
     semantic_facts: Option<&Arc<CheckedSemanticFacts>>,
+    pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
     if elaboration.purpose == PublicationPurpose::PackageReview && purpose != elaboration.purpose {
         return Err(PublicationError::Semantic(
@@ -352,7 +409,8 @@ fn prepare(
     validate(elaboration)?;
     let lowered_instructions = elaboration.lowered_instruction_count();
     let mut module = elaboration.module.clone();
-    let withheld = withhold_unpublishable_guarantees(&mut module, semantic_facts.is_some());
+    let (withheld, any_withheld) =
+        withhold_unpublishable_guarantees(&mut module, semantic_facts.is_some());
     let semantic_facts = match (semantic_facts, withheld.is_empty()) {
         (None, _) => None,
         (Some(existing), true) => Some(Arc::clone(existing)),
@@ -363,8 +421,12 @@ fn prepare(
             Some(Arc::new(combined))
         }
     };
-    let mut module =
-        terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
+    let mut module = match pre_encoded {
+        Some(encoded) if !any_withheld => {
+            terminal_codec::ClosedTerminalModule::from_pre_encoded(module, encoded)
+        }
+        _ => terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?,
+    };
     match purpose {
         PublicationPurpose::Program if !waits.is_empty() => {
             module
@@ -407,7 +469,7 @@ fn prepare(
 fn withhold_unpublishable_guarantees(
     module: &mut terminal_psi::TerminalModule,
     record_withheld: bool,
-) -> Vec<WithheldGuaranteeFact> {
+) -> (Vec<WithheldGuaranteeFact>, bool) {
     fn publishable(proposition: &semantic_vocabulary::Proposition) -> bool {
         use semantic_vocabulary::Proposition;
         match proposition {
@@ -445,25 +507,33 @@ fn withhold_unpublishable_guarantees(
         }
     }
     let mut withheld = Vec::new();
+    let mut any_withheld = false;
     for machine in &mut module.machines {
         let machine_id = machine.id;
         machine.contract.ensures.retain(|clause| {
             let keep = publishable(&clause.proposition);
-            if !keep && record_withheld {
-                withheld.push(WithheldGuaranteeFact {
-                    machine: machine_id,
-                    obligation: clause.obligation,
-                });
+            if !keep {
+                any_withheld = true;
+                if record_withheld {
+                    withheld.push(WithheldGuaranteeFact {
+                        machine: machine_id,
+                        obligation: clause.obligation,
+                    });
+                }
             }
             keep
         });
     }
     for contract in &mut module.execution.declaration_contracts {
-        contract
-            .ensures
-            .retain(|clause| publishable(&clause.proposition));
+        contract.ensures.retain(|clause| {
+            let keep = publishable(&clause.proposition);
+            if !keep {
+                any_withheld = true;
+            }
+            keep
+        });
     }
-    withheld
+    (withheld, any_withheld)
 }
 
 fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
@@ -480,18 +550,52 @@ fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
             static_count += 1;
         }
     }
-    let mut first_rigid = None;
-    let mut rigid_count = 0usize;
-    for (machine, row) in elaboration.tables.machines.iter() {
-        for (value, value_row) in row.values.iter() {
-            if let Some(rigid) = value_row.rigid {
+    let (first_rigid, rigid_count) =
+        if worker_budget::current_workers() > 1 && elaboration.tables.machines.len() >= 128 {
+            use worker_budget::prelude::*;
+            let entries: Vec<_> = elaboration.tables.machines.iter().collect();
+            let chunk_results: Vec<_> = entries
+                .par_chunks(128)
+                .map(|chunk| {
+                    let mut local_first = None;
+                    let mut local_count = 0usize;
+                    for &(machine, row) in chunk {
+                        for (value, value_row) in row.values.iter() {
+                            if let Some(rigid) = value_row.rigid {
+                                if local_first.is_none() {
+                                    local_first = Some((machine, value, rigid));
+                                }
+                                local_count += 1;
+                            }
+                        }
+                    }
+                    (local_first, local_count)
+                })
+                .collect();
+            let mut first_rigid = None;
+            let mut rigid_count = 0usize;
+            for (local_first, local_count) in chunk_results {
                 if first_rigid.is_none() {
-                    first_rigid = Some((machine, value, rigid));
+                    first_rigid = local_first;
                 }
-                rigid_count += 1;
+                rigid_count += local_count;
             }
-        }
-    }
+            (first_rigid, rigid_count)
+        } else {
+            let mut first_rigid = None;
+            let mut rigid_count = 0usize;
+            for (machine, row) in elaboration.tables.machines.iter() {
+                for (value, value_row) in row.values.iter() {
+                    if let Some(rigid) = value_row.rigid {
+                        if first_rigid.is_none() {
+                            first_rigid = Some((machine, value, rigid));
+                        }
+                        rigid_count += 1;
+                    }
+                }
+            }
+            (first_rigid, rigid_count)
+        };
     if !elaboration.requirements.is_empty()
         || !elaboration.static_reach_parameters.is_empty()
         || !elaboration.static_reach_applications.is_empty()
@@ -603,7 +707,7 @@ mod tests {
         contract.ensures.push(impl_unpublishable_premise);
         module.execution.declaration_contracts.push(contract);
 
-        let withheld = withhold_unpublishable_guarantees(&mut module, true);
+        let (withheld, any_withheld) = withhold_unpublishable_guarantees(&mut module, true);
 
         let retained = &module.execution.declaration_contracts[0];
         assert_eq!(retained.requires.len(), 1);
@@ -611,6 +715,7 @@ mod tests {
         assert_eq!(retained.ensures[0], portable);
         assert_eq!(retained.ensures[1], impl_publishable);
         assert!(withheld.is_empty());
+        assert!(any_withheld);
     }
 
     #[test]
@@ -835,7 +940,8 @@ mod tests {
             contract,
         });
 
-        let withheld = withhold_unpublishable_guarantees(&mut module, true);
+        let (withheld, any_withheld) = withhold_unpublishable_guarantees(&mut module, true);
+        assert!(any_withheld);
         let withheld_obligations: Vec<u64> =
             withheld.iter().map(|fact| fact.obligation.get()).collect();
         assert_eq!(withheld_obligations, vec![1, 2, 3, 4]);

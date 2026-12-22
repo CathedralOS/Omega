@@ -277,24 +277,25 @@ impl Field<Vec<terminal_psi::TerminalMachine>> for ParallelMachines {
         writer: &mut Writer,
         values: &Vec<terminal_psi::TerminalMachine>,
     ) -> Result<(), CodecError> {
-        const CHUNK_SIZE: usize = 128;
-        if worker_budget::current_workers() > 1 && values.len() >= 2 {
+        let workers = worker_budget::current_workers();
+        if workers > 1 && values.len() >= 16 {
             use worker_budget::prelude::*;
             writer.len("list", values.len())?;
-            for chunk in values.chunks(CHUNK_SIZE) {
-                let encoded: Vec<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes)> = chunk
-                    .par_iter()
-                    .map(|machine| {
-                        let mut local = Writer::default();
+            let chunk_size = (values.len() / (workers * 4)).clamp(16, 256);
+            let encoded: Vec<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes)> = values
+                .par_chunks(chunk_size)
+                .map(|chunk| {
+                    let mut local = Writer::default();
+                    for machine in chunk {
                         Machine::write(&mut local, machine)?;
-                        Ok(local.finish_with_integer_types())
-                    })
-                    .collect::<Result<Vec<_>, CodecError>>()?;
-                let chunk_bytes: usize = encoded.iter().map(|(bytes, _)| bytes.len()).sum();
-                writer.reserve(chunk_bytes);
-                for (bytes, types) in encoded {
-                    writer.append_encoded(&bytes, types);
-                }
+                    }
+                    Ok(local.finish_with_integer_types())
+                })
+                .collect::<Result<Vec<_>, CodecError>>()?;
+            let total_bytes: usize = encoded.iter().map(|(bytes, _)| bytes.len()).sum();
+            writer.reserve(total_bytes);
+            for (bytes, types) in encoded {
+                writer.append_encoded(&bytes, types);
             }
             Ok(())
         } else {

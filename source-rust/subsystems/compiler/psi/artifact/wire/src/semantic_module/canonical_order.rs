@@ -664,226 +664,248 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         module.execution.declaration_contracts.iter().map(|c| c.id),
         "declaration contracts by ContractId"
     );
-    for contract in module
-        .execution
-        .declaration_contracts
-        .iter()
-        .chain(module.machines.iter().map(|machine| &machine.contract))
-    {
+    for contract in &module.execution.declaration_contracts {
         validate_contract_order(contract)?;
     }
     check_order!(
         module.machines.iter().map(|m| m.id),
         "machines by MachineId"
     );
-    for machine in &module.machines {
-        check_order!(
-            machine.call_formations.iter().map(|r| r.site),
-            "call acknowledgements by canonical call site"
-        );
-        for block in &machine.blocks {
-            for (_, actions) in block.terminator.cleanup_rosters() {
-                for action in actions {
-                    if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
-                        check_order!(
-                            cleanup.claim_transfers.iter(),
-                            "cleanup claim transfers by claim and argument index"
-                        );
+    if worker_budget::current_workers() > 1 && module.machines.len() >= 128 {
+        use worker_budget::prelude::*;
+        let chunk_size =
+            (module.machines.len() / (worker_budget::current_workers() * 4)).clamp(32, 256);
+        let chunk_errors: Vec<Option<CodecError>> = module
+            .machines
+            .par_chunks(chunk_size)
+            .map(|chunk| {
+                for machine in chunk {
+                    if let Err(error) = validate_machine_order(machine) {
+                        return Some(error);
                     }
                 }
-            }
-            if let Some(invocation) = block.terminator.module_invocation() {
-                check_order!(
-                    invocation.claim_transfers.iter(),
-                    "invocation claim transfers by claim and argument index"
-                );
-                check_order!(routes invocation.crash_continuations, "invocation crash continuation buckets");
-            }
-            if let Terminator::ExternalCompletion {
-                frontier_lower_bound,
-                ..
-            } = &block.terminator
-            {
-                check_order!(
-                    frontier_lower_bound.iter().copied(),
-                    "external completion frontier lower bound by ClaimId"
-                );
-            }
-            validate_parameter_order(&block.structural_parameters)?;
+                None
+            })
+            .collect();
+        if let Some(error) = chunk_errors.into_iter().flatten().next() {
+            return Err(error);
         }
-        check_order!(
-            machine.block_entry_claims.iter().map(|c| c.claim),
-            "block entry claims by ClaimId"
-        );
-        check_order!(
-            machine
-                .loan_completions
-                .iter()
-                .map(|c| (c.operation, c.place, &c.path)),
-            "loan completions by call and owned region"
-        );
-        for completion in &machine.loan_completions {
-            check_order!(
-                completion.claims.iter().map(|c| c.claim),
-                "loan completion claims by ClaimId"
-            );
+    } else {
+        for machine in &module.machines {
+            validate_machine_order(machine)?;
         }
-        check_order!(machine.blocks.iter().map(|b| b.id), "blocks by BlockId");
-        for operation in machine.operations() {
-            if let Some(result) = operation.result.as_structural() {
-                validate_input_observation_order(
-                    &result.qualifications,
-                    &result.projected_qualifications,
-                    &result.additional_input_qualifications,
-                )?;
-                check_order!(
-                    result.qualifications.iter().copied(),
-                    "structural operation result qualifications by StructuralDomainId"
-                );
-                check_order!(
-                    result.claims.iter().map(|b| b.claim),
-                    "structural operation result claims by ClaimId"
-                );
-            }
-            if let OperationKind::Call {
-                crash_continuations,
-                ..
-            }
-            | OperationKind::CallUnit {
-                crash_continuations,
-                ..
-            }
-            | OperationKind::CallMachine {
-                crash_continuations,
-                ..
-            }
-            | OperationKind::CallStructuralScalar {
-                crash_continuations,
-                ..
-            }
-            | OperationKind::CallStructural {
-                crash_continuations,
-                ..
-            }
-            | OperationKind::CallStructuralWithScalarArguments {
-                crash_continuations,
-                ..
-            } = &operation.kind
-            {
-                check_order!(routes crash_continuations, "call crash continuation buckets");
-            }
-            if let OperationKind::CallUnit {
-                claim_transfers, ..
-            }
-            | OperationKind::CallMachine {
-                claim_transfers, ..
-            }
-            | OperationKind::CallStructuralScalar {
-                claim_transfers, ..
-            }
-            | OperationKind::CallStructural {
-                claim_transfers, ..
-            }
-            | OperationKind::CallStructuralWithScalarArguments {
-                claim_transfers, ..
-            } = &operation.kind
-            {
-                check_order!(
-                    claim_transfers.iter(),
-                    "call claim transfers by claim and argument index"
-                );
-            }
-            if let call_structural_pair_pattern!(selected_evidence, ..) = &operation.kind
-                && (!strictly_increasing(
-                    selected_evidence
-                        .iter()
-                        .map(|b| (b.guard, b.position, b.output_field.as_str(), b.output)),
-                ) || selected_evidence.iter().any(|b| {
-                    !strictly_increasing(b.argument_substitutions.iter())
-                        || !strictly_increasing(b.validity.proposition_dependencies.iter().copied())
-                        || !strictly_increasing(b.validity.interface_dependencies.iter().copied())
-                        || !strictly_increasing(b.uses.iter())
-                }))
-            {
-                return Err(noncanonical!(
-                    "guarded-call selections or validity dependency roots"
-                ));
-            }
-            if let OperationKind::BoundaryCall {
-                completion_receipts,
-                ..
-            } = &operation.kind
-            {
-                check_order!(
-                    completion_receipts.iter(),
-                    "boundary claim settlements by claim and argument index"
-                );
-            }
-        }
-        for block in &machine.blocks {
-            if let Terminator::Crash { site_guard, .. } = &block.terminator {
-                for predicate in site_guard {
-                    validate_canonical_proposition(predicate.proposition())?;
+    }
+    Ok(())
+}
+
+fn validate_machine_order(machine: &terminal_psi::TerminalMachine) -> Result<(), CodecError> {
+    validate_contract_order(&machine.contract)?;
+    check_order!(
+        machine.call_formations.iter().map(|r| r.site),
+        "call acknowledgements by canonical call site"
+    );
+    for block in &machine.blocks {
+        for (_, actions) in block.terminator.cleanup_rosters() {
+            for action in actions {
+                if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
+                    check_order!(
+                        cleanup.claim_transfers.iter(),
+                        "cleanup claim transfers by claim and argument index"
+                    );
                 }
             }
-            for (_, cleanup_actions) in block.terminator.cleanup_rosters() {
-                // Typical cleanup rosters have only a few entries, so scan pairwise
-                // to avoid heap allocation; switch to sort-and-window above 16 to avoid O(N^2).
-                let has_duplicate = if cleanup_actions.len() <= 16 {
-                    cleanup_actions.iter().enumerate().any(|(index, action)| {
-                        let TerminalAffineCleanupAction::DiscardResidual(left) = action else {
-                            return false;
-                        };
-                        cleanup_actions[index + 1..].iter().any(|other| {
-                            matches!(
-                                other,
-                                TerminalAffineCleanupAction::DiscardResidual(right)
-                                    if right.place == left.place && right.path == left.path
-                            )
-                        })
+        }
+        if let Some(invocation) = block.terminator.module_invocation() {
+            check_order!(
+                invocation.claim_transfers.iter(),
+                "invocation claim transfers by claim and argument index"
+            );
+            check_order!(routes invocation.crash_continuations, "invocation crash continuation buckets");
+        }
+        if let Terminator::ExternalCompletion {
+            frontier_lower_bound,
+            ..
+        } = &block.terminator
+        {
+            check_order!(
+                frontier_lower_bound.iter().copied(),
+                "external completion frontier lower bound by ClaimId"
+            );
+        }
+        validate_parameter_order(&block.structural_parameters)?;
+    }
+    check_order!(
+        machine.block_entry_claims.iter().map(|c| c.claim),
+        "block entry claims by ClaimId"
+    );
+    check_order!(
+        machine
+            .loan_completions
+            .iter()
+            .map(|c| (c.operation, c.place, &c.path)),
+        "loan completions by call and owned region"
+    );
+    for completion in &machine.loan_completions {
+        check_order!(
+            completion.claims.iter().map(|c| c.claim),
+            "loan completion claims by ClaimId"
+        );
+    }
+    check_order!(machine.blocks.iter().map(|b| b.id), "blocks by BlockId");
+    for operation in machine.operations() {
+        if let Some(result) = operation.result.as_structural() {
+            validate_input_observation_order(
+                &result.qualifications,
+                &result.projected_qualifications,
+                &result.additional_input_qualifications,
+            )?;
+            check_order!(
+                result.qualifications.iter().copied(),
+                "structural operation result qualifications by StructuralDomainId"
+            );
+            check_order!(
+                result.claims.iter().map(|b| b.claim),
+                "structural operation result claims by ClaimId"
+            );
+        }
+        if let OperationKind::Call {
+            crash_continuations,
+            ..
+        }
+        | OperationKind::CallUnit {
+            crash_continuations,
+            ..
+        }
+        | OperationKind::CallMachine {
+            crash_continuations,
+            ..
+        }
+        | OperationKind::CallStructuralScalar {
+            crash_continuations,
+            ..
+        }
+        | OperationKind::CallStructural {
+            crash_continuations,
+            ..
+        }
+        | OperationKind::CallStructuralWithScalarArguments {
+            crash_continuations,
+            ..
+        } = &operation.kind
+        {
+            check_order!(routes crash_continuations, "call crash continuation buckets");
+        }
+        if let OperationKind::CallUnit {
+            claim_transfers, ..
+        }
+        | OperationKind::CallMachine {
+            claim_transfers, ..
+        }
+        | OperationKind::CallStructuralScalar {
+            claim_transfers, ..
+        }
+        | OperationKind::CallStructural {
+            claim_transfers, ..
+        }
+        | OperationKind::CallStructuralWithScalarArguments {
+            claim_transfers, ..
+        } = &operation.kind
+        {
+            check_order!(
+                claim_transfers.iter(),
+                "call claim transfers by claim and argument index"
+            );
+        }
+        if let call_structural_pair_pattern!(selected_evidence, ..) = &operation.kind
+            && (!strictly_increasing(
+                selected_evidence
+                    .iter()
+                    .map(|b| (b.guard, b.position, b.output_field.as_str(), b.output)),
+            ) || selected_evidence.iter().any(|b| {
+                !strictly_increasing(b.argument_substitutions.iter())
+                    || !strictly_increasing(b.validity.proposition_dependencies.iter().copied())
+                    || !strictly_increasing(b.validity.interface_dependencies.iter().copied())
+                    || !strictly_increasing(b.uses.iter())
+            }))
+        {
+            return Err(noncanonical!(
+                "guarded-call selections or validity dependency roots"
+            ));
+        }
+        if let OperationKind::BoundaryCall {
+            completion_receipts,
+            ..
+        } = &operation.kind
+        {
+            check_order!(
+                completion_receipts.iter(),
+                "boundary claim settlements by claim and argument index"
+            );
+        }
+    }
+    for block in &machine.blocks {
+        if let Terminator::Crash { site_guard, .. } = &block.terminator {
+            for predicate in site_guard {
+                validate_canonical_proposition(predicate.proposition())?;
+            }
+        }
+        for (_, cleanup_actions) in block.terminator.cleanup_rosters() {
+            // Typical cleanup rosters have only a few entries, so scan pairwise
+            // to avoid heap allocation; switch to sort-and-window above 16 to avoid O(N^2).
+            let has_duplicate = if cleanup_actions.len() <= 16 {
+                cleanup_actions.iter().enumerate().any(|(index, action)| {
+                    let TerminalAffineCleanupAction::DiscardResidual(left) = action else {
+                        return false;
+                    };
+                    cleanup_actions[index + 1..].iter().any(|other| {
+                        matches!(
+                            other,
+                            TerminalAffineCleanupAction::DiscardResidual(right)
+                                if right.place == left.place && right.path == left.path
+                        )
                     })
-                } else {
-                    let mut places_and_paths: Vec<_> = cleanup_actions
-                        .iter()
-                        .filter_map(|action| {
-                            if let TerminalAffineCleanupAction::DiscardResidual(discard) = action {
-                                Some((discard.place, discard.path.as_slice()))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    places_and_paths.sort_unstable();
-                    places_and_paths.windows(2).any(|pair| pair[0] == pair[1])
-                };
-                if has_duplicate {
-                    return Err(noncanonical!("partial affine residual discards are unique"));
-                }
+                })
+            } else {
+                let mut places_and_paths: Vec<_> = cleanup_actions
+                    .iter()
+                    .filter_map(|action| {
+                        if let TerminalAffineCleanupAction::DiscardResidual(discard) = action {
+                            Some((discard.place, discard.path.as_slice()))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                places_and_paths.sort_unstable();
+                places_and_paths.windows(2).any(|pair| pair[0] == pair[1])
+            };
+            if has_duplicate {
+                return Err(noncanonical!("partial affine residual discards are unique"));
             }
         }
+    }
+    check_order!(
+        machine.structural_places.iter().map(|p| p.id),
+        "structural places by PlaceId"
+    );
+    validate_identity_reshuffles(&machine.content_identity_reshuffles)?;
+    check_order!(
+        machine.content_partition_compositions.iter(),
+        "content partition compositions"
+    );
+    for composition in &machine.content_partition_compositions {
         check_order!(
-            machine.structural_places.iter().map(|p| p.id),
-            "structural places by PlaceId"
+            composition.source_structural_places.iter().map(|p| p.id),
+            "partition source structural places by PlaceId"
         );
-        validate_identity_reshuffles(&machine.content_identity_reshuffles)?;
         check_order!(
-            machine.content_partition_compositions.iter(),
-            "content partition compositions"
+            composition.input_claims.iter().copied(),
+            "partition input claims by ClaimId"
         );
-        for composition in &machine.content_partition_compositions {
-            check_order!(
-                composition.source_structural_places.iter().map(|p| p.id),
-                "partition source structural places by PlaceId"
-            );
-            check_order!(
-                composition.input_claims.iter().copied(),
-                "partition input claims by ClaimId"
-            );
-            check_order!(
-                composition.substitutions.iter(),
-                "partition place substitutions"
-            );
-        }
+        check_order!(
+            composition.substitutions.iter(),
+            "partition place substitutions"
+        );
     }
     Ok(())
 }
