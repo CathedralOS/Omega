@@ -1,5 +1,6 @@
 // Compute the initialized prefix of summary rows in term arena order.
 use levels.omg as lv;
+use declaration_groups.omg as groups;
 use terms_and_whnf.omg as tw;
 
 machine u32_max(
@@ -176,7 +177,7 @@ public machine check_declarations(
         requires index <= summaries.length
         terminates by summaries.length - index {
         transition {
-            index == summaries.length -> check_prefix(summaries, declarations, 0),
+            index == summaries.length -> check_prefix(summaries, declarations, 0, |groups|::Group { .. }),
             summaries[index].req_bind == |lv|::U32_MAX -> |tw|::KERNEL_ERR_INVALID_HANDLE,
             summaries[index].required_declarations > declarations.length -> |tw|::KERNEL_ERR_UNKNOWN_DECL,
             _ -> validate(summaries, declarations, index + 1)
@@ -195,17 +196,24 @@ public machine check_declarations(
     machine check_prefix(
         summaries: @[|tw|::TermSummary],
         declarations: @[|tw|::Declaration],
-        index: u64
+        index: u64,
+        previous: |groups|::Group
     ) -> u8
         requires index <= declarations.length
         terminates by declarations.length - index {
         transition index == declarations.length {
             true -> |tw|::KERNEL_OK,
             false -> {
+                let group: |groups|::Group = match index < previous.end {
+                    true -> previous,
+                    false -> |groups|::containing(declarations, index)
+                };
+                let limit: u64 = |groups|::scope(group, index);
                 let decl: |tw|::Declaration = declarations[index];
                 transition {
-                    !closed(summaries, decl.ty, index) || (decl.has_body && !closed(summaries, decl.body, index)) -> |tw|::KERNEL_ERR_UNBOUND_REFERENCE,
-                    _ -> check_prefix(summaries, declarations, index + 1)
+                    !group.valid -> |tw|::KERNEL_ERR_INVALID_INDUCTIVE,
+                    !closed(summaries, decl.ty, limit) || (decl.has_body && !closed(summaries, decl.body, limit)) -> |tw|::KERNEL_ERR_UNBOUND_REFERENCE,
+                    _ -> check_prefix(summaries, declarations, index + 1, group)
                 }
             }
         }

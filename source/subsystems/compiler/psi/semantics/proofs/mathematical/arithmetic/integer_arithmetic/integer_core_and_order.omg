@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/declaration_groups.omg as groups;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 // Integer declarations, term construction and executable arithmetic.
 // Mirrors:
@@ -1758,7 +1759,6 @@ machine check_declaration(
 ) -> u8 {
     transition {
         |tw|::declaration_is_assumption(decl) -> ARITH_STATUS_ASSUMPTION_FOUND,
-        decl.has_body && !(decl.kind in |tw|::DeclarationKind::Ordinary) -> ARITH_STATUS_SHAPE_MISMATCH,
         _ -> {
             let ty: u8 = |prefix|::verify_term_closed_before(terms, arena.term_count, decl.ty, index, work, steps);
             let body: u8 = match ty == |tw|::KERNEL_OK && decl.has_body {
@@ -1785,7 +1785,7 @@ public machine verify_theorem_signature(
         arena.status != ARITH_STATUS_OK -> VerificationReport { status: arena.status, .. },
         count > decls.length || count >(U32_MAXIMUM as u64) -> VerificationReport { status: ARITH_STATUS_DECL_FULL, .. },
         arena.term_count > terms.length -> VerificationReport { status: ARITH_STATUS_INVALID_HANDLE, .. },
-        _ -> walk(arena, terms, @decls[..count], work, steps, 0)
+        _ -> walk(arena, terms, @decls[..count], work, steps, 0, |groups|::Group { .. })
     }
 
     machine walk(
@@ -1794,7 +1794,8 @@ public machine verify_theorem_signature(
         decls: @[|tw|::Declaration],
         work: @mutable [|prefix|::PendingTerm],
         steps: u64,
-        cursor: u64
+        cursor: u64,
+        previous: |groups|::Group
     ) -> VerificationReport
         requires decls.length <= 4294967295u64
         requires cursor <= decls.length
@@ -1802,14 +1803,25 @@ public machine verify_theorem_signature(
         transition cursor == decls.length {
             true -> VerificationReport { status: ARITH_STATUS_OK, checked_declarations: cursor, .. },
             false -> {
-                let status: u8 = check_declaration(arena, terms, decls[cursor], cursor as u32, work, steps);
+                let group: |groups|::Group = match cursor < previous.end {
+                    true -> previous,
+                    false -> |groups|::containing(decls, cursor)
+                };
+                let limit: u64 = |groups|::scope(group, cursor);
+                let status: u8 = match group.valid && limit <= (U32_MAXIMUM as u64) {
+                    false -> ARITH_STATUS_SHAPE_MISMATCH,
+                    true -> check_declaration(arena, terms, decls[cursor], limit as u32, work, steps)
+                };
                 transition status == ARITH_STATUS_OK {
-                    true -> walk(arena, terms, decls, work, steps, cursor + 1),
+                    true -> walk(arena, terms, decls, work, steps, cursor + 1, group),
                     false ->
                         VerificationReport {
                             status: status,
                             checked_declarations: cursor,
-                            failing_declaration: cursor as u32,
+                            failing_declaration: match !group.valid && group.failed_decl <= (U32_MAXIMUM as u64) {
+                                false -> cursor as u32,
+                                true -> group.failed_decl as u32
+                            },
                             assumption_count: match status == ARITH_STATUS_ASSUMPTION_FOUND {
                                 true -> 1u64,
                                 false -> 0u64

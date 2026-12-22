@@ -5,6 +5,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
 // {signature.rs, proof_evidence/proof_evidence.rs, quotient/quotient.rs}` 1:1.
 
+use {psi_mathematical_term_arena}/declaration_groups.omg as groups;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use typing/delta_congruence.omg as delta;
 use {psi_mathematical_term_arena}/structural_equality.omg as seq_eq;
@@ -588,32 +589,6 @@ public machine verify_mathematical_proof_evidence(
     }
 }
 
-machine declaration_end(
-    row: |tw|::Declaration,
-    index: u64,
-    count: u64
-) -> PrefixTrimResult
-    requires index < count && index <= 4294967295u64 {
-    match row.kind {
-        |tw|::DeclarationKind::Inductive { block } -> {
-            let offset: u64 = block.mutual_index as u64;
-            let heads: u64 = block.num_mutual as u64;
-            let width: u64 = heads * 2 + (block.num_constructors as u64);
-            transition {
-                offset >= heads || offset > index -> PrefixTrimResult { status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE, .. },
-                _ -> {
-                    let start: u64 = index - offset;
-                    match width <= count - start {
-                        true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: start + width },
-                        false -> PrefixTrimResult { status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE, .. }
-                    }
-                }
-            }
-        },
-        _ -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: index + 1 }
-    }
-}
-
 // Computes the minimal signature prefix length required by a proof term's
 // `ctx` and `expected` type (excluding private declarations only referenced by
 // `term`), expanding mutual inductive blocks intact, over caller-owned
@@ -774,10 +749,10 @@ public machine proof_evidence_type_signature_prefix(
                                                                         },
                                                                     _ -> {
                                                                         let row: |tw|::Declaration = decls[di];
-                                                                        let end: PrefixTrimResult = declaration_end(row, di, decls.length);
-                                                                        let req2: u64 = max_u64(required, end.required_prefix);
+                                                                        let group: |groups|::Group = |groups|::containing(decls, di);
+                                                                        let req2: u64 = max_u64(required, group.end);
                                                                         match {
-                                                                            end.status != PROOF_EVIDENCE_OK -> end,
+                                                                            !group.valid -> PrefixTrimResult { status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE, .. },
                                                                             row.has_body ->
                                                                                 match nt + 2u64 > pending_cap {
                                                                                     true ->

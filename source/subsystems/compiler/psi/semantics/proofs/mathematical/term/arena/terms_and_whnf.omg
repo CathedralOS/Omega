@@ -114,6 +114,7 @@ public const KERNEL_ERR_UNBOUND_REFERENCE: u8 = 7u8;
 public const KERNEL_ERR_UNBOUND_LEVEL: u8 = 8u8;
 public const KERNEL_ERR_LEVEL_OVERFLOW: u8 = 9u8;
 public const KERNEL_ERR_ARITY_MISMATCH: u8 = 10u8;
+public const KERNEL_ERR_INVALID_INDUCTIVE: u8 = 11u8;
 public const ASSUMPTION_CLOSURE_ERR: u64 = 18446744073709551615u64;
 
 public data TermNode [copy] {
