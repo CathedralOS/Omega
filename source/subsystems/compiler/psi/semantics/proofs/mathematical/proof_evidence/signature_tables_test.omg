@@ -600,6 +600,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
 
     mutable verified: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable prefix_nodes: [|prefixes|::PrefixTrieNode; 3];
+    mutable checked_entries: [|tw|::SignatureEntry; 0];
     mutable block_members: [|rules|::Member; 0];
     mutable block_constructors: [|rules|::Constructor; 0];
     mutable block_storage: [u32; 0];
@@ -613,6 +614,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable levels_v[..],
         0u32,
         @decls_empty[..],
+        @mutable checked_entries[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -646,6 +648,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable levels_v[..],
         0u32,
         @decls_empty[..],
+        @mutable checked_entries[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,
@@ -679,6 +682,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable levels_v[..],
         0u32,
         @decls_empty[..],
+        @mutable checked_entries[..],
         @mutable verified,
         @mutable prefix_nodes[..],
         0u32,

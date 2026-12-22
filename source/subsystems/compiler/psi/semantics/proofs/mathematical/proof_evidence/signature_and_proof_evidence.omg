@@ -85,6 +85,7 @@ public machine check_signature(
     levels: @mutable [|lv|::LevelNode],
     level_len: u32,
     decls: @[|tw|::Declaration],
+    signature: @mutable [|tw|::SignatureEntry],
     start_pos: u64,
     budget: |tw|::Budget,
     block_members: @mutable [|rules|::Member],
@@ -105,31 +106,40 @@ public machine check_signature(
     normal_params: @mutable [|lv|::NormalParameter]
 ) -> SignatureCheckResult
     requires start_pos <= decls.length {
-    walk(
-        terms,
-        term_len,
-        levels,
-        level_len,
-        decls,
-        start_pos,
-        budget,
-        block_members,
-        block_constructors,
-        block_storage,
-        block_recursive,
-        block_args,
-        block_seen,
-        block_pending,
-        scratch_ctx,
-        scratch_frames,
-        applications,
-        visits,
-        remap_slots,
-        remap_frames,
-        remap_steps,
-        level_visits,
-        normal_params
-    )
+    transition |tw|::introduce(decls, signature, start_pos) {
+        false -> SignatureCheckResult {
+                status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                failed_decl: start_pos,
+                budget: budget
+            },
+        true ->
+            walk(
+                terms,
+                term_len,
+                levels,
+                level_len,
+                decls,
+                signature,
+                start_pos,
+                budget,
+                block_members,
+                block_constructors,
+                block_storage,
+                block_recursive,
+                block_args,
+                block_seen,
+                block_pending,
+                scratch_ctx,
+                scratch_frames,
+                applications,
+                visits,
+                remap_slots,
+                remap_frames,
+                remap_steps,
+                level_visits,
+                normal_params
+            )
+    }
 
     machine walk(
         terms: @mutable [|tw|::TermNode],
@@ -137,6 +147,7 @@ public machine check_signature(
         levels: @mutable [|lv|::LevelNode],
         level_len: u32,
         decls: @[|tw|::Declaration],
+        signature: @mutable [|tw|::SignatureEntry],
         pos: u64,
         budget: |tw|::Budget,
         block_members: @mutable [|rules|::Member],
@@ -158,8 +169,13 @@ public machine check_signature(
     ) -> SignatureCheckResult
         requires pos <= decls.length
         terminates by decls.length - pos {
-        transition pos < decls.length {
-            true -> {
+        transition {
+            pos > signature.length -> SignatureCheckResult {
+                    status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                    failed_decl: pos,
+                    budget: budget
+                },
+            pos < decls.length -> {
                 let d: |tw|::Declaration = decls[pos];
                 mutable next: u64 = pos + 1;
                 let step: SignatureCheckResult = match d.kind in |tw|::DeclarationKind::Ordinary {
@@ -170,6 +186,7 @@ public machine check_signature(
                             terms,
                             levels,
                             decls,
+                            @signature[..],
                             pos,
                             block_members,
                             block_constructors,
@@ -203,7 +220,7 @@ public machine check_signature(
                             term_len,
                             levels,
                             @mutable sort_len,
-                            @decls[0..pos],
+                            @signature[..pos],
                             @empty_ctx[..],
                             d.level_arity,
                             d.ty,
@@ -227,7 +244,7 @@ public machine check_signature(
                                     term_len,
                                     levels,
                                     level_len,
-                                    @decls[0..pos],
+                                    @signature[..pos],
                                     @empty_ctx[..],
                                     d.level_arity,
                                     |tc|::Judgment::Check { term: d.body, expected: d.ty },
@@ -266,6 +283,7 @@ public machine check_signature(
                             levels,
                             level_len,
                             decls,
+                            signature,
                             end,
                             step.budget,
                             block_members,
@@ -287,7 +305,7 @@ public machine check_signature(
                         )
                 }
             },
-            false -> SignatureCheckResult { status: PROOF_EVIDENCE_OK, failed_decl: 0, budget: budget }
+            _ -> SignatureCheckResult { status: PROOF_EVIDENCE_OK, failed_decl: 0, budget: budget }
         }
     }
 }
@@ -300,6 +318,7 @@ public machine verify_mathematical_proof_evidence(
     levels: @mutable [|lv|::LevelNode],
     level_len: u32,
     decls: @[|tw|::Declaration],
+    signature: @mutable [|tw|::SignatureEntry],
     cache: @mutable |prefixes|::SignaturePrefixTrie,
     nodes: @mutable [|prefixes|::PrefixTrieNode],
     level_arity: u32,
@@ -324,13 +343,14 @@ public machine verify_mathematical_proof_evidence(
     level_visits: @mutable [|lv|::LevelVisit],
     normal_params: @mutable [|lv|::NormalParameter]
 ) -> ProofEvidenceVerificationResult {
-    let hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(cache, nodes, decls);
+    let hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(cache, nodes, decls, signature);
     let sig: SignatureCheckResult = check_signature(
         terms,
         term_len,
         levels,
         level_len,
         decls,
+        signature,
         hit.prefix_len,
         budget,
         block_members,
@@ -350,7 +370,7 @@ public machine verify_mathematical_proof_evidence(
         level_visits,
         normal_params
     );
-    let result: ProofEvidenceVerificationResult = match sig.status != PROOF_EVIDENCE_OK {
+    let result: ProofEvidenceVerificationResult = match sig.status != PROOF_EVIDENCE_OK || decls.length > signature.length {
         true ->
             ProofEvidenceVerificationResult {
                 status: sig.status,
@@ -360,13 +380,13 @@ public machine verify_mathematical_proof_evidence(
                 next_level_len: level_len,
                 budget: sig.budget
             },
-        _ ->
+        false ->
             check_ctx(
                 terms,
                 term_len,
                 levels,
                 level_len,
-                decls,
+                @signature[..decls.length],
                 level_arity,
                 ctx,
                 0u64,
@@ -389,7 +409,7 @@ public machine verify_mathematical_proof_evidence(
             cache.records_verified = cache.records_verified +% 1;
             cache.decls_skipped = cache.decls_skipped +% hit.prefix_len;
             cache.decls_checked = cache.decls_checked +% (decls.length - hit.prefix_len);
-            _ = |prefixes|::prefix_trie_insert_from(cache, nodes, decls, hit.node_index, hit.prefix_len);
+            _ = |prefixes|::prefix_trie_insert_from(cache, nodes, decls, @signature[..], hit.node_index, hit.prefix_len);
         },
         false -> {}
     };
@@ -400,7 +420,7 @@ public machine verify_mathematical_proof_evidence(
         term_len: u32,
         levels: @mutable [|lv|::LevelNode],
         level_len: u32,
-        decls: @[|tw|::Declaration],
+        decls: @[|tw|::SignatureEntry],
         level_arity: u32,
         ctx: @[u32],
         ctx_index: u64,

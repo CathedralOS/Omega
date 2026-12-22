@@ -99,7 +99,7 @@ data ValueBody [copy] {
 
 machine value_body(
     arena: @[|terms|::TermNode],
-    decls: @[|terms|::Declaration],
+    decls: @[|terms|::SignatureEntry],
     node: |terms|::TermNode
 ) -> ValueBody {
     let none: ValueBody = ValueBody { available: false, .. };
@@ -108,24 +108,24 @@ machine value_body(
         node.tag != |terms|::TERM_CONSTANT || index >= decls.length -> none,
         // This fast path only follows bodies verbatim. Applications with
         // universes need the instantiating reduction in weak_head_normalize.
-        !decls[index].has_body || node.c1 != 0 || decls[index].level_arity != 0 -> none,
-        _ -> {
-            let body: u64 = decls[index].body as u64;
-            match body < arena.length && (arena[body].tag == |terms|::TERM_CONSTANT || arena[body].tag == |terms|::TERM_APPLY) {
-                true -> ValueBody {
-                        available: true,
-                        handle: decls[index].body,
-                        tag: arena[body].tag
-                    },
-                false -> none
+        node.c1 != 0 || decls[index].level_arity != 0 -> none,
+        _ ->
+            match decls[index].rule {
+                |terms|::Rule::Opaque -> none,
+                |terms|::Rule::Definition { value } -> {
+                    let body: u64 = value as u64;
+                    match body < arena.length && (arena[body].tag == |terms|::TERM_CONSTANT || arena[body].tag == |terms|::TERM_APPLY) {
+                        true -> ValueBody { available: true, handle: value, tag: arena[body].tag },
+                        false -> none
+                    }
+                }
             }
-        }
     }
 }
 
 machine unfold(
     arena: @[|terms|::TermNode],
-    decls: @[|terms|::Declaration],
+    decls: @[|terms|::SignatureEntry],
     current: Work,
     left: |terms|::TermNode,
     right: |terms|::TermNode
@@ -159,7 +159,7 @@ public machine compare(
     term_len: u32,
     universe: @[|levels|::LevelNode],
     level_len: u32,
-    decls: @[|terms|::Declaration],
+    decls: @[|terms|::SignatureEntry],
     left: u32,
     right: u32,
     budget: |terms|::Budget,
@@ -183,7 +183,7 @@ public machine compare(
         term_len: u32,
         universe: @[|levels|::LevelNode],
         level_len: u32,
-        decls: @[|terms|::Declaration],
+        decls: @[|terms|::SignatureEntry],
         rows: @mutable [Application],
         visits: @mutable [|equality|::PairVisit],
         current: Work,
