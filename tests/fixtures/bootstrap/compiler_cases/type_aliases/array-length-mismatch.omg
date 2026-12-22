@@ -1,0 +1,1 @@
+data Bytes=[u8;2];machine main()->u8{let bytes:Bytes=[7,42,5];bytes[1]}

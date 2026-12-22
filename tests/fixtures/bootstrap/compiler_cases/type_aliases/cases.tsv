@@ -11,7 +11,9 @@ nominal-collision	refuse	1
 private-target	refuse	1
 private-signature	refuse	1
 private-import	refuse	2
-array-target	refuse	2
+array-target	exit	42
+array-length-mismatch	refuse	1
+array-private-target	refuse	1
 applied-target	refuse	2
 missing-target	refuse	1
 missing-semicolon	refuse	1
