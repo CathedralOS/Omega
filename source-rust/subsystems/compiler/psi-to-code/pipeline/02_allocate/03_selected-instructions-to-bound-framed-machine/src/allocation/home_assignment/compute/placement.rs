@@ -4208,4 +4208,113 @@ mod tests {
             checksum
         );
     }
+
+    #[test]
+    fn x86_two_address_shift_left_immediate_only_ties_shift_four_or_more() {
+        use selected_instructions::SelectedInstructionKind;
+
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let gpr_class = env
+            .constraint(env.selected_keys().copy_i64)
+            .unwrap()
+            .operands[0]
+            .class;
+        let gpr_views: Vec<RegisterViewId> = env
+            .physical()
+            .model()
+            .class(gpr_class)
+            .unwrap()
+            .views
+            .iter()
+            .take(4)
+            .copied()
+            .collect();
+        let source_view = gpr_views[0];
+        let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        });
+
+        let legality: Vec<_> = (0..2)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class: gpr_class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let masks = [all_mask, all_mask];
+        let domains = setup_domains(&legality, &masks);
+        let domain_of = [0u32, 1u32];
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: Vec::new().into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        };
+        let affinities =
+            PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            &ranges,
+            env.physical(),
+            &affinities,
+        )
+        .unwrap();
+        let viable_masks = [all_mask, all_mask];
+        let active = [false, true];
+        let homes = [Some(source_view), None];
+
+        for shift in [1u8, 2, 3] {
+            let selected = synthetic_selected_function(vec![synthetic_inst(
+                0,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift },
+                gpr_class,
+                &[0],
+                1,
+            )]);
+            let two_address = PreparedTwoAddressPreferences::new(
+                env.physical().model().architecture,
+                domains.len(),
+                &domain_of,
+                Some(&selected),
+                &conflicts,
+            );
+            assert_eq!(
+                two_address.narrow_mask(1, all_mask, &viable_masks, &active, &homes, &[]),
+                all_mask,
+                "shift={shift} must not impose a two-address dst==src tie on x86-64"
+            );
+        }
+
+        for shift in [4u8, 63] {
+            let selected = synthetic_selected_function(vec![synthetic_inst(
+                0,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift },
+                gpr_class,
+                &[0],
+                1,
+            )]);
+            let two_address = PreparedTwoAddressPreferences::new(
+                env.physical().model().architecture,
+                domains.len(),
+                &domain_of,
+                Some(&selected),
+                &conflicts,
+            );
+            assert_eq!(
+                two_address.narrow_mask(1, all_mask, &viable_masks, &active, &homes, &[]),
+                RegisterMask::bit(usize::from(source_view.0)),
+                "shift={shift} must keep its two-address dst==src tie on x86-64"
+            );
+        }
+    }
 }

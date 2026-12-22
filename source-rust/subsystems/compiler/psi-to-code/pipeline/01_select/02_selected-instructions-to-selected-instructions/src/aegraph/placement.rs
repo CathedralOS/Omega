@@ -1471,12 +1471,13 @@ mod tests {
         )
         .unwrap();
         let model = TargetCostModel::for_architecture(target.architecture);
-        // Both graphs choose a four-byte scaled address with a five-byte
-        // constant base. The raw index dies at the first output. A shift
-        // and immediate add cost ten or eleven bytes but avoid a three-byte save.
+        // Both graphs choose a four-byte scaled address with a seven-byte
+        // negative constant base (11 bytes) over an eight-byte shift plus
+        // four-byte immediate add (12 bytes). The raw index dies at the first
+        // output, so the 12-byte shift+add avoids a three-byte save.
         for (shift, offset, cutoffs, expected) in [
-            (1, 1, &[0, 1, 0][..], 29),
-            (3, 104, &[0, 1, 2, 4, 5, 0][..], 26),
+            (2, -1, &[0, 1, 0][..], 31),
+            (3, -1, &[0, 1, 2, 4, 5, 0][..], 27),
         ] {
             let mut graph = AeGraph::with_capacity(12);
             let inputs = (0..cutoffs.len())
@@ -1484,14 +1485,13 @@ mod tests {
                 .collect::<Vec<_>>();
             let index = *inputs.last().unwrap();
             let shifted = graph.add(ENode::ShlImm(index, shift));
-            let base = graph.add(ENode::Const(offset as u64));
+            let base = graph.add(ENode::Const(offset as i64 as u64));
             let scaled = ENode::AddShiftedLeft { base, index, shift };
             let result = graph.add(scaled);
             let immediate = ENode::AddImm(shifted, offset);
             graph.add_equivalent(result, immediate);
             graph.add_equivalent(result, ENode::Add(shifted, base));
-            let roots = if shift == 1 {
-                graph.add_equivalent(result, ENode::Or(shifted, base));
+            let roots = if shift == 2 {
                 [
                     inputs[0],
                     inputs[1],
