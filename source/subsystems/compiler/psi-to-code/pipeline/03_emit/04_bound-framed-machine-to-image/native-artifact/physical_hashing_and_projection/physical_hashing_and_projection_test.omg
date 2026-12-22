@@ -291,3 +291,112 @@ public machine test_originals_roster_and_hashing_tags()
     require_true(|php|::is_valid_gap_subject_tag(8u8) && !|php|::is_valid_gap_subject_tag(1u8));
     require_true(|php|::is_valid_mechanism_tag(7u8) && !|php|::is_valid_mechanism_tag(0u8));
 }
+
+public machine test_physical_hashing_builtin_and_realization_digests()
+    satisfies PhysicalHashingAndProjectionTests::run
+    crashes? Trap
+    reaches none {
+    // 1. Exact builtin tag values matching Rust physical/derivation/hashing.rs
+    require_true(|php|::BUILTIN_CORE_EACH == 238u8);
+    require_true(|php|::BUILTIN_CORE_RESIDENT == 239u8);
+    require_true(|php|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT == 240u8);
+    require_true(|php|::BUILTIN_WASM_MEMORY_GROW == 241u8);
+    require_true(|php|::BUILTIN_WASM_ATOMIC_WAIT32 == 242u8);
+    require_true(|php|::BUILTIN_WASM_ATOMIC_WAIT64 == 243u8);
+    require_true(|php|::BUILTIN_WASM_ATOMIC_NOTIFY == 244u8);
+    require_true(|php|::BUILTIN_ALPHA_CONSOLE_READ_BYTE == 245u8);
+    require_true(|php|::BUILTIN_ALPHA_CONSOLE_WRITE_BYTE == 246u8);
+    require_true(|php|::BUILTIN_FIXED_ACTIVATION == 248u8);
+
+    // Distinct builtin tags produce distinct valid digests
+    let d_each: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_CORE_EACH);
+    let d_res: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_CORE_RESIDENT);
+    let d_pinned: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT);
+    let d_wasm_grow: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_WASM_MEMORY_GROW);
+    let d_wasm_notify: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_WASM_ATOMIC_NOTIFY);
+    let d_alpha_read: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_ALPHA_CONSOLE_READ_BYTE);
+    let d_alpha_write: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_ALPHA_CONSOLE_WRITE_BYTE);
+    let d_fixed: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_FIXED_ACTIVATION);
+    require_true(d_each.valid && d_res.valid && d_pinned.valid && d_wasm_grow.valid && d_wasm_notify.valid && d_alpha_read.valid && d_alpha_write.valid
+        && d_fixed.valid);
+    require_true(!|php|::digests_equal(d_each, d_res));
+    require_true(!|php|::digests_equal(d_res, d_pinned));
+    require_true(!|php|::digests_equal(d_wasm_grow, d_wasm_notify));
+    require_true(!|php|::digests_equal(d_alpha_read, d_alpha_write));
+    require_true(!|php|::digests_equal(d_alpha_write, d_fixed));
+
+    // Negative twins: retired/unknown builtin tags fail closed
+    require_true(!|php|::is_valid_builtin_execution_tag(0u8));
+    require_true(!|php|::is_valid_builtin_execution_tag(2u8));
+    require_true(!|php|::is_valid_builtin_execution_tag(237u8));
+    require_true(!|php|::is_valid_builtin_execution_tag(247u8));
+    require_true(!|php|::is_valid_builtin_execution_tag(249u8));
+    require_true(!|php|::is_valid_builtin_execution_tag(252u8));
+    require_true(!|php|::is_valid_builtin_execution_tag(255u8));
+    require_true(!|php|::hash_builtin_execution_tag_digest(247u8).valid);
+
+    // 2. Exact realization tags 17..=22 and payload-sensitive digests
+    require_true(|php|::REALIZE_WASM_INTRINSIC == 17u8);
+    require_true(|php|::REALIZE_ALPHA_CONSOLE_READ_BYTE == 18u8);
+    require_true(|php|::REALIZE_ALPHA_CONSOLE_WRITE_BYTE == 19u8);
+    require_true(|php|::REALIZE_CORE_RESIDENT == 20u8);
+    require_true(|php|::REALIZE_CORE_RESIDENT_PINNED_FIELD_MUT == 21u8);
+    require_true(|php|::REALIZE_CORE_EACH == 22u8);
+
+    mutable real_in: |php|::BoundaryRealizationHashInput;
+    real_in.tag = |php|::REALIZE_WASM_INTRINSIC;
+    let r_wasm: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    real_in.tag = |php|::REALIZE_ALPHA_CONSOLE_READ_BYTE;
+    let r_alpha_read: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    real_in.tag = |php|::REALIZE_ALPHA_CONSOLE_WRITE_BYTE;
+    let r_alpha_write: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    require_true(r_wasm.valid && r_alpha_read.valid && r_alpha_write.valid);
+    require_true(!|php|::digests_equal(r_wasm, r_alpha_read) && !|php|::digests_equal(r_alpha_read, r_alpha_write));
+
+    // REALIZE_CORE_RESIDENT hashes op byte 0..=15; distinct ops -> distinct digests; >= 16 fails closed
+    real_in.tag = |php|::REALIZE_CORE_RESIDENT;
+    real_in.op_byte = 0u8;
+    let r_res_init: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    real_in.op_byte = 15u8;
+    let r_res_reloc: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    require_true(r_res_init.valid && r_res_reloc.valid && !|php|::digests_equal(r_res_init, r_res_reloc));
+    real_in.op_byte = 16u8;
+    require_true(!|php|::hash_boundary_realization_digest(@real_in).valid);
+
+    // REALIZE_CORE_RESIDENT_PINNED_FIELD_MUT hashes both owner and field IDs
+    real_in.tag = |php|::REALIZE_CORE_RESIDENT_PINNED_FIELD_MUT;
+    real_in.op_byte = 0u8;
+    real_in.primary_id = 100u64;
+    real_in.secondary_id = 1u64;
+    let r_pf_a: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    real_in.secondary_id = 2u64;
+    let r_pf_b: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    real_in.primary_id = 101u64;
+    real_in.secondary_id = 1u64;
+    let r_pf_c: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    require_true(r_pf_a.valid && r_pf_b.valid && r_pf_c.valid);
+    require_true(!|php|::digests_equal(r_pf_a, r_pf_b) && !|php|::digests_equal(r_pf_a, r_pf_c));
+
+    // REALIZE_CORE_EACH hashes op byte 0..=24; distinct ops -> distinct digests; >= 25 fails closed
+    real_in.tag = |php|::REALIZE_CORE_EACH;
+    real_in.op_byte = 0u8;
+    let r_each_0: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    real_in.op_byte = 24u8;
+    let r_each_24: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    require_true(r_each_0.valid && r_each_24.valid && !|php|::digests_equal(r_each_0, r_each_24));
+    real_in.op_byte = 25u8;
+    require_true(!|php|::hash_boundary_realization_digest(@real_in).valid);
+
+    // Negative twins: retired realization tag 12 and unknown tags 0, 6, 14, 16, 23 fail closed
+    require_true(!|php|::is_valid_boundary_realization_tag(0u8));
+    require_true(!|php|::is_valid_boundary_realization_tag(6u8));
+    require_true(!|php|::is_valid_boundary_realization_tag(12u8));
+    require_true(!|php|::is_valid_boundary_realization_tag(14u8));
+    require_true(!|php|::is_valid_boundary_realization_tag(16u8));
+    require_true(!|php|::is_valid_boundary_realization_tag(23u8));
+    real_in.tag = 12u8;
+    real_in.op_byte = 0u8;
+    require_true(!|php|::hash_boundary_realization_digest(@real_in).valid);
+    real_in.tag = 23u8;
+    require_true(!|php|::hash_boundary_realization_digest(@real_in).valid);
+}

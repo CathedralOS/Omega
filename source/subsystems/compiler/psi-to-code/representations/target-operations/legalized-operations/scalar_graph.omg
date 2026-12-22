@@ -11,6 +11,8 @@ scalar_graph.omg:
 Zero `terminates?`: every lookup and traversal carries a proved `terminates by` bound.
 */
 
+use {target_vocabulary}/values.omg as tvvals;
+
 public data ScalarBlockHeader [copy] {
     block_id: u64;
     instructions_start: u32;
@@ -94,6 +96,7 @@ public data ScalarOperandShape [copy] {
     case IndicesThenRangeTriple;
     case PairThenIndices;
     case OptionalSecondary;
+    case PrimaryThenIndices;
 }
 
 public data StructuralResultMode [copy] {
@@ -287,6 +290,10 @@ public machine collect_instruction_scalar_operands(
                 true -> append_value(operands_out, count1, instruction.secondary_value_id),
                 false -> count1
             }
+        },
+        ScalarOperandShape::PrimaryThenIndices -> {
+            let count1: u64 = append_value(operands_out, 0u64, instruction.primary_value_id);
+            append_checked_span(index_operand_pool, indices_start, indices_length, operands_out, count1)
         }
     }
 }
@@ -328,7 +335,12 @@ public machine instruction_references_value(
                 false -> checked_span_contains_value(index_operand_pool, indices_start, indices_length, target_value_id)
             },
         ScalarOperandShape::OptionalSecondary ->
-            instruction.primary_value_id == target_value_id || (instruction.has_optional_value && instruction.secondary_value_id == target_value_id)
+            instruction.primary_value_id == target_value_id || (instruction.has_optional_value && instruction.secondary_value_id == target_value_id),
+        ScalarOperandShape::PrimaryThenIndices ->
+            match instruction.primary_value_id == target_value_id {
+                true -> true,
+                false -> checked_span_contains_value(index_operand_pool, indices_start, indices_length, target_value_id)
+            }
     }
 }
 
@@ -527,5 +539,218 @@ public machine function_references_value(
                 }
             }
         }
+    }
+}
+
+public data ScalarInstructionBuildResult [copy] {
+    ok: bool8;
+    descriptor: ScalarInstructionDescriptor;
+}
+
+// Mirrors `LegalizedScalarInstructionKind::CoreResidentStore` operand-shape and structural-result rules.
+public machine build_core_resident_store_descriptor(
+    operation_id: u32,
+    result_place_id: u32,
+    address_value_id: u32,
+    value_source_kind: u8,
+    primary_source_value_id: u32,
+    secondary_source_value_id: u32,
+    indices_start: u32,
+    indices_length: u32
+) -> ScalarInstructionBuildResult {
+    transition {
+        value_source_kind == |tvvals|::CORE_RESIDENT_VALUE_SCALAR ->
+            ScalarInstructionBuildResult {
+                ok: true,
+                descriptor: ScalarInstructionDescriptor {
+                    operation_id: operation_id,
+                    operand_shape: ScalarOperandShape::BinaryOperands,
+                    primary_value_id: address_value_id,
+                    secondary_value_id: primary_source_value_id,
+                    tertiary_value_id: 0u32,
+                    has_optional_value: false,
+                    indices_start: 0u32,
+                    indices_length: 0u32,
+                    structural_result_mode: StructuralResultMode::AlwaysStructural,
+                    has_optional_structural_result: true,
+                    structural_result_place_id: result_place_id
+                }
+            },
+        value_source_kind == |tvvals|::CORE_RESIDENT_VALUE_STRUCTURAL ->
+            ScalarInstructionBuildResult {
+                ok: true,
+                descriptor: ScalarInstructionDescriptor {
+                    operation_id: operation_id,
+                    operand_shape: ScalarOperandShape::PrimaryThenIndices,
+                    primary_value_id: address_value_id,
+                    secondary_value_id: 0u32,
+                    tertiary_value_id: 0u32,
+                    has_optional_value: false,
+                    indices_start: indices_start,
+                    indices_length: indices_length,
+                    structural_result_mode: StructuralResultMode::AlwaysStructural,
+                    has_optional_structural_result: true,
+                    structural_result_place_id: result_place_id
+                }
+            },
+        value_source_kind == |tvvals|::CORE_RESIDENT_VALUE_ZERO_BYTES ->
+            ScalarInstructionBuildResult {
+                ok: true,
+                descriptor: ScalarInstructionDescriptor {
+                    operation_id: operation_id,
+                    operand_shape: ScalarOperandShape::BinaryOperands,
+                    primary_value_id: address_value_id,
+                    secondary_value_id: primary_source_value_id,
+                    tertiary_value_id: 0u32,
+                    has_optional_value: false,
+                    indices_start: 0u32,
+                    indices_length: 0u32,
+                    structural_result_mode: StructuralResultMode::AlwaysStructural,
+                    has_optional_structural_result: true,
+                    structural_result_place_id: result_place_id
+                }
+            },
+        value_source_kind == |tvvals|::CORE_RESIDENT_VALUE_COPY_BYTES ->
+            ScalarInstructionBuildResult {
+                ok: true,
+                descriptor: ScalarInstructionDescriptor {
+                    operation_id: operation_id,
+                    operand_shape: ScalarOperandShape::TripleOperands,
+                    primary_value_id: address_value_id,
+                    secondary_value_id: primary_source_value_id,
+                    tertiary_value_id: secondary_source_value_id,
+                    has_optional_value: false,
+                    indices_start: 0u32,
+                    indices_length: 0u32,
+                    structural_result_mode: StructuralResultMode::AlwaysStructural,
+                    has_optional_structural_result: true,
+                    structural_result_place_id: result_place_id
+                }
+            },
+        _ -> ScalarInstructionBuildResult { ok: false, descriptor: ScalarInstructionDescriptor { .. } }
+    }
+}
+
+// Mirrors `LegalizedScalarInstructionKind::CoreResidentLoad`.
+public machine build_core_resident_load_descriptor(
+    operation_id: u32,
+    result_place_id: u32,
+    address_value_id: u32
+) -> ScalarInstructionDescriptor {
+    ScalarInstructionDescriptor {
+        operation_id: operation_id,
+        operand_shape: ScalarOperandShape::UnaryOperand,
+        primary_value_id: address_value_id,
+        secondary_value_id: 0u32,
+        tertiary_value_id: 0u32,
+        has_optional_value: false,
+        indices_start: 0u32,
+        indices_length: 0u32,
+        structural_result_mode: StructuralResultMode::AlwaysStructural,
+        has_optional_structural_result: true,
+        structural_result_place_id: result_place_id
+    }
+}
+
+// Mirrors `LegalizedScalarInstructionKind::CoreResidentProject`.
+public machine build_core_resident_project_descriptor(
+    operation_id: u32,
+    result_place_id: u32,
+    address_source_kind: u8,
+    primary_value_id: u32,
+    secondary_value_id: u32,
+    indices_start: u32,
+    indices_length: u32
+) -> ScalarInstructionBuildResult {
+    transition {
+        address_source_kind == |tvvals|::CORE_RESIDENT_ADDR_SCALAR ->
+            ScalarInstructionBuildResult {
+                ok: true,
+                descriptor: ScalarInstructionDescriptor {
+                    operation_id: operation_id,
+                    operand_shape: ScalarOperandShape::UnaryOperand,
+                    primary_value_id: primary_value_id,
+                    secondary_value_id: 0u32,
+                    tertiary_value_id: 0u32,
+                    has_optional_value: false,
+                    indices_start: 0u32,
+                    indices_length: 0u32,
+                    structural_result_mode: StructuralResultMode::AlwaysStructural,
+                    has_optional_structural_result: true,
+                    structural_result_place_id: result_place_id
+                }
+            },
+        address_source_kind == |tvvals|::CORE_RESIDENT_ADDR_SLICE ->
+            ScalarInstructionBuildResult {
+                ok: true,
+                descriptor: ScalarInstructionDescriptor {
+                    operation_id: operation_id,
+                    operand_shape: ScalarOperandShape::BinaryOperands,
+                    primary_value_id: primary_value_id,
+                    secondary_value_id: secondary_value_id,
+                    tertiary_value_id: 0u32,
+                    has_optional_value: false,
+                    indices_start: 0u32,
+                    indices_length: 0u32,
+                    structural_result_mode: StructuralResultMode::AlwaysStructural,
+                    has_optional_structural_result: true,
+                    structural_result_place_id: result_place_id
+                }
+            },
+        address_source_kind == |tvvals|::CORE_RESIDENT_ADDR_PINNED_FIELD || address_source_kind == |tvvals|::CORE_RESIDENT_ADDR_PLACE_ADDRESS ->
+            ScalarInstructionBuildResult {
+                ok: true,
+                descriptor: ScalarInstructionDescriptor {
+                    operation_id: operation_id,
+                    operand_shape: ScalarOperandShape::RuntimeIndicesOnly,
+                    primary_value_id: 0u32,
+                    secondary_value_id: 0u32,
+                    tertiary_value_id: 0u32,
+                    has_optional_value: false,
+                    indices_start: indices_start,
+                    indices_length: indices_length,
+                    structural_result_mode: StructuralResultMode::AlwaysStructural,
+                    has_optional_structural_result: true,
+                    structural_result_place_id: result_place_id
+                }
+            },
+        _ -> ScalarInstructionBuildResult { ok: false, descriptor: ScalarInstructionDescriptor { .. } }
+    }
+}
+
+public machine build_alpha_console_read_byte_descriptor(
+    operation_id: u32
+) -> ScalarInstructionDescriptor {
+    ScalarInstructionDescriptor {
+        operation_id: operation_id,
+        operand_shape: ScalarOperandShape::NoScalarOperands,
+        primary_value_id: 0u32,
+        secondary_value_id: 0u32,
+        tertiary_value_id: 0u32,
+        has_optional_value: false,
+        indices_start: 0u32,
+        indices_length: 0u32,
+        structural_result_mode: StructuralResultMode::NoStructuralResult,
+        has_optional_structural_result: false,
+        structural_result_place_id: 0u32
+    }
+}
+
+public machine build_alpha_console_write_byte_descriptor(
+    operation_id: u32,
+    source_value_id: u32
+) -> ScalarInstructionDescriptor {
+    ScalarInstructionDescriptor {
+        operation_id: operation_id,
+        operand_shape: ScalarOperandShape::UnaryOperand,
+        primary_value_id: source_value_id,
+        secondary_value_id: 0u32,
+        tertiary_value_id: 0u32,
+        has_optional_value: false,
+        indices_start: 0u32,
+        indices_length: 0u32,
+        structural_result_mode: StructuralResultMode::NoStructuralResult,
+        has_optional_structural_result: false,
+        structural_result_place_id: 0u32
     }
 }

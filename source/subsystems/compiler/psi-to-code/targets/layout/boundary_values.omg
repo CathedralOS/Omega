@@ -128,6 +128,7 @@ data LayoutFrame [copy] {
     fields_start: u64;
     fields_len: u64;
     field_cursor: u64;
+    emitted_fields: u64;
     scratch_base: u64;
     has_storage: bool8;
     storage_byte_size: u64;
@@ -499,6 +500,43 @@ machine copy_fields(
     }
 }
 
+// Mirrors `boundary_values.rs::is_zero_sized_record`:
+// identifies an unstored empty record (such as `Region` / `ticket` in `AcquiredRegion`)
+// that occupies zero bytes and may be omitted as an unstored record field.
+public machine is_zero_sized_record(
+    recipes: @[BoundaryValueRecipe],
+    recipe_index: u16
+) -> bool8 {
+    let index: u64 = recipe_index as u64;
+    transition index < recipes.length {
+        true -> {
+            let rec: BoundaryValueRecipe = recipes[index];
+            rec.kind == RECIPE_RECORD && !rec.has_storage && rec.fields_len == 0u16
+        },
+        _ -> false
+    }
+}
+
+machine find_next_live_record_field(
+    recipes: @[BoundaryValueRecipe],
+    record_fields: @[BoundaryFieldRecipe],
+    cursor: u64
+) -> u64
+    requires cursor <= record_fields.length
+    ensures result <= record_fields.length
+    terminates by record_fields.length - cursor {
+    transition cursor < record_fields.length {
+        true -> {
+            let field_recipe: BoundaryFieldRecipe = record_fields[cursor];
+            transition !field_recipe.has_byte_offset && is_zero_sized_record(recipes, field_recipe.value) {
+                true -> find_next_live_record_field(recipes, record_fields, cursor + 1u64),
+                _ -> cursor
+            }
+        },
+        _ -> cursor
+    }
+}
+
 machine finalize_record_frame_slice(
     header: @mutable BoundaryValueLayoutHeader,
     shapes: @mutable [BoundaryValueShape],
@@ -514,17 +552,18 @@ machine finalize_record_frame_slice(
         true -> frame.storage_byte_alignment,
         _ -> frame.alignment
     };
+    let live_fields: u64 = frame.emitted_fields;
     transition final_size == 0u64 {
         true -> fail_value_type(BV_ERR_ZERO_SIZED),
         _ -> {
             transition final_align == 0u64 || (final_align & (final_align - 1u64)) != 0u64 {
                 true -> fail_value_type(BV_ERR_INVALID_ALIGNMENT),
                 _ -> {
-                    transition final_size <= 65535u64 && final_align <= 65535u64 && frame.scratch_base <= scratch.length && frame.fields_len <= scratch.length - frame.scratch_base {
+                    transition final_size <= 65535u64 && final_align <= 65535u64 && frame.scratch_base <= scratch.length && live_fields <= scratch.length - frame.scratch_base {
                         true -> {
                             let is_hfa: bool8 = !frame.float_broken && frame.has_float_size && frame.float_members >= 1u64 && frame.float_members <= 4u64
                                 && frame.float_member_size <= 65535u32 && final_align == (frame.float_member_size as u64) && final_size == (frame.float_member_size as u64) * frame.float_members
-                                && hfa_offsets_contiguous(scratch, frame.scratch_base, frame.fields_len, frame.float_member_size as u64, 0u64, 0u64);
+                                && hfa_offsets_contiguous(scratch, frame.scratch_base, live_fields, frame.float_member_size as u64, 0u64, 0u64);
                             let abi: |voc|::ValueShape = match is_hfa {
                                 true -> |voc|::shape_hfa(frame.float_member_size as u16, frame.float_members as u8),
                                 _ -> |voc|::shape_integer(final_size as u32, final_align as u16)
@@ -533,16 +572,16 @@ machine finalize_record_frame_slice(
                             transition header.shape_len >= shapes.length || header.shape_len >= 65536u64 {
                                 true -> fail_value_type(BV_ERR_SHAPE_CAPACITY),
                                 _ -> {
-                                    transition cur_fl <= fields.length && cur_fl <= 65535u64 && frame.fields_len <= 65535u64 && frame.fields_len <= fields.length - cur_fl {
+                                    transition cur_fl <= fields.length && cur_fl <= 65535u64 && live_fields <= 65535u64 && live_fields <= fields.length - cur_fl {
                                         true -> {
-                                            match frame.fields_len > 0u64 {
+                                            match live_fields > 0u64 {
                                                 true -> {
-                                                    let _n: u64 = copy_fields(fields, cur_fl, scratch, frame.scratch_base, frame.fields_len, 0u64);
-                                                    header.field_len = cur_fl + frame.fields_len;
+                                                    let _n: u64 = copy_fields(fields, cur_fl, scratch, frame.scratch_base, live_fields, 0u64);
+                                                    header.field_len = cur_fl + live_fields;
                                                 },
                                                 _ -> {}
                                             };
-                                            push_shape_abi_slice(header, shapes, BV_CLASS_RECORD, cur_fl as u16, frame.fields_len as u16, abi)
+                                            push_shape_abi_slice(header, shapes, BV_CLASS_RECORD, cur_fl as u16, live_fields as u16, abi)
                                         },
                                         _ -> fail_value_type(BV_ERR_FIELD_CAPACITY)
                                     }
@@ -706,6 +745,7 @@ public machine layout_value_type_slice(
                                             fields_start: 0u64,
                                             fields_len: 0u64,
                                             field_cursor: 0u64,
+                                            emitted_fields: 0u64,
                                             scratch_base: scratch_top,
                                             has_storage: false,
                                             storage_byte_size: 0u64,
@@ -745,6 +785,7 @@ public machine layout_value_type_slice(
                                             fields_start: 0u64,
                                             fields_len: 0u64,
                                             field_cursor: 0u64,
+                                            emitted_fields: 0u64,
                                             scratch_base: scratch_top,
                                             has_storage: false,
                                             storage_byte_size: 0u64,
@@ -780,12 +821,15 @@ public machine layout_value_type_slice(
                                 let fl: u64 = rec.fields_len as u64;
                                 transition fs <= recipe_fields.length && fl <= recipe_fields.length - fs && fl <= scratch.length - scratch_top {
                                     true -> {
+                                        let rf: @[BoundaryFieldRecipe] = recipe_fields[fs..fs + fl];
+                                        let first_live: u64 = find_next_live_record_field(recipes, rf, 0u64);
                                         let frame: LayoutFrame = LayoutFrame {
                                             kind: RECIPE_RECORD,
                                             aux_u64: 0u64,
                                             fields_start: fs,
                                             fields_len: fl,
-                                            field_cursor: 0u64,
+                                            field_cursor: first_live,
+                                            emitted_fields: 0u64,
                                             scratch_base: scratch_top,
                                             has_storage: rec.has_storage,
                                             storage_byte_size: rec.storage_byte_size,
@@ -797,7 +841,7 @@ public machine layout_value_type_slice(
                                             float_members: 0u64,
                                             float_broken: false
                                         };
-                                        transition fl == 0u64 {
+                                        transition first_live >= fl {
                                             true -> {
                                                 let r: ValueTypeResult = finalize_record_frame_slice(header, shapes, fields, @frame, @scratch[..]);
                                                 deliver(
@@ -817,10 +861,10 @@ public machine layout_value_type_slice(
                                                 )
                                             },
                                             _ -> {
-                                                transition sp < limit && fs < recipe_fields.length {
+                                                transition sp < limit && first_live < rf.length {
                                                     true -> {
                                                         frames[sp] = frame;
-                                                        let first_val: u16 = recipe_fields[fs].value;
+                                                        let first_val: u16 = rf[first_live].value;
                                                         enter_recipe(
                                                             header,
                                                             shapes,
@@ -978,7 +1022,8 @@ public machine layout_value_type_slice(
                                 let fl: u64 = frames[top].fields_len;
                                 let sb: u64 = frames[top].scratch_base;
                                 let fi: u64 = frames[top].field_cursor;
-                                transition fs <= recipe_fields.length && fl <= recipe_fields.length - fs && fi < fl {
+                                let emitted: u64 = frames[top].emitted_fields;
+                                transition fs <= recipe_fields.length && fl <= recipe_fields.length - fs && fi < fl && emitted < fl {
                                     true -> {
                                         let rf: @[BoundaryFieldRecipe] = recipe_fields[fs..fs + fl];
                                         transition sb <= scratch.length && fl <= scratch.length - sb {
@@ -1006,7 +1051,8 @@ public machine layout_value_type_slice(
                                                             },
                                                             _ -> {}
                                                         };
-                                                        scratch[sb + fi] = BoundaryValueField { shape: child_res.root, byte_offset: f_off as u16 };
+                                                        scratch[sb + emitted] = BoundaryValueField { shape: child_res.root, byte_offset: f_off as u16 };
+                                                        frames[top].emitted_fields = emitted + 1u64;
                                                         let is_flt: bool8 = child_res.shape.class_kind == |voc|::VAL_CLASS_FLOAT && !frames[top].float_broken
                                                             && (!frames[top].has_float_size || frames[top].float_member_size == child_res.shape.byte_size);
                                                         match is_flt {
@@ -1024,7 +1070,7 @@ public machine layout_value_type_slice(
                                                                 frames[top].float_broken = true;
                                                             }
                                                         };
-                                                        let next_cursor: u64 = fi + 1u64;
+                                                        let next_cursor: u64 = find_next_live_record_field(recipes, rf, fi + 1u64);
                                                         frames[top].field_cursor = next_cursor;
                                                         transition next_cursor < rf.length {
                                                             true -> {

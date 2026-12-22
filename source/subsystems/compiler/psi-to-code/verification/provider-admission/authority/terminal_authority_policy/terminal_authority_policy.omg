@@ -8,7 +8,8 @@ All loops and binary searches are structurally total (`terminates by`, zero `ter
 */
 
 public const MAX_POLICY_ROWS: u64 = 16;
-public const TERMINAL_AUTHORITY_POLICY_VERSION: u64 = 16;
+public const TERMINAL_AUTHORITY_POLICY_VERSION: u64 = 19;
+public const CLOSED_POLICY_ROW_COUNT: u64 = 102;
 
 // Target profile tags.
 public const TARGET_LINUX_X64: u64 = 1;
@@ -71,6 +72,17 @@ public const INTRINSIC_FLOAT_BINARY_OR_NEG: u64 = 14;
 public const INTRINSIC_PARAM_INT_CMP: u64 = 15;
 public const INTRINSIC_PARAM_FLOAT_CONV: u64 = 16;
 public const INTRINSIC_PARAM_ACCESSOR_SCALAR: u64 = 17;
+public const INTRINSIC_ALPHA_CONSOLE_READ_BYTE: u64 = 18;
+public const INTRINSIC_ALPHA_CONSOLE_WRITE_BYTE: u64 = 19;
+public const INTRINSIC_CORE_RESIDENT: u64 = 20;
+public const INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT: u64 = 21;
+public const INTRINSIC_CORE_EACH: u64 = 22;
+
+// Closed CoreResident (0..=15) and CoreEach (0..=24) opcode cardinalities.
+public const CORE_RESIDENT_OP_COUNT: u64 = 16;
+public const CORE_RESIDENT_OP_MAX: u64 = 15;
+public const CORE_EACH_OP_COUNT: u64 = 25;
+public const CORE_EACH_OP_MAX: u64 = 24;
 
 // Filesystem host cohort operation tags.
 public const FS_OP_CREATE: u64 = 1;
@@ -120,6 +132,7 @@ public data MechanismIdentity [copy] {
     canonical_key: u64;
     target: u64;
     intrinsic_family: u64;
+    intrinsic_opcode: u64;
     signature_valid: u64;
     impl_contract_nonzero: u64;
     arg_contract_kind: u64;
@@ -166,35 +179,49 @@ public data HostCohortResult [copy] {
 public machine is_committed_policy_mechanism(
     family: u64
 ) -> bool8 {
-    family >= INTRINSIC_STATIC_INTERRUPT_INSTALL && family <= INTRINSIC_FLOAT_BINARY_OR_NEG && family != 5 && family != INTRINSIC_BUILTIN_SOURCE_SPECIAL_FORM
+    let is_legacy_committed: bool8 = family >= INTRINSIC_STATIC_INTERRUPT_INSTALL && family <= INTRINSIC_FLOAT_BINARY_OR_NEG && family != 5 && family != INTRINSIC_BUILTIN_SOURCE_SPECIAL_FORM;
+    let is_core_or_alpha_committed: bool8 = family >= INTRINSIC_ALPHA_CONSOLE_READ_BYTE && family <= INTRINSIC_CORE_EACH;
+    is_legacy_committed || is_core_or_alpha_committed
+}
+
+public machine is_committed_policy_mechanism_opcode(
+    family: u64,
+    opcode: u64
+) -> bool8 {
+    transition {
+        family == INTRINSIC_CORE_RESIDENT -> opcode <= CORE_RESIDENT_OP_MAX,
+        family == INTRINSIC_CORE_EACH -> opcode <= CORE_EACH_OP_MAX,
+        is_committed_policy_mechanism(family) -> opcode == 0,
+        _ -> false
+    }
 }
 
 public machine classify_compiler_intrinsic(
     family: u64
 ) -> u64 {
-    match family == INTRINSIC_STATIC_INTERRUPT_INSTALL || family == INTRINSIC_TASK_OR_SEGMENT_CONTROL || family == INTRINSIC_BUILTIN_MACHINE_ONLY {
-        true -> AUTH_MACHINE_CONTROL,
-        _ ->
-            match family == INTRINSIC_BUILTIN_INTERRUPT_ONLY {
-                true -> AUTH_INTERRUPT_CONTROL,
-                _ ->
-                    match family == INTRINSIC_BUILTIN_MACHINE_AND_INTERRUPT {
-                        true -> AUTH_MACHINE_CONTROL | AUTH_INTERRUPT_CONTROL,
-                        _ ->
-                            match family == INTRINSIC_BUILTIN_PORT_IO {
-                                true -> AUTH_PORT_IO,
-                                _ ->
-                                    match family == INTRINSIC_HOSTED_EXIT {
-                                        true -> AUTH_PROCESS_TERMINATION,
-                                        _ ->
-                                            match family == INTRINSIC_HOSTED_WRITE_BYTE {
-                                                true -> AUTH_PROCESS_OUTPUT,
-                                                _ -> AUTH_NONE
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        family == INTRINSIC_STATIC_INTERRUPT_INSTALL || family == INTRINSIC_TASK_OR_SEGMENT_CONTROL || family == INTRINSIC_BUILTIN_MACHINE_ONLY ->
+            AUTH_MACHINE_CONTROL,
+        family == INTRINSIC_BUILTIN_INTERRUPT_ONLY -> AUTH_INTERRUPT_CONTROL,
+        family == INTRINSIC_BUILTIN_MACHINE_AND_INTERRUPT -> AUTH_MACHINE_CONTROL | AUTH_INTERRUPT_CONTROL,
+        family == INTRINSIC_BUILTIN_PORT_IO -> AUTH_PORT_IO,
+        family == INTRINSIC_HOSTED_EXIT -> AUTH_PROCESS_TERMINATION,
+        family == INTRINSIC_HOSTED_WRITE_BYTE || family == INTRINSIC_ALPHA_CONSOLE_WRITE_BYTE -> AUTH_PROCESS_OUTPUT,
+        family == INTRINSIC_ALPHA_CONSOLE_READ_BYTE -> AUTH_PROCESS_INPUT,
+        _ -> AUTH_NONE
+    }
+}
+
+public machine classify_committed_intrinsic_with_opcode(
+    family: u64,
+    opcode: u64
+) -> ClassificationResult {
+    match is_committed_policy_mechanism_opcode(family, opcode) {
+        true -> ClassificationResult {
+                status: POLICY_OK,
+                disposition_mask: classify_compiler_intrinsic(family)
+            },
+        false -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
     }
 }
 
@@ -582,14 +609,7 @@ public machine classify_mechanism_verified_slice(
                     let param: ClassificationResult = classify_parameterized_intrinsic(m);
                     match param.status == POLICY_OK {
                         true -> param,
-                        _ ->
-                            match is_committed_policy_mechanism(m.intrinsic_family) {
-                                true -> ClassificationResult {
-                                        status: POLICY_OK,
-                                        disposition_mask: classify_compiler_intrinsic(m.intrinsic_family)
-                                    },
-                                _ -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
-                            }
+                        _ -> classify_committed_intrinsic_with_opcode(m.intrinsic_family, m.intrinsic_opcode)
                     }
                 },
                 _ ->

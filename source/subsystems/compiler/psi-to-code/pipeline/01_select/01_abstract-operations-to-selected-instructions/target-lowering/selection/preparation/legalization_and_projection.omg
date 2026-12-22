@@ -53,6 +53,10 @@ public const OPERATION_KIND_DECOMPOSE_STRUCTURAL_VALUE: u8 = 13u8;
 public const OPERATION_KIND_SELECT_MACHINE: u8 = 14u8;
 public const OPERATION_KIND_BOUNDARY_SETTLEMENT: u8 = 15u8;
 public const OPERATION_KIND_INSTALL_STATIC_INTERRUPT: u8 = 16u8;
+public const OPERATION_KIND_CORE_RESIDENT_STORE: u8 = 17u8;
+public const OPERATION_KIND_CORE_RESIDENT_LOAD: u8 = 18u8;
+public const OPERATION_KIND_CORE_RESIDENT_PROJECT: u8 = 19u8;
+public const OPERATION_KIND_ESTABLISH_RECORD: u8 = 20u8;
 
 public const VIEW_REGION_WHOLE_COLLECTION: u8 = 0u8;
 public const VIEW_REGION_WHOLE_REPRESENTATION: u8 = 1u8;
@@ -60,6 +64,18 @@ public const VIEW_REGION_REPRESENTATION_BYTES: u8 = 2u8;
 
 public const SETTLEMENT_HOSTED_WRITE_BYTE_I32: u8 = 1u8;
 public const SETTLEMENT_OTHER: u8 = 2u8;
+public const SETTLEMENT_ALPHA_CONSOLE_READ_BYTE: u8 = 3u8;
+public const SETTLEMENT_ALPHA_CONSOLE_WRITE_BYTE: u8 = 4u8;
+
+public const CORE_RESIDENT_VALUE_SCALAR: u8 = 0u8;
+public const CORE_RESIDENT_VALUE_STRUCTURAL: u8 = 1u8;
+public const CORE_RESIDENT_VALUE_ZERO_BYTES: u8 = 2u8;
+public const CORE_RESIDENT_VALUE_COPY_BYTES: u8 = 3u8;
+
+public const CORE_RESIDENT_ADDR_SCALAR: u8 = 0u8;
+public const CORE_RESIDENT_ADDR_PINNED_FIELD: u8 = 1u8;
+public const CORE_RESIDENT_ADDR_PLACE_ADDRESS: u8 = 2u8;
+public const CORE_RESIDENT_ADDR_SLICE: u8 = 3u8;
 
 public const TERMINATOR_KIND_RETURN: u8 = 0u8;
 public const TERMINATOR_KIND_JUMP: u8 = 1u8;
@@ -672,29 +688,7 @@ public machine project_retained_instruction(
                 },
                 15u8 ->
                     // OPERATION_KIND_BOUNDARY_SETTLEMENT
-                    match row.settlement_kind == SETTLEMENT_HOSTED_WRITE_BYTE_I32 {
-                        true ->
-                            match row.settlement_scalar_argument_count == 1u32 {
-                                false -> ProjectionStatus {
-                                        ok: false,
-                                        error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
-                                        projected_index_count: 0u64,
-                                        ..
-                                    },
-                                _ -> ProjectionStatus {
-                                        ok: true,
-                                        error_code: PROJECTION_OK,
-                                        projected_index_count: 0u64,
-                                        ..
-                                    }
-                            },
-                        _ -> ProjectionStatus {
-                                ok: false,
-                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
-                                projected_index_count: 0u64,
-                                ..
-                            }
-                    },
+                    project_boundary_settlement_row(row),
                 16u8 -> {
                     // OPERATION_KIND_INSTALL_STATIC_INTERRUPT
                     let expected_slot1_arguments: u32 = match row.interrupt_scope_argument_count == 7u32 {
@@ -723,6 +717,10 @@ public machine project_retained_instruction(
                             )
                     }
                 },
+                17u8 -> project_structural_result_home_row(row),
+                18u8 -> project_structural_result_home_row(row),
+                19u8 -> project_structural_result_home_row(row),
+                20u8 -> project_structural_result_home_row(row),
                 _ -> ProjectionStatus {
                         ok: false,
                         error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
@@ -730,6 +728,110 @@ public machine project_retained_instruction(
                         ..
                     }
             }
+    }
+}
+
+machine project_boundary_settlement_row(
+    row: TargetOperationRow
+) -> ProjectionStatus {
+    let valid: bool8 = match row.settlement_kind {
+        1u8 -> row.settlement_scalar_argument_count == 1u32,
+        3u8 -> row.settlement_scalar_argument_count == 0u32,
+        4u8 -> row.settlement_scalar_argument_count == 1u32,
+        _ -> false
+    };
+    match valid {
+        true -> ProjectionStatus {
+                ok: true,
+                error_code: PROJECTION_OK,
+                projected_index_count: 0u64,
+                ..
+            },
+        false -> ProjectionStatus {
+                ok: false,
+                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                projected_index_count: 0u64,
+                ..
+            }
+    }
+}
+
+machine project_structural_result_home_row(
+    row: TargetOperationRow
+) -> ProjectionStatus {
+    let valid: bool8 = !row.source_has_result && row.home_defining_operation == row.psi_operation && row.home_place == row.result_place && row.home_type == row.result_type;
+    match valid {
+        true -> ProjectionStatus {
+                ok: true,
+                error_code: PROJECTION_OK,
+                projected_index_count: 0u64,
+                ..
+            },
+        false -> ProjectionStatus {
+                ok: false,
+                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                projected_index_count: 0u64,
+                ..
+            }
+    }
+}
+
+public data CoreResidentProjectionSpec [copy] {
+    operation_kind: u8;
+    has_source_metadata: bool8;
+    source_has_result: bool8;
+    home_defining_operation: u64;
+    psi_operation: u64;
+    home_place: u32;
+    result_place: u32;
+    home_type: u32;
+    result_type: u32;
+    source_variant: u8;
+    result_byte_size: u32;
+    is_core_each_noop: bool8;
+}
+
+// Validates retained projection for CoreResidentStore (Scalar/Structural/ZeroBytes/CopyBytes),
+// CoreResidentLoad, CoreResidentProject (ScalarAddress/PinnedField/PlaceAddress/Slice),
+// and CoreEach zero-byte EstablishRecord / DecomposeStructuralValue no-ops.
+// Fails closed on missing metadata, unexpected scalar result, custody mismatch,
+// unknown source/address variants, or non-zero CoreEach no-op result bytes.
+public machine project_core_resident_operation(
+    spec: @CoreResidentProjectionSpec
+) -> ProjectionStatus {
+    match !spec.has_source_metadata {
+        true -> ProjectionStatus {
+                ok: false,
+                error_code: PROJECTION_ERR_MISSING_SOURCE_METADATA,
+                projected_index_count: 0u64,
+                ..
+            },
+        false -> {
+            let home_ok: bool8 = !spec.source_has_result && spec.home_defining_operation == spec.psi_operation && spec.home_place == spec.result_place
+                && spec.home_type == spec.result_type;
+            let valid: bool8 = match spec.operation_kind {
+                13u8 -> !spec.source_has_result,
+                17u8 -> home_ok && spec.source_variant <= CORE_RESIDENT_VALUE_COPY_BYTES,
+                18u8 -> home_ok,
+                19u8 -> home_ok && spec.source_variant <= CORE_RESIDENT_ADDR_SLICE,
+                20u8 -> home_ok && (!spec.is_core_each_noop || spec.result_byte_size == 0u32),
+                _ -> false
+            };
+            match valid {
+                true -> ProjectionStatus {
+                        ok: true,
+                        error_code: PROJECTION_OK,
+                        projected_index_count: 0u64,
+                        ..
+                    },
+                false -> ProjectionStatus {
+                        ok: false,
+                        error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                        projected_index_count: 0u64,
+                        ..
+                    }
+            }
+        }
     }
 }
 

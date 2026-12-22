@@ -14,6 +14,7 @@ public const ODL_ERR_VALUE_TYPE_MISMATCH: u8 = 2u8;
 public const ODL_ERR_DUPLICATE_VALUE: u8 = 3u8;
 public const ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY: u8 = 4u8;
 public const ODL_ERR_INVALID_INSTALLED_INTERRUPT: u8 = 5u8;
+public const ODL_ERR_INVALID_ACCESS_LIFECYCLE: u8 = 6u8;
 
 public const MAX_ROW_HOMES: u64 = 16u64;
 public const MAX_ROW_VIEWS: u64 = 16u64;
@@ -64,6 +65,75 @@ public const BREAL_PROGRAM_IMAGE_OR_WASM: u8 = 10u8;
 public const BREAL_NEAREST_IEEE_FLOAT: u8 = 11u8;
 public const BREAL_HOSTED_OR_FOREIGN: u8 = 12u8;
 public const BREAL_CORE_RESIDENT: u8 = 13u8;
+public const BREAL_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 14u8;
+public const BREAL_CORE_EACH: u8 = 15u8;
+
+// Boundary execution kinds for moved-reference allowance (matching operations.rs:991-1002)
+public const BEXEC_OTHER: u8 = 0u8;
+public const BEXEC_FIXED_ACTIVATION: u8 = 1u8;
+public const BEXEC_ACCESS_LIFECYCLE: u8 = 2u8;
+public const BEXEC_CORE_RESIDENT: u8 = 3u8;
+public const BEXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 4u8;
+public const BEXEC_CORE_EACH: u8 = 5u8;
+
+// CoreResidentOperation tags (matching sealed_intrinsics.rs, 16 ops 0..=15)
+public const CORE_RESIDENT_INITIALIZE: u8 = 0u8;
+public const CORE_RESIDENT_INITIALIZE_PINNED: u8 = 1u8;
+public const CORE_RESIDENT_MOVE_OUT: u8 = 2u8;
+public const CORE_RESIDENT_DESTROY_TAKE: u8 = 3u8;
+public const CORE_RESIDENT_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_BORROW_PINNED_MUT: u8 = 6u8;
+public const CORE_RESIDENT_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_STACK_BACKING_OPEN: u8 = 8u8;
+public const CORE_RESIDENT_STACK_BACKING_CLOSE: u8 = 9u8;
+public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
+public const CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_ZERO_INITIALIZE: u8 = 13u8;
+public const CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
+public const CORE_RESIDENT_RELOCATE: u8 = 15u8;
+
+// CoreEachOperation tags (matching sealed_intrinsics.rs, 25 ops 0..=24)
+public const CORE_EACH_EMPTY_QUANTITY: u8 = 0u8;
+public const CORE_EACH_RETIRE_EMPTY_QUANTITY: u8 = 1u8;
+public const CORE_EACH_FROM_ONE_QUANTITY: u8 = 2u8;
+public const CORE_EACH_INTO_ONE_QUANTITY: u8 = 3u8;
+public const CORE_EACH_SPLIT_QUANTITY: u8 = 4u8;
+public const CORE_EACH_MERGE_QUANTITY: u8 = 5u8;
+public const CORE_EACH_EMPTY: u8 = 6u8;
+public const CORE_EACH_RETIRE_EMPTY: u8 = 7u8;
+public const CORE_EACH_FROM_ONE: u8 = 8u8;
+public const CORE_EACH_INTO_ONE: u8 = 9u8;
+public const CORE_EACH_SPLIT: u8 = 10u8;
+public const CORE_EACH_MERGE: u8 = 11u8;
+public const CORE_EACH_SHIFT_LEFT: u8 = 12u8;
+public const CORE_EACH_SHIFT_RIGHT: u8 = 13u8;
+public const CORE_EACH_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_SPARSE_EMPTY: u8 = 16u8;
+public const CORE_EACH_SPARSE_RETIRE_EMPTY: u8 = 17u8;
+public const CORE_EACH_SPARSE_FROM_ONE: u8 = 18u8;
+public const CORE_EACH_SPARSE_FROM_RANGE: u8 = 19u8;
+public const CORE_EACH_SPARSE_INTO_RANGE: u8 = 20u8;
+public const CORE_EACH_SPARSE_MERGE: u8 = 21u8;
+public const CORE_EACH_SPARSE_SPLIT_ONE: u8 = 22u8;
+public const CORE_EACH_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
+
+// Lowered target operation classifications for CoreResident / CoreEach
+public const CORE_LOWERED_NONE: u8 = 0u8;
+public const CORE_LOWERED_STORE_SCALAR: u8 = 1u8;
+public const CORE_LOWERED_STORE_STRUCTURAL: u8 = 2u8;
+public const CORE_LOWERED_STORE_ZERO_BYTES: u8 = 3u8;
+public const CORE_LOWERED_STORE_COPY_BYTES: u8 = 4u8;
+public const CORE_LOWERED_LOAD: u8 = 5u8;
+public const CORE_LOWERED_PROJECT_SCALAR_ADDRESS: u8 = 6u8;
+public const CORE_LOWERED_PROJECT_PINNED_FIELD: u8 = 7u8;
+public const CORE_LOWERED_PROJECT_PLACE_ADDRESS: u8 = 8u8;
+public const CORE_LOWERED_PROJECT_SLICE: u8 = 9u8;
+public const CORE_LOWERED_DECOMPOSE_STRUCTURAL: u8 = 10u8;
+public const CORE_LOWERED_ESTABLISH_ZEROED_RECORD: u8 = 11u8;
 
 // Scalar type tags
 public const STYPE_NONE: u8 = 0u8;
@@ -1047,52 +1117,46 @@ machine dispatch_boundary_call_into(
     match !spec.boundary_settlement_found || (spec.moved_leaves_count > 0u64 && !spec.execution_admits_moved_leaves) {
         true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
         false -> {
-            let r: u8 = spec.boundary_realization;
-            let body_err: u8 = match r == BREAL_STATIC_INTERRUPT_INSTALL {
-                true -> validate_static_interrupt_install(@spec.install_spec),
-                false ->
-                    match r == BREAL_HOSTED_OR_FOREIGN {
-                        true ->
-                            match !spec.boundary_sub_lower_ok {
-                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                false ->
-                                    match spec.boundary_result_has_home {
-                                        true ->
-                                            match !row_site_establish_home_into(
-                                                    counts,
-                                                    homes,
-                                                    spec.op_id,
-                                                    spec.boundary_result_home_place,
-                                                    spec.boundary_result_home_type
-                                                ) || !spec.boundary_result_refs_ok {
-                                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                                false -> ODL_OK
-                                            },
-                                        false -> ODL_OK
-                                    }
-                            },
+            let realization: u8 = spec.boundary_realization;
+            let body_err: u8 = match {
+                realization == BREAL_STATIC_INTERRUPT_INSTALL -> validate_static_interrupt_install(@spec.install_spec),
+                realization == BREAL_HOSTED_OR_FOREIGN ->
+                    match !spec.boundary_sub_lower_ok {
+                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
                         false ->
-                            match r == BREAL_CORE_RESIDENT || r == BREAL_STATIC_INTERRUPT_OTHER {
+                            match spec.boundary_result_has_home {
                                 true ->
-                                    match !spec.boundary_decl_found || !spec.boundary_sub_lower_ok {
+                                    match !row_site_establish_home_into(
+                                            counts,
+                                            homes,
+                                            spec.op_id,
+                                            spec.boundary_result_home_place,
+                                            spec.boundary_result_home_type
+                                        ) || !spec.boundary_result_refs_ok {
                                         true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
                                         false -> ODL_OK
                                     },
-                                false ->
-                                    match (r == BREAL_ACCESS_LIFECYCLE || r == BREAL_ACCESSOR_SCALAR_ACCESS || r == BREAL_PROGRAM_IMAGE_OR_WASM
-                                            || r == BREAL_NEAREST_IEEE_FLOAT) && spec.boundary_sub_lower_ok {
-                                        true -> ODL_OK,
-                                        false -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW
-                                    }
+                                false -> ODL_OK
                             }
-                    }
+                    },
+                realization == BREAL_CORE_RESIDENT || realization == BREAL_STATIC_INTERRUPT_OTHER ->
+                    match !spec.boundary_decl_found || !spec.boundary_sub_lower_ok {
+                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                        false -> ODL_OK
+                    },
+                realization == BREAL_CORE_RESIDENT_PINNED_FIELD_MUT || realization == BREAL_CORE_EACH || realization == BREAL_ACCESS_LIFECYCLE || realization == BREAL_ACCESSOR_SCALAR_ACCESS || realization == BREAL_PROGRAM_IMAGE_OR_WASM || realization == BREAL_NEAREST_IEEE_FLOAT ->
+                    match spec.boundary_sub_lower_ok {
+                        true -> ODL_OK,
+                        false -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW
+                    },
+                _ -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW
             };
             match body_err != ODL_OK {
                 true -> body_err,
                 false -> {
-                    let p_err: u8 = row_site_push_op_into(counts, ops, spec.op_id, OP_BOUNDARY_CALL, spec.result_place, r);
-                    match p_err != ODL_OK {
-                        true -> p_err,
+                    let push_err: u8 = row_site_push_op_into(counts, ops, spec.op_id, OP_BOUNDARY_CALL, spec.result_place, realization);
+                    match push_err != ODL_OK {
+                        true -> push_err,
                         false -> {
                             counts.committed_move_count = match spec.moved_leaves_count <= 18446744073709551615u64 - counts.committed_move_count {
                                 true -> counts.committed_move_count + spec.moved_leaves_count,
@@ -1173,5 +1237,318 @@ public machine lower_abstract_operation(
                     err
                 }
             }
+    }
+}
+
+// =========================================================================
+// 4. Moved-reference allowance & system/core_resident.rs + system/core_each.rs
+// =========================================================================
+
+// 1:1 port of operations.rs:991-1002 moved_argument_leaves gate:
+// FixedActivation, AccessLifecycle, and CoreResident admit moved reference
+// leaves; all other execution bindings fail closed.
+public machine boundary_execution_admits_moved_references(
+    execution_kind: u8
+) -> bool8 {
+    match execution_kind {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        _ -> false
+    }
+}
+
+public data CoreResidentLoweringOutcome [copy] {
+    status: u8;
+    lowered_kind: u8;
+    registers_result_references: bool8;
+    establishes_home: bool8;
+}
+
+machine core_lowering_ok(
+    lowered_kind: u8,
+    registers_result_references: bool8,
+    establishes_home: bool8
+) -> CoreResidentLoweringOutcome {
+    CoreResidentLoweringOutcome {
+        status: ODL_OK,
+        lowered_kind: lowered_kind,
+        registers_result_references: registers_result_references,
+        establishes_home: establishes_home
+    }
+}
+
+machine core_lowering_err(
+) -> CoreResidentLoweringOutcome {
+    CoreResidentLoweringOutcome {
+        status: ODL_ERR_INVALID_ACCESS_LIFECYCLE,
+        lowered_kind: CORE_LOWERED_NONE,
+        registers_result_references: false,
+        establishes_home: false
+    }
+}
+
+public data CoreResidentLoweringSpec [copy] {
+    resident_op: u8;
+    execution_matches: bool8;
+    result_kind: u8;
+    scalar_arg_count: u64;
+    structural_arg_count: u64;
+    first_address_valid: bool8;
+    second_address_valid: bool8;
+    u64_operand_valid: bool8;
+    scalar_value_codec_valid: bool8;
+    structural_arg_access: u8;
+    argument_geometry_valid: bool8;
+    first_runtime_field_valid: bool8;
+    result_shape_valid: bool8;
+    result_byte_size: u64;
+    result_references_valid: bool8;
+    pinned_addr_geometry_valid: bool8;
+    slice_view_shape_valid: bool8;
+}
+
+machine classify_core_resident_initialize(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let base_ok: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.first_address_valid && spec.result_shape_valid;
+    match {
+        !base_ok -> core_lowering_err(),
+        spec.scalar_arg_count == 4u64 && spec.scalar_value_codec_valid -> core_lowering_ok(CORE_LOWERED_STORE_SCALAR, false, true),
+        spec.scalar_arg_count == 3u64 && spec.structural_arg_count >= 2u64 && spec.structural_arg_access == |bcw|::ACCESS_OWNED && spec.argument_geometry_valid ->
+            core_lowering_ok(CORE_LOWERED_STORE_STRUCTURAL, false, true),
+        _ -> core_lowering_err()
+    }
+}
+
+machine classify_core_resident_move_or_take(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.scalar_arg_count == 3u64 && spec.first_address_valid && spec.first_runtime_field_valid
+        && spec.result_shape_valid && spec.result_references_valid;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_LOAD, true, true),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_resident_borrow(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.scalar_arg_count == 2u64 && spec.first_address_valid && spec.result_references_valid;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_PROJECT_SCALAR_ADDRESS, true, true),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_resident_borrow_pinned_mut(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.scalar_arg_count == 2u64 && spec.first_address_valid;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_PROJECT_SCALAR_ADDRESS, false, true),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_resident_pinned_as_ref(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.scalar_arg_count == 0u64 && spec.structural_arg_count == 1u64 && spec.pinned_addr_geometry_valid
+        && spec.result_references_valid;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_PROJECT_PINNED_FIELD, true, true),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_resident_stack_open(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.scalar_arg_count == 0u64 && spec.structural_arg_count == 1u64 && spec.structural_arg_access == |bcw|::ACCESS_MUTABLE_BORROW
+        && spec.argument_geometry_valid;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_PROJECT_PLACE_ADDRESS, false, true),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_resident_stack_close(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_UNIT && spec.scalar_arg_count == 2u64 && spec.structural_arg_count == 1u64;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_DECOMPOSE_STRUCTURAL, false, false),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_resident_borrow_slice(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.scalar_arg_count == 5u64 && spec.first_address_valid && spec.u64_operand_valid
+        && spec.slice_view_shape_valid;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_PROJECT_SLICE, false, true),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_resident_zero_proof(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.result_shape_valid && spec.result_byte_size == 0u64;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_ESTABLISH_ZEROED_RECORD, false, true),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_resident_zero_initialize(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.scalar_arg_count == 6u64 && spec.first_address_valid && spec.u64_operand_valid
+        && spec.result_shape_valid && spec.result_byte_size == 0u64;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_STORE_ZERO_BYTES, false, true),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_resident_relocate(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.scalar_arg_count == 8u64 && spec.first_address_valid && spec.second_address_valid
+        && spec.u64_operand_valid && spec.result_shape_valid && spec.result_byte_size == 0u64;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_STORE_COPY_BYTES, false, true),
+        false -> core_lowering_err()
+    }
+}
+
+// 1:1 port of system/core_resident.rs::lower covering all 16 CoreResidentOperation variants (0..=15).
+public machine validate_and_classify_core_resident_lowering(
+    spec: @CoreResidentLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    match !spec.execution_matches {
+        true -> core_lowering_err(),
+        false ->
+            match spec.resident_op {
+                0u8 -> classify_core_resident_initialize(spec),
+                1u8 -> classify_core_resident_initialize(spec),
+                2u8 -> classify_core_resident_move_or_take(spec),
+                3u8 -> classify_core_resident_move_or_take(spec),
+                4u8 -> classify_core_resident_borrow(spec),
+                5u8 -> classify_core_resident_borrow(spec),
+                6u8 -> classify_core_resident_borrow_pinned_mut(spec),
+                7u8 -> classify_core_resident_pinned_as_ref(spec),
+                8u8 -> classify_core_resident_stack_open(spec),
+                9u8 -> classify_core_resident_stack_close(spec),
+                10u8 -> classify_core_resident_borrow_slice(spec),
+                11u8 -> classify_core_resident_borrow_slice(spec),
+                12u8 -> classify_core_resident_zero_proof(spec),
+                13u8 -> classify_core_resident_zero_initialize(spec),
+                14u8 -> classify_core_resident_zero_proof(spec),
+                15u8 -> classify_core_resident_relocate(spec),
+                _ -> core_lowering_err()
+            }
+    }
+}
+
+public data CoreResidentPinnedFieldMutSpec [copy] {
+    execution_matches: bool8;
+    result_kind: u8;
+    scalar_arg_count: u64;
+    structural_arg_count: u64;
+    pinned_arg_access: u8;
+    pinned_addr_geometry_valid: bool8;
+    record_field_geometry_valid: bool8;
+    result_references_valid: bool8;
+}
+
+// 1:1 port of system/core_resident.rs::lower_pinned_field_mut.
+public machine validate_and_classify_core_resident_pinned_field_mut(
+    spec: @CoreResidentPinnedFieldMutSpec
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.execution_matches && spec.result_kind == |bcw|::RES_STRUCTURAL && spec.scalar_arg_count == 0u64 && spec.structural_arg_count >= 1u64
+        && spec.pinned_arg_access == |bcw|::ACCESS_MUTABLE_BORROW && spec.pinned_addr_geometry_valid && spec.record_field_geometry_valid && spec.result_references_valid;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_PROJECT_PINNED_FIELD, true, true),
+        false -> core_lowering_err()
+    }
+}
+
+public data CoreEachLoweringSpec [copy] {
+    each_op: u8;
+    result_kind: u8;
+    structural_arg_count: u64;
+    each_arg_access: u8;
+    argument_geometry_valid: bool8;
+    result_references_valid: bool8;
+    result_byte_size: u64;
+}
+
+machine classify_core_each_retire(
+    spec: @CoreEachLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    match spec.result_kind == |bcw|::RES_UNIT && spec.structural_arg_count == 1u64 {
+        true -> core_lowering_ok(CORE_LOWERED_DECOMPOSE_STRUCTURAL, false, false),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_each_borrow(
+    spec: @CoreEachLoweringSpec,
+    expected_access: u8
+) -> CoreResidentLoweringOutcome {
+    let valid: bool8 = spec.result_kind == |bcw|::RES_STRUCTURAL && spec.structural_arg_count == 1u64 && spec.each_arg_access == expected_access
+        && spec.argument_geometry_valid && spec.result_references_valid;
+    match valid {
+        true -> core_lowering_ok(CORE_LOWERED_PROJECT_PLACE_ADDRESS, true, true),
+        false -> core_lowering_err()
+    }
+}
+
+machine classify_core_each_zero_custody(
+    spec: @CoreEachLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    match spec.result_kind == |bcw|::RES_STRUCTURAL && spec.result_byte_size == 0u64 {
+        true -> core_lowering_ok(CORE_LOWERED_ESTABLISH_ZEROED_RECORD, false, true),
+        false -> core_lowering_err()
+    }
+}
+
+// 1:1 port of system/core_each.rs::lower covering all 25 CoreEachOperation variants (0..=24).
+public machine validate_and_classify_core_each_lowering(
+    spec: @CoreEachLoweringSpec
+) -> CoreResidentLoweringOutcome {
+    match spec.each_op {
+        1u8 -> classify_core_each_retire(spec),
+        7u8 -> classify_core_each_retire(spec),
+        17u8 -> classify_core_each_retire(spec),
+        14u8 -> classify_core_each_borrow(spec, |bcw|::ACCESS_SHARED_BORROW),
+        23u8 -> classify_core_each_borrow(spec, |bcw|::ACCESS_SHARED_BORROW),
+        15u8 -> classify_core_each_borrow(spec, |bcw|::ACCESS_MUTABLE_BORROW),
+        24u8 -> classify_core_each_borrow(spec, |bcw|::ACCESS_MUTABLE_BORROW),
+        0u8 -> classify_core_each_zero_custody(spec),
+        2u8 -> classify_core_each_zero_custody(spec),
+        3u8 -> classify_core_each_zero_custody(spec),
+        4u8 -> classify_core_each_zero_custody(spec),
+        5u8 -> classify_core_each_zero_custody(spec),
+        6u8 -> classify_core_each_zero_custody(spec),
+        8u8 -> classify_core_each_zero_custody(spec),
+        9u8 -> classify_core_each_zero_custody(spec),
+        10u8 -> classify_core_each_zero_custody(spec),
+        11u8 -> classify_core_each_zero_custody(spec),
+        12u8 -> classify_core_each_zero_custody(spec),
+        13u8 -> classify_core_each_zero_custody(spec),
+        16u8 -> classify_core_each_zero_custody(spec),
+        18u8 -> classify_core_each_zero_custody(spec),
+        19u8 -> classify_core_each_zero_custody(spec),
+        20u8 -> classify_core_each_zero_custody(spec),
+        21u8 -> classify_core_each_zero_custody(spec),
+        22u8 -> classify_core_each_zero_custody(spec),
+        _ -> core_lowering_err()
     }
 }

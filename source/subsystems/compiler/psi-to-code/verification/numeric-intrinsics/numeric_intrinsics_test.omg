@@ -263,6 +263,19 @@ public machine test_custody_and_reconcile_numeric_meaning()
     require_true(|adm|::reconcile_numeric_meaning(true, other, true, meaning) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
     require_true(|adm|::reconcile_numeric_meaning(true, meaning, true, hosted_exit) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
     require_true(|adm|::reconcile_numeric_meaning(false, none_id, true, hosted_exit) == |adm|::ADMIT_OK);
+
+    // Non-numeric core memory, Each custody, and AlphaConsole identities return none in catalog_realization.
+    mutable non_numeric: |cat|::CompilerIntrinsicExecutionIdentity = hosted_exit;
+    non_numeric.kind = |cat|::EXEC_ID_CORE_RESIDENT;
+    require_true(!|cat|::catalog_realization(non_numeric, false, 0u8).some);
+    non_numeric.kind = |cat|::EXEC_ID_CORE_RESIDENT_PINNED_FIELD_MUT;
+    require_true(!|cat|::catalog_realization(non_numeric, false, 0u8).some);
+    non_numeric.kind = |cat|::EXEC_ID_CORE_EACH;
+    require_true(!|cat|::catalog_realization(non_numeric, false, 0u8).some);
+    non_numeric.kind = |cat|::EXEC_ID_ALPHA_CONSOLE_READ_BYTE;
+    require_true(!|cat|::catalog_realization(non_numeric, false, 0u8).some);
+    non_numeric.kind = |cat|::EXEC_ID_ALPHA_CONSOLE_WRITE_BYTE;
+    require_true(!|cat|::catalog_realization(non_numeric, false, 0u8).some);
     require_true(|adm|::reconcile_numeric_meaning(false, none_id, false, none_id) == |adm|::ADMIT_OK);
 
     // Non-float builtin (AsmNop) is not numeric: allowed when boundary has no numeric meaning,

@@ -233,6 +233,78 @@ public machine test_alpha_operand_description_and_staging_elision()
     // Negative fail-closed twins: instruction buffer overflow & successor buffer overflow.
     require_true(|opd|::describe_alpha_block(7u64, @code[..], @mutable insts[0u64..3u64], @mutable succs[..]).status == |opd|::OPERANDS_ERR_INST_OVERFLOW);
     require_true(|opd|::describe_alpha_block(7u64, @code[..], @mutable insts[..], @mutable succs[0u64..0u64]).status == |opd|::OPERANDS_ERR_SUCC_OVERFLOW);
+
+    // INST_READ writes its destination value with 0 reads in operand description.
+    let read_code: [|ab|::AlphaInst; 1] = [|ab|::inst_reg1(|ab|::INST_READ, |ab|::reg_value(9u64))];
+    let read_desc: |opd|::AlphaBlockDescription = |opd|::describe_alpha_block(8u64, @read_code[..], @mutable insts[..], @mutable succs[..]);
+    require_true(read_desc.status == |opd|::OPERANDS_OK && read_desc.instruction_count == 1u64);
+    require_true(insts[0u64].read_count == 0u8 && insts[0u64].has_write && insts[0u64].write_value == 9u64 && !insts[0u64].is_call);
+
+    // INST_READ binds directly to register or spills through LEFT_REG; missing home fails closed.
+    let read_homes: [|ab|::AlphaHome; 2] = [
+        |ab|::AlphaHome {
+            value_id: 9u64,
+            is_spill: false,
+            phys_reg: 16u8,
+            spill_slot: 0u64
+        },
+        |ab|::AlphaHome {
+            value_id: 10u64,
+            is_spill: true,
+            phys_reg: 0u8,
+            spill_slot: 0u64
+        }
+    ];
+    let read_spills: [u64; 1] = [0u64];
+    let read_locals: [u64; 0] = [];
+    let read_saved: [|ab|::SavedRegEntry; 0] = [];
+    mutable read_bound: [|ab|::AlphaInst; 8];
+    let read_reg_res: |ab|::BindResult = |ab|::bind_alpha_instructions(
+        @read_code[..],
+        @read_homes[..],
+        16u64,
+        @read_saved[..],
+        @read_spills[..],
+        @read_locals[..],
+        @mutable read_bound[..]
+    );
+    require_true(read_reg_res.status == |ab|::BIND_OK && read_reg_res.written == 1u64 && read_bound[0u64].kind == |ab|::INST_READ && read_bound[0u64].dst.reg_num == 16u8);
+    let read_spill_code: [|ab|::AlphaInst; 1] = [|ab|::inst_reg1(|ab|::INST_READ, |ab|::reg_value(10u64))];
+    let read_spill_res: |ab|::BindResult = |ab|::bind_alpha_instructions(
+        @read_spill_code[..],
+        @read_homes[..],
+        16u64,
+        @read_saved[..],
+        @read_spills[..],
+        @read_locals[..],
+        @mutable read_bound[..]
+    );
+    require_true(read_spill_res.status == |ab|::BIND_OK && read_spill_res.written == 4u64 && read_bound[0u64].kind == |ab|::INST_READ && read_bound[0u64].dst.reg_num == |ab|::LEFT_REG);
+    let read_missing_code: [|ab|::AlphaInst; 1] = [|ab|::inst_reg1(|ab|::INST_READ, |ab|::reg_value(99u64))];
+    require_true(|ab|::bind_alpha_instructions(
+        @read_missing_code[..],
+        @read_homes[..],
+        16u64,
+        @read_saved[..],
+        @read_spills[..],
+        @read_locals[..],
+        @mutable read_bound[..]
+    ).status == |ab|::BIND_ERR_MISSING_HOME);
+
+    // AlphaConsoleReadByte / WriteByte tape emission (positive + negative out-of-range reg) and CoreResident refusal.
+    mutable console_tape: |tape|::Tape;
+    console_tape.writing = true;
+    mutable console_out: [u8; 8];
+    require_true(|iae|::alpha_emit_console_read_byte(@mutable console_tape, @mutable console_out[..], 16u8));
+    require_true(|iae|::alpha_emit_console_write_byte(@mutable console_tape, @mutable console_out[..], 17u8));
+    require_true(console_tape.length == 4u64 && console_out[0u64] == |tape|::READ && console_out[1u64] == 16u8 && console_out[2u64] == |tape|::WRITE
+        && console_out[3u64] == 17u8);
+    require_true(!|iae|::alpha_emit_console_read_byte(@mutable console_tape, @mutable console_out[..], 32u8));
+    require_true(!|iae|::alpha_emit_console_write_byte(@mutable console_tape, @mutable console_out[..], 32u8));
+    require_true(!|iae|::alpha_select_core_resident_operation(0u8));
+    require_true(!|iae|::alpha_select_core_resident_operation(1u8));
+    require_true(!|iae|::alpha_select_core_resident_operation(2u8));
+    require_true(!|iae|::alpha_select_core_resident_operation(99u8));
 }
 
 public machine test_wired_all_isa_alpha_entrypoints()

@@ -102,7 +102,7 @@ public machine empty_scope_source(
             component_provider_psi: 0u64
         },
         has_entry_call: false,
-        entry_call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64),
+        entry_call: |ec|::empty_selected_entry_call(),
         selection_digest: 0u64,
         adapters_header: |pb|::SelectedProviderAdaptersHeader { selection_digest: 0u64, rows_len: 0u64 },
         native_bindings_digest: 0u64
@@ -171,7 +171,7 @@ public machine admit_native_scope_source(
                                             artifact_manifest: authorization_manifest,
                                             root: root,
                                             has_entry_call: false,
-                                            entry_call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64),
+                                            entry_call: |ec|::empty_selected_entry_call(),
                                             selection_digest: selection_digest,
                                             adapters_header: adapters,
                                             native_bindings_digest: native_bindings_digest
@@ -188,7 +188,7 @@ public machine admit_native_scope_source(
                                             artifact_manifest: authorization_manifest,
                                             root: root,
                                             has_entry_call: false,
-                                            entry_call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64),
+                                            entry_call: |ec|::empty_selected_entry_call(),
                                             selection_digest: selection_digest,
                                             adapters_header: adapters,
                                             native_bindings_digest: native_bindings_digest

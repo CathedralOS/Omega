@@ -67,6 +67,8 @@ public data WrapperIssuerParameter [copy] {
     structural_type_id: u32;
     access_kind: u8;
     has_granted_domain: bool8;
+    is_backed_range_carrier: bool8;
+    has_projected_region_granted_domain: bool8;
     has_admitted_extent_domain: bool8;
 }
 
@@ -79,6 +81,8 @@ public data ViewExtentPlanCheck [copy] {
     storage_carrier_type_id: u32;
     first_param_access_kind: u8;
     has_granted_domain: bool8;
+    is_backed_range_carrier: bool8;
+    has_projected_region_granted_domain: bool8;
     has_admitted_extent_domain: bool8;
 }
 
@@ -862,8 +866,12 @@ public machine validate_wrapper_issuer_parameters(
                                         ),
                                     _ -> {
                                         let is_readable: bool8 = parameter.access_kind == ACCESS_OWNED || parameter.access_kind == ACCESS_READING_BORROW;
-                                        match parameter.structural_type_id != extent_carrier_type_id || !is_readable || !parameter.has_granted_domain
-                                                || !parameter.has_admitted_extent_domain {
+                                        let grant_ok: bool8 = backing_grant_satisfied(
+                                            parameter.is_backed_range_carrier,
+                                            parameter.has_granted_domain,
+                                            parameter.has_projected_region_granted_domain
+                                        );
+                                        match parameter.structural_type_id != extent_carrier_type_id || !is_readable || !grant_ok || !parameter.has_admitted_extent_domain {
                                             true -> false,
                                             _ ->
                                                 scan_parameters(
@@ -889,13 +897,28 @@ public machine validate_wrapper_issuer_parameters(
     }
 }
 
-// Mirrors `function_field.rs::admits_view_extent_plan`.
+// Mirrors `function_field.rs::parameter_has_backing_grant`: Region-backed
+// `BackedRange` carriers require a projected `[Field(region)]` `Region::Backed`
+// grant; non-BackedRange carriers require a direct root `Granted` qualification.
+public machine backing_grant_satisfied(
+    is_backed_range_carrier: bool8,
+    has_root_granted_domain: bool8,
+    has_projected_region_granted_domain: bool8
+) -> bool8 {
+    match is_backed_range_carrier {
+        true -> has_projected_region_granted_domain,
+        false -> has_root_granted_domain
+    }
+}
+
+// Mirrors `function_field.rs::admits_view_extent_plan` (including `BackedRange`
+// projected `[Field(region)]` grant from commit aeb5fc202f).
 public machine admits_view_extent_plan(
     plan: ViewExtentPlanCheck
 ) -> bool8 {
+    let grant_ok: bool8 = backing_grant_satisfied(plan.is_backed_range_carrier, plan.has_granted_domain, plan.has_projected_region_granted_domain);
     plan.operation_kind == LIFECYCLE_OP_VIEW && plan.is_compiler_primitive && plan.storage_owner == ACCESS_OWNER_EXTENT && plan.has_first_structural_param
-        && plan.first_param_type_id == plan.storage_carrier_type_id && plan.first_param_access_kind == ACCESS_READING_BORROW && plan.has_granted_domain
-        && plan.has_admitted_extent_domain
+        && plan.first_param_type_id == plan.storage_carrier_type_id && plan.first_param_access_kind == ACCESS_READING_BORROW && grant_ok && plan.has_admitted_extent_domain
 }
 
 // Mirrors `function_field.rs::boundary_returns_or_qualifies_domain`.

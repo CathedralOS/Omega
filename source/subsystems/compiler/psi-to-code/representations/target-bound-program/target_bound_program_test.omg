@@ -21,8 +21,8 @@ public data TbpTestBufs {
     out_steps: [u32; 8];
     methods: [|es|::ServiceMethodRecord; 4];
     machine_ids: [u32; 4];
-    entry_rows: [|es|::EntryIntrinsicRow; 4];
-    entry_occs: [|es|::ModuleBoundaryOccurrence; 4];
+    plan_row_counts: [u64; 4];
+    exec_row_counts: [u64; 4];
     emitted_machines: [u32; 4];
     emitted_boundaries: [u32; 4];
     cand_positions: [u64; 4];
@@ -227,51 +227,57 @@ public machine test_entry_settlement_and_physical_admission(
     let adm: |es|::AdmittedPhysicalEntryOutcome = |es|::admit_physical_entry(val.validated, 99u32, 8000u64, 8u32);
     require_true(adm.status == |es|::SETTLE_OK && adm.adapter_machine == 8u32 && adm.semantic_entry == 7u32);
 
-    bufs.entry_rows[0u64] = |es|::EntryIntrinsicRow {
-        plan_digest: 444u64,
-        requirement_id: 300u32,
-        is_compiler_intrinsic: true,
-        is_program_storage_entry: true
+    // 0-arg HostedApplication pairing (positive + negative twins) and unknown schema rejection.
+    let hosted_ok: |es|::PairedCallingPlanCheckInput = |es|::PairedCallingPlanCheckInput {
+        slot_schema: |es|::SCHEMA_HOSTED_APP,
+        declared_type_sig_matches: true,
+        visible_parameter_count: 0u64,
+        semantic_shapes_match_visible: true,
+        semantic_method_param_count: 0u64,
+        semantic_method_param_identities_len: 0u64,
+        semantic_plan_param_count: 0u64,
+        semantic_sig_param_count: 0u64,
+        semantic_sig_has_result: false,
+        semantic_method_has_result: false,
+        semantic_method_result_type_valid: false,
+        semantic_plan_has_result: false,
+        physical_method_has_result: false,
+        physical_method_result_type_valid: false,
+        physical_plan_has_result: false
     };
-    bufs.entry_occs[0u64] = |es|::ModuleBoundaryOccurrence {
-        boundary_id: 15u32,
-        requirement_id: 300u32,
-        abi_matches: true,
-        scalar_params_len: 0u64,
-        structural_params_len: 2u64,
-        is_unit_result: true
-    };
-    let bound_call: |es|::BindEntryCallOutcome = |es|::bind_selected_program_entry_call(
-        val.validated,
-        99u32,
-        @bufs.entry_rows[0u64..1u64],
-        @bufs.entry_occs[0u64..1u64]
-    );
-    require_true(bound_call.status == |es|::SETTLE_OK && bound_call.has_call);
-    require_true(bound_call.call.boundary_id == 15u32 && bound_call.call.callee_machine_id == 7u32);
+    require_true(|es|::validate_semantic_source_pairing(hosted_ok));
+    mutable hosted_bad_param: |es|::PairedCallingPlanCheckInput = hosted_ok;
+    hosted_bad_param.visible_parameter_count = 1u64;
+    require_true(!|es|::validate_semantic_source_pairing(hosted_bad_param));
+    mutable hosted_bad_res: |es|::PairedCallingPlanCheckInput = hosted_ok;
+    hosted_bad_res.semantic_sig_has_result = true;
+    require_true(!|es|::validate_semantic_source_pairing(hosted_bad_res));
+    mutable unknown_schema_pair: |es|::PairedCallingPlanCheckInput = hosted_ok;
+    unknown_schema_pair.slot_schema = 99u8;
+    require_true(!|es|::validate_semantic_source_pairing(unknown_schema_pair));
 
-    // Conflicting duplicate boundary_id with distinct plan_digest fails closed.
-    bufs.entry_rows[1u64] = |es|::EntryIntrinsicRow {
-        plan_digest: 555u64,
-        requirement_id: 301u32,
-        is_compiler_intrinsic: true,
-        is_program_storage_entry: true
-    };
-    bufs.entry_occs[1u64] = |es|::ModuleBoundaryOccurrence {
-        boundary_id: 15u32,
-        requirement_id: 301u32,
-        abi_matches: true,
-        scalar_params_len: 0u64,
-        structural_params_len: 2u64,
-        is_unit_result: true
-    };
-    let conflict_call: |es|::BindEntryCallOutcome = |es|::bind_selected_program_entry_call(
-        val.validated,
-        99u32,
-        @bufs.entry_rows[0u64..2u64],
-        @bufs.entry_occs[0u64..2u64]
+    // Aligned provider plan and intrinsic execution row counts succeed with no SelectedProgramEntryCall.
+    bufs.plan_row_counts[0u64] = 2u64;
+    bufs.plan_row_counts[1u64] = 3u64;
+    bufs.exec_row_counts[0u64] = 2u64;
+    bufs.exec_row_counts[1u64] = 3u64;
+    let aligned_call: |es|::BindEntryCallOutcome = |es|::bind_selected_program_entry_call(@bufs.plan_row_counts[0u64..2u64], @bufs.exec_row_counts[0u64..2u64]);
+    require_true(aligned_call.status == |es|::SETTLE_OK && !aligned_call.has_call);
+
+    // Negative twin: mismatched plan count fails closed.
+    let misaligned_plans: |es|::BindEntryCallOutcome = |es|::bind_selected_program_entry_call(
+        @bufs.plan_row_counts[0u64..2u64],
+        @bufs.exec_row_counts[0u64..1u64]
     );
-    require_true(conflict_call.status == |es|::SETTLE_ERR_COMPETING_ENTRY_BINDINGS)
+    require_true(misaligned_plans.status == |es|::SETTLE_ERR_PLAN_CUSTODY_MISALIGNED && !misaligned_plans.has_call);
+
+    // Negative twin: mismatched per-plan row count fails closed.
+    bufs.exec_row_counts[1u64] = 4u64;
+    let misaligned_rows: |es|::BindEntryCallOutcome = |es|::bind_selected_program_entry_call(
+        @bufs.plan_row_counts[0u64..2u64],
+        @bufs.exec_row_counts[0u64..2u64]
+    );
+    require_true(misaligned_rows.status == |es|::SETTLE_ERR_INTRINSIC_ROWS_MISALIGNED && !misaligned_rows.has_call);
 }
 
 // Test 3: execution_preparation owner homes + bound_reach + PreparedNativeExecution.
@@ -410,7 +416,7 @@ public machine test_execution_preparation_and_bound_reach(
         |pb|::SelectedProviderAdaptersHeader { selection_digest: 3333u64, rows_len: 1u64 },
         4444u64,
         false,
-        |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+        |ec|::empty_selected_entry_call()
     );
     require_true(adm_src.status == |br|::TBP_OK);
 
@@ -425,7 +431,7 @@ public machine test_execution_preparation_and_bound_reach(
         |pb|::SelectedProviderAdaptersHeader { selection_digest: 3333u64, rows_len: 1u64 },
         4444u64,
         false,
-        |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+        |ec|::empty_selected_entry_call()
     );
     require_true(adm_shlib.status == |br|::TBP_OK);
 
@@ -439,7 +445,7 @@ public machine test_execution_preparation_and_bound_reach(
         |pb|::SelectedProviderAdaptersHeader { selection_digest: 3333u64, rows_len: 1u64 },
         4444u64,
         false,
-        |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+        |ec|::empty_selected_entry_call()
     );
     require_true(adm_bad_root.status == |br|::TBP_ERR_UNKNOWN_ROOT_KIND);
 
@@ -778,12 +784,15 @@ public machine test_wired_all_target_bound_program_entrypoints(
     require_true(!|tbpe|::tbp_builtin_belongs_to(empty_b, 77u64));
 
     // 4. entry_call
-    let call: |ec|::SelectedProgramEntryCall = |tbpe|::tbp_settled_entry_call(1u32, 2u64, 3u32, 4u64);
-    require_true(call.boundary_id == 1u32 && call.callee_machine_id == 3u32);
+    let call: |ec|::SelectedProgramEntryCall = |tbpe|::tbp_empty_selected_entry_call();
+    require_true(|ec|::entry_call_boundary(call) == 0u32 && |ec|::entry_call_entry(call) == 0u32);
+    require_true(|ec|::entry_call_source_signature(call) == 0u64 && |ec|::entry_call_provider_plan(call) == 0u64);
 
     // 5. entry_settlement
     let empty_set: |es|::ValidatedEntrySettlement = |tbpe|::tbp_empty_validated_settlement();
     require_true(empty_set.checked_terminal_entry == 0u32);
+    let hosted_pair: |es|::PairedCallingPlanCheckInput = |es|::PairedCallingPlanCheckInput { slot_schema: |es|::SCHEMA_HOSTED_APP, .. };
+    require_true(|tbpe|::tbp_validate_semantic_source_pairing(hosted_pair));
 
     // 6. execution_preparation
     let empty_w: [|ep|::PreparedWorkerRecord; 0] = [];

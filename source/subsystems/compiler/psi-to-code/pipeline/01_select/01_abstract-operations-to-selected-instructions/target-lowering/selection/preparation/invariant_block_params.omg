@@ -2172,3 +2172,211 @@ public machine euler_dominates(
         true -> euler_slices_dominates(tree.block_count, @tree.reachable[..], @tree.tin[..], @tree.tout[..], dominator, node)
     }
 }
+
+// =========================================================================
+// CoreResident, CoreEach, and AlphaConsole invariant-parameter audit & remap
+// (1:1 port of invariant_block_parameters.rs:1801-1841, 2498-2555, 2873-3208)
+// =========================================================================
+
+public const INVARIANT_OP_CORE_RESIDENT_STORE: u8 = 0u8;
+public const INVARIANT_OP_CORE_RESIDENT_LOAD: u8 = 1u8;
+public const INVARIANT_OP_CORE_RESIDENT_PROJECT: u8 = 2u8;
+public const INVARIANT_OP_CORE_EACH_ESTABLISH_RECORD: u8 = 3u8;
+public const INVARIANT_OP_CORE_EACH_DECOMPOSE: u8 = 4u8;
+public const INVARIANT_OP_ALPHA_CONSOLE_READ_BYTE: u8 = 5u8;
+public const INVARIANT_OP_ALPHA_CONSOLE_WRITE_BYTE: u8 = 6u8;
+
+public const INVARIANT_VALUE_SCALAR: u8 = 0u8;
+public const INVARIANT_VALUE_STRUCTURAL: u8 = 1u8;
+public const INVARIANT_VALUE_ZERO_BYTES: u8 = 2u8;
+public const INVARIANT_VALUE_COPY_BYTES: u8 = 3u8;
+
+public const INVARIANT_ADDR_SCALAR: u8 = 0u8;
+public const INVARIANT_ADDR_PINNED_FIELD: u8 = 1u8;
+public const INVARIANT_ADDR_PLACE_ADDRESS: u8 = 2u8;
+public const INVARIANT_ADDR_SLICE: u8 = 3u8;
+
+public data InvariantCoreOpAuditOutcome [copy] {
+    valid: bool8;
+    rejects_source_path: bool8;
+    remapped_scalar_count: u8;
+}
+
+public data ScalarReplacementPair [copy] {
+    old_value: u32;
+    new_value: u32;
+}
+
+public data CoreOpScalarOperands [copy] {
+    operation_kind: u8;
+    source_variant: u8;
+    primary_scalar: u32;
+    secondary_scalar: u32;
+    tertiary_scalar: u32;
+}
+
+machine audit_core_store_variant(
+    value_source_kind: u8
+) -> InvariantCoreOpAuditOutcome {
+    match value_source_kind {
+        0u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: false,
+                remapped_scalar_count: 2u8
+            },
+        1u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: true,
+                remapped_scalar_count: 1u8
+            },
+        2u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: false,
+                remapped_scalar_count: 2u8
+            },
+        3u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: false,
+                remapped_scalar_count: 3u8
+            },
+        _ -> InvariantCoreOpAuditOutcome {
+                valid: false,
+                rejects_source_path: true,
+                remapped_scalar_count: 0u8
+            }
+    }
+}
+
+machine audit_core_project_variant(
+    address_source_kind: u8
+) -> InvariantCoreOpAuditOutcome {
+    match address_source_kind {
+        0u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: false,
+                remapped_scalar_count: 1u8
+            },
+        1u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: true,
+                remapped_scalar_count: 0u8
+            },
+        2u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: true,
+                remapped_scalar_count: 0u8
+            },
+        3u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: false,
+                remapped_scalar_count: 2u8
+            },
+        _ -> InvariantCoreOpAuditOutcome {
+                valid: false,
+                rejects_source_path: true,
+                remapped_scalar_count: 0u8
+            }
+    }
+}
+
+// Classifies path-rejection and scalar-operand-remap requirements for
+// CoreResident, CoreEach, and AlphaConsole instructions. Fails closed on
+// unknown operation kinds or unknown value/address source variants.
+public machine audit_core_op_invariant_block_params(
+    operation_kind: u8,
+    source_variant: u8
+) -> InvariantCoreOpAuditOutcome {
+    match operation_kind {
+        0u8 -> audit_core_store_variant(source_variant),
+        1u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: false,
+                remapped_scalar_count: 1u8
+            },
+        2u8 -> audit_core_project_variant(source_variant),
+        3u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: false,
+                remapped_scalar_count: 0u8
+            },
+        4u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: true,
+                remapped_scalar_count: 0u8
+            },
+        5u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: false,
+                remapped_scalar_count: 0u8
+            },
+        6u8 -> InvariantCoreOpAuditOutcome {
+                valid: true,
+                rejects_source_path: false,
+                remapped_scalar_count: 1u8
+            },
+        _ -> InvariantCoreOpAuditOutcome {
+                valid: false,
+                rejects_source_path: true,
+                remapped_scalar_count: 0u8
+            }
+    }
+}
+
+machine lookup_scalar_replacement_loop(
+    replacements: @[ScalarReplacementPair],
+    replacement_count: u64,
+    value_id: u32,
+    cursor: u64
+) -> u32
+    requires replacement_count <= replacements.length && cursor <= replacement_count
+    terminates by replacement_count - cursor {
+    transition cursor < replacement_count {
+        false -> value_id,
+        true ->
+            match replacements[cursor].old_value == value_id {
+                true -> replacements[cursor].new_value,
+                false -> lookup_scalar_replacement_loop(replacements, replacement_count, value_id, cursor + 1u64)
+            }
+    }
+}
+
+// Remaps scalar ValueIds in place for CoreResidentStore/Load/Project,
+// CoreEach no-op ops, and AlphaConsoleReadByte/WriteByte (mirroring
+// invariant_block_parameters.rs:2873-2874, 3176-3208). Returns false on
+// invalid operation/variant tags or out-of-bounds replacement_count.
+public machine remap_core_op_scalar_operands(
+    operands: @mutable CoreOpScalarOperands,
+    replacements: @[ScalarReplacementPair],
+    replacement_count: u64
+) -> bool8 {
+    transition replacement_count <= replacements.length {
+        false -> false,
+        true -> {
+            let audit: InvariantCoreOpAuditOutcome = audit_core_op_invariant_block_params(operands.operation_kind, operands.source_variant);
+            match audit.valid {
+                false -> false,
+                true -> {
+                    match audit.remapped_scalar_count >= 1u8 {
+                        true -> {
+                            operands.primary_scalar = lookup_scalar_replacement_loop(replacements, replacement_count, operands.primary_scalar, 0u64);
+                        },
+                        false -> {}
+                    };
+                    match audit.remapped_scalar_count >= 2u8 {
+                        true -> {
+                            operands.secondary_scalar = lookup_scalar_replacement_loop(replacements, replacement_count, operands.secondary_scalar, 0u64);
+                        },
+                        false -> {}
+                    };
+                    match audit.remapped_scalar_count >= 3u8 {
+                        true -> {
+                            operands.tertiary_scalar = lookup_scalar_replacement_loop(replacements, replacement_count, operands.tertiary_scalar, 0u64);
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+}

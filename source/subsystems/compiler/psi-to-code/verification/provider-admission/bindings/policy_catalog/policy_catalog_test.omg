@@ -68,14 +68,29 @@ public machine test_host_cohorts_and_builtin_catalog()
     assert_true(!|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_TASK_OR_SEGMENT));
     assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_HOSTED_EXIT));
     assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_PURE_STORAGE_OR_ARITH));
-    assert_true(!|pc|::is_settled_compiler_builtin_kind(11u64));
+    assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_ALPHA_CONSOLE_READ));
+    assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_ALPHA_CONSOLE_WRITE));
+    assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_CORE_RESIDENT));
+    assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT));
+    assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_CORE_EACH));
+    assert_true(!|pc|::is_settled_compiler_builtin_kind(16u64));
 
     let hole_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(4u64);
     assert_true(!hole_lookup.known && hole_lookup.classes == |pc|::CLASS_NONE);
-    let oob_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(99u64);
+    let oob_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(16u64);
     assert_true(!oob_lookup.known && oob_lookup.classes == |pc|::CLASS_NONE);
     let pure_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(|pc|::INTRINSIC_PURE_STORAGE_OR_ARITH);
     assert_true(pure_lookup.known && pure_lookup.classes == |pc|::CLASS_NONE);
     let exit_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(|pc|::INTRINSIC_HOSTED_EXIT);
     assert_true(exit_lookup.known && exit_lookup.classes == |pc|::CLASS_PROCESS_TERMINATION);
+    let alpha_read_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(|pc|::INTRINSIC_ALPHA_CONSOLE_READ);
+    assert_true(alpha_read_lookup.known && alpha_read_lookup.classes == |pc|::CLASS_PROCESS_INPUT);
+    let alpha_write_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(|pc|::INTRINSIC_ALPHA_CONSOLE_WRITE);
+    assert_true(alpha_write_lookup.known && alpha_write_lookup.classes == |pc|::CLASS_PROCESS_OUTPUT);
+    let resident_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(|pc|::INTRINSIC_CORE_RESIDENT);
+    assert_true(resident_lookup.known && resident_lookup.classes == |pc|::CLASS_NONE);
+    let pinned_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(|pc|::INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT);
+    assert_true(pinned_lookup.known && pinned_lookup.classes == |pc|::CLASS_NONE);
+    let each_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(|pc|::INTRINSIC_CORE_EACH);
+    assert_true(each_lookup.known && each_lookup.classes == |pc|::CLASS_NONE);
 }

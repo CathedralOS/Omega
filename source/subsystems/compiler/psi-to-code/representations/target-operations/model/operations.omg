@@ -2,6 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/src/operations.rs` 1:1.
 
 use {target_vocabulary}/operations.omg as tvops;
+use {target_vocabulary}/values.omg as tvvals;
 
 // TargetUnitOperation category tags for producer/result-home dispatch.
 public const OP_INSTALL_STATIC_INTERRUPT: u8 = 0u8;
@@ -13,6 +14,9 @@ public const OP_HOME_PRODUCER: u8 = 5u8;
 public const OP_OPTIONAL_HOME_PRODUCER: u8 = 6u8;
 public const OP_BOUNDARY_OR_FOREIGN: u8 = 7u8;
 public const OP_OTHER: u8 = 8u8;
+public const OP_CORE_RESIDENT_STORE: u8 = 9u8;
+public const OP_CORE_RESIDENT_LOAD: u8 = 10u8;
+public const OP_CORE_RESIDENT_PROJECT: u8 = 11u8;
 
 public data StructuralOperationResultDesc [copy] {
     place: u64;
@@ -29,6 +33,33 @@ public data TargetUnitOperationDesc [copy] {
     result_home: |tvops|::TargetStructuralHomeRequirement;
 }
 
+public data CoreResidentStoreDesc [copy] {
+    psi_operation: u64;
+    result_home: |tvops|::TargetStructuralHomeRequirement;
+    address: u64;
+    value: |tvvals|::CoreResidentValueSource;
+    result_byte_size: u32;
+    result_alignment: u32;
+}
+
+public data CoreResidentLoadDesc [copy] {
+    psi_operation: u64;
+    result_home: |tvops|::TargetStructuralHomeRequirement;
+    address: u64;
+    value_offset: u32;
+    value_byte_size: u32;
+    result_byte_size: u32;
+    result_alignment: u32;
+}
+
+public data CoreResidentProjectDesc [copy] {
+    psi_operation: u64;
+    result_home: |tvops|::TargetStructuralHomeRequirement;
+    address_source: |tvvals|::CoreResidentAddressSource;
+    has_scalar_codec: bool8;
+    scalar_codec: u64;
+}
+
 // A zero operation ID denotes an absent result in both queries.
 public data StructuralHomeQuery [copy] {
     operation: u64;
@@ -38,6 +69,30 @@ public data StructuralHomeQuery [copy] {
 public data StructuralResultQuery [copy] {
     operation: u64;
     result: StructuralOperationResultDesc;
+}
+
+public machine is_core_resident_operation(
+    kind: u8
+) -> bool8 {
+    kind == OP_CORE_RESIDENT_STORE || kind == OP_CORE_RESIDENT_LOAD || kind == OP_CORE_RESIDENT_PROJECT
+}
+
+public machine is_valid_core_resident_store(
+    desc: @CoreResidentStoreDesc
+) -> bool8 {
+    desc.psi_operation != 0u64 && desc.address != 0u64 && desc.result_alignment > 0u32 && |tvvals|::is_valid_core_resident_value_source(desc.value)
+}
+
+public machine is_valid_core_resident_load(
+    desc: @CoreResidentLoadDesc
+) -> bool8 {
+    desc.psi_operation != 0u64 && desc.address != 0u64 && desc.result_alignment > 0u32 && desc.value_offset <= desc.result_byte_size && desc.value_byte_size <= desc.result_byte_size - desc.value_offset
+}
+
+public machine is_valid_core_resident_project(
+    desc: @CoreResidentProjectDesc
+) -> bool8 {
+    desc.psi_operation != 0u64 && |tvvals|::is_valid_core_resident_address_source(desc.address_source)
 }
 
 public machine installation_operation(
@@ -55,8 +110,8 @@ machine has_structural_result_home(
 ) -> bool8 {
     let kind: u8 = operation.kind;
     let home: @|tvops|::TargetStructuralHomeRequirement = @operation.result_home;
-    (kind == OP_IEEE_FLOAT_CLASSIFY || kind == OP_HOME_PRODUCER || kind == OP_CALL_STRUCTURAL || kind == OP_OPTIONAL_HOME_PRODUCER || kind == OP_BOUNDARY_OR_FOREIGN)
-        && operation.psi_operation != 0u64 && (home.origin_kind == |tvops|::HOME_ORIGIN_OP_RESULT || home.origin_kind == |tvops|::HOME_ORIGIN_BLOCK_PARAM)
+    (kind == OP_IEEE_FLOAT_CLASSIFY || kind == OP_HOME_PRODUCER || kind == OP_CALL_STRUCTURAL || kind == OP_OPTIONAL_HOME_PRODUCER || kind == OP_BOUNDARY_OR_FOREIGN
+        || is_core_resident_operation(kind)) && operation.psi_operation != 0u64 && (home.origin_kind == |tvops|::HOME_ORIGIN_OP_RESULT || home.origin_kind == |tvops|::HOME_ORIGIN_BLOCK_PARAM)
         && home.operation_or_block_id != 0u64 && home.place_id != 0u64 && home.structural_type_id != 0u64
 }
 

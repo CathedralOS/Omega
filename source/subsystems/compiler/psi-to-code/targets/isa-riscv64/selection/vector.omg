@@ -401,38 +401,8 @@ public machine rv_fuse_map_vmacc(
     requires expr_count <= exprs.length && expr_count <= MAX_RVV_VREGS
     ensures result <= expr_count {
     mutable use_counts: [u64; 32] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     count_uses_loop(exprs, expr_count, @mutable use_counts[..], 0u64);
     fuse_vmacc_loop(exprs, @use_counts[..], expr_count, 0u64, 0u64)
@@ -961,72 +931,12 @@ public machine rv_select_rvv_loop_into(
 
     // 6. Liveness & live expression DAG emission.
     mutable live: [bool8; 32] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false, false, false, false, false, false, false, false
     ];
     mutable expr_vregs: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     rv_mark_live_exprs(exprs, expr_count, plan.output_kind, plan.root_or_addend_expr, plan.macc_left, plan.macc_right, @mutable live[..]);
     let skip_root_mul: bool8 = plan.output_kind == OUT_REDUCE_MACC;
@@ -1107,4 +1017,24 @@ public machine rv_select_rvv_loop_into(
     // 11. Final `iv = limit` and exit label.
     let c14: u64 = push_selected(out, c13, make_selected(|bnd|::OP_ADD_IMM, param_reg(plan.iv_id), limit_val, zero, 0i64, 0u64, 0u8, 0u8));
     push_selected(out, c14, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, plan.exit_label_id, |prog|::LABEL_LOCAL, 0u8))
+}
+
+// Lowered operations explicitly excluded from RVV loop vectorization (`selection/vector.rs:807-1605`).
+public const RV_VEC_OP_CORE_RESIDENT_STORE: u8 = 0u8;
+public const RV_VEC_OP_CORE_RESIDENT_LOAD: u8 = 1u8;
+public const RV_VEC_OP_CORE_RESIDENT_PROJECT: u8 = 2u8;
+public const RV_VEC_OP_ALPHA_CONSOLE_READ_BYTE: u8 = 3u8;
+public const RV_VEC_OP_ALPHA_CONSOLE_WRITE_BYTE: u8 = 4u8;
+
+public machine rv_vector_allows_loop_op(
+    op_kind: u8
+) -> bool8 {
+    transition {
+        op_kind == RV_VEC_OP_CORE_RESIDENT_STORE -> false,
+        op_kind == RV_VEC_OP_CORE_RESIDENT_LOAD -> false,
+        op_kind == RV_VEC_OP_CORE_RESIDENT_PROJECT -> false,
+        op_kind == RV_VEC_OP_ALPHA_CONSOLE_READ_BYTE -> false,
+        op_kind == RV_VEC_OP_ALPHA_CONSOLE_WRITE_BYTE -> false,
+        _ -> false
+    }
 }

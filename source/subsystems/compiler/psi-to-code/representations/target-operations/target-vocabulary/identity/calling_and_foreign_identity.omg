@@ -49,7 +49,7 @@ public const EXT_EXEC_NATIVE_BINDING: u8 = 1u8;
 public const EXT_EXEC_COMPILER_IMPORT: u8 = 2u8;
 public const EXT_EXEC_FIXED_ACTIVATION: u8 = 3u8;
 
-// --- BoundaryExecutionBinding tags (calling.rs:302-423) ---
+// --- BoundaryExecutionBinding tags (calling.rs:302-403) ---
 public const BEXEC_ADMITTED_PROVIDER: u8 = 0u8;
 public const BEXEC_HOSTED_EXIT_I32: u8 = 1u8;
 public const BEXEC_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
@@ -60,13 +60,17 @@ public const BEXEC_ACCESS_LIFECYCLE: u8 = 8u8;
 public const BEXEC_STATIC_INTERRUPT: u8 = 10u8;
 public const BEXEC_NATIVE_BINDING: u8 = 11u8;
 public const BEXEC_FIXED_ACTIVATION: u8 = 12u8;
-public const BEXEC_WASM_MEMORY_GROW: u8 = 17u8;
-public const BEXEC_WASM_ATOMIC_WAIT32: u8 = 18u8;
-public const BEXEC_WASM_ATOMIC_WAIT64: u8 = 19u8;
-public const BEXEC_WASM_ATOMIC_NOTIFY: u8 = 20u8;
-public const BEXEC_CORE_RESIDENT: u8 = 21u8;
+public const BEXEC_WASM_MEMORY_GROW: u8 = 13u8;
+public const BEXEC_WASM_ATOMIC_WAIT32: u8 = 14u8;
+public const BEXEC_WASM_ATOMIC_WAIT64: u8 = 15u8;
+public const BEXEC_WASM_ATOMIC_NOTIFY: u8 = 16u8;
+public const BEXEC_ALPHA_CONSOLE_READ_BYTE: u8 = 17u8;
+public const BEXEC_ALPHA_CONSOLE_WRITE_BYTE: u8 = 18u8;
+public const BEXEC_CORE_RESIDENT: u8 = 19u8;
+public const BEXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 20u8;
+public const BEXEC_CORE_EACH: u8 = 21u8;
 
-// --- BoundarySettlementRealization tags (calling.rs:428-506) ---
+// --- BoundarySettlementRealization tags (calling.rs:410-475) ---
 public const BREAL_METADATA_ONLY_PORT: u8 = 0u8;
 public const BREAL_DIRECT_PORT_READ_U8: u8 = 1u8;
 public const BREAL_LINUX_WRITE_LINE: u8 = 2u8;
@@ -79,8 +83,12 @@ public const BREAL_ACCESSOR_SCALAR: u8 = 9u8;
 public const BREAL_RETAINED_SUFFIX_START: u8 = 10u8;
 public const BREAL_ACCESS_LIFECYCLE: u8 = 11u8;
 public const BREAL_STATIC_INTERRUPT: u8 = 13u8;
-public const BREAL_WASM_INTRINSIC: u8 = 18u8;
-public const BREAL_CORE_RESIDENT: u8 = 19u8;
+public const BREAL_WASM_INTRINSIC: u8 = 17u8;
+public const BREAL_ALPHA_CONSOLE_READ_BYTE: u8 = 18u8;
+public const BREAL_ALPHA_CONSOLE_WRITE_BYTE: u8 = 19u8;
+public const BREAL_CORE_RESIDENT: u8 = 20u8;
+public const BREAL_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 21u8;
+public const BREAL_CORE_EACH: u8 = 22u8;
 
 // --- ForeignLocatorCandidate wire tags (normalized_foreign.rs:264-298) ---
 public const LOCATOR_PE_BY_NAME: u8 = 1u8;
@@ -230,6 +238,7 @@ public data WireBoundaryExec [copy] {
 public data WireBoundaryRealization [copy] {
     kind: u8;
     boundary_or_element_id: u64;
+    field_id: u64;
     sub_op: u8;
     float_format: u8;
     port_effect_op: u64;
@@ -540,7 +549,7 @@ public machine encode_call_plan(
     let cb_len: u64 = plan.callbacks_len as u64;
     let cl_start: u64 = plan.clobbers_start as u64;
     let cl_len: u64 = plan.clobbers_len as u64;
-    transition plan.policy < POLICY_MICROSOFT_X64 || plan.policy > POLICY_ALPHA || p_start > param_bindings.length || p_len > param_bindings.length - p_start
+    transition plan.policy < POLICY_MICROSOFT_X64 || plan.policy > POLICY_LINUX_SYSCALL_RISCV64 || p_start > param_bindings.length || p_len > param_bindings.length - p_start
             || cb_start > callbacks.length || cb_len > callbacks.length - cb_start || cl_start > clobbers.length || cl_len > clobbers.length - cl_start {
         true -> false,
         _ -> {
@@ -681,6 +690,61 @@ machine encode_accessor_value(
     }
 }
 
+public machine is_valid_boundary_execution_kind(
+    kind: u8,
+    sub_op: u8
+) -> bool8 {
+    transition {
+        kind == BEXEC_ADMITTED_PROVIDER -> true,
+        kind == BEXEC_HOSTED_EXIT_I32 -> true,
+        kind == BEXEC_HOSTED_WRITE_BYTE_I32 -> true,
+        kind == BEXEC_NEAREST_IEEE_FLOAT -> true,
+        kind == BEXEC_ACCESSOR_SCALAR -> true,
+        kind == BEXEC_RETAINED_SUFFIX_START -> true,
+        kind == BEXEC_ACCESS_LIFECYCLE -> sub_op == 2u8,
+        kind == BEXEC_STATIC_INTERRUPT -> true,
+        kind == BEXEC_NATIVE_BINDING -> true,
+        kind == BEXEC_FIXED_ACTIVATION -> true,
+        kind == BEXEC_WASM_MEMORY_GROW -> true,
+        kind == BEXEC_WASM_ATOMIC_WAIT32 -> true,
+        kind == BEXEC_WASM_ATOMIC_WAIT64 -> true,
+        kind == BEXEC_WASM_ATOMIC_NOTIFY -> true,
+        kind == BEXEC_ALPHA_CONSOLE_READ_BYTE -> true,
+        kind == BEXEC_ALPHA_CONSOLE_WRITE_BYTE -> true,
+        kind == BEXEC_CORE_RESIDENT -> sub_op <= 15u8,
+        kind == BEXEC_CORE_RESIDENT_PINNED_FIELD_MUT -> true,
+        kind == BEXEC_CORE_EACH -> sub_op <= 24u8,
+        _ -> false
+    }
+}
+
+public machine is_valid_boundary_realization_kind(
+    kind: u8,
+    sub_op: u8
+) -> bool8 {
+    transition {
+        kind == BREAL_METADATA_ONLY_PORT -> true,
+        kind == BREAL_DIRECT_PORT_READ_U8 -> true,
+        kind == BREAL_LINUX_WRITE_LINE -> true,
+        kind == BREAL_HOSTED_EXIT_I32 -> true,
+        kind == BREAL_HOSTED_WRITE_BYTE_I32 -> true,
+        kind == BREAL_CLAIM_COMPLETION_ONLY -> true,
+        kind == BREAL_NEAREST_IEEE_FLOAT -> true,
+        kind == BREAL_NORMALIZED_FOREIGN_CALL -> true,
+        kind == BREAL_ACCESSOR_SCALAR -> true,
+        kind == BREAL_RETAINED_SUFFIX_START -> true,
+        kind == BREAL_ACCESS_LIFECYCLE -> true,
+        kind == BREAL_STATIC_INTERRUPT -> true,
+        kind == BREAL_WASM_INTRINSIC -> true,
+        kind == BREAL_ALPHA_CONSOLE_READ_BYTE -> true,
+        kind == BREAL_ALPHA_CONSOLE_WRITE_BYTE -> true,
+        kind == BREAL_CORE_RESIDENT -> sub_op <= 15u8,
+        kind == BREAL_CORE_RESIDENT_PINNED_FIELD_MUT -> true,
+        kind == BREAL_CORE_EACH -> sub_op <= 24u8,
+        _ -> false
+    }
+}
+
 public machine encode_boundary_execution_identity(
     enc: @mutable |de|::DomainDigestEncoder,
     exec: WireBoundaryExec,
@@ -688,48 +752,54 @@ public machine encode_boundary_execution_identity(
 ) {
     transition {
         exec.kind == BEXEC_FIXED_ACTIVATION -> {
-            |de|::dde_byte(enc, 12u8);
+            |de|::dde_byte(enc, BEXEC_FIXED_ACTIVATION);
             |de|::dde_raw(enc, fixed_activation_bytes);
         },
         exec.kind == BEXEC_CORE_RESIDENT -> {
-            |de|::dde_byte(enc, 19u8);
+            |de|::dde_byte(enc, BEXEC_CORE_RESIDENT);
+            |de|::dde_byte(enc, exec.sub_op);
+        },
+        exec.kind == BEXEC_CORE_RESIDENT_PINNED_FIELD_MUT -> |de|::dde_byte(enc, BEXEC_CORE_RESIDENT_PINNED_FIELD_MUT),
+        exec.kind == BEXEC_CORE_EACH -> {
+            |de|::dde_byte(enc, BEXEC_CORE_EACH);
             |de|::dde_byte(enc, exec.sub_op);
         },
         exec.kind == BEXEC_STATIC_INTERRUPT -> {
-            |de|::dde_byte(enc, 10u8);
+            |de|::dde_byte(enc, BEXEC_STATIC_INTERRUPT);
             |de|::dde_u64(enc, exec.boundary_id);
             |de|::dde_byte(enc, exec.sub_op);
         },
         exec.kind == BEXEC_ACCESS_LIFECYCLE -> {
-            |de|::dde_byte(enc, 8u8);
+            |de|::dde_byte(enc, BEXEC_ACCESS_LIFECYCLE);
             |de|::dde_u64(enc, exec.boundary_id);
             |de|::dde_byte(enc, exec.sub_op);
         },
-        exec.kind == BEXEC_RETAINED_SUFFIX_START -> |de|::dde_byte(enc, 6u8),
+        exec.kind == BEXEC_RETAINED_SUFFIX_START -> |de|::dde_byte(enc, BEXEC_RETAINED_SUFFIX_START),
         exec.kind == BEXEC_ACCESSOR_SCALAR -> {
-            |de|::dde_byte(enc, 5u8);
+            |de|::dde_byte(enc, BEXEC_ACCESSOR_SCALAR);
             |de|::dde_raw(enc, @exec.contract[..]);
             |de|::dde_raw(enc, @exec.slot_commitment[..]);
             |de|::dde_u32(enc, exec.access_slot);
             |de|::dde_byte(enc, exec.sub_op);
         },
         exec.kind == BEXEC_ADMITTED_PROVIDER -> {
-            |de|::dde_byte(enc, 0u8);
+            |de|::dde_byte(enc, BEXEC_ADMITTED_PROVIDER);
             encode_provider_execution(enc, exec.provider);
         },
         exec.kind == BEXEC_NATIVE_BINDING -> {
-            |de|::dde_byte(enc, 11u8);
+            |de|::dde_byte(enc, BEXEC_NATIVE_BINDING);
             encode_external_execution(enc, exec.external_native, fixed_activation_bytes);
         },
-        exec.kind == BEXEC_HOSTED_EXIT_I32 -> |de|::dde_byte(enc, 1u8),
-        exec.kind == BEXEC_HOSTED_WRITE_BYTE_I32 -> |de|::dde_byte(enc, 3u8),
-        exec.kind == BEXEC_WASM_MEMORY_GROW -> |de|::dde_byte(enc, 13u8),
-        exec.kind == BEXEC_WASM_ATOMIC_WAIT32 -> |de|::dde_byte(enc, 14u8),
-        exec.kind == BEXEC_WASM_ATOMIC_WAIT64 -> |de|::dde_byte(enc, 15u8),
-        exec.kind == BEXEC_WASM_ATOMIC_NOTIFY -> |de|::dde_byte(enc, 16u8),
-        _ -> {
-            // BEXEC_NEAREST_IEEE_FLOAT
-            |de|::dde_byte(enc, 4u8);
+        exec.kind == BEXEC_HOSTED_EXIT_I32 -> |de|::dde_byte(enc, BEXEC_HOSTED_EXIT_I32),
+        exec.kind == BEXEC_HOSTED_WRITE_BYTE_I32 -> |de|::dde_byte(enc, BEXEC_HOSTED_WRITE_BYTE_I32),
+        exec.kind == BEXEC_WASM_MEMORY_GROW -> |de|::dde_byte(enc, BEXEC_WASM_MEMORY_GROW),
+        exec.kind == BEXEC_WASM_ATOMIC_WAIT32 -> |de|::dde_byte(enc, BEXEC_WASM_ATOMIC_WAIT32),
+        exec.kind == BEXEC_WASM_ATOMIC_WAIT64 -> |de|::dde_byte(enc, BEXEC_WASM_ATOMIC_WAIT64),
+        exec.kind == BEXEC_WASM_ATOMIC_NOTIFY -> |de|::dde_byte(enc, BEXEC_WASM_ATOMIC_NOTIFY),
+        exec.kind == BEXEC_ALPHA_CONSOLE_READ_BYTE -> |de|::dde_byte(enc, BEXEC_ALPHA_CONSOLE_READ_BYTE),
+        exec.kind == BEXEC_ALPHA_CONSOLE_WRITE_BYTE -> |de|::dde_byte(enc, BEXEC_ALPHA_CONSOLE_WRITE_BYTE),
+        exec.kind == BEXEC_NEAREST_IEEE_FLOAT -> {
+            |de|::dde_byte(enc, BEXEC_NEAREST_IEEE_FLOAT);
             |de|::dde_byte(enc, exec.sub_op);
             let dummy_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
                 carrier: |arith|::CARRIER_FIXED,
@@ -737,7 +807,22 @@ public machine encode_boundary_execution_identity(
                 bits: 64u16
             };
             |idc|::encode_scalar_type(enc, |idc|::WIRE_SCALAR_FLOAT, dummy_int, exec.float_format, 0u64);
-        }
+        },
+        _ -> {}
+    }
+}
+
+public machine try_encode_boundary_execution_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    exec: WireBoundaryExec,
+    fixed_activation_bytes: @[u8]
+) -> bool8 {
+    transition is_valid_boundary_execution_kind(exec.kind, exec.sub_op) {
+        true -> {
+            encode_boundary_execution_identity(enc, exec, fixed_activation_bytes);
+            true
+        },
+        _ -> false
     }
 }
 
@@ -747,44 +832,54 @@ public machine encode_boundary_builtin_realization(
 ) {
     transition {
         real.kind == BREAL_CORE_RESIDENT -> {
-            |de|::dde_byte(enc, 20u8);
+            |de|::dde_byte(enc, BREAL_CORE_RESIDENT);
+            |de|::dde_byte(enc, real.sub_op);
+        },
+        real.kind == BREAL_CORE_RESIDENT_PINNED_FIELD_MUT -> {
+            |de|::dde_byte(enc, BREAL_CORE_RESIDENT_PINNED_FIELD_MUT);
+            |de|::dde_u64(enc, real.boundary_or_element_id);
+            |de|::dde_u64(enc, real.field_id);
+        },
+        real.kind == BREAL_CORE_EACH -> {
+            |de|::dde_byte(enc, BREAL_CORE_EACH);
             |de|::dde_byte(enc, real.sub_op);
         },
         real.kind == BREAL_STATIC_INTERRUPT -> {
-            |de|::dde_byte(enc, 13u8);
+            |de|::dde_byte(enc, BREAL_STATIC_INTERRUPT);
             |de|::dde_u64(enc, real.boundary_or_element_id);
             |de|::dde_byte(enc, real.sub_op);
         },
         real.kind == BREAL_ACCESS_LIFECYCLE -> {
-            |de|::dde_byte(enc, 11u8);
+            |de|::dde_byte(enc, BREAL_ACCESS_LIFECYCLE);
             |de|::dde_u64(enc, real.boundary_or_element_id);
         },
-        real.kind == BREAL_RETAINED_SUFFIX_START -> |de|::dde_byte(enc, 10u8),
-        real.kind == BREAL_WASM_INTRINSIC -> |de|::dde_byte(enc, 17u8),
+        real.kind == BREAL_RETAINED_SUFFIX_START -> |de|::dde_byte(enc, BREAL_RETAINED_SUFFIX_START),
+        real.kind == BREAL_WASM_INTRINSIC -> |de|::dde_byte(enc, BREAL_WASM_INTRINSIC),
+        real.kind == BREAL_ALPHA_CONSOLE_READ_BYTE -> |de|::dde_byte(enc, BREAL_ALPHA_CONSOLE_READ_BYTE),
+        real.kind == BREAL_ALPHA_CONSOLE_WRITE_BYTE -> |de|::dde_byte(enc, BREAL_ALPHA_CONSOLE_WRITE_BYTE),
         real.kind == BREAL_ACCESSOR_SCALAR -> {
-            |de|::dde_byte(enc, 9u8);
+            |de|::dde_byte(enc, BREAL_ACCESSOR_SCALAR);
             |de|::dde_raw(enc, @real.accessor_contract[..]);
             encode_accessor_scalar_demand(enc, real.accessor_demand);
         },
         real.kind == BREAL_METADATA_ONLY_PORT -> {
-            |de|::dde_byte(enc, 0u8);
+            |de|::dde_byte(enc, BREAL_METADATA_ONLY_PORT);
             |de|::dde_u64(enc, real.port_effect_op);
             |de|::dde_u64(enc, real.port_service);
             |de|::dde_u16(enc, real.port_number);
             |de|::dde_byte(enc, real.port_value);
         },
         real.kind == BREAL_DIRECT_PORT_READ_U8 -> {
-            |de|::dde_byte(enc, 1u8);
+            |de|::dde_byte(enc, BREAL_DIRECT_PORT_READ_U8);
             |de|::dde_u64(enc, real.port_service);
             |de|::dde_u16(enc, real.port_number);
         },
-        real.kind == BREAL_LINUX_WRITE_LINE -> |de|::dde_byte(enc, 2u8),
-        real.kind == BREAL_HOSTED_EXIT_I32 -> |de|::dde_byte(enc, 3u8),
-        real.kind == BREAL_HOSTED_WRITE_BYTE_I32 -> |de|::dde_byte(enc, 5u8),
-        real.kind == BREAL_CLAIM_COMPLETION_ONLY -> |de|::dde_byte(enc, 6u8),
-        _ -> {
-            // BREAL_NEAREST_IEEE_FLOAT
-            |de|::dde_byte(enc, 7u8);
+        real.kind == BREAL_LINUX_WRITE_LINE -> |de|::dde_byte(enc, BREAL_LINUX_WRITE_LINE),
+        real.kind == BREAL_HOSTED_EXIT_I32 -> |de|::dde_byte(enc, BREAL_HOSTED_EXIT_I32),
+        real.kind == BREAL_HOSTED_WRITE_BYTE_I32 -> |de|::dde_byte(enc, BREAL_HOSTED_WRITE_BYTE_I32),
+        real.kind == BREAL_CLAIM_COMPLETION_ONLY -> |de|::dde_byte(enc, BREAL_CLAIM_COMPLETION_ONLY),
+        real.kind == BREAL_NEAREST_IEEE_FLOAT -> {
+            |de|::dde_byte(enc, BREAL_NEAREST_IEEE_FLOAT);
             |de|::dde_byte(enc, real.sub_op);
             let dummy_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
                 carrier: |arith|::CARRIER_FIXED,
@@ -792,7 +887,21 @@ public machine encode_boundary_builtin_realization(
                 bits: 64u16
             };
             |idc|::encode_scalar_type(enc, |idc|::WIRE_SCALAR_FLOAT, dummy_int, real.float_format, 0u64);
-        }
+        },
+        _ -> {}
+    }
+}
+
+public machine try_encode_boundary_builtin_realization(
+    enc: @mutable |de|::DomainDigestEncoder,
+    real: WireBoundaryRealization
+) -> bool8 {
+    transition real.kind != BREAL_NORMALIZED_FOREIGN_CALL && is_valid_boundary_realization_kind(real.kind, real.sub_op) {
+        true -> {
+            encode_boundary_builtin_realization(enc, real);
+            true
+        },
+        _ -> false
     }
 }
 

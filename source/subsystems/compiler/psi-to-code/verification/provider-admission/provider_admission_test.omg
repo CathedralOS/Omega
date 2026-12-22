@@ -608,9 +608,15 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     require_ok(|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_WASM_MEMORY_GROW));
     require_ok(|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_ALPHA_CONSOLE_READ_BYTE));
     require_ok(|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_ALPHA_CONSOLE_WRITE_BYTE));
+    require_ok(|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_CORE_RESIDENT));
+    require_ok(|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT));
+    require_ok(|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_CORE_EACH));
     require_ok(!|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_WASM_ATOMIC_WAIT32));
     require_ok(!|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_WASM_ATOMIC_WAIT64));
     require_ok(!|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_WASM_ATOMIC_NOTIFY));
+    require_ok(!|ah|::is_serial_compiler_builtin(5u8));
+    require_ok(!|ah|::is_serial_compiler_builtin(14u8));
+    require_ok(!|ah|::is_serial_compiler_builtin(23u8));
     require_ok(!|ah|::is_serial_compiler_builtin(255u8));
 
     require_ok(|ah|::is_admitted_interrupt_mechanism(@verified[..], 1u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
@@ -711,6 +717,19 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     mutable notify_req: |ah|::BuiltinSyncAdmissionRequest = wait64_blocking;
     notify_req.builtin_kind = |ah|::BUILTIN_WASM_ATOMIC_NOTIFY;
     require_ok(|ah|::admit_compiler_builtin_synchronization(notify_req, @empty[..]));
+
+    // Serial CoreResident, CoreResidentPinnedFieldMut, and CoreEach pass sync admission; retired/unknown fail closed.
+    mutable core_sync_req: |ah|::BuiltinSyncAdmissionRequest = wait64_blocking;
+    core_sync_req.builtin_kind = |ah|::BUILTIN_CORE_RESIDENT;
+    require_ok(|ah|::admit_compiler_builtin_synchronization(core_sync_req, @empty[..]));
+    core_sync_req.builtin_kind = |ah|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT;
+    require_ok(|ah|::admit_compiler_builtin_synchronization(core_sync_req, @empty[..]));
+    core_sync_req.builtin_kind = |ah|::BUILTIN_CORE_EACH;
+    require_ok(|ah|::admit_compiler_builtin_synchronization(core_sync_req, @empty[..]));
+    core_sync_req.builtin_kind = 14u8;
+    require_ok(!|ah|::admit_compiler_builtin_synchronization(core_sync_req, @empty[..]));
+    core_sync_req.builtin_kind = 23u8;
+    require_ok(!|ah|::admit_compiler_builtin_synchronization(core_sync_req, @empty[..]));
 
     // Mirrors `qualified_result_tests`.
     require_ok(|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_CHECKED_COMPONENT, 0u8));

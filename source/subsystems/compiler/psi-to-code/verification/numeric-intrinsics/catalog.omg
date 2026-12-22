@@ -14,6 +14,11 @@ public const EXEC_ID_BUILTIN_FUNCTION: u8 = 2u8;
 public const EXEC_ID_NAMED_FLOAT_NEGATION: u8 = 3u8;
 public const EXEC_ID_NAMED_FLOAT_CONVERSION: u8 = 4u8;
 public const EXEC_ID_HOSTED_EXIT_PROCESS_I32: u8 = 5u8;
+public const EXEC_ID_CORE_RESIDENT: u8 = 6u8;
+public const EXEC_ID_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 7u8;
+public const EXEC_ID_CORE_EACH: u8 = 8u8;
+public const EXEC_ID_ALPHA_CONSOLE_READ_BYTE: u8 = 9u8;
+public const EXEC_ID_ALPHA_CONSOLE_WRITE_BYTE: u8 = 10u8;
 
 // CompilerPrimitiveFloatBinaryOperation tags.
 public const PRIM_FBIN_ADD: u8 = 1u8;

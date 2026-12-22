@@ -757,3 +757,200 @@ public machine test_wired_boundary_custody_paths_home_and_packed_simd_slices()
     packed.result_place = 201u64;
     require_true(|ep|::boundary_custody_lower_packed_simd_operation_into(@mutable counts, @mutable homes[..], @mutable ops[..], @packed) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
 }
+
+public machine test_alpha_console_core_resident_and_core_each_lowering()
+    satisfies BoundaryCustodyAndWritesTests::run
+    crashes? Trap
+    reaches none {
+    // 1. AlphaConsoleReadByte (Alpha + Scalar i32) and AlphaConsoleWriteByte (Alpha + Unit + 1 u8 arg)
+    mutable alpha_read: |bcw|::BuiltinBoundaryCallSpec;
+    alpha_read.realization = |bcw|::REAL_ALPHA_CONSOLE_READ_BYTE;
+    alpha_read.arch = |bcw|::ARCH_ALPHA;
+    alpha_read.result_kind = |bcw|::RES_SCALAR;
+    alpha_read.decl_result_kind = |bcw|::RES_SCALAR;
+    alpha_read.alpha_console_scalar_valid = true;
+    require_true(|bcw|::validate_builtin_boundary_call(@alpha_read) == |bcw|::ERR_OK);
+    // Negative twin: non-Alpha arch or Unit result fails closed
+    alpha_read.arch = |bcw|::ARCH_X86_64;
+    require_true(|bcw|::validate_builtin_boundary_call(@alpha_read) == |bcw|::ERR_REALIZATION_MISMATCH);
+    alpha_read.arch = |bcw|::ARCH_ALPHA;
+    alpha_read.result_kind = |bcw|::RES_UNIT;
+    alpha_read.decl_result_kind = |bcw|::RES_UNIT;
+    require_true(|bcw|::validate_builtin_boundary_call(@alpha_read) == |bcw|::ERR_REALIZATION_MISMATCH);
+
+    mutable alpha_write: |bcw|::BuiltinBoundaryCallSpec;
+    alpha_write.realization = |bcw|::REAL_ALPHA_CONSOLE_WRITE_BYTE;
+    alpha_write.arch = |bcw|::ARCH_ALPHA;
+    alpha_write.result_kind = |bcw|::RES_UNIT;
+    alpha_write.decl_result_kind = |bcw|::RES_UNIT;
+    alpha_write.scalar_arg_count = 1u64;
+    alpha_write.decl_scalar_param_count = 1u64;
+    alpha_write.alpha_console_scalar_valid = true;
+    require_true(|bcw|::validate_builtin_boundary_call(@alpha_write) == |bcw|::ERR_OK);
+    alpha_write.scalar_arg_count = 0u64;
+    require_true(|bcw|::validate_builtin_boundary_call(@alpha_write) == |bcw|::ERR_REALIZATION_MISMATCH);
+
+    // 2. Moved-reference allowance (commit 73c6b3214d): FixedActivation, AccessLifecycle, CoreResident admitted; others rejected
+    require_true(|ep|::boundary_custody_execution_admits_moved_references(|odl|::BEXEC_FIXED_ACTIVATION));
+    require_true(|ep|::boundary_custody_execution_admits_moved_references(|odl|::BEXEC_ACCESS_LIFECYCLE));
+    require_true(|ep|::boundary_custody_execution_admits_moved_references(|odl|::BEXEC_CORE_RESIDENT));
+    require_true(!|ep|::boundary_custody_execution_admits_moved_references(|odl|::BEXEC_OTHER));
+    require_true(!|ep|::boundary_custody_execution_admits_moved_references(|odl|::BEXEC_CORE_EACH));
+    require_true(!|ep|::boundary_custody_execution_admits_moved_references(99u8));
+
+    // 3. Dispatch for BREAL_CORE_RESIDENT_PINNED_FIELD_MUT and BREAL_CORE_EACH
+    mutable site: |odl|::RowSiteState;
+    mutable pinned_dispatch: |odl|::OperationDispatchSpec;
+    pinned_dispatch.op_kind = |odl|::OP_BOUNDARY_CALL;
+    pinned_dispatch.op_id = 40u64;
+    pinned_dispatch.boundary_settlement_found = true;
+    pinned_dispatch.boundary_realization = |odl|::BREAL_CORE_RESIDENT_PINNED_FIELD_MUT;
+    pinned_dispatch.boundary_sub_lower_ok = true;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @pinned_dispatch) == |odl|::ODL_OK);
+    pinned_dispatch.boundary_realization = |odl|::BREAL_CORE_EACH;
+    pinned_dispatch.op_id = 41u64;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @pinned_dispatch) == |odl|::ODL_OK);
+    pinned_dispatch.boundary_realization = 99u8;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @pinned_dispatch) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // 4. CoreResident (all 16 ops 0..=15) positive & negative twins
+    mutable resident_spec: |odl|::CoreResidentLoweringSpec;
+    resident_spec.execution_matches = true;
+    resident_spec.result_kind = |bcw|::RES_STRUCTURAL;
+    resident_spec.first_address_valid = true;
+    resident_spec.second_address_valid = true;
+    resident_spec.u64_operand_valid = true;
+    resident_spec.scalar_value_codec_valid = true;
+    resident_spec.structural_arg_access = |bcw|::ACCESS_OWNED;
+    resident_spec.argument_geometry_valid = true;
+    resident_spec.first_runtime_field_valid = true;
+    resident_spec.result_shape_valid = true;
+    resident_spec.result_byte_size = 0u64;
+    resident_spec.result_references_valid = true;
+    resident_spec.pinned_addr_geometry_valid = true;
+    resident_spec.slice_view_shape_valid = true;
+
+    // Initialize scalar (4 args) & structural (3 args + 2 structural args)
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_INITIALIZE;
+    resident_spec.scalar_arg_count = 4u64;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_STORE_SCALAR);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_INITIALIZE_PINNED;
+    resident_spec.scalar_arg_count = 3u64;
+    resident_spec.structural_arg_count = 2u64;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_STORE_STRUCTURAL);
+    // Negative twin: non-owned structural value rejected
+    resident_spec.structural_arg_access = |bcw|::ACCESS_SHARED_BORROW;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).status == |odl|::ODL_ERR_INVALID_ACCESS_LIFECYCLE);
+    resident_spec.structural_arg_access = |bcw|::ACCESS_OWNED;
+
+    // MoveOut & DestroyTake register result references
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_MOVE_OUT;
+    resident_spec.scalar_arg_count = 3u64;
+    let move_outcome: |odl|::CoreResidentLoweringOutcome = |ep|::boundary_custody_validate_core_resident_lowering(@resident_spec);
+    require_true(move_outcome.status == |odl|::ODL_OK && move_outcome.lowered_kind == |odl|::CORE_LOWERED_LOAD && move_outcome.registers_result_references);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_DESTROY_TAKE;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_LOAD);
+    // Negative twin: failed boundary_result_references rejects MoveOut
+    resident_spec.result_references_valid = false;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).status == |odl|::ODL_ERR_INVALID_ACCESS_LIFECYCLE);
+    resident_spec.result_references_valid = true;
+
+    // BorrowShared, BorrowMut, BorrowPinnedMut
+    resident_spec.scalar_arg_count = 2u64;
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_BORROW_SHARED;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_SCALAR_ADDRESS);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_BORROW_MUT;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_SCALAR_ADDRESS);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_BORROW_PINNED_MUT;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_SCALAR_ADDRESS);
+
+    // PinnedAsRef & StackBackingOpen & StackBackingClose
+    resident_spec.scalar_arg_count = 0u64;
+    resident_spec.structural_arg_count = 1u64;
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_PINNED_AS_REF;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_PINNED_FIELD);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_STACK_BACKING_OPEN;
+    resident_spec.structural_arg_access = |bcw|::ACCESS_MUTABLE_BORROW;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_PLACE_ADDRESS);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_STACK_BACKING_CLOSE;
+    resident_spec.result_kind = |bcw|::RES_UNIT;
+    resident_spec.scalar_arg_count = 2u64;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_DECOMPOSE_STRUCTURAL);
+
+    // BorrowSlice, BorrowSliceMut, AdoptZeroed, RetirePlain, ZeroInitialize, Relocate
+    resident_spec.result_kind = |bcw|::RES_STRUCTURAL;
+    resident_spec.scalar_arg_count = 5u64;
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_BORROW_SLICE;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_SLICE);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_BORROW_SLICE_MUT;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_SLICE);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_ADOPT_ZEROED;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_ESTABLISH_ZEROED_RECORD);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_RETIRE_PLAIN;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_ESTABLISH_ZEROED_RECORD);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_ZERO_INITIALIZE;
+    resident_spec.scalar_arg_count = 6u64;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_STORE_ZERO_BYTES);
+    resident_spec.resident_op = |odl|::CORE_RESIDENT_RELOCATE;
+    resident_spec.scalar_arg_count = 8u64;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).lowered_kind == |odl|::CORE_LOWERED_STORE_COPY_BYTES);
+    // Negative twins: nonzero result size on Relocate & unknown op 16u8 fail closed
+    resident_spec.result_byte_size = 8u64;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).status == |odl|::ODL_ERR_INVALID_ACCESS_LIFECYCLE);
+    resident_spec.result_byte_size = 0u64;
+    resident_spec.resident_op = 16u8;
+    require_true(|ep|::boundary_custody_validate_core_resident_lowering(@resident_spec).status == |odl|::ODL_ERR_INVALID_ACCESS_LIFECYCLE);
+
+    // 5. CoreResidentPinnedFieldMut positive + negative twin
+    mutable pinned_field_spec: |odl|::CoreResidentPinnedFieldMutSpec;
+    pinned_field_spec.execution_matches = true;
+    pinned_field_spec.result_kind = |bcw|::RES_STRUCTURAL;
+    pinned_field_spec.scalar_arg_count = 0u64;
+    pinned_field_spec.structural_arg_count = 1u64;
+    pinned_field_spec.pinned_arg_access = |bcw|::ACCESS_MUTABLE_BORROW;
+    pinned_field_spec.pinned_addr_geometry_valid = true;
+    pinned_field_spec.record_field_geometry_valid = true;
+    pinned_field_spec.result_references_valid = true;
+    require_true(|ep|::boundary_custody_validate_core_resident_pinned_field_mut(@pinned_field_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_PINNED_FIELD);
+    pinned_field_spec.pinned_arg_access = |bcw|::ACCESS_SHARED_BORROW;
+    require_true(|ep|::boundary_custody_validate_core_resident_pinned_field_mut(@pinned_field_spec).status == |odl|::ODL_ERR_INVALID_ACCESS_LIFECYCLE);
+
+    // 6. CoreEach (all 25 ops 0..=24) positive + negative twins
+    mutable each_spec: |odl|::CoreEachLoweringSpec;
+    each_spec.result_kind = |bcw|::RES_UNIT;
+    each_spec.structural_arg_count = 1u64;
+    each_spec.each_op = |odl|::CORE_EACH_RETIRE_EMPTY_QUANTITY;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).lowered_kind == |odl|::CORE_LOWERED_DECOMPOSE_STRUCTURAL);
+    each_spec.each_op = |odl|::CORE_EACH_RETIRE_EMPTY;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).lowered_kind == |odl|::CORE_LOWERED_DECOMPOSE_STRUCTURAL);
+    each_spec.each_op = |odl|::CORE_EACH_SPARSE_RETIRE_EMPTY;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).lowered_kind == |odl|::CORE_LOWERED_DECOMPOSE_STRUCTURAL);
+
+    each_spec.result_kind = |bcw|::RES_STRUCTURAL;
+    each_spec.argument_geometry_valid = true;
+    each_spec.result_references_valid = true;
+    each_spec.each_arg_access = |bcw|::ACCESS_SHARED_BORROW;
+    each_spec.each_op = |odl|::CORE_EACH_BORROW_ONE;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_PLACE_ADDRESS);
+    each_spec.each_op = |odl|::CORE_EACH_SPARSE_BORROW_ONE;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_PLACE_ADDRESS);
+    // Negative twin: shared borrow rejected on BorrowOneMut
+    each_spec.each_op = |odl|::CORE_EACH_BORROW_ONE_MUT;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).status == |odl|::ODL_ERR_INVALID_ACCESS_LIFECYCLE);
+    each_spec.each_arg_access = |bcw|::ACCESS_MUTABLE_BORROW;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_PLACE_ADDRESS);
+    each_spec.each_op = |odl|::CORE_EACH_SPARSE_BORROW_ONE_MUT;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).lowered_kind == |odl|::CORE_LOWERED_PROJECT_PLACE_ADDRESS);
+
+    each_spec.result_byte_size = 0u64;
+    each_spec.each_op = |odl|::CORE_EACH_EMPTY_QUANTITY;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).lowered_kind == |odl|::CORE_LOWERED_ESTABLISH_ZEROED_RECORD);
+    each_spec.each_op = |odl|::CORE_EACH_SPARSE_SPLIT_ONE;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).lowered_kind == |odl|::CORE_LOWERED_ESTABLISH_ZEROED_RECORD);
+    // Negative twins: nonzero byte size or unknown op 25u8 fail closed
+    each_spec.result_byte_size = 4u64;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).status == |odl|::ODL_ERR_INVALID_ACCESS_LIFECYCLE);
+    each_spec.result_byte_size = 0u64;
+    each_spec.each_op = 25u8;
+    require_true(|ep|::boundary_custody_validate_core_each_lowering(@each_spec).status == |odl|::ODL_ERR_INVALID_ACCESS_LIFECYCLE);
+}

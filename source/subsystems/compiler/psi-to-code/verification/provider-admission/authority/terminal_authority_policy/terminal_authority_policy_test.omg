@@ -41,6 +41,8 @@ public machine test_intrinsic_classification_and_host_cohorts()
     reaches none {
     let base: |tap|::TerminalAuthorityPolicy = |tap|::current_terminal_authority_policy();
     require_true(base.status == |tap|::POLICY_OK);
+    require_true(base.version == 19u64 && |tap|::TERMINAL_AUTHORITY_POLICY_VERSION == 19u64);
+    require_true(|tap|::CLOSED_POLICY_ROW_COUNT == 102u64);
     require_true(base.row_count == 0);
 
     // Worker / storage intrinsics have empty authority.
@@ -526,6 +528,7 @@ public machine test_dedup_merge_and_verified_classify_48()
             canonical_key: 93u64,
             target: |tap|::TARGET_LINUX_RISCV64,
             intrinsic_family: 0u64,
+            intrinsic_opcode: 0u64,
             signature_valid: 0u64,
             impl_contract_nonzero: 0u64,
             arg_contract_kind: 0u64,
@@ -556,4 +559,95 @@ public machine test_dedup_merge_and_verified_classify_48()
         @mutable order_scratch[..],
         @mutable rv_out[..]
     ).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
+}
+
+machine verify_opcode_range_auth_none(
+    policy: @|tap|::TerminalAuthorityPolicy,
+    family: u64,
+    opcode: u64,
+    limit: u64
+)
+    requires opcode <= limit
+    crashes? Trap
+    reaches none
+    terminates by limit - opcode {
+    transition opcode < limit {
+        true -> {
+            mutable mechanism: |tap|::MechanismIdentity;
+            mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
+            mechanism.intrinsic_family = family;
+            mechanism.intrinsic_opcode = opcode;
+            let classified: |tap|::ClassificationResult = |tap|::classify_mechanism(policy, mechanism);
+            require_true(classified.status == |tap|::POLICY_OK && classified.disposition_mask == |tap|::AUTH_NONE);
+            verify_opcode_range_auth_none(policy, family, opcode + 1u64, limit)
+        },
+        false -> {}
+    }
+}
+
+public machine test_core_memory_each_and_alpha_console_intrinsic_policy()
+    satisfies TerminalAuthorityPolicyTests::run
+    crashes? Trap
+    reaches none {
+    let base: |tap|::TerminalAuthorityPolicy = |tap|::current_terminal_authority_policy();
+    require_true(base.status == |tap|::POLICY_OK && base.version == 19u64);
+    require_true(|tap|::CLOSED_POLICY_ROW_COUNT == 102u64);
+
+    // AlphaConsoleReadByte -> AUTH_PROCESS_INPUT; non-zero opcode fails closed.
+    mutable alpha_read: |tap|::MechanismIdentity;
+    alpha_read.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    alpha_read.intrinsic_family = |tap|::INTRINSIC_ALPHA_CONSOLE_READ_BYTE;
+    alpha_read.intrinsic_opcode = 0u64;
+    let alpha_read_ok: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, alpha_read);
+    require_true(alpha_read_ok.status == |tap|::POLICY_OK && alpha_read_ok.disposition_mask == |tap|::AUTH_PROCESS_INPUT);
+    alpha_read.intrinsic_opcode = 1u64;
+    require_true(|tap|::classify_mechanism(@base, alpha_read).status == |tap|::ERR_UNCLASSIFIED);
+
+    // AlphaConsoleWriteByte -> AUTH_PROCESS_OUTPUT; non-zero opcode fails closed.
+    mutable alpha_write: |tap|::MechanismIdentity;
+    alpha_write.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    alpha_write.intrinsic_family = |tap|::INTRINSIC_ALPHA_CONSOLE_WRITE_BYTE;
+    alpha_write.intrinsic_opcode = 0u64;
+    let alpha_write_ok: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, alpha_write);
+    require_true(alpha_write_ok.status == |tap|::POLICY_OK && alpha_write_ok.disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
+    alpha_write.intrinsic_opcode = 1u64;
+    require_true(|tap|::classify_mechanism(@base, alpha_write).status == |tap|::ERR_UNCLASSIFIED);
+
+    // All 16 CoreResident opcodes (0..=15) -> AUTH_NONE; 16 and 99 fail closed.
+    verify_opcode_range_auth_none(@base, |tap|::INTRINSIC_CORE_RESIDENT, 0u64, |tap|::CORE_RESIDENT_OP_COUNT);
+    mutable bad_resident: |tap|::MechanismIdentity;
+    bad_resident.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    bad_resident.intrinsic_family = |tap|::INTRINSIC_CORE_RESIDENT;
+    bad_resident.intrinsic_opcode = |tap|::CORE_RESIDENT_OP_COUNT;
+    require_true(|tap|::classify_mechanism(@base, bad_resident).status == |tap|::ERR_UNCLASSIFIED);
+    bad_resident.intrinsic_opcode = 99u64;
+    require_true(|tap|::classify_mechanism(@base, bad_resident).status == |tap|::ERR_UNCLASSIFIED);
+
+    // CoreResidentPinnedFieldMut -> AUTH_NONE; non-zero opcode fails closed.
+    mutable pinned_field: |tap|::MechanismIdentity;
+    pinned_field.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    pinned_field.intrinsic_family = |tap|::INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT;
+    pinned_field.intrinsic_opcode = 0u64;
+    let pinned_ok: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, pinned_field);
+    require_true(pinned_ok.status == |tap|::POLICY_OK && pinned_ok.disposition_mask == |tap|::AUTH_NONE);
+    pinned_field.intrinsic_opcode = 1u64;
+    require_true(|tap|::classify_mechanism(@base, pinned_field).status == |tap|::ERR_UNCLASSIFIED);
+
+    // All 25 CoreEach opcodes (0..=24) -> AUTH_NONE; 25 and 99 fail closed.
+    verify_opcode_range_auth_none(@base, |tap|::INTRINSIC_CORE_EACH, 0u64, |tap|::CORE_EACH_OP_COUNT);
+    mutable bad_each: |tap|::MechanismIdentity;
+    bad_each.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    bad_each.intrinsic_family = |tap|::INTRINSIC_CORE_EACH;
+    bad_each.intrinsic_opcode = |tap|::CORE_EACH_OP_COUNT;
+    require_true(|tap|::classify_mechanism(@base, bad_each).status == |tap|::ERR_UNCLASSIFIED);
+    bad_each.intrinsic_opcode = 99u64;
+    require_true(|tap|::classify_mechanism(@base, bad_each).status == |tap|::ERR_UNCLASSIFIED);
+
+    // Unknown intrinsic family tags fail closed.
+    mutable unknown_family: |tap|::MechanismIdentity;
+    unknown_family.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    unknown_family.intrinsic_family = 23u64;
+    require_true(|tap|::classify_mechanism(@base, unknown_family).status == |tap|::ERR_UNCLASSIFIED);
+    unknown_family.intrinsic_family = 0u64;
+    require_true(|tap|::classify_mechanism(@base, unknown_family).status == |tap|::ERR_UNCLASSIFIED);
 }

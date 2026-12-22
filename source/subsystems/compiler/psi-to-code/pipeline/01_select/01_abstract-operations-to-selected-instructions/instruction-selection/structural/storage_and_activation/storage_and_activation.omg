@@ -4,11 +4,13 @@
 // - `activation/`: activation/layout planning (`structural_storage_and_activation.omg`)
 //   and activation/local storage slot lowering (`activation_and_local_storage_lowering.omg`).
 // - `lowering/`: entry block views/dispatch (`entry_block_views_and_dispatch.omg`),
-//   and primitive local scalar lowering (`primitive_locals_lowering.omg`).
+//   primitive local scalar lowering (`primitive_locals_lowering.omg`),
+//   and core resident storage lowering (`core_resident_lowering.omg`).
 // - `storage_and_activation.omg`: unified package entrypoints.
 
 use activation/activation_and_local_storage_lowering.omg as als;
 use activation/structural_storage_and_activation.omg as ss;
+use lowering/core_resident_lowering.omg as crl;
 use lowering/entry_block_views_and_dispatch.omg as ebd;
 use lowering/primitive_locals_lowering.omg as pl;
 
@@ -46,4 +48,17 @@ public machine ssa_plan_activation_division(
     case0_field_count: u64
 ) -> |ss|::ActivationDivisionPlan {
     |ss|::plan_activation_division(is_split, tag_byte_size, has_ordinal_tags, case_count, case0_field_count)
+}
+
+// 5. core_resident_lowering.omg
+public machine ssa_emit_core_resident(
+    state: @mutable |crl|::CoreResidentLoweringState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    instructions: @mutable [|crl|::CoreResidentInst],
+    footprints: @mutable [|als|::StorageFootprint],
+    pointers: @mutable [|als|::StoragePointerEntry],
+    pointer_offsets: @[u32],
+    spec: @|crl|::CoreResidentEmitSpec
+) -> u8 {
+    |crl|::emit_core_resident(state, slots, instructions, footprints, pointers, pointer_offsets, spec)
 }

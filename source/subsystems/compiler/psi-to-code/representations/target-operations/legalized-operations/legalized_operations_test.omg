@@ -1513,3 +1513,55 @@ public machine test_wired_all_legalized_operations_entrypoints()
     );
     require_true(!wr_bad.ok);
 }
+
+public machine test_core_resident_and_alpha_console_scalar_graph()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap {
+    let index_pool: [u32; 3] = [101u32, 102u32, 103u32];
+    mutable collected: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+
+    // CoreResidentStore::Structural uses PrimaryThenIndices: address first, then path indices.
+    let store_struct: |sg|::ScalarInstructionBuildResult = |sg|::build_core_resident_store_descriptor(10u32, 55u32, 1u32, 1u8, 0u32, 0u32, 1u32, 2u32);
+    require_true(store_struct.ok);
+    let count_struct: u64 = |sg|::collect_instruction_scalar_operands(store_struct.descriptor, @index_pool[..], @mutable collected[..]);
+    require_true(count_struct == 3u64 && collected[0u64] == 1u32 && collected[1u64] == 102u32 && collected[2u64] == 103u32);
+    require_true(|sg|::instruction_references_value(store_struct.descriptor, @index_pool[..], 1u32));
+    require_true(|sg|::instruction_references_value(store_struct.descriptor, @index_pool[..], 103u32));
+    require_true(!|sg|::instruction_references_value(store_struct.descriptor, @index_pool[..], 101u32));
+    let res_struct: |sg|::StructuralResultLookup = |sg|::instruction_structural_result(store_struct.descriptor);
+    require_true(res_struct.has_result && res_struct.place_id == 55u32);
+
+    // CoreResidentStore::CopyBytes visits (address, source_address, byte_length).
+    let store_copy: |sg|::ScalarInstructionBuildResult = |sg|::build_core_resident_store_descriptor(11u32, 56u32, 2u32, 3u8, 3u32, 4u32, 0u32, 0u32);
+    require_true(store_copy.ok);
+    let count_copy: u64 = |sg|::collect_instruction_scalar_operands(store_copy.descriptor, @index_pool[..], @mutable collected[..]);
+    require_true(count_copy == 3u64 && collected[0u64] == 2u32 && collected[1u64] == 3u32 && collected[2u64] == 4u32);
+
+    // Negative twin: invalid CoreResidentValueSource tag fails closed.
+    require_true(!|sg|::build_core_resident_store_descriptor(12u32, 56u32, 2u32, 99u8, 3u32, 4u32, 0u32, 0u32).ok);
+
+    // CoreResidentLoad visits (address) and always produces a structural result.
+    let load_desc: |sg|::ScalarInstructionDescriptor = |sg|::build_core_resident_load_descriptor(13u32, 57u32, 9u32);
+    let count_load: u64 = |sg|::collect_instruction_scalar_operands(load_desc, @index_pool[..], @mutable collected[..]);
+    require_true(count_load == 1u64 && collected[0u64] == 9u32);
+    require_true(|sg|::instruction_structural_result(load_desc).has_result && |sg|::instruction_structural_result(load_desc).place_id == 57u32);
+
+    // CoreResidentProject: Slice visits (base, count); PinnedField visits runtime indices; invalid fails closed.
+    let proj_slice: |sg|::ScalarInstructionBuildResult = |sg|::build_core_resident_project_descriptor(14u32, 58u32, 1u8, 20u32, 21u32, 0u32, 0u32);
+    require_true(proj_slice.ok);
+    let count_slice: u64 = |sg|::collect_instruction_scalar_operands(proj_slice.descriptor, @index_pool[..], @mutable collected[..]);
+    require_true(count_slice == 2u64 && collected[0u64] == 20u32 && collected[1u64] == 21u32);
+    let proj_pinned: |sg|::ScalarInstructionBuildResult = |sg|::build_core_resident_project_descriptor(15u32, 59u32, 2u8, 0u32, 0u32, 0u32, 2u32);
+    require_true(proj_pinned.ok);
+    let count_pinned: u64 = |sg|::collect_instruction_scalar_operands(proj_pinned.descriptor, @index_pool[..], @mutable collected[..]);
+    require_true(count_pinned == 2u64 && collected[0u64] == 101u32 && collected[1u64] == 102u32);
+    require_true(!|sg|::build_core_resident_project_descriptor(16u32, 59u32, 99u8, 0u32, 0u32, 0u32, 0u32).ok);
+
+    // AlphaConsoleReadByte (no operands, no structural result) & AlphaConsoleWriteByte (1 operand, no structural result).
+    let read_desc: |sg|::ScalarInstructionDescriptor = |sg|::build_alpha_console_read_byte_descriptor(17u32);
+    require_true(|sg|::collect_instruction_scalar_operands(read_desc, @index_pool[..], @mutable collected[..]) == 0u64);
+    require_true(!|sg|::instruction_structural_result(read_desc).has_result);
+    let write_desc: |sg|::ScalarInstructionDescriptor = |sg|::build_alpha_console_write_byte_descriptor(18u32, 77u32);
+    require_true(|sg|::collect_instruction_scalar_operands(write_desc, @index_pool[..], @mutable collected[..]) == 1u64 && collected[0u64] == 77u32);
+    require_true(!|sg|::instruction_structural_result(write_desc).has_result);
+}

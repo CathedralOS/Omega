@@ -1022,6 +1022,13 @@ public machine wasm_emit_boundary_atomic_builtin(
     |obr|::emit_boundary_atomic_builtin(out_ops, start_cursor, spec)
 }
 
+public machine wasm_classify_boundary_builtin(
+    builtin_kind: u8,
+    has_fixed_activation: bool8
+) -> u8 {
+    |obr|::classify_wasm_boundary_builtin(builtin_kind, has_fixed_activation)
+}
+
 public machine wasm_emit_boundary_direct_call_epilogue(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,

@@ -376,6 +376,99 @@ public machine test_operation_result_and_home_queries()
     operation.psi_operation = 0u64;
     require_true(|toops|::structural_result_home(@operation).operation == 0u64);
     require_true(|toops|::structural_result(@operation).result.place == 0u64);
+
+    // CoreResidentStore / CoreResidentLoad / CoreResidentProject produce their result_home.
+    require_true(|toops|::is_core_resident_operation(|toops|::OP_CORE_RESIDENT_STORE));
+    require_true(|toops|::is_core_resident_operation(|toops|::OP_CORE_RESIDENT_LOAD));
+    require_true(|toops|::is_core_resident_operation(|toops|::OP_CORE_RESIDENT_PROJECT));
+    require_true(!|toops|::is_core_resident_operation(|toops|::OP_OTHER));
+    require_true(!|toops|::is_core_resident_operation(99u8));
+
+    operation.psi_operation = 12u64;
+    operation.result_home = home;
+    operation.kind = |toops|::OP_CORE_RESIDENT_STORE;
+    require_true(|toops|::structural_result_home(@operation).operation == 12u64);
+    require_true(|toops|::structural_result(@operation).result.place == 500u64);
+    operation.kind = |toops|::OP_CORE_RESIDENT_LOAD;
+    require_true(|toops|::structural_result_home(@operation).operation == 12u64);
+    require_true(|toops|::structural_result(@operation).result.place == 500u64);
+    operation.kind = |toops|::OP_CORE_RESIDENT_PROJECT;
+    require_true(|toops|::structural_result_home(@operation).operation == 12u64);
+    require_true(|toops|::structural_result(@operation).result.place == 500u64);
+
+    // Negative twin: unknown operation tag fails closed.
+    operation.kind = 99u8;
+    require_true(|toops|::structural_result_home(@operation).operation == 0u64);
+    require_true(|toops|::structural_result(@operation).operation == 0u64);
+
+    // CoreResident descriptor validation (positive and negative twins).
+    let store_ok: |toops|::CoreResidentStoreDesc = |toops|::CoreResidentStoreDesc {
+        psi_operation: 12u64,
+        result_home: home,
+        address: 41u64,
+        value: |vals|::CoreResidentValueSource {
+            kind: |vals|::CORE_RESIDENT_VALUE_SCALAR,
+            primary_value_id: 42u64,
+            byte_size: 8u32,
+            ..
+        },
+        result_byte_size: 16u32,
+        result_alignment: 8u32
+    };
+    require_true(|toops|::is_valid_core_resident_store(@store_ok));
+    let store_bad_src: |toops|::CoreResidentStoreDesc = |toops|::CoreResidentStoreDesc {
+        psi_operation: 12u64,
+        result_home: home,
+        address: 41u64,
+        value: |vals|::CoreResidentValueSource { kind: 99u8, primary_value_id: 42u64, byte_size: 8u32, .. },
+        result_byte_size: 16u32,
+        result_alignment: 8u32
+    };
+    require_true(!|toops|::is_valid_core_resident_store(@store_bad_src));
+
+    let load_ok: |toops|::CoreResidentLoadDesc = |toops|::CoreResidentLoadDesc {
+        psi_operation: 13u64,
+        result_home: home,
+        address: 41u64,
+        value_offset: 8u32,
+        value_byte_size: 8u32,
+        result_byte_size: 16u32,
+        result_alignment: 8u32
+    };
+    require_true(|toops|::is_valid_core_resident_load(@load_ok));
+    let load_bad_span: |toops|::CoreResidentLoadDesc = |toops|::CoreResidentLoadDesc {
+        psi_operation: 13u64,
+        result_home: home,
+        address: 41u64,
+        value_offset: 12u32,
+        value_byte_size: 8u32,
+        result_byte_size: 16u32,
+        result_alignment: 8u32
+    };
+    require_true(!|toops|::is_valid_core_resident_load(@load_bad_span));
+
+    let proj_ok: |toops|::CoreResidentProjectDesc = |toops|::CoreResidentProjectDesc {
+        psi_operation: 14u64,
+        result_home: home,
+        address_source: |vals|::CoreResidentAddressSource {
+            kind: |vals|::CORE_RESIDENT_ADDR_PINNED_FIELD,
+            source_place_id: 77u64,
+            addr_offset: 0u32,
+            field_byte_offset: 16u32,
+            ..
+        },
+        has_scalar_codec: false,
+        scalar_codec: 0u64
+    };
+    require_true(|toops|::is_valid_core_resident_project(@proj_ok));
+    let proj_bad: |toops|::CoreResidentProjectDesc = |toops|::CoreResidentProjectDesc {
+        psi_operation: 14u64,
+        result_home: home,
+        address_source: |vals|::CoreResidentAddressSource { kind: 99u8, source_place_id: 77u64, .. },
+        has_scalar_codec: false,
+        scalar_codec: 0u64
+    };
+    require_true(!|toops|::is_valid_core_resident_project(@proj_bad));
 }
 
 public machine test_wired_body_plan_and_legalized_operations_entrypoints()
@@ -566,38 +659,8 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
         scalar_descriptor: false
     };
     let zero_dig: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let entry: |entry_contract|::AdmittedEntry = |entry_contract|::AdmittedEntry::Published {
         entry: |entry_contract|::PublishedEntry {
