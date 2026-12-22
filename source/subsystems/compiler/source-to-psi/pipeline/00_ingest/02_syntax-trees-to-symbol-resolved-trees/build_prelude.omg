@@ -192,6 +192,8 @@ machine seed_prelude_data_types(
     seed_target(resolved, 14u64, catalog.member_wasm64_wasi, catalog.type_wasm64_wasi);
     seed_target(resolved, 15u64, catalog.member_wasm64_freestanding, catalog.type_wasm64_freestanding);
     seed_target(resolved, 16u64, catalog.member_linux_riscv64, catalog.type_linux_riscv64);
+    seed_target(resolved, 17u64, catalog.member_ios_arm64, catalog.type_ios_arm64);
+    seed_target(resolved, 18u64, catalog.member_ios_arm64_simulator, catalog.type_ios_arm64_simulator);
 
     let cpu_policies: u32 = seed_prelude_data(resolved, catalog.type_cpu_feature_policies, 0u32);
     _ = seed_field(resolved, cpu_policies, catalog.member_linux_arm64);

@@ -325,7 +325,7 @@ public data BuildPayloadSymbols [copy] {
     bundled_name: u32;
 }
 
-public const BUILD_TARGET_COUNT: u64 = 17u64;
+public const BUILD_TARGET_COUNT: u64 = 19u64;
 public data BuildTargetBinding [copy] {
     constant_symbol: u32;
     variant_symbol: u32;
@@ -2544,6 +2544,8 @@ public data BuildNames [copy] {
     type_git: u32;
     type_interpreted_build: u32;
     type_interpreter: u32;
+    type_ios_arm64: u32;
+    type_ios_arm64_simulator: u32;
     type_issued: u32;
     type_linux_arm64: u32;
     type_linux_riscv64: u32;
@@ -2655,6 +2657,8 @@ public data BuildNames [copy] {
     member_input_binding: u32;
     member_inputs: u32;
     member_interpreter: u32;
+    member_ios_arm64: u32;
+    member_ios_arm64_simulator: u32;
     member_linux_arm64: u32;
     member_linux_riscv64: u32;
     member_linux_x86_64: u32;
@@ -2770,6 +2774,8 @@ public machine intern_build_names(
     names.type_git = intern_name(pool, "Git");
     names.type_interpreted_build = intern_name(pool, "InterpretedBuild");
     names.type_interpreter = intern_name(pool, "Interpreter");
+    names.type_ios_arm64 = intern_name(pool, "IosArm64");
+    names.type_ios_arm64_simulator = intern_name(pool, "IosArm64Simulator");
     names.type_issued = intern_name(pool, "Issued");
     names.type_linux_arm64 = intern_name(pool, "LinuxArm64");
     names.type_linux_riscv64 = intern_name(pool, "LinuxRiscv64");
@@ -2881,6 +2887,8 @@ public machine intern_build_names(
     names.member_input_binding = intern_name(pool, "input_binding");
     names.member_inputs = intern_name(pool, "inputs");
     names.member_interpreter = intern_name(pool, "interpreter");
+    names.member_ios_arm64 = intern_name(pool, "ios_arm64");
+    names.member_ios_arm64_simulator = intern_name(pool, "ios_arm64_simulator");
     names.member_linux_arm64 = intern_name(pool, "linux_arm64");
     names.member_linux_riscv64 = intern_name(pool, "linux_riscv64");
     names.member_linux_x86_64 = intern_name(pool, "linux_x86_64");
