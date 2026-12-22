@@ -61,7 +61,7 @@ pub use bounded_denotation::{
     verify_bounded_theorem,
 };
 pub use classicality::ProofRuleFoundation;
-pub use closed_predicates::{closed_guard, closed_guard_with};
+pub use closed_predicates::{PredicateBudget, closed_guard, closed_guard_with};
 pub use float_meaning::{
     FloatMeaningNormalizationError, check_float_meaning_normalization,
     float_comparison_representatives,
