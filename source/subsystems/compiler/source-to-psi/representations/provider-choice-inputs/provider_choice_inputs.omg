@@ -8,8 +8,6 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 use {source_admission}/custody.omg as cu;
 use {source_declarations}/selections/declaration_selection.omg as ds;
 
-const MAX_POOL_LEN: u64 = 1048576u64;
-
 // --- ProviderApplicationId --------------------------------------------------
 
 public data ProviderApplicationId [copy] {
@@ -161,15 +159,6 @@ public data ProviderSelection [copy] {
     origin: |ds|::BuildSelectionOrigin;
 }
 
-public data TargetProviderDefaults [copy] {
-    has_target: bool8;
-    target: |cu|::TextSpan;
-    machine_start: u64;
-    machine_len: u64;
-    selection_start: u64;
-    selection_len: u64;
-}
-
 // --- Byte comparison helpers ------------------------------------------------
 
 // Returns 0u8 if a == b, 1u8 if a < b, 2u8 if a > b.
@@ -207,29 +196,12 @@ machine span_cmp_in_pool(
     a: |cu|::TextSpan,
     b: |cu|::TextSpan
 ) -> u8
-    requires a.start <= MAX_POOL_LEN
-        && a.len <= MAX_POOL_LEN
-        && a.start + a.len <= pool.length
-        && b.start <= MAX_POOL_LEN
-        && b.len <= MAX_POOL_LEN
-        && b.start + b.len <= pool.length
+    requires a.start <= pool.length && a.len <= pool.length - a.start
+    requires b.start <= pool.length && b.len <= pool.length - b.start
     reaches none {
     let a_end: u64 = a.start + a.len;
     let b_end: u64 = b.start + b.len;
     bytes_cmp(@pool[a.start..a_end], @pool[b.start..b_end])
-}
-
-machine span_eq_in_pool(
-    pool: @[u8],
-    a: |cu|::TextSpan,
-    b: |cu|::TextSpan
-) -> bool8
-    reaches none {
-    match a.len == b.len && a.start <= MAX_POOL_LEN && a.len <= MAX_POOL_LEN && a.start + a.len <= pool.length && b.start <= MAX_POOL_LEN && b.len <= MAX_POOL_LEN
-            && b.start + b.len <= pool.length {
-        true -> span_cmp_in_pool(pool, a, b) == 0u8,
-        _ -> false
-    }
 }
 
 // --- ProviderOperatorFamilySelection::new -----------------------------------
@@ -264,7 +236,7 @@ public machine build_provider_operator_family_coordinates(
         transition idx < coords.length {
             true -> {
                 let s: |cu|::TextSpan = coords[idx].requirement_identity;
-                match s.start <= MAX_POOL_LEN && s.len <= MAX_POOL_LEN && s.start + s.len <= pool.length {
+                match s.start <= pool.length && s.len <= pool.length - s.start {
                     true -> validate_spans(coords, pool, idx + 1u64),
                     _ -> false
                 }
@@ -281,8 +253,7 @@ public machine build_provider_operator_family_coordinates(
         reaches none {
         let ls: |cu|::TextSpan = left.requirement_identity;
         let rs: |cu|::TextSpan = right.requirement_identity;
-        match ls.start <= MAX_POOL_LEN && ls.len <= MAX_POOL_LEN && ls.start + ls.len <= pool.length && rs.start <= MAX_POOL_LEN && rs.len <= MAX_POOL_LEN
-                && rs.start + rs.len <= pool.length {
+        match ls.start <= pool.length && ls.len <= pool.length - ls.start && rs.start <= pool.length && rs.len <= pool.length - rs.start {
             true -> span_cmp_in_pool(pool, ls, rs) == 1u8,
             _ -> false
         }
@@ -393,7 +364,7 @@ public machine build_provider_operator_family_coordinates(
             true -> {
                 let prev: |cu|::TextSpan = coords[i - 1u64].requirement_identity;
                 let curr: |cu|::TextSpan = coords[i].requirement_identity;
-                match span_eq_in_pool(pool, prev, curr) {
+                match |cu|::text_span_eq(prev, pool, curr, pool) {
                     true -> OP_FAM_ERR_AMBIGUOUS_COORDINATE,
                     _ -> check_unique(coords, pool, i + 1u64)
                 }
@@ -445,24 +416,6 @@ public machine subject_authored_path(
     }
 }
 
-machine opt_span_eq(
-    pool: @[u8],
-    has_a: bool8,
-    a: |cu|::TextSpan,
-    has_b: bool8,
-    b: |cu|::TextSpan
-) -> bool8
-    reaches none {
-    match has_a == has_b {
-        false -> false,
-        true ->
-            match has_a {
-                false -> true,
-                true -> span_eq_in_pool(pool, a, b)
-            }
-    }
-}
-
 machine opt_package_eq(
     has_a: bool8,
     a: |sp|::PackageKeyIdentity,
@@ -480,40 +433,53 @@ machine opt_package_eq(
     }
 }
 
+// Canonical text identifies a closed application across arenas. When only
+// local handles are available both the index and generation must agree.
+public machine identity_valid(
+    identity: ProviderSelectionIdentity,
+    text: @[u8]
+) -> bool8
+    reaches none {
+    let span: |cu|::TextSpan = identity.application_identity;
+    transition {
+        !|sym|::symbol_handle_is_valid(identity.symbol) -> false,
+        identity.has_application_identity -> identity.applied && span.len > 0 && span.start <= text.length && span.len <= text.length - span.start,
+        _ -> identity.applied == provider_application_id_is_valid(identity.application)
+    }
+}
+
+public machine same_declaration(
+    left: ProviderSelectionIdentity,
+    right: ProviderSelectionIdentity,
+    text: @[u8]
+) -> bool8
+    reaches none {
+    transition {
+        left.symbol.raw != right.symbol.raw || left.applied != right.applied || left.has_application_identity != right.has_application_identity -> false,
+        !identity_valid(left, text) || !identity_valid(right, text) -> false,
+        !left.applied -> true,
+        left.has_application_identity -> |cu|::text_span_eq(left.application_identity, text, right.application_identity, text),
+        _ -> provider_application_id_eq(left.application, right.application)
+    }
+}
+
 public machine subject_same_declaration_as(
     left: ProviderSelectionSubject,
     right: ProviderSelectionSubject,
     text_pool: @[u8]
 ) -> bool8
     reaches none {
-    match left.kind == right.kind {
-        false -> false,
-        true ->
-            match left.kind {
-                0u8 ->
-                    left.identity.symbol.raw == right.identity.symbol.raw && opt_span_eq(
-                        text_pool,
-                        left.identity.has_application_identity,
-                        left.identity.application_identity,
-                        right.identity.has_application_identity,
-                        right.identity.application_identity
-                    ),
-                1u8 ->
-                    left.identity.symbol.raw == right.identity.symbol.raw && opt_span_eq(
-                        text_pool,
-                        left.identity.has_application_identity,
-                        left.identity.application_identity,
-                        right.identity.has_application_identity,
-                        right.identity.application_identity
-                    ),
-                2u8 ->
-                    opt_package_eq(left.family.has_package, left.family.package, right.family.has_package, right.family.package) && span_eq_in_pool(
-                        text_pool,
-                        left.family.canonical_path,
-                        right.family.canonical_path
-                    ),
-                _ -> false
-            }
+    transition {
+        left.kind != right.kind -> false,
+        left.kind == SUBJ_BOUNDARY_TRAIT || left.kind == SUBJ_BOUNDARY_REQUIREMENT -> same_declaration(left.identity, right.identity, text_pool),
+        left.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY ->
+            opt_package_eq(left.family.has_package, left.family.package, right.family.has_package, right.family.package) && |cu|::text_span_eq(
+                left.family.canonical_path,
+                text_pool,
+                right.family.canonical_path,
+                text_pool
+            ),
+        _ -> false
     }
 }
 
