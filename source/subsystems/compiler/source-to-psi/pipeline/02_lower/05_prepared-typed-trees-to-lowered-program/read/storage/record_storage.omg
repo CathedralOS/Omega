@@ -489,7 +489,7 @@ public machine close_records(
             index >= program.field_count || index >= program.fields.length || program.fields[index].erased -> false,
             _ -> {
                 let field: u32 = program.fields[index].type_id;
-                let ready: bool8 = available(pool, program, field, pool.count);
+                let ready: bool8 = zero_available(pool, program, field, pool.count);
                 transition ready {
                     false -> false,
                     true -> established(pool, program, index + 1, left - 1)
@@ -497,31 +497,72 @@ public machine close_records(
             }
         }
     }
+}
 
-    machine available(
+// A case may be constructed even when it is not the sum's default
+// case. Only the omitted field needs a default, in this exact payload.
+public machine can_default_payload(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    variant: u32,
+    symbol: u32,
+    ty: u32
+) -> bool8 {
+    let id: u64 = variant as u64;
+    transition {
+        id == 0 || id > typed.variant_owner.length || symbol == 0 || ty == 0 -> false,
+        _ ->
+            match |ir|::payload_for(program, typed.variant_owner[id - 1], variant) {
+                |ir|::SourceRecord::Fields { first, count } -> find(@typed.pool, program, symbol, ty, first as u64, count as u64),
+                _ -> false
+            }
+    }
+
+    machine find(
         pool: @|types|::TypePool,
         program: @|ir|::LoweredProgram,
-        value: u32,
-        depth: u32
+        symbol: u32,
+        ty: u32,
+        index: u64,
+        left: u64
     ) -> bool8
-        terminates by depth {
-        let kind: u8 = |types|::type_kind(pool, value);
+        terminates by left {
         transition {
-            kind == |types|::TY_KIND_ARRAY && depth > 0 -> {
-                transition |types|::array_length(pool, value) {
-                    |types|::FixedArrayLength::Literal { value as length } -> {
-                        transition length == 0 {
-                            true -> true,
-                            false -> available(pool, program, |types|::type_data_a(pool, value), depth - 1)
-                        }
-                    },
-                    _ -> false
+            left == 0 || index >= program.field_count || index >= program.fields.length -> false,
+            _ -> {
+                let row: |ir|::SourceField = program.fields[index];
+                transition row.symbol == symbol {
+                    true -> !row.erased && row.type_id == ty && row.permits_payload_default && zero_available(pool, program, ty, pool.count),
+                    false -> find(pool, program, symbol, ty, index + 1, left - 1)
                 }
-            },
-            kind == |types|::TY_KIND_DATA -> |ir|::can_zero_record(program, |types|::type_data_a(pool, value)),
-            kind == |types|::TY_KIND_GENERIC_INSTANCE -> |ir|::can_zero_application(program, |types|::type_data_a(pool, value), value),
-            _ -> kind == |types|::TY_KIND_POLICY_INTEGER || plain_scalar(pool, value)
+            }
         }
+    }
+}
+
+machine zero_available(
+    pool: @|types|::TypePool,
+    program: @|ir|::LoweredProgram,
+    value: u32,
+    depth: u32
+) -> bool8
+    terminates by depth {
+    let kind: u8 = |types|::type_kind(pool, value);
+    transition {
+        kind == |types|::TY_KIND_ARRAY && depth > 0 -> {
+            transition |types|::array_length(pool, value) {
+                |types|::FixedArrayLength::Literal { value as length } -> {
+                    transition length == 0 {
+                        true -> true,
+                        false -> zero_available(pool, program, |types|::type_data_a(pool, value), depth - 1)
+                    }
+                },
+                _ -> false
+            }
+        },
+        kind == |types|::TY_KIND_DATA -> |ir|::can_zero_record(program, |types|::type_data_a(pool, value)),
+        kind == |types|::TY_KIND_GENERIC_INSTANCE -> |ir|::can_zero_application(program, |types|::type_data_a(pool, value), value),
+        _ -> kind == |types|::TY_KIND_POLICY_INTEGER || plain_scalar(pool, value)
     }
 }
 
@@ -1019,10 +1060,19 @@ machine fields(
             transition {
                 index == 0 || index > typed.sym_types.length || (|prep|::get_sym_field_offset(prepared, symbol) as u64) != offset -> false,
                 _ -> {
-                    let row: |ir|::SourceField = field_at(tables, payload, at, symbol, typed.sym_types[index - 1]);
+                    mutable row: |ir|::SourceField = field_at(tables, payload, at, symbol, typed.sym_types[index - 1]);
                     transition row.symbol != 0 {
                         false -> false,
                         true -> {
+                            match payload && at < tables.payload_fields.length {
+                                true -> {
+                                    let source: |decl|::DataField = tables.payload_fields[at];
+                                    let ref: u64 = source.type_reference.arena_index as u64;
+                                    row.permits_payload_default = ref > 0 && ref <= typed.type_ref_types.length && typed.type_ref_types[ref - 1] == row.type_id
+                                        && direct_field(false, tables, resolved, typed, source, FieldUse::Default);
+                                },
+                                false -> {}
+                            };
                             output[offset] = row;
                             fields(tables, resolved, typed, prepared, owner, payload, base, offset + 1, output)
                         }
@@ -1062,6 +1112,7 @@ machine field(
         symbol: symbol,
         type_id: type_id,
         erased: value.is_erased,
+        permits_payload_default: false,
         explicit_identity: value.identity.some,
         identity: value.identity.value
     }

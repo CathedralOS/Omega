@@ -3,6 +3,7 @@
 // - `decode_machine_contract` (35-field `MachineContract`) and
 //   `decode_declaration_contracts` (`module_wire.rs:233`).
 
+use verification/proof_system.omg;
 use codecs/sections/calling/callable_and_contract_catalog.omg as catalog;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -859,11 +860,11 @@ public machine test_callable_catalog_contracts_and_descriptors()
     check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false)); // origin.requirement: None
     check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // refinement_obligations: [901]
     check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 901u64));
-    // refinement_evidence: 1 ProofEvidence (id=950, marker=11, 2-row ProofNode: Primitive(Truth) -> IntegerOrderWeakening(row 0))
+    // refinement_evidence: 1 ProofEvidence (id=950, current marker, 2-row ProofNode: Primitive(Truth) -> IntegerOrderWeakening(row 0))
     check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
     check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 950u64));
     let marker_offset: u64 = writer.offset;
-    check_write(|wire|::write_u16(@mutable writer, @mutable buffers.bytes[..], |catalog|::PROOF_SYSTEM_MARKER_CURRENT));
+    check_write(|wire|::write_u16(@mutable writer, @mutable buffers.bytes[..], |proof_system|::CURRENT));
     check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 2u32)); // 2 proof rows
     // Row 0: rule 2 (Primitive), judgment 0 (Truth), conclusion Truth
     check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 2u8));
@@ -909,7 +910,7 @@ public machine test_callable_catalog_contracts_and_descriptors()
             require_true(!buffers.descriptors[0].has_origin_requirement);
             require_true(buffers.descriptors[0].refinement_obligation_count == 1u64 && buffers.descriptors[0].refinement_evidence_count == 1u64);
 
-            // Negative: corrupt proof_system_marker from 11 to 10 -> CODEC_ERR_MALFORMED_STRUCTURAL.
+            // Negative: corrupt the proof marker -> CODEC_ERR_MALFORMED_STRUCTURAL.
             buffers.bytes[marker_offset] = 10u8;
             let bad_marker: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
                 @buffers.bytes[0..payload_end],
@@ -1260,4 +1261,14 @@ public machine test_negative_refusals_and_canonical_order()
     verify_negative_declaration_contract_ids(buffers);
     verify_negative_envelope_cases(buffers);
     verify_forged_upgraded_parameter(buffers);
+}
+
+public machine test_proof_system_admits_only_the_current_marker()
+    satisfies CallableAndContractCatalogTests::run
+    crashes? Trap {
+    require_true(|proof_system|::CURRENT == 12u16);
+    require_true(|proof_system|::accepts(|proof_system|::CURRENT));
+    require_true(!|proof_system|::accepts(0u16));
+    require_true(!|proof_system|::accepts(11u16));
+    require_true(!|proof_system|::accepts(13u16));
 }

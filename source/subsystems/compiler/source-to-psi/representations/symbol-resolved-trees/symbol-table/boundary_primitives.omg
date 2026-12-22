@@ -15,6 +15,21 @@ public const SEALED_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
 public const SEALED_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
 public const SEALED_RESIDENT_RETIRE_PLAIN: u8 = 13u8;
 
+public const PRIMITIVE_KIND_NONE: u8 = 0u8;
+public const PRIMITIVE_KIND_CORE_RESIDENT: u8 = 1u8;
+public const PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 2u8;
+public const PRIMITIVE_KIND_CORE_EACH: u8 = 3u8;
+
+public const INTRINSIC_DECL_NONE: u8 = 0u8;
+public const INTRINSIC_DECL_RESIDENT: u8 = 1u8;
+public const INTRINSIC_DECL_EACH_QUANTITY: u8 = 2u8;
+public const INTRINSIC_DECL_EACH: u8 = 3u8;
+public const INTRINSIC_DECL_EACH_AT: u8 = 4u8;
+public const INTRINSIC_DECL_SPARSE_EACH: u8 = 5u8;
+public const INTRINSIC_DECL_SPARSE_EACH_AT: u8 = 6u8;
+
+const SEALED_PRIMITIVE_CAPACITY: u64 = 80u64;
+
 public data RunBindings [copy] {
     resident_borrow_slice: u32;
     resident_borrow_slice_in: u32;
@@ -24,11 +39,185 @@ public data RunBindings [copy] {
     resident_retire_plain: u32;
 }
 
+public data SealedPrimitiveEntry [copy] {
+    symbol: u32;
+    kind: u8;
+    op: u8;
+}
+
+public data SealedPrimitiveMatch [copy] {
+    found: bool8;
+    kind: u8;
+    op: u8;
+}
+
+public data SealedPrimitiveTable [copy] {
+    entries: [SealedPrimitiveEntry; 80];
+    count: u64;
+}
+
+public data CoreIntrinsicDecls [copy] {
+    resident: u32;
+    each_quantity: u32;
+    each: u32;
+    each_at: u32;
+    sparse_each: u32;
+    sparse_each_at: u32;
+}
+
 public data Bindings [copy] {
     process_exit: Binding;
     read_byte: Binding;
     write_byte: Binding;
     run: RunBindings;
+    sealed_primitives: SealedPrimitiveTable;
+    intrinsic_decls: CoreIntrinsicDecls;
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length != right.length {
+        true -> false,
+        false -> compare(left, right, 0u64)
+    }
+
+    machine compare(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires left.length == right.length, byte_index <= left.length
+        terminates by left.length - byte_index {
+        transition {
+            byte_index >= left.length -> true,
+            left[byte_index] != right[byte_index] -> false,
+            _ -> compare(left, right, byte_index + 1u64)
+        }
+    }
+}
+
+machine record_sealed_primitive(
+    table: @mutable SealedPrimitiveTable,
+    symbol: u32,
+    kind: u8,
+    op: u8
+) {
+    transition symbol == 0u32 {
+        true -> {},
+        false -> {
+            let raw_count: u64 = table.count;
+            let limit: u64 = match raw_count <= SEALED_PRIMITIVE_CAPACITY {
+                true -> raw_count,
+                false -> SEALED_PRIMITIVE_CAPACITY
+            };
+            upsert(table, symbol, kind, op, 0u64, limit);
+        }
+    }
+
+    machine upsert(
+        table: @mutable SealedPrimitiveTable,
+        symbol: u32,
+        kind: u8,
+        op: u8,
+        entry_index: u64,
+        limit: u64
+    )
+        requires entry_index <= limit && limit <= SEALED_PRIMITIVE_CAPACITY
+        terminates by limit - entry_index {
+        transition entry_index < limit {
+            false -> {
+                match limit < SEALED_PRIMITIVE_CAPACITY {
+                    true -> {
+                        table.entries[limit] = SealedPrimitiveEntry { symbol: symbol, kind: kind, op: op };
+                        table.count = limit + 1u64;
+                    },
+                    false -> {}
+                };
+            },
+            true -> {
+                transition table.entries[entry_index].symbol == symbol {
+                    true -> {
+                        table.entries[entry_index] = SealedPrimitiveEntry { symbol: symbol, kind: kind, op: op };
+                    },
+                    false -> upsert(table, symbol, kind, op, entry_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine record_legacy_resident_run_binding(
+    bindings: @mutable Bindings,
+    name: @[u8],
+    op: u8,
+    symbol: u32
+) {
+    match op == |sealed|::CORE_RESIDENT_BORROW_SLICE {
+        true ->
+            match name.length == 12u64 {
+                true -> {
+                    bindings.run.resident_borrow_slice = symbol;
+                },
+                false -> {
+                    bindings.run.resident_borrow_slice_in = symbol;
+                }
+            },
+        false -> {}
+    };
+    match op == |sealed|::CORE_RESIDENT_BORROW_SLICE_MUT {
+        true ->
+            match name.length == 16u64 {
+                true -> {
+                    bindings.run.resident_borrow_slice_mut = symbol;
+                },
+                false -> {
+                    bindings.run.resident_borrow_slice_mut_in = symbol;
+                }
+            },
+        false -> {}
+    };
+    match op == |sealed|::CORE_RESIDENT_ADOPT_ZEROED {
+        true -> {
+            bindings.run.resident_adopt_zeroed = symbol;
+        },
+        false -> {}
+    };
+    match op == |sealed|::CORE_RESIDENT_RETIRE_PLAIN {
+        true -> {
+            bindings.run.resident_retire_plain = symbol;
+        },
+        false -> {}
+    };
+}
+
+// Declaration names and operations share the authenticated file. Only
+// operations classified for this family belong in the sealed index.
+machine index_operation(
+    bindings: @mutable Bindings,
+    file: u8,
+    name: @[u8],
+    symbol: u32
+) {
+    let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
+    let kind: u8 = match {
+        !op.found || op.intrinsic.tag != |sealed|::SI_COMPILER_PRIMITIVE -> PRIMITIVE_KIND_NONE,
+        file == |files|::BF_CORE_EACH && op.intrinsic.sub == |sealed|::CP_CORE_EACH -> PRIMITIVE_KIND_CORE_EACH,
+        file == |files|::BF_CORE_RESIDENT && op.intrinsic.sub == |sealed|::CP_CORE_RESIDENT -> PRIMITIVE_KIND_CORE_RESIDENT,
+        file == |files|::BF_CORE_RESIDENT && op.intrinsic.sub == |sealed|::CP_CORE_RESIDENT_PINNED_FIELD_MUT -> PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
+        _ -> PRIMITIVE_KIND_NONE
+    };
+    match kind != PRIMITIVE_KIND_NONE {
+        true -> {
+            record_sealed_primitive(@mutable bindings.sealed_primitives, symbol, kind, op.intrinsic.aux);
+            match kind == PRIMITIVE_KIND_CORE_RESIDENT {
+                true -> record_legacy_resident_run_binding(bindings, name, op.intrinsic.aux, symbol),
+                false -> {}
+            }
+        },
+        false -> {}
+    }
 }
 
 // Called only for an authenticated bundled page. The service declaration
@@ -43,6 +232,9 @@ public machine index(
     match {
         file == |files|::BF_CORE_RESIDENT -> {
             index_resident(bindings, file, name, symbol);
+        },
+        file == |files|::BF_CORE_EACH -> {
+            index_each(bindings, file, name, symbol);
         },
         file == |files|::BF_CORE_PROCESS_EXIT_NATIVE || file == |files|::BF_CORE_ALPHA_PRIMITIVES -> {
             let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
@@ -81,52 +273,96 @@ public machine index_resident(
     name: @[u8],
     symbol: u32
 ) {
-    transition file == |files|::BF_CORE_RESIDENT && symbol != 0u32 {
-        false -> {},
-        true -> {
-            let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
-            match op.found && op.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && op.intrinsic.sub == |sealed|::CP_CORE_RESIDENT {
-                false -> {},
-                true -> {
-                    match op.intrinsic.aux == |sealed|::CORE_RESIDENT_BORROW_SLICE {
-                        true ->
-                            match name.length == 12u64 {
-                                true -> {
-                                    bindings.run.resident_borrow_slice = symbol;
-                                },
-                                false -> {
-                                    bindings.run.resident_borrow_slice_in = symbol;
-                                }
-                            },
-                        false -> {}
-                    };
-                    match op.intrinsic.aux == |sealed|::CORE_RESIDENT_BORROW_SLICE_MUT {
-                        true ->
-                            match name.length == 16u64 {
-                                true -> {
-                                    bindings.run.resident_borrow_slice_mut = symbol;
-                                },
-                                false -> {
-                                    bindings.run.resident_borrow_slice_mut_in = symbol;
-                                }
-                            },
-                        false -> {}
-                    };
-                    match op.intrinsic.aux == |sealed|::CORE_RESIDENT_ADOPT_ZEROED {
-                        true -> {
-                            bindings.run.resident_adopt_zeroed = symbol;
+    transition {
+        file != |files|::BF_CORE_RESIDENT || symbol == 0 -> {},
+        bytes_eq(name, "Resident") -> {
+            bindings.intrinsic_decls.resident = symbol;
+        },
+        _ -> index_operation(bindings, file, name, symbol)
+    }
+}
+
+public machine index_each(
+    bindings: @mutable Bindings,
+    file: u8,
+    name: @[u8],
+    symbol: u32
+) {
+    transition {
+        file != |files|::BF_CORE_EACH || symbol == 0 -> {},
+        bytes_eq(name, "EachQuantity") -> {
+            bindings.intrinsic_decls.each_quantity = symbol;
+        },
+        bytes_eq(name, "Each") -> {
+            bindings.intrinsic_decls.each = symbol;
+        },
+        bytes_eq(name, "EachAt") -> {
+            bindings.intrinsic_decls.each_at = symbol;
+        },
+        bytes_eq(name, "SparseEach") -> {
+            bindings.intrinsic_decls.sparse_each = symbol;
+        },
+        bytes_eq(name, "SparseEachAt") -> {
+            bindings.intrinsic_decls.sparse_each_at = symbol;
+        },
+        _ -> index_operation(bindings, file, name, symbol)
+    }
+}
+
+public machine lookup_sealed_primitive(
+    bindings: @Bindings,
+    symbol: u32
+) -> SealedPrimitiveMatch {
+    transition symbol == 0u32 {
+        true -> SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
+        false -> {
+            let raw_count: u64 = bindings.sealed_primitives.count;
+            let limit: u64 = match raw_count <= SEALED_PRIMITIVE_CAPACITY {
+                true -> raw_count,
+                false -> SEALED_PRIMITIVE_CAPACITY
+            };
+            scan(bindings, symbol, 0u64, limit)
+        }
+    }
+
+    machine scan(
+        bindings: @Bindings,
+        symbol: u32,
+        entry_index: u64,
+        limit: u64
+    ) -> SealedPrimitiveMatch
+        requires entry_index <= limit && limit <= SEALED_PRIMITIVE_CAPACITY
+        terminates by limit - entry_index {
+        transition entry_index < limit {
+            false -> SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
+            true -> {
+                transition bindings.sealed_primitives.entries[entry_index].symbol == symbol {
+                    true ->
+                        SealedPrimitiveMatch {
+                            found: true,
+                            kind: bindings.sealed_primitives.entries[entry_index].kind,
+                            op: bindings.sealed_primitives.entries[entry_index].op
                         },
-                        false -> {}
-                    };
-                    match op.intrinsic.aux == |sealed|::CORE_RESIDENT_RETIRE_PLAIN {
-                        true -> {
-                            bindings.run.resident_retire_plain = symbol;
-                        },
-                        false -> {}
-                    };
+                    false -> scan(bindings, symbol, entry_index + 1u64, limit)
                 }
             }
         }
+    }
+}
+
+public machine lookup_intrinsic_decl(
+    bindings: @Bindings,
+    symbol: u32
+) -> u8 {
+    transition {
+        symbol == 0u32 -> INTRINSIC_DECL_NONE,
+        symbol == bindings.intrinsic_decls.resident -> INTRINSIC_DECL_RESIDENT,
+        symbol == bindings.intrinsic_decls.each_quantity -> INTRINSIC_DECL_EACH_QUANTITY,
+        symbol == bindings.intrinsic_decls.each -> INTRINSIC_DECL_EACH,
+        symbol == bindings.intrinsic_decls.each_at -> INTRINSIC_DECL_EACH_AT,
+        symbol == bindings.intrinsic_decls.sparse_each -> INTRINSIC_DECL_SPARSE_EACH,
+        symbol == bindings.intrinsic_decls.sparse_each_at -> INTRINSIC_DECL_SPARSE_EACH_AT,
+        _ -> INTRINSIC_DECL_NONE
     }
 }
 

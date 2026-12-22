@@ -249,6 +249,15 @@ machine transfer_value(
     transition {
         kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {},
         owner == 0 || record >= |lpir|::MAX_RECORD_SYMBOLS || !program.affine_records[record] -> {},
+        field && root == 0 -> {
+            transition {
+                position == 0 || (source.imm_u64 != 0 && verdict.payload_case[slot] == 0) || verdict.moved_into_argument[slot] != 0 ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
+                _ -> {
+                    verdict.moved_into_argument[slot] = position;
+                }
+            }
+        },
         op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_PARAM || field -> {
             transition {
                 root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS ->

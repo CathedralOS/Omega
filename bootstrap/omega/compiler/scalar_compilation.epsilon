@@ -11349,8 +11349,49 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         transition row.operator {
             OmegaBinaryOperatorKind::LessEqual -> left(offset, size, expression, row)
             OmegaBinaryOperatorKind::And -> interval(offset, size, expression)
+            OmegaBinaryOperatorKind::NotEqual -> nonzero(offset, size, row)
             _ -> unsupported()
         }
+    }
+    // A nonzero requirement rules out the implicit zero value. A supplier
+    // can still lend the record. Validate its operands in the declaring
+    // file without granting construction or a proof to a borrower.
+    machine nonzero(offset: i32, size: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) {
+            0 -> comparison(offset, size, row)
+            _ -> unsupported()
+        }
+    }
+    machine comparison(offset: i32, size: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[row.left].kind {
+            OmegaExpressionKind::Integer -> nonzero_field(offset, size, row.right, row.left)
+            _ -> nonzero_field(offset, size, row.left, row.right)
+        }
+    }
+    machine nonzero_field(offset: i32, size: i32, path: i32, value: i32) {
+        let slot: i32 = self.extent_self_field(source, index, path);
+        transition (slot >= 0) && (slot < 65536) {
+            true -> nonzero_limit(offset, size, self.field_types[slot], self.parser.expressions[value])
+            _ -> unsupported()
+        }
+    }
+    machine nonzero_limit(offset: i32, size: i32, kind: i32, value: OmegaExpressionSyntax) {
+        transition value.kind {
+            OmegaExpressionKind::Integer -> zero(offset, size, kind, value)
+            _ -> unsupported()
+        }
+    }
+    machine zero(offset: i32, size: i32, kind: i32, value: OmegaExpressionSyntax) {
+        self.scan_integer(source, value, kind);
+        transition ((self.literal_status == 1) || (self.literal_status == 6)) &&
+            (self.literal_value == 0) && (self.literal_high == 0) && (self.literal_w2 == 0) && (self.literal_w3 == 0) {
+            true -> require_loan(offset, size)
+            _ -> unsupported()
+        }
+    }
+    machine require_loan(offset: i32, size: i32) {
+        self.data_layouts[index] = OmegaDataLayoutStatus::VisitingBorrowOnly;
+        transition true { true -> plain_requirements(offset + 1, size) }
     }
     machine interval(offset: i32, size: i32, expression: i32) {
         transition self.check_field_interval(source, index, -1, self.parser.expressions[expression]) {
@@ -11471,15 +11512,15 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine sized(size: i32) {
         self.data_sizes[index] = size;
         self.layout_depth = self.layout_depth - 1;
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::VisitingBorrowOnly -> borrow_only()
+            _ -> by_multiplicity()
+        }
+    }
+    machine by_multiplicity() {
         transition self.parser.data_items[index].multiplicity {
             OmegaDataMultiplicity::Linear -> borrow_only()
             OmegaDataMultiplicity::Unrestricted -> known(1)
-            _ -> affine_done()
-        }
-    }
-    machine affine_done() {
-        transition self.data_layouts[index] {
-            OmegaDataLayoutStatus::VisitingBorrowOnly -> borrow_only()
             _ -> known(0)
         }
     }

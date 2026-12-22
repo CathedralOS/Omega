@@ -845,6 +845,8 @@ machine proves_ensures_field_bounds(
                 let proved: bool8 = match {
                     bound.owner != owner -> true,
                     bound.value_param != 0 && bound.upper -> |result_field_limit|::proves(program, workspace, verdict, bound, blk.term_val_a),
+                    bound.value_param != 0 && bound.lower && !bound.upper ->
+                        |result_field_limit|::proves_lower(program, workspace, bound, block_idx, blk.term_val_a),
                     _ -> proves_one(program, owner, block_idx, blk, bound, verdict)
                 };
                 transition proved {

@@ -779,3 +779,52 @@ public machine should_record_destructured_field_type_ref(
 ) -> bool8 {
     !has_variant_name && is_bind_action && field_type_ref_valid
 }
+
+// Mirrors `73c6b3214d` Stage 03 `statements.rs::check_binding_domains`:
+// peel reference wrappers (`@Resident<...>`) before inspecting `GenericInstance`
+// domain arguments on local bindings.
+public machine peel_reference_type_node(
+    node_kinds: @[u8],
+    inner_indices: @[u32],
+    start_node: u32,
+    reference_kind: u8
+) -> u32 {
+    peel_loop(node_kinds, inner_indices, start_node, reference_kind, 16u8)
+
+    machine peel_loop(
+        node_kinds: @[u8],
+        inner_indices: @[u32],
+        current: u32,
+        reference_kind: u8,
+        remaining: u8
+    ) -> u32
+        terminates by remaining {
+        let idx: u64 = current as u64;
+        transition remaining == 0u8 || idx >= node_kinds.length || idx >= inner_indices.length {
+            true -> current,
+            false -> {
+                transition node_kinds[idx] == reference_kind {
+                    true -> peel_loop(node_kinds, inner_indices, inner_indices[idx], reference_kind, remaining - 1u8),
+                    false -> current
+                }
+            }
+        }
+    }
+}
+
+public machine should_check_generic_instance_binding_domains(
+    peeled_carrier_kind: u8,
+    generic_instance_kind: u8,
+    has_named_source_type_ref: bool8
+) -> bool8 {
+    peeled_carrier_kind == generic_instance_kind && has_named_source_type_ref
+}
+
+public machine generic_binding_argument_domains_match(
+    expected_is_open_param: bool8,
+    actual_is_open_param: bool8,
+    expected_domain: u32,
+    actual_domain: u32
+) -> bool8 {
+    expected_is_open_param || actual_is_open_param || expected_domain == actual_domain
+}

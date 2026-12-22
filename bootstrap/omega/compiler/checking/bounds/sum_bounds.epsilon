@@ -2370,6 +2370,65 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
             OmegaEntryBoundKind::SumCeiling -> pair(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound)
             OmegaEntryBoundKind::VariableSum{limit, relation} ->
                 var_sum(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound, limit, relation)
+            OmegaEntryBoundKind::FieldVariableSum{relation} ->
+                field_var_sum(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound, relation)
+            _ -> next(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index + 1)
+        }
+    }
+    machine field_var_sum(a: i32, a_off: i32, a_fld: i32, a_before: i32, b: i32, b_off: i32, b_fld: i32, b_before: i32,
+        index: i32, bound: OmegaEntryBound, relation: OmegaSumRelation) {
+        transition (bound.root >= 0) && (bound.root < 262144) &&
+            (bound.right >= 0) && (bound.right < 262144) &&
+            (bound.minimum >= 0) && (bound.minimum < 262144) && (bound.maximum >= 0) &&
+            (self.preserve_entry_place(state, before, bound.minimum, bound.maximum) == 1) {
+            true -> field_var_sum_kind(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound, relation)
+            _ -> next(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index + 1)
+        }
+    }
+    machine field_var_sum_kind(a: i32, a_off: i32, a_fld: i32, a_before: i32, b: i32, b_off: i32, b_fld: i32, b_before: i32,
+        index: i32, bound: OmegaEntryBound, relation: OmegaSumRelation) {
+        transition bound.ceiling_high >= 0 {
+            true -> field_var_sum_limit(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound, relation,
+                self.field_types[bound.ceiling_high])
+            _ -> field_var_sum_limit(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound, relation,
+                self.parameter_types[bound.minimum])
+        }
+    }
+    machine field_var_sum_limit(a: i32, a_off: i32, a_fld: i32, a_before: i32, b: i32, b_off: i32, b_fld: i32, b_before: i32,
+        index: i32, bound: OmegaEntryBound, relation: OmegaSumRelation, limit_kind: i32) {
+        transition self.prove_word_place(source, state, before, bound.minimum, bound.maximum, bound.ceiling_high,
+            limit_kind, maximum, cap_high, guard, truth) {
+            1 -> field_var_sum_fit(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound, 0)
+            _ -> field_var_sum_strict_limit(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound, relation, limit_kind)
+        }
+    }
+    machine field_var_sum_strict_limit(a: i32, a_off: i32, a_fld: i32, a_before: i32, b: i32, b_off: i32, b_fld: i32, b_before: i32,
+        index: i32, bound: OmegaEntryBound, relation: OmegaSumRelation, limit_kind: i32) {
+        transition ((maximum != -1) || (cap_high != -1)) &&
+            (self.prove_word_place(source, state, before, bound.minimum, bound.maximum, bound.ceiling_high,
+                limit_kind, omega_next_limb(maximum), omega_next_high(maximum, cap_high), guard, truth) == 1) {
+            true -> field_var_sum_relation(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound, relation)
+            _ -> next(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index + 1)
+        }
+    }
+    machine field_var_sum_relation(a: i32, a_off: i32, a_fld: i32, a_before: i32, b: i32, b_off: i32, b_fld: i32, b_before: i32,
+        index: i32, bound: OmegaEntryBound, relation: OmegaSumRelation) {
+        transition relation {
+            OmegaSumRelation::Strict -> field_var_sum_fit(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound, 0)
+            _ -> field_var_sum_fit(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index, bound, 1)
+        }
+    }
+    machine field_var_sum_fit(a: i32, a_off: i32, a_fld: i32, a_before: i32, b: i32, b_off: i32, b_fld: i32, b_before: i32,
+        index: i32, bound: OmegaEntryBound, need_strict: i32) {
+        transition (self.field_sum_operands_fit(source, state, before,
+                a, a_off, a_fld, a_before, b, b_off, b_fld, b_before,
+                bound.root, bound.offset, bound.field, bound.right, bound.right_offset, bound.right_field,
+                need_strict, guard, truth) == 1) ||
+            (self.field_sum_operands_fit(source, state, before,
+                b, b_off, b_fld, b_before, a, a_off, a_fld, a_before,
+                bound.root, bound.offset, bound.field, bound.right, bound.right_offset, bound.right_field,
+                need_strict, guard, truth) == 1) {
+            true -> 1
             _ -> next(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index + 1)
         }
     }
@@ -2453,6 +2512,40 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
             true -> 1
             _ -> next(a, a_off, a_fld, a_before, b, b_off, b_fld, b_before, index + 1)
         }
+    }
+}
+
+machine OmegaScalarCompiler::field_sum_operand_fit(@mutable self, source: @[u8], state: i32, before: i32,
+    place: i32, place_off: i32, place_fld: i32, place_before: i32,
+    bound_root: i32, bound_off: i32, bound_fld: i32, strict: i32, guard: i32, truth: i32) -> i32 {
+    transition bound_fld < 0 {
+        true -> (place_fld < 0) &&
+            (self.preserve_entry_place(state, before, bound_root, bound_off) == 1) &&
+            (self.parameter_order(source, state, before, place, place_off, bound_root, bound_off, guard, truth, strict) == 1)
+        _ -> (strict == 0) && (place == bound_root) && (place_off == bound_off) && (place_fld == bound_fld) &&
+            (self.preserve_entry_place(state, place_before, bound_root, bound_off) == 1)
+    }
+}
+
+machine OmegaScalarCompiler::field_sum_operands_fit(@mutable self, source: @[u8], state: i32, before: i32,
+    a: i32, a_off: i32, a_fld: i32, a_before: i32,
+    b: i32, b_off: i32, b_fld: i32, b_before: i32,
+    first: i32, first_off: i32, first_fld: i32,
+    second: i32, second_off: i32, second_fld: i32,
+    need_strict: i32, guard: i32, truth: i32) -> i32 {
+    transition need_strict {
+        0 -> (self.field_sum_operand_fit(source, state, before, a, a_off, a_fld, a_before,
+                first, first_off, first_fld, 0, guard, truth) == 1) &&
+            (self.field_sum_operand_fit(source, state, before, b, b_off, b_fld, b_before,
+                second, second_off, second_fld, 0, guard, truth) == 1)
+        _ -> ((self.field_sum_operand_fit(source, state, before, a, a_off, a_fld, a_before,
+                first, first_off, first_fld, 1, guard, truth) == 1) &&
+              (self.field_sum_operand_fit(source, state, before, b, b_off, b_fld, b_before,
+                second, second_off, second_fld, 0, guard, truth) == 1)) ||
+             ((self.field_sum_operand_fit(source, state, before, a, a_off, a_fld, a_before,
+                first, first_off, first_fld, 0, guard, truth) == 1) &&
+              (self.field_sum_operand_fit(source, state, before, b, b_off, b_fld, b_before,
+                second, second_off, second_fld, 1, guard, truth) == 1))
     }
 }
 

@@ -1,0 +1,7 @@
+public data Allocation
+    requires self.base != 0, embed(self.base) + embed(self.length) <= address::Bound {
+    base: address;
+    length: u64;
+}
+
+public machine test() -> u8 { 42 }

@@ -10,4 +10,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/semantics/default-integer-layouts" }));
     _ = builder.tests.group::<|index_tests|::TypeSystemIndicesTests::run>();
+    _ = builder.tests.group::<|index_tests|::CorePrimitiveIndicesTests::run>();
 }

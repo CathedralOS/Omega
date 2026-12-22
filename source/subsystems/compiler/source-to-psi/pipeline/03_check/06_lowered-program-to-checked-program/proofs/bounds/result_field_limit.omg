@@ -224,3 +224,218 @@ machine strict_edge(
         }
     }
 }
+
+data LowerWork [copy] {
+    id: u32;
+    block: u64;
+}
+
+// Prove result.field >= parameter (or > when strict) on every normal exit path,
+// walking backward through OP_BLOCK_PARAM joins to each checked predecessor.
+public machine proves_lower(
+    program: @|ir|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    goal: |ir|::EnsuresFieldBound,
+    block_idx: u32,
+    result_value: u32
+) -> bool8 {
+    let param: u64 = goal.value_param as u64;
+    transition {
+        goal.param_local != 0 || goal.prefix_depth != 1 || goal.has_index || goal.suffix_depth != 0 || !goal.lower || goal.upper -> false,
+        goal.owner >= program.machines.length || goal.owner >= (program.machine_count as u64) || param == 0 || param > program.locals.length -> false,
+        block_idx == 0u32 || result_value == 0u32 -> false,
+        _ -> {
+            let owner: |ir|::LoweredMachine = program.machines[goal.owner];
+            let limit: |ir|::LoweredLocal = program.locals[param - 1];
+            let local_block: u64 = ((block_idx as u64) -| 1u64) -| (owner.block_start as u64);
+            transition {
+                ((block_idx as u64) -| 1u64) < (owner.block_start as u64) || local_block >= (owner.block_count as u64) || local_block >= workspace.dominators.length ->
+                    false,
+                param <= (owner.param_start as u64) || param >(owner.param_start as u64) + (owner.param_count as u64) -> false,
+                !limit.is_param || limit.is_mutable || limit.type_id != |types|::TYPE_U64 -> false,
+                _ -> {
+                    mutable pending: [LowerWork; |flow|::MAX_MACHINE_EDGES];
+                    pending[0] = LowerWork { id: result_value, block: local_block };
+                    visit_lower(program, workspace, owner, goal, @mutable pending[..], 1u64, |flow|::MAX_MACHINE_EDGES)
+                }
+            }
+        }
+    }
+
+    machine visit_lower(
+        program: @|ir|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        owner: |ir|::LoweredMachine,
+        goal: |ir|::EnsuresFieldBound,
+        pending: @mutable [LowerWork],
+        count: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            count == 0u64 -> true,
+            remaining == 0u64 || count > pending.length -> false,
+            _ -> {
+                let slot: u64 = count - 1u64;
+                let item: LowerWork = pending[slot];
+                let id: u64 = |bounds|::unique_immutable_init(program, item.id) as u64;
+                let item_block: u64 = item.block;
+                transition {
+                    id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) || item_block >= workspace.dominators.length -> false,
+                    _ -> {
+                        let inst: |ir|::LoweredInst = program.insts[id - 1u64];
+                        transition {
+                            inst.op == |ir|::OP_BLOCK_PARAM -> {
+                                let def_block: u64 = workspace.val_def_block[id - 1u64] as u64;
+                                transition def_block > 0u64 && def_block <= (owner.block_count as u64) && def_block <= |flow|::MAX_MACHINE_BLOCKS {
+                                    false -> false,
+                                    true -> {
+                                        let next: u64 = lower_inputs(program, workspace, owner, def_block, id, pending, slot, 0u64);
+                                        transition next > slot {
+                                            true -> visit_lower(program, workspace, owner, goal, pending, next, remaining - 1u64),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                let ret_local: u32 = |bounds|::stable_local(program, item.id);
+                                transition lower_edge(
+                                        program,
+                                        workspace,
+                                        @workspace.dominators[item_block],
+                                        id as u32,
+                                        ret_local,
+                                        goal.prefix_offsets[0],
+                                        goal.value_param,
+                                        goal.strict,
+                                        0u64
+                                    ) {
+                                    true -> visit_lower(program, workspace, owner, goal, pending, slot, remaining - 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_inputs(
+        program: @|ir|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        owner: |ir|::LoweredMachine,
+        block: u64,
+        id: u64,
+        pending: @mutable [LowerWork],
+        count: u64,
+        incoming: u64
+    ) -> u64
+        requires block > 0u64 && block <= |flow|::MAX_MACHINE_BLOCKS
+        requires incoming <= |flow|::MAX_MACHINE_EDGES
+        terminates by |flow|::MAX_MACHINE_EDGES - incoming {
+        let edge: u64 = workspace.pred_offsets[block - 1u64] +| incoming;
+        let end: u64 = workspace.pred_offsets[block];
+        transition {
+            edge == end -> count,
+            incoming == |flow|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
+            _ -> {
+                let source: u64 = workspace.pred_sources[edge];
+                let slot: u64 = (owner.block_start as u64) +| source;
+                transition source < (owner.block_count as u64) && source < |flow|::MAX_MACHINE_BLOCKS && workspace.block_checked[source] && slot < program.blocks.length {
+                    false -> 0u64,
+                    true -> {
+                        let jump: |ir|::LoweredBlock = program.blocks[slot];
+                        transition {
+                            jump.terminator_kind != |ir|::TERM_JUMP || (jump.term_target_true as u64) != (owner.block_start as u64) +| block -> 0u64,
+                            !workspace.normal_exit[source] -> lower_inputs(program, workspace, owner, block, id, pending, count, incoming + 1u64),
+                            count >= pending.length || jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= id -> 0u64,
+                            _ -> {
+                                pending[count] = LowerWork { id: jump.term_val_a, block: source };
+                                lower_inputs(program, workspace, owner, block, id, pending, count + 1u64, incoming + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_edge(
+        program: @|ir|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        path: @|flow|::Dominators,
+        ret: u32,
+        ret_local: u32,
+        field_offset: u32,
+        param_local: u32,
+        strict: bool8,
+        slot: u64
+    ) -> bool8
+        requires slot <= |flow|::MAX_MACHINE_BLOCKS
+        terminates by |flow|::MAX_MACHINE_BLOCKS - slot {
+        transition slot < |flow|::MAX_MACHINE_BLOCKS && (slot < path.positive.limit || slot < path.negative.limit) {
+            false -> false,
+            true -> {
+                let branch: |bounds|::Branch = workspace.branches[slot];
+                let yes: bool8 = |bounds|::has_block(@path.positive, slot);
+                let no: bool8 = |bounds|::has_block(@path.negative, slot);
+                let edge: |records|::Comparison = |records|::comparison(branch, yes, no);
+                let order: |bounds|::Order = |bounds|::order(branch.op, yes, true);
+                let high: |ir|::LoweredInst = |records|::instruction(program, edge.high);
+                let same_recv: bool8 = same_value(program, ret, ret_local, high.arg_a);
+                let matched: bool8 = edge.low != 0u32 && edge.high != 0u32 && (!strict || !order.equal) && |bounds|::stable_local(program, edge.low) == param_local
+                    && high.op == |ir|::OP_FIELD_READ && high.imm_u64 == 0u64 && high.type_id == |types|::TYPE_U64 && high.arg_b == field_offset
+                    && same_recv;
+                transition matched {
+                    true -> true,
+                    false -> lower_edge(program, workspace, path, ret, ret_local, field_offset, param_local, strict, slot + 1u64)
+                }
+            }
+        }
+    }
+
+    machine same_value(
+        program: @|ir|::LoweredProgram,
+        ret: u32,
+        ret_local: u32,
+        candidate: u32
+    ) -> bool8 {
+        let recv: u32 = |bounds|::unique_immutable_init(program, candidate);
+        transition {
+            recv == 0u32 || ret == 0u32 -> false,
+            recv == ret || (ret_local != 0u32 && |bounds|::stable_local(program, candidate) == ret_local) -> true,
+            _ -> {
+                let left: |ir|::LoweredInst = |records|::instruction(program, ret);
+                let right: |ir|::LoweredInst = |records|::instruction(program, recv);
+                let same_projection: bool8 = left.op == |ir|::OP_FIELD_READ && right.op == |ir|::OP_FIELD_READ && left.arg_b == right.arg_b && left.imm_u64 == right.imm_u64
+                    && left.type_id == right.type_id;
+                transition same_projection {
+                    false -> false,
+                    true -> same_immutable_base(program, left.arg_a, right.arg_a)
+                }
+            }
+        }
+    }
+
+    machine same_immutable_base(
+        program: @|ir|::LoweredProgram,
+        first: u32,
+        second: u32
+    ) -> bool8 {
+        let first_init: u32 = |bounds|::unique_immutable_init(program, first);
+        let second_init: u32 = |bounds|::unique_immutable_init(program, second);
+        let first_local: u32 = |bounds|::stable_local(program, first);
+        let second_local: u32 = |bounds|::stable_local(program, second);
+        transition {
+            first_local != 0u32 && first_local == second_local -> true,
+            first_init == 0u32 || first_init != second_init -> false,
+            _ -> {
+                let base: |ir|::LoweredInst = |records|::instruction(program, first_init);
+                base.op == |ir|::OP_CALL || base.op == |ir|::OP_BOUNDARY_CALL || base.op == |ir|::OP_INDIRECT_CALL || base.op == |ir|::OP_CASE_INIT
+                    || base.op == |ir|::OP_STRUCT_INIT || base.op == |ir|::OP_BLOCK_PARAM
+            }
+        }
+    }
+}

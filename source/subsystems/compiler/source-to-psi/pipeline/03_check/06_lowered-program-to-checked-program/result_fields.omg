@@ -396,6 +396,7 @@ machine matches_parameter(
         true -> {
             let inst: |ir|::LoweredInst = program.insts[id - 1];
             transition {
+                inst.op == |ir|::OP_PARAM -> inst.arg_a == parameter,
                 inst.op == |ir|::OP_LOAD_LOCAL -> {
                     let local: u64 = inst.arg_a as u64;
                     transition {

@@ -8,6 +8,7 @@ use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use expressions/call_resolution.omg as calls;
 use expressions/pattern_checks.omg as patterns;
 use types/domain_bindings_and_casts.omg as domains;
+use types/domain_membership.omg as membership;
 use types/type_compatibility.omg as compatibility;
 use types/type_declarations.omg;
 use types/closed_extents.omg as extents;
@@ -32,6 +33,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {symbol_table}/boundary_primitives.omg as primitives;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
@@ -80,6 +82,11 @@ public trait TypeSyntaxTests {
     machine primitive_contracts()
         crashes? Trap;
 
+    machine run()
+        crashes? Trap;
+}
+
+public trait CorePrimitiveAnalyzeTests {
     machine run()
         crashes? Trap;
 }
@@ -5687,4 +5694,874 @@ public machine test_wrapping_binary_comparison_operand_twins()
     resolved.expr_syms[1] = const_sym;
     require_ok(|builtin_ops|::comparison(@tables, @resolved, @params[..], |tside|::TYPE_I64, |tside|::TYPE_U64, cmp_expr, false, false, 0, 0, @mutable typed) == |tside|::TYPE_NONE);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
+public machine test_erased_data_field_and_variant_runtime_refusal_twins()
+    satisfies CorePrimitiveAnalyzeTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+
+    let mod_name: u32 = |rside|::intern_name(@mutable resolved.names, "erased_mod");
+    let region_name: u32 = |rside|::intern_name(@mutable resolved.names, "Region");
+    let ok_erased_name: u32 = |rside|::intern_name(@mutable resolved.names, "OkErased");
+    let bad_erased_name: u32 = |rside|::intern_name(@mutable resolved.names, "BadErased");
+    let sum_erased_name: u32 = |rside|::intern_name(@mutable resolved.names, "SumErased");
+    let f_erased_name: u32 = |rside|::intern_name(@mutable resolved.names, "ghost");
+    let f_reg_name: u32 = |rside|::intern_name(@mutable resolved.names, "reg");
+    let f_math_name: u32 = |rside|::intern_name(@mutable resolved.names, "proof_int");
+    let f_rt_name: u32 = |rside|::intern_name(@mutable resolved.names, "runtime_val");
+    let v_ok_name: u32 = |rside|::intern_name(@mutable resolved.names, "OkCase");
+    let v_bad_name: u32 = |rside|::intern_name(@mutable resolved.names, "BadCase");
+    let u64_name: u32 = |rside|::lookup_name_id(@resolved.names, "u64");
+    let u64_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, u64_name, |rside|::NS_TYPE);
+    let math_int_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "Int"), |rside|::NS_TYPE);
+
+    let mod_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, mod_name, true, 0, 0, 10);
+    let region_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_sym, region_name, true, 0, 0, 6);
+    let ok_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_sym, ok_erased_name, true, 1, 0, 8);
+    let ok_f0: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, ok_sym, f_erased_name, true, 0, 0, 5);
+    let ok_f1: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, ok_sym, f_reg_name, true, 1, 0, 3);
+    let ok_f2: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, ok_sym, f_math_name, true, 2, 0, 9);
+    let bad_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_sym, bad_erased_name, true, 2, 0, 9);
+    let bad_f0: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, bad_sym, f_rt_name, true, 3, 0, 11);
+    let sum_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_sym, sum_erased_name, true, 3, 0, 9);
+    let v_ok_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, sum_sym, v_ok_name, true, 4, 0, 6);
+    let v_ok_p0: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, v_ok_sym, f_reg_name, true, 0, 0, 3);
+    let v_bad_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, sum_sym, v_bad_name, true, 5, 0, 7);
+    let v_bad_p0: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, v_bad_sym, f_rt_name, true, 1, 0, 11);
+    require_ok(u64_sym != 0 && math_int_sym != 0 && region_sym != 0 && ok_f0 != 0 && ok_f1 != 0 && ok_f2 != 0 && bad_f0 != 0 && v_ok_p0 != 0 && v_bad_p0 != 0);
+
+    resolved.active_module = mod_sym;
+    tables.type_references.count = 3;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Named { .. };
+    resolved.type_syms[0] = u64_sym;
+    resolved.type_syms[1] = region_sym;
+    resolved.type_syms[2] = math_int_sym;
+
+    tables.data_member_count = 6;
+    tables.data_members[0] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(0, 5),
+            type_reference: make_handle(0),
+            is_erased: true,
+            ..
+        }
+    };
+    tables.data_members[1] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(0, 3),
+            type_reference: make_handle(1),
+            is_erased: false,
+            ..
+        }
+    };
+    tables.data_members[2] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(0, 9),
+            type_reference: make_handle(2),
+            is_erased: false,
+            ..
+        }
+    };
+    tables.data_members[3] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(0, 11),
+            type_reference: make_handle(0),
+            is_erased: false,
+            ..
+        }
+    };
+    tables.payload_field_count = 2;
+    tables.payload_fields[0] = |decl|::DataField {
+        name: make_ident(0, 3),
+        type_reference: make_handle(1),
+        is_erased: false,
+        ..
+    };
+    tables.payload_fields[1] = |decl|::DataField {
+        name: make_ident(0, 11),
+        type_reference: make_handle(0),
+        is_erased: false,
+        ..
+    };
+    tables.data_members[4] = |decl|::DataMember::Variant {
+        identity: |numbers|::OptU64 { .. },
+        name: make_ident(0, 6),
+        payload: make_span(0, 1),
+        retired: |rel|::PageHandleSpan { .. }
+    };
+    tables.data_members[5] = |decl|::DataMember::Variant {
+        identity: |numbers|::OptU64 { .. },
+        name: make_ident(0, 7),
+        payload: make_span(1, 1),
+        retired: |rel|::PageHandleSpan { .. }
+    };
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+
+    let erased_props: |decl|::DataProperties = |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE, erased: true };
+    let region_def: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(0, 6), properties: erased_props, .. };
+    |type_declarations|::type_data_definition(@tables, @resolved, region_def, region_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+    require_ok(|type_declarations|::is_erased_data_type(@typed, |type_declarations|::get_sym_type(@typed, region_sym)));
+
+    // Positive twin: [erased] data accepts [erased] u64 field, [erased]-typed Region field, and mathematical Int field.
+    let ok_def: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0, 8),
+        properties: erased_props,
+        members: make_span(0, 3),
+        ..
+    };
+    |type_declarations|::type_data_definition(@tables, @resolved, ok_def, ok_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+
+    // Positive variant twin: [erased] sum accepts variant payload whose type is [erased] data.
+    let sum_ok_def: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0, 9),
+        properties: erased_props,
+        members: make_span(4, 1),
+        ..
+    };
+    |type_declarations|::type_data_definition(@tables, @resolved, sum_ok_def, sum_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+
+    // Negative twin 1: [erased] data rejects non-erased runtime u64 field.
+    let bad_def: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0, 9),
+        properties: erased_props,
+        members: make_span(3, 1),
+        ..
+    };
+    |type_declarations|::type_data_definition(@tables, @resolved, bad_def, bad_sym, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+
+    // Negative twin 2: [erased] sum rejects non-erased runtime u64 variant payload field.
+    typed.refusal.kind = |tside|::TYPE_REFUSAL_NONE;
+    let sum_bad_def: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0, 9),
+        properties: erased_props,
+        members: make_span(5, 1),
+        ..
+    };
+    |type_declarations|::type_data_definition(@tables, @resolved, sum_bad_def, sum_sym, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+}
+
+public machine test_sibling_value_index_fields_in_record_twins()
+    satisfies CorePrimitiveAnalyzeTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // "base length flag" -> base=[0..4], length=[5..11], flag=[12..16]
+    |fixtures|::prepare(@mutable tables.spellings, "base length flag");
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+
+    let mod_name: u32 = |rside|::intern_name(@mutable resolved.names, "sibling_mod");
+    let region_name: u32 = |rside|::intern_name(@mutable resolved.names, "Region");
+    let space_name: u32 = |rside|::intern_name(@mutable resolved.names, "Space");
+    let virt_name: u32 = |rside|::intern_name(@mutable resolved.names, "Virtual");
+    let base_name: u32 = |rside|::intern_name(@mutable resolved.names, "base");
+    let len_name: u32 = |rside|::intern_name(@mutable resolved.names, "length");
+    let flag_name: u32 = |rside|::intern_name(@mutable resolved.names, "flag");
+    let map_name: u32 = |rside|::intern_name(@mutable resolved.names, "Mapping");
+    let bad_map_name: u32 = |rside|::intern_name(@mutable resolved.names, "BadMapping");
+    let reg_field_name: u32 = |rside|::intern_name(@mutable resolved.names, "region");
+
+    let addr_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "address"), |rside|::NS_TYPE);
+    let u64_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u64"), |rside|::NS_TYPE);
+    let bool_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "bool"), |rside|::NS_TYPE);
+
+    let mod_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, mod_name, true, 0, 0, 11);
+    let virt_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_sym, virt_name, true, 0, 0, 7);
+    let region_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_sym, region_name, true, 1, 0, 6);
+    let p_space: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, region_sym, space_name, true, 0, 0, 5);
+    let p_base: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, region_sym, base_name, true, 1, 0, 4);
+    let p_len: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, region_sym, len_name, true, 2, 0, 6);
+    let map_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_sym, map_name, true, 2, 0, 7);
+    let m_base: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, map_sym, base_name, true, 0, 0, 4);
+    let m_len: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, map_sym, len_name, true, 1, 0, 6);
+    let m_reg: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, map_sym, reg_field_name, true, 2, 0, 6);
+    let bad_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_sym, bad_map_name, true, 3, 0, 10);
+    let b_flag: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, bad_sym, flag_name, true, 3, 0, 4);
+    let b_len: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, bad_sym, len_name, true, 4, 0, 6);
+    let b_reg: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, bad_sym, reg_field_name, true, 5, 0, 6);
+    require_ok(addr_sym != 0 && u64_sym != 0 && bool_sym != 0 && region_sym != 0 && p_space != 0 && p_base != 0 && p_len != 0 && m_reg != 0 && b_reg != 0);
+
+    resolved.active_module = mod_sym;
+    match p_space > 0u32 && (p_space as u64) <= |rside|::MAX_SYMBOLS && p_base > 0u32 && (p_base as u64) <= |rside|::MAX_SYMBOLS && p_len > 0u32
+            && (p_len as u64) <= |rside|::MAX_SYMBOLS && region_sym > 0u32 && (region_sym as u64) <= |rside|::MAX_SYMBOLS {
+        true -> {
+            resolved.parameter_role[(p_space - 1u32) as u64] = |rside|::PARAMETER_TYPE;
+            resolved.parameter_role[(p_base - 1u32) as u64] = |rside|::PARAMETER_VALUE;
+            resolved.parameter_role[(p_len - 1u32) as u64] = |rside|::PARAMETER_VALUE;
+            resolved.type_parameters[(region_sym - 1u32) as u64] = make_span(0, 3);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Type refs: 0=address, 1=u64, 2=bool, 3=Virtual, 4=Named("base", unresolved), 5=Named("length", unresolved),
+    // 6=Region<Virtual, base, length>, 7=Named("flag", unresolved), 8=Region<Virtual, flag, length>
+    tables.type_references.names[0] = make_ident(0, 4);
+    tables.type_references.names[1] = make_ident(5, 11);
+    tables.type_references.names[2] = make_ident(12, 16);
+    tables.type_references.used = 3;
+    tables.type_references.count = 9;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName { qualifier: |ids|::ident_missing(), path: make_span(0, 1), .. }
+    };
+    tables.type_references.nodes[5] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName { qualifier: |ids|::ident_missing(), path: make_span(1, 1), .. }
+    };
+    tables.type_references.nodes[6] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { .. },
+        arguments: make_span(0, 3),
+        lifetime_arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[7] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName { qualifier: |ids|::ident_missing(), path: make_span(2, 1), .. }
+    };
+    tables.type_references.nodes[8] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { .. },
+        arguments: make_span(3, 3),
+        lifetime_arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.arguments[0] = make_handle(3);
+    tables.type_references.arguments[1] = make_handle(4);
+    tables.type_references.arguments[2] = make_handle(5);
+    tables.type_references.arguments[3] = make_handle(3);
+    tables.type_references.arguments[4] = make_handle(7);
+    tables.type_references.arguments[5] = make_handle(5);
+    tables.type_references.argument_count = 6;
+    resolved.type_syms[0] = addr_sym;
+    resolved.type_syms[1] = u64_sym;
+    resolved.type_syms[2] = bool_sym;
+    resolved.type_syms[3] = virt_sym;
+    resolved.type_syms[4] = |rside|::SYMBOL_NONE;
+    resolved.type_syms[5] = |rside|::SYMBOL_NONE;
+    resolved.type_syms[6] = region_sym;
+    resolved.type_syms[7] = |rside|::SYMBOL_NONE;
+    resolved.type_syms[8] = region_sym;
+
+    tables.generics.type_count = 3;
+    tables.generics.types[0] = |decl|::TypeParameter { kind: |decl|::TypeParameterKind::Type, .. };
+    tables.generics.types[1] = |decl|::TypeParameter {
+        kind: |decl|::TypeParameterKind::Value { type_reference: make_handle(0) },
+        ..
+    };
+    tables.generics.types[2] = |decl|::TypeParameter {
+        kind: |decl|::TypeParameterKind::Value { type_reference: make_handle(1) },
+        ..
+    };
+
+    tables.data_member_count = 6;
+    tables.data_members[0] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(0, 4),
+            type_reference: make_handle(0),
+            is_erased: false,
+            ..
+        }
+    };
+    tables.data_members[1] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(5, 11),
+            type_reference: make_handle(1),
+            is_erased: false,
+            ..
+        }
+    };
+    tables.data_members[2] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(0, 4),
+            type_reference: make_handle(6),
+            is_erased: true,
+            ..
+        }
+    };
+    tables.data_members[3] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(12, 16),
+            type_reference: make_handle(2),
+            is_erased: false,
+            ..
+        }
+    };
+    tables.data_members[4] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(5, 11),
+            type_reference: make_handle(1),
+            is_erased: false,
+            ..
+        }
+    };
+    tables.data_members[5] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(0, 4),
+            type_reference: make_handle(8),
+            is_erased: true,
+            ..
+        }
+    };
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let reg_def: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0, 4),
+        generics: |decl|::GenericParameters { type_parameters: make_span(0, 3), .. },
+        properties: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE, erased: true },
+        ..
+    };
+    |type_declarations|::type_data_definition(@tables, @resolved, reg_def, region_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+
+    // Positive twin: sibling `base: address` and `length: u64` resolve in `Region<Virtual, base, length>`.
+    let map_def: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(0, 4), members: make_span(0, 3), .. };
+    |type_declarations|::type_data_definition(@tables, @resolved, map_def, map_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+    let reg_field_ty: u32 = |type_declarations|::get_sym_type(@typed, m_reg);
+    require_ok(|tside|::type_kind(@typed.pool, reg_field_ty) == |tside|::TY_KIND_GENERIC_INSTANCE);
+    let arg_base: u64 = |tside|::type_data_b(@typed.pool, reg_field_ty) as u64;
+    match arg_base + 2u64 < typed.pool.args.length {
+        true -> {
+            require_ok(|tside|::type_kind(@typed.pool, typed.pool.args[arg_base + 1u64]) == |tside|::TY_KIND_INPUT_INDEX);
+            require_ok(|tside|::type_data_a(@typed.pool, typed.pool.args[arg_base + 1u64]) == m_base);
+            require_ok(|tside|::type_kind(@typed.pool, typed.pool.args[arg_base + 2u64]) == |tside|::TY_KIND_INPUT_INDEX);
+            require_ok(|tside|::type_data_a(@typed.pool, typed.pool.args[arg_base + 2u64]) == m_len);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Negative twin: sibling `flag: bool` passed to `base: address` is rejected with TYPE_MISMATCH.
+    typed.type_ref_types[5] = |tside|::TYPE_NONE;
+    let bad_def: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(0, 4), members: make_span(3, 3), .. };
+    |type_declarations|::type_data_definition(@tables, @resolved, bad_def, bad_sym, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    require_ok(b_flag != 0 && b_len != 0);
+}
+
+public machine test_value_param_domain_arguments_and_generic_carrier_twins()
+    satisfies CorePrimitiveAnalyzeTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+
+    let mod_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MODULE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "dom_val"),
+        true,
+        0,
+        0,
+        7
+    );
+    let region_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "Region"),
+        true,
+        0,
+        0,
+        6
+    );
+    let virt_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "Virtual"),
+        true,
+        1,
+        0,
+        7
+    );
+    let phys_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "Physical"),
+        true,
+        2,
+        0,
+        8
+    );
+    let rw_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "ReadWrite"),
+        true,
+        3,
+        0,
+        9
+    );
+    let dom_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DOMAIN,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "VirtualAt"),
+        true,
+        0,
+        0,
+        9
+    );
+    let dom_subj: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_PARAMETER,
+        dom_sym,
+        |rside|::intern_name(@mutable resolved.names, "subject"),
+        true,
+        0,
+        0,
+        7
+    );
+    let p_access: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_GENERIC_PARAM,
+        dom_sym,
+        |rside|::intern_name(@mutable resolved.names, "Access"),
+        true,
+        0,
+        0,
+        6
+    );
+    let p_base: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_GENERIC_PARAM,
+        dom_sym,
+        |rside|::intern_name(@mutable resolved.names, "base"),
+        true,
+        1,
+        0,
+        4
+    );
+    let ptr_local: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_LOCAL,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "ptr"),
+        true,
+        0,
+        0,
+        3
+    );
+    let flag_local: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_LOCAL,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "flag"),
+        true,
+        1,
+        0,
+        4
+    );
+    let addr_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "address"), |rside|::NS_TYPE);
+    require_ok(region_sym != 0 && virt_sym != 0 && phys_sym != 0 && rw_sym != 0 && dom_sym != 0 && dom_subj != 0 && p_access != 0 && p_base != 0
+        && ptr_local != 0 && flag_local != 0 && addr_sym != 0);
+
+    resolved.active_module = mod_sym;
+    match p_base > 0u32 && (p_base as u64) <= |rside|::MAX_SYMBOLS {
+        true -> {
+            resolved.parameter_role[(p_base - 1u32) as u64] = |rside|::PARAMETER_VALUE;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Generics: 0=Access (Type), 1=base: address (Value)
+    tables.generics.type_count = 2;
+    tables.generics.types[0] = |decl|::TypeParameter { kind: |decl|::TypeParameterKind::Type, .. };
+    tables.generics.types[1] = |decl|::TypeParameter {
+        kind: |decl|::TypeParameterKind::Value { type_reference: make_handle(0) },
+        ..
+    };
+
+    // Type refs: 0=address, 1=Virtual, 2=Access, 3=base, 4=Region<Virtual, Access, base>, 5=ptr_local, 6=flag_local
+    tables.type_references.count = 7;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { .. },
+        arguments: make_span(0, 3),
+        lifetime_arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[5] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[6] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.arguments[0] = make_handle(1);
+    tables.type_references.arguments[1] = make_handle(2);
+    tables.type_references.arguments[2] = make_handle(3);
+    tables.type_references.arguments[3] = make_handle(3);
+    tables.type_references.arguments[4] = make_handle(5);
+    tables.type_references.arguments[5] = make_handle(6);
+    tables.type_references.argument_count = 6;
+    resolved.type_syms[0] = addr_sym;
+    resolved.type_syms[1] = virt_sym;
+    resolved.type_syms[2] = p_access;
+    resolved.type_syms[3] = p_base;
+    resolved.type_syms[4] = region_sym;
+    resolved.type_syms[5] = ptr_local;
+    resolved.type_syms[6] = flag_local;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::set_sym_type(@mutable typed, ptr_local, |tside|::TYPE_ADDRESS);
+    |type_declarations|::set_sym_type(@mutable typed, flag_local, |tside|::TYPE_BOOL);
+    match ptr_local > 0u32 && (ptr_local as u64) <= typed.index_values.length {
+        true -> {
+            typed.index_values[(ptr_local - 1u32) as u64] = |tside|::IndexValue::Input { symbol: ptr_local, position: 0u32 };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let dom_def: |decl|::DomainDefinition = |decl|::DomainDefinition {
+        classification: |decl|::DomainClassification::Absent,
+        generics: |decl|::GenericParameters { type_parameters: make_span(0, 2), .. },
+        name: make_ident(0, 9),
+        target_type: make_handle(4),
+        index_arguments: make_span(3, 1),
+        ..
+    };
+    |type_declarations|::type_domain_declaration(@tables, @resolved, dom_def, dom_sym, 0u8, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+    require_ok(|tside|::domain_index_param_symbol_at(@typed, dom_sym, 0u32) == p_base);
+
+    // Concrete subject types: Region<Virtual, ReadWrite, Input(ptr)> and Region<Physical, ReadWrite, Input(ptr)>
+    let virt_ty: u32 = |type_declarations|::get_sym_type(@typed, virt_sym);
+    let phys_ty: u32 = |type_declarations|::get_sym_type(@typed, phys_sym);
+    let rw_ty: u32 = |type_declarations|::get_sym_type(@typed, rw_sym);
+    let ptr_idx_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INPUT_INDEX, ptr_local, 0u32, 0u32);
+
+    let ok_start: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, virt_ty));
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, rw_ty));
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, ptr_idx_ty));
+    let subj_virt: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, region_sym, ok_start, 3u32);
+
+    let bad_start: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, phys_ty));
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, rw_ty));
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, ptr_idx_ty));
+    let subj_phys: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, region_sym, bad_start, 3u32);
+
+    tables.expressions.count = 2;
+    typed.expr_types[0] = subj_virt;
+    typed.expr_types[1] = subj_phys;
+
+    // Positive twin: Region<Virtual, ReadWrite, ptr> in VirtualAt<ptr> succeeds via generic_carrier_matches + Value param.
+    let ok_mem: |exprs|::TableMembershipExpression = |exprs|::TableMembershipExpression { value: make_handle(0), domain_arguments: make_span(4, 1), .. };
+    require_ok(|membership|::membership_target(@tables.spellings, @tables, @resolved, ok_mem, dom_sym, |rel|::SyntaxSpan { .. }, @mutable typed) == dom_sym);
+    require_ok(|tside|::is_ok(@typed));
+
+    // Negative twin 1: concrete carrier mismatch (Physical vs Virtual) fails with DOMAIN_CARRIER.
+    let bad_carrier_mem: |exprs|::TableMembershipExpression = |exprs|::TableMembershipExpression { value: make_handle(1), domain_arguments: make_span(4, 1), .. };
+    require_ok(|membership|::membership_target(@tables.spellings, @tables, @resolved, bad_carrier_mem, dom_sym, |rel|::SyntaxSpan { .. }, @mutable typed) == 0u32);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CARRIER);
+
+    // Negative twin 2: Value param with wrong carrier (bool8 vs address) fails with TYPE_MISMATCH.
+    typed.refusal.kind = |tside|::TYPE_REFUSAL_NONE;
+    let bad_val_mem: |exprs|::TableMembershipExpression = |exprs|::TableMembershipExpression { value: make_handle(0), domain_arguments: make_span(5, 1), .. };
+    require_ok(|membership|::membership_target(@tables.spellings, @tables, @resolved, bad_val_mem, dom_sym, |rel|::SyntaxSpan { .. }, @mutable typed) == 0u32);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // Negative twin 3: Const param rejects a runtime local (ptr_local).
+    typed.refusal.kind = |tside|::TYPE_REFUSAL_NONE;
+    tables.generics.types[1] = |decl|::TypeParameter {
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0) },
+        ..
+    };
+    require_ok(|membership|::membership_target(@tables.spellings, @tables, @resolved, ok_mem, dom_sym, |rel|::SyntaxSpan { .. }, @mutable typed) == 0u32);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
+public machine test_peel_references_resident_local_binding_domain_twins()
+    satisfies CorePrimitiveAnalyzeTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+
+    let mod_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MODULE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "res_mod"),
+        true,
+        0,
+        0,
+        7
+    );
+    let res_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "Resident"),
+        true,
+        0,
+        0,
+        8
+    );
+    let inbox_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DOMAIN,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "Inbox"),
+        true,
+        0,
+        0,
+        5
+    );
+    let outbox_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DOMAIN,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "Outbox"),
+        true,
+        1,
+        0,
+        6
+    );
+    let src_local: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_LOCAL,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "src"),
+        true,
+        0,
+        0,
+        3
+    );
+    let ok_local: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_LOCAL,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "ok_dst"),
+        true,
+        1,
+        0,
+        6
+    );
+    let bad_local: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_LOCAL,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "bad_dst"),
+        true,
+        2,
+        0,
+        7
+    );
+    let u8_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u8"), |rside|::NS_TYPE);
+    require_ok(res_sym != 0 && inbox_sym != 0 && outbox_sym != 0 && src_local != 0 && ok_local != 0 && bad_local != 0 && u8_sym != 0);
+
+    // Type refs: 0=u8, 1=(u8 in Inbox), 2=(u8 in Outbox), 3=Resident<u8 in Inbox>, 4=Resident<u8 in Outbox>,
+    // 5=@Resident<u8 in Inbox>, 6=@Resident<u8 in Outbox>
+    tables.type_references.count = 7;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(0), constraints: make_span(0, 1) };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(0), constraints: make_span(0, 1) };
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { .. },
+        arguments: make_span(0, 1),
+        lifetime_arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { .. },
+        arguments: make_span(1, 1),
+        lifetime_arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[5] = |types|::TypeReferenceNode::Reference { referee: make_handle(3), access: |semantics|::REF_SHARED, .. };
+    tables.type_references.nodes[6] = |types|::TypeReferenceNode::Reference { referee: make_handle(4), access: |semantics|::REF_SHARED, .. };
+    tables.type_references.arguments[0] = make_handle(1);
+    tables.type_references.arguments[1] = make_handle(2);
+    tables.type_references.argument_count = 2;
+    resolved.type_syms[0] = u8_sym;
+    resolved.type_syms[1] = inbox_sym;
+    resolved.type_syms[2] = outbox_sym;
+    resolved.type_syms[3] = res_sym;
+    resolved.type_syms[4] = res_sym;
+
+    tables.statements.count = 3;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData { type_reference: make_handle(5), .. }
+    };
+    tables.statements.statements[1] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData { type_reference: make_handle(5), .. }
+    };
+    tables.statements.statements[2] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData { type_reference: make_handle(6), .. }
+    };
+
+    tables.expressions.count = 1;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    resolved.expr_syms[0] = src_local;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let arg_start: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U8));
+    let res_inst: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, res_sym, arg_start, 1u32);
+    let ref_res: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, res_inst, |tside|::REF_ACCESS_SHARED, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, src_local, ref_res);
+    |type_declarations|::set_sym_type(@mutable typed, ok_local, ref_res);
+    |type_declarations|::set_sym_type(@mutable typed, bad_local, ref_res);
+    typed.expr_types[0] = ref_res;
+
+    // Positive twin: `@Resident<u8 in Inbox>` bound from `@Resident<u8 in Inbox>` succeeds.
+    |domains|::check_binding_domain(@tables.spellings, @tables, @resolved, ok_local, make_handle(0), |tside|::TypeEvidence::Local, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+
+    // Negative twin: `@Resident<u8 in Outbox>` bound from `@Resident<u8 in Inbox>` peels `@` and refuses with DOMAIN_CONSTRAINT.
+    |domains|::check_binding_domain(@tables.spellings, @tables, @resolved, bad_local, make_handle(0), |tside|::TypeEvidence::Local, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+    require_ok(
+        match typed.refusal.evidence {
+            |tside|::TypeEvidence::BindingDomain { expected, supplied, assigned } -> expected == outbox_sym && supplied == inbox_sym && !assigned,
+            _ -> false
+        }
+    );
+
+    // A domain mismatch is still visible after more than sixteen wrappers.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    wrap(@mutable tables.type_references, 7, 24);
+    tables.statements.statements[2] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData { type_reference: make_handle(23), .. }
+    };
+    |domains|::check_binding_domain(@tables.spellings, @tables, @resolved, bad_local, make_handle(0), |tside|::TypeEvidence::Local, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+
+    machine wrap(
+        page: @mutable |types|::TypeReferenceTable,
+        index: u64,
+        end: u64
+    )
+        requires index > 0 && index <= end && end <= 24
+        terminates by end - index {
+        transition index < end && index < page.nodes.length {
+            false -> {},
+            true -> {
+                page.nodes[index] = |types|::TypeReferenceNode::Reference {
+                    referee: make_handle(index - 1),
+                    access: |semantics|::REF_SHARED,
+                    ..
+                };
+                page.count = index + 1;
+                wrap(page, index + 1, end)
+            }
+        }
+    }
+}
+
+public machine test_sealed_core_resident_and_each_recognition_via_init_twins()
+    satisfies CorePrimitiveAnalyzeTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+
+    let mod_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MODULE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "prim_mod"),
+        true,
+        0,
+        0,
+        8
+    );
+    let res_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "pin_field"),
+        true,
+        0,
+        0,
+        9
+    );
+    let each_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "each_write"),
+        true,
+        1,
+        0,
+        10
+    );
+    let plain_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "ordinary"),
+        true,
+        2,
+        0,
+        8
+    );
+    let decl_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        mod_sym,
+        |rside|::intern_name(@mutable resolved.names, "Each"),
+        true,
+        0,
+        0,
+        4
+    );
+    require_ok(res_sym != 0 && each_sym != 0 && plain_sym != 0 && decl_sym != 0);
+
+    resolved.primitives.sealed_primitives.entries[0u64] = |primitives|::SealedPrimitiveEntry {
+        symbol: res_sym,
+        kind: |primitives|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
+        op: 0u8
+    };
+    resolved.primitives.sealed_primitives.entries[1u64] = |primitives|::SealedPrimitiveEntry {
+        symbol: each_sym,
+        kind: |primitives|::PRIMITIVE_KIND_CORE_EACH,
+        op: 12u8
+    };
+    resolved.primitives.sealed_primitives.count = 2u64;
+    resolved.primitives.intrinsic_decls.each = decl_sym;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, res_sym, sig);
+    |type_declarations|::set_sym_type(@mutable typed, each_sym, sig);
+    |type_declarations|::set_sym_type(@mutable typed, plain_sym, sig);
+
+    // Positive twins: copied sealed primitives and intrinsic decls are recognized by Stage 03.
+    require_ok(|tside|::is_sealed_primitive(@typed, res_sym));
+    require_ok(|tside|::is_sealed_primitive(@typed, each_sym));
+    require_ok(|tside|::boundary_signature(@typed, res_sym) == sig);
+    require_ok(|tside|::boundary_signature(@typed, each_sym) == sig);
+    require_ok(|tside|::lookup_intrinsic_decl(@typed, decl_sym) == |tside|::INTRINSIC_DECL_EACH);
+
+    // Negative twin: ordinary machine without boundary_owner is refused.
+    require_ok(!|tside|::is_sealed_primitive(@typed, plain_sym));
+    require_ok(|tside|::boundary_signature(@typed, plain_sym) == |tside|::TYPE_NONE);
+    require_ok(|tside|::lookup_intrinsic_decl(@typed, plain_sym) == |tside|::INTRINSIC_DECL_NONE);
 }
