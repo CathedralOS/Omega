@@ -1,0 +1,12 @@
+use helper.omg;
+Worker satisfies |helper|::File {
+    machine value(
+    ) -> i32 {
+        42
+    }
+}
+
+machine main(
+) -> u8 {
+    |helper|::read::<Worker>()
+}

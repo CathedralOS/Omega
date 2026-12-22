@@ -145,11 +145,11 @@ data OmegaConstructionDirectory {
     build_bucket: i32;
 }
 
-// A trait belongs to the current syntax. A selected boundary can be
-// declared in another file, whose signature rows have different ordinals.
+// Keep the implementation block or selected service identity. The signature
+// can belong to a different file from the body that implements it.
 data OmegaMemberContract {
     case Free;
-    case Ordinary(owner: i32);
+    case Ordinary(block: i32);
     case Service(site: i32, members: i32);
 }
 

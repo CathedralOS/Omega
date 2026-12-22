@@ -228,7 +228,7 @@ machine OmegaScalarCompiler::check_static_body(@mutable self, source: @[u8], own
         }
     }
     machine contract(required: i32, index: i32) {
-        transition self.implementation_trait(index) == required {
+        transition self.implementation_trait(source, index) == required {
             true -> selected_block(index)
             _ -> invalid(param.name.start)
         }

@@ -13,3 +13,9 @@ impl-two	refuse	2	0	F: File
 impl-bad-member	refuse	1	0	missing()
 impl-shadow	refuse	1	0	Worker>()
 impl-bad-signature	refuse	1	0	machine value(
+import-parameter	exit	42
+import-other-unit	refuse	1	1	F: File
+import-result	refuse	1	0	machine value(
+import-op-argument	refuse	1	0	n: i32
+import-arity	refuse	2	0	machine value(
+import-dependency	exit	42
